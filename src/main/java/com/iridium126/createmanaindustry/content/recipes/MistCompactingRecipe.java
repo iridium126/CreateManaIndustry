@@ -4,7 +4,7 @@ import com.iridium126.createmanaindustry.CMIRecipeTypes;
 import com.simibubi.create.content.processing.basin.BasinRecipe;
 import com.simibubi.create.content.processing.recipe.ProcessingRecipeParams;
 
-public class MistCompactingRecipe extends BasinRecipe {
+public class MistCompactingRecipe extends BasinRecipe implements MistRecipe {
 
     public MistCompactingRecipe(ProcessingRecipeParams params) {
         super(CMIRecipeTypes.MIST_COMPACTING, params);
