@@ -40,7 +40,9 @@ public class VaporDepositionCategory extends CMIHeatedBasinCategory {
         super.draw(recipe, recipeSlotsView, graphics, mouseX, mouseY);
 
         drawHeater(recipe, graphics);
-        station.draw(graphics, getBackground().getWidth() / 2 - 5, 47);
+        // Same x anchor as the heater (width/2 + 3, matching Create's layout)
+        // so the basin sits directly above the blaze burner.
+        station.draw(graphics, getBackground().getWidth() / 2 + 3, 48);
     }
 
     @Override
