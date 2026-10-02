@@ -1,10 +1,11 @@
+layout(std430,binding=7) readonly buffer FastCells { uint fastCells[]; };
 layout(std430,binding=6) readonly buffer StepVelocity { vec4 stepVelocity[]; };
 layout(local_size_x=64) in;
 
-void handback(Body b,uint i) {
+void pauseCollision(Body b,uint i) {
     b.positionMass.xyz=b.previousSleep.xyz;
     b.velocityGround=stepVelocity[i];
-    b.previousSleep.w=-1.0;
+    b.previousSleep.w=PACKAGE_COLLISION_FROZEN;
     dst[i]=b;
 }
 
@@ -19,23 +20,26 @@ void main() {
     // If each body's movement is below its own half-extent, even two
     // approaching bodies cannot cross the full pair extent in one step. Leave
     // those common slow contacts to the cheaper discrete Jacobi pass.
-    if(all(lessThanEqual(abs(motion),max(b.extentYaw.xyz,vec3(1e-5))))) { dst[i]=b;return; }
+    bool fast=any(greaterThan(abs(motion),max(b.extentYaw.xyz,vec3(1e-5))));
+    // Slow bodies must participate when the other body is fast. The prepass marks
+    // conservative affected cells so stationary populations retain a cheap early out.
+    if(!fast&&fastCells[hashCell(cellOf(b.positionMass.xyz))]==0u){dst[i]=b;return;}
 
     // Package dimensions are admitted at <= half a grid cell. Other package
     // displacement is bounded to one cell per 20 Hz step; faster bodies request
-    // native handback rather than expanding an unbounded GPU query. A long move
+    // local pause to bound an unbounded GPU query. A long move
     // already clipped by the static-world sweep may still use its now-bounded path.
     bool longMove=any(greaterThan(abs(motion),vec3(uCellSize)));
     float incomingSpeed=length(stepVelocity[i].xyz),currentSpeed=length(b.velocityGround.xyz);
     bool staticallyClipped=longMove && currentSpeed<incomingSpeed*.5
             && length(b.velocityGround.xyz-stepVelocity[i].xyz)>max(2.0,incomingSpeed*.5);
-    if(longMove&&!staticallyClipped) { handback(b,i);return; }
+    if(longMove&&!staticallyClipped) { pauseCollision(b,i);return; }
     vec3 padding=b.extentYaw.xyz+vec3(uCellSize*1.5+1e-4);
     ivec3 lo=cellOf(min(start,b.positionMass.xyz)-padding);
     ivec3 hi=cellOf(max(start,b.positionMass.xyz)+padding);
     ivec3 size=hi-lo+1;
     if(any(lessThanEqual(size,ivec3(0))) || any(greaterThan(size,ivec3(32))) || size.x*size.y*size.z>1024) {
-        handback(b,i);return;
+        pauseCollision(b,i);return;
     }
 
     uint visits=0u;
@@ -49,13 +53,15 @@ void main() {
         uint cursor,end;cellCursor(cell,cursor,end);
         while(cursor!=end) {
             uint j=cursorBody(cursor),next=cursorNext(cursor,j);
-            if(++visits>uCandidateBudget) { handback(b,i);return; }
+            if(++visits>uCandidateBudget) { pauseCollision(b,i);return; }
             if(j!=i && all(equal(cellOf(src[j].positionMass.xyz),cell))) {
                 Body other=src[j];
                 bool otherLive=other.previousSleep.w>=0.0 || other.previousSleep.w==PACKAGE_COLLISION_FROZEN;
                 if(other.positionMass.w>0.0 && otherLive) {
                     vec3 otherMotion=other.positionMass.xyz-other.previousSleep.xyz;
                     if(all(lessThanEqual(abs(otherMotion),vec3(uCellSize)))) {
+                        bool otherFast=any(greaterThan(abs(otherMotion),max(other.extentYaw.xyz,vec3(1e-5))));
+                        if(!fast&&!otherFast){cursor=next;continue;}
                         vec3 relativeStart=start-other.previousSleep.xyz;
                         vec3 relativeMotion=motion-otherMotion;
                         vec3 extent=b.extentYaw.xyz+other.extentYaw.xyz;

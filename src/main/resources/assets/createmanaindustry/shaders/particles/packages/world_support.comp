@@ -9,10 +9,12 @@ void main() {
         Body b=src[i];minimumY=b.positionMass.y;velocityY=b.positionMass.w==0?0:b.velocityGround.y;
         if(b.positionMass.w>0 && b.previousSleep.w>=0) {
             ivec3 cell=cellOf(b.positionMass.xyz);float best=-1e30;
+            uint visits=0u;bool exhausted=false;
             float reach=min(uCellSize,max(0.0,b.previousSleep.y-b.positionMass.y))+1e-4;
-            for(int z=-1;z<=1;z++)for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++) {
+            for(int z=-1;z<=1&&!exhausted;z++)for(int y=-1;y<=1&&!exhausted;y++)for(int x=-1;x<=1&&!exhausted;x++) {
                 ivec3 neighbor=cell+ivec3(x,y,z);uint cursor,end;cellCursor(neighbor,cursor,end);
                 while(cursor!=end) {
+                    if(++visits>uCandidateBudget){exhausted=true;break;}
                     uint j=cursorBody(cursor);
                     Body other=src[j];
                     if(j!=i && other.previousSleep.w>=0 && all(equal(cellOf(other.positionMass.xyz),neighbor))) {
@@ -28,6 +30,7 @@ void main() {
                     cursor=cursorNext(cursor,j);
                 }
             }
+            if(exhausted)parent=GRID_OVERFLOW;
         }
         supportOut[i]=uvec4(parent,floatBitsToUint(separation),floatBitsToUint(minimumY),floatBitsToUint(velocityY));
     }

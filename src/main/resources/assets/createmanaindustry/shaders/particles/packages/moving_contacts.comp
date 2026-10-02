@@ -29,9 +29,9 @@ void main() {
     vec3 lo=min(localA-ea,localB-eb)-vec3(.001),hi=max(localA+ea,localB+eb)+vec3(.001);
     uint node=0u,visits=0u;bool grounded=false;vec3 velocity=b.velocityGround.xyz;
     while(node<movingNodeCount()) {
-        if(++visits>1024u){b.positionMass.xyz=initial;b.previousSleep.w=-1.;dst[i]=b;return;}
+        if(++visits>1024u){b.positionMass.xyz=initial;freezeForMissingCollision(b,b.previousSleep.xyz);dst[i]=b;return;}
         MovingNode box=movingNodes[node];uint escape=floatBitsToUint(box.lo.w);
-        if(escape<=node||escape>movingNodeCount()){b.positionMass.xyz=initial;b.previousSleep.w=-1.;dst[i]=b;return;}
+        if(escape<=node||escape>movingNodeCount()){b.positionMass.xyz=initial;freezeForMissingCollision(b,b.previousSleep.xyz);dst[i]=b;return;}
         if(!rotating&&(any(greaterThan(lo,box.hi.xyz))||any(lessThan(hi,box.lo.xyz)))){node=escape;continue;}
         if(floatBitsToUint(box.hi.w)==0u){node++;continue;}
         vec3 normal;float gap=movingGap(b.positionMass.xyz,extent,box,1.,normal);
@@ -61,9 +61,9 @@ void main() {
                 float next=t+gap/speed*.9;
                 if(next<=t)break;t=next;
             }
-            if(!done){b.positionMass.xyz=initial;b.previousSleep.w=-1.;dst[i]=b;return;}
+            if(!done){b.positionMass.xyz=initial;freezeForMissingCollision(b,b.previousSleep.xyz);dst[i]=b;return;}
             if(hit) {
-                if(box.material.y!=0u){b.positionMass.xyz=initial;b.previousSleep.w=-1.;dst[i]=b;return;}
+                if(box.material.y!=0u){b.positionMass.xyz=initial;freezeForMissingCollision(b,b.previousSleep.xyz);dst[i]=b;return;}
                 // Follow the impacted surface for the remaining frame, then retain
                 // tangent relative motion. Final SAT removes residual overlap.
                 vec3 hitPoint=initial+motion*t;mat3 r=movingRotation(t);vec3 scale=mix(sa,sb,t);
@@ -78,7 +78,7 @@ void main() {
             }
         }
         if(gap<=1e-4) {
-            if(box.material.y!=0u){b.positionMass.xyz=initial;b.previousSleep.w=-1.;dst[i]=b;return;}
+            if(box.material.y!=0u){b.positionMass.xyz=initial;freezeForMissingCollision(b,b.previousSleep.xyz);dst[i]=b;return;}
             b.positionMass.xyz+=normal*max(0.,-gap);
             vec3 surfaceVelocity=movingVelocity(b.positionMass.xyz-vec3(0,extent.y,0));
             velocity-=normal*min(0.,dot(velocity-surfaceVelocity,normal));
@@ -96,7 +96,7 @@ void main() {
     if(!solveWorld(b,correction,velocity,worldGround,material)){freezeForMissingCollision(b,initial);dst[i]=b;return;}
     // Opposing static-world corrections can crush a body between platforms and
     // terrain. Never publish an unresolved intersection as successful physics.
-    if(length(correction)>1e-4&&grounded){b.positionMass.xyz=initial;b.previousSleep.w=-1.;dst[i]=b;return;}
+    if(length(correction)>1e-4&&grounded){b.positionMass.xyz=initial;freezeForMissingCollision(b,b.previousSleep.xyz);dst[i]=b;return;}
     b.positionMass.xyz+=correction;
     if(!coveredWorld(b)){freezeForMissingCollision(b,initial);dst[i]=b;return;}
     b.velocityGround=vec4(velocity,grounded||worldGround?1.:0.);dst[i]=b;

@@ -13,16 +13,12 @@ void main() {
     Body b=src[i];
     if(b.positionMass.w==0.0 || b.previousSleep.w<0.0) { dst[i]=b;return; }
     ivec3 cell=cellOf(b.positionMass.xyz);
-#ifdef CMI_BOUNDED_LINKED
-    // Fuse admission into the existing per-body pass. All reads still come
-    // from one immutable iteration; an over-budget body does no pair visits.
-    if(!gridBudget(cell-1,cell+1)){b.previousSleep.w=-1.0;dst[i]=b;return;}
-#endif
+
     vec3 correction=vec3(0.0), velocity=b.velocityGround.xyz;
 #ifdef CMI_RELATIVE_CONTACTS
     vec3 positive=vec3(0),negative=vec3(0),velocityCorrection=vec3(0);
 #endif
-    float contacts=0.0;
+    float contacts=0.0;uint visits=0u;
     bool grounded=b.velocityGround.w>0.5;
 #ifdef CMI_MOVING_CONTACTS
     vec3 groundVelocity=movingSupport[i].xyz;float highestSupport=-3.402823e38;
@@ -33,6 +29,7 @@ void main() {
         uint cursor,end;cellCursor(neighbor,cursor,end);
         // No fixed neighbour cap: hash collisions and dense piles must never silently lose contacts.
         while(cursor!=end) {
+            if(++visits>uCandidateBudget){freezeForMissingCollision(b,b.previousSleep.xyz);dst[i]=b;return;}
             uint j=cursorBody(cursor),next=cursorNext(cursor,j);
             if(j!=i && all(equal(cellOf(src[j].positionMass.xyz),neighbor))) {
                 Body other=src[j];
@@ -44,7 +41,10 @@ void main() {
                     float otherInverseMass=other.previousSleep.w==PACKAGE_COLLISION_FROZEN?0.0:other.positionMass.w;
                     float weight=b.positionMass.w/(b.positionMass.w+otherInverseMass);
 #ifdef CMI_RELATIVE_CONTACTS
-                    float shift=direction*overlap[axis]*weight;
+                    // A small horizontal margin offsets finite Jacobi convergence in driven rows.
+                    // Vertical stack height remains governed by the exact support constraints.
+                    float depth=overlap[axis]+(axis==1?0.0:0.008);
+                    float shift=direction*depth*weight;
                     if(direction>0)positive[axis]=max(positive[axis],shift);else negative[axis]=min(negative[axis],shift);
 #else
                     correction[axis]+=direction*overlap[axis]*weight;

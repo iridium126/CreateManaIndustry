@@ -44,10 +44,9 @@ bool worldCell(ivec3 block,vec3 lo,vec3 hi,inout ivec3 cached,inout int slot,out
     uint p=base+index*4u;cell=uvec4(worldData[p],worldData[p+1u],worldData[p+2u],worldData[p+3u]);
     if(cell.y>uWorldShapeCapacity || cell.x>uWorldShapeCapacity-cell.y)return false;
     float friction=uintBitsToFloat(cell.z);
-    if(isnan(friction) || isinf(friction) || friction<0.0 || (cell.w&~15u)!=0u)return false;
-    // Unsupported contexts include overhanging/dynamic shapes. Fluid/fire candidates hand back
-    // only on actual swept-cell overlap; server callbacks remain authoritative.
-    return (cell.w&8u)==0u && (cell.w==0u || any(lessThanEqual(hi,vec3(block))) || any(greaterThanEqual(lo,vec3(block)+1.0)));
+    if(isnan(friction) || isinf(friction) || friction<0.0 || (cell.w&~0xff3fu)!=0u)return false;
+    // Unsupported contexts include overhanging/dynamic shapes. Unsupported cells pause only on actual overlap; fluid/fire are environment inputs.
+    return (cell.w&8u)==0u || any(lessThanEqual(hi,vec3(block))) || any(greaterThanEqual(lo,vec3(block)+1.0));
 }
 void worldBox(uint base,uint shape,ivec3 block,out vec3 lo,out vec3 hi) {
     uint p=base+16384u+shape*8u;

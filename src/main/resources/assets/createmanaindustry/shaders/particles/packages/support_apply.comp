@@ -15,7 +15,7 @@ void main() {
                 b.positionMass.y=height;
                 vec3 worldCorrection,velocity=b.velocityGround.xyz;bool grounded=b.velocityGround.w>.5;float friction;
                 collisionUnavailable=!solveWorld(b,worldCorrection,velocity,grounded,friction);
-                // A ceiling contradicting the support constraint needs local handback.
+                // A ceiling contradicting the support constraint needs local pause.
                 if(!bad&&!collisionUnavailable)bad=worldCorrection.y< -1e-4;
                 if(!bad&&!collisionUnavailable) {
                     b.positionMass.xyz+=worldCorrection;collisionUnavailable=!coveredWorld(b);
@@ -23,7 +23,7 @@ void main() {
                 }
             }
             if(collisionUnavailable)freezeForMissingCollision(b,b.previousSleep.xyz);
-            else if(bad){b.positionMass.xyz=b.previousSleep.xyz;b.previousSleep.w=-1;count.y=1u;}
+            else if(bad){b.positionMass.xyz=b.previousSleep.xyz;freezeForMissingCollision(b,b.previousSleep.xyz);count.y=1u;}
             src[i]=b;
         }
     }
