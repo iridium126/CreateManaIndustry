@@ -10,6 +10,8 @@ import com.iridium126.createmanaindustry.infrastructure.config.StormSimulationBa
 import com.iridium126.createmanaindustry.infrastructure.config.StormSimulationGpu;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.world.phys.Vec3;
@@ -17,7 +19,13 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL32;
+import org.lwjgl.opengl.GL42;
+import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL45;
 import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.*;
 
@@ -100,7 +108,10 @@ public final class StormDisplayTransferGpuValidation {
             try{
                 var journal=new StormControlJournal();
                 if(geodes)verifyGeodeCrew(api,worker,journal,deadline);
-                else verifyRingTerrainEdits(api,worker,journal,0,stage,null,deadline);
+                else {
+                    verifyRingTerrainEdits(api,worker,journal,0,stage,null,deadline);
+                    verifyRingReadiness(api,worker,journal,stage,deadline);
+                }
                 if(api.dxr())System.out.println("DXR_ACTIVE="+StormGpuDevices.shortModel(StormDxrNative.gpuModel(worker)));
             }finally{
                 while(!api.closeStormControl(worker)){
@@ -113,8 +124,17 @@ public final class StormDisplayTransferGpuValidation {
     private static void verifyGeodeCrew(StormControlNative api,long worker,StormControlJournal journal,
                                         long deadline) throws Exception {
         var pages=new java.util.HashMap<StormCollisionPages.Section,StormCollisionPages.Page>();
-        for(int x=-1;x<=1;x++)for(int y=2;y<=5;y++)for(int z=-1;z<=1;z++)
-            pages.put(new StormCollisionPages.Section(x,y,z),new StormCollisionPages.Page(1,StormCollisionPages.AIR,null));
+        for(int x=-1;x<=1;x++)for(int y=2;y<=6;y++)for(int z=-1;z<=1;z++){
+            var solid=new int[StormCollisionPages.WORDS];
+            if(y==3)for(int sy=0;sy<16;sy++)for(int sz=0;sz<16;sz++)for(int sx=0;sx<16;sx++){
+                int wx=16*x+sx,wz=16*z+sz;
+                if(Math.abs(wx+.5)<=4&&Math.abs(wz+.5)<=4)continue;
+                int cell=(sy*16+sz)*16+sx;
+                solid[cell>>>5]|=1<<(cell&31);
+            }
+            pages.put(new StormCollisionPages.Section(x,y,z),StormCollisionPages.page(1,solid));
+        }
+        int stormY=82;
         int slot=STORM_GEODE_SLOTS-1,id=91;
         int base=STORM_GEODE_BATCH_OFFSET+slot*8;
         long scope=StormControlJournal.Command.geodeScope(id,slot);
@@ -122,7 +142,7 @@ public final class StormDisplayTransferGpuValidation {
         var local=new StormControlJournal.Float4(2,1,0,0);
         var batch=BufferUtils.createByteBuffer(STORM_DOME_BATCH_BYTES);
         int bothReadyAt=-1,carryingAt=-1,endedAt=-1;
-        for(int i=0;i<150;i++){
+        for(int i=0;i<230;i++){
             var commands=new ArrayList<StormControlJournal.Command>();
             if(i==0){
                 commands.add(StormControlJournal.Command.lifecycle(true));
@@ -139,13 +159,16 @@ public final class StormDisplayTransferGpuValidation {
                     commands.add(StormControlJournal.Command.geodeSeat(scope,1,STORM_GEODE_RELEASE,zero));
                 if(carryingAt>=0&&endedAt<0){
                     float half=(float)Math.sqrt(.5);
+                    // Raise the body inside the shaft before carrying it horizontally above the rim.
+                    var anchor=i<carryingAt+48?new StormControlJournal.Float4(0,71,0,0)
+                            :new StormControlJournal.Float4(8,71,-2,0);
                     commands.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_POSE,0,1,0,scope,
-                            new StormControlJournal.Float4(8,57,-2,0),new StormControlJournal.Float4(0,half,0,half)));
+                            anchor,new StormControlJournal.Float4(0,half,0,half)));
                     commands.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_MOTION,0,1,0,scope,zero,zero));
                 }
             }
-            var players=List.of(new StormControlJournal.Float4(8,58,-4,57));
-            journal.appendWorldSample(20+i,new StormControlJournal.Parameters(1,true,MEMBERS,19,0,64,0,2,
+            var players=List.of(new StormControlJournal.Float4(8,72,-4,71));
+            journal.appendWorldSample(20+i,new StormControlJournal.Parameters(1,true,MEMBERS,19,0,stormY,0,2,
                     0,0,0,1,1+i*.05f,6,false),commands,i==0?StormControlTerrain.capture(pages):null,
                     StormControlJournal.Target.ABSENT,0,players,true,null,List.of(),false);
             var tick=journal.sendable();
@@ -172,12 +195,12 @@ public final class StormDisplayTransferGpuValidation {
                 int row=STORM_POSITION_BATCH_OFFSET+16;
                 for(int n=0;n<count;n++,row+=STORM_POSITION_ROW_BYTES){
                     if(batch.getFloat(row)!=0)continue;
-                    var position=new Vec3(batch.getFloat(row+8),64+batch.getFloat(row+12),batch.getFloat(row+16));
-                    double error=position.distanceTo(new Vec3(8,58,-4));
+                    var position=new Vec3(batch.getFloat(row+8),stormY+batch.getFloat(row+12),batch.getFloat(row+16));
+                    double error=position.distanceTo(new Vec3(8,72,-4));
                     if(endedAt<0&&error<.75)endedAt=i;
                     else if(endedAt>=0&&i>=endedAt+8){
                         check(error>1,"Released crew member should return towards the storm");
-                        System.out.println("Geode slot 64, deep gather, readiness, seat release, rotated carry and return passed");
+                        System.out.println("Geode slot 64, descent from above a walled shaft, readiness, rotated carry and return passed");
                         return;
                     }
                 }
@@ -614,6 +637,121 @@ public final class StormDisplayTransferGpuValidation {
             }finally{if(fence!=0)GL32.glDeleteSync(fence);}
         }
         System.out.println("Ring assignment and paused terrain-upload edit/restore passed");
+    }
+
+    private static void verifyRingReadiness(StormControlNative api, long worker, StormControlJournal journal,
+                                            StormStagedDisplay staged, long deadline) throws Exception {
+        var clear = new int[128];
+        java.util.Arrays.fill(clear, -1);
+        var edits = new java.util.HashMap<StormCollisionPages.Section, int[]>();
+        for (int x = -1; x <= 0; x++) for (int y = 3; y <= 4; y++) for (int z = -1; z <= 0; z++)
+            edits.put(new StormCollisionPages.Section(x,y,z), clear);
+        int ringId = 124, ringSlot = STORM_RING_SLOTS - 1, holding = 3;
+        long scope = (long) ringSlot << 32 | ringId;
+        var zero = StormControlJournal.Float4.ZERO;
+        var setup = new ArrayList<StormControlJournal.Command>();
+        setup.add(StormControlJournal.Command.lifecycle(true));
+        setup.add(StormControlJournal.Command.spawn(0, CAPACITY, false));
+        setup.add(new StormControlJournal.Command(STORM_CONTROL_RING_STATE, 0, 1, 2, scope,
+                new StormControlJournal.Float4(0,64,0,2), new StormControlJournal.Float4(0,0,1,2)));
+        setup.add(new StormControlJournal.Command(STORM_CONTROL_RING_BASIS, 0, 1, 0, scope,
+                new StormControlJournal.Float4(1,0,0,0), zero));
+        for (int rank=0; rank<CAPACITY; rank++)
+            setup.add(new StormControlJournal.Command(STORM_CONTROL_RING_ASSIGN,0+rank,1,rank,scope,zero,zero));
+        var hold = new StormControlJournal.Command(STORM_CONTROL_RING_STATE, 0, 1, holding, scope,
+                new StormControlJournal.Float4(0,64,0,2), new StormControlJournal.Float4(0,0,1,2));
+        String source = Files.readString(Path.of("src/main/resources/assets/createmanaindustry/shaders/particles/chunks/storm_ring.glsl"));
+        int shader = GL20.glCreateShader(GL43.GL_COMPUTE_SHADER);
+        GL20.glShaderSource(shader,"#version 450 core\n#define CMI_RING_REPORT\n" + source + """
+                layout(local_size_x=16) in;
+                layout(std430,binding=0) readonly buffer Snapshot { uvec4 rows[]; } snapshot;
+                void main() {
+                    uint row = 4u+5u*gl_GlobalInvocationID.x;
+                    uvec4 key = snapshot.rows[row+4u];
+                    if (uintBitsToFloat(snapshot.rows[row+3u].x)<=0. || (key.w&7u)!=0u) return;
+                    vec3 target,reference,axis;
+                    uint phase;
+                    uint assignment=cmiRingSample(key.x,target,reference,axis,phase);
+                    cmiRingReport(assignment,phase,uintBitsToFloat(snapshot.rows[row]).xyz,
+                        uintBitsToFloat(snapshot.rows[row+2u]).xyz,target,reference);
+                }
+                """);
+        GL20.glCompileShader(shader);
+        check(GL20.glGetShaderi(shader,GL20.GL_COMPILE_STATUS)!=0,GL20.glGetShaderInfoLog(shader));
+        int program = GL20.glCreateProgram();
+        GL20.glAttachShader(program,shader);
+        GL20.glLinkProgram(program);
+        GL20.glDeleteShader(shader);
+        check(GL20.glGetProgrami(program,GL20.GL_LINK_STATUS)!=0,GL20.glGetProgramInfoLog(program));
+        int report=GL45.glCreateBuffers(), texture=GL45.glCreateTextures(GL31.GL_TEXTURE_BUFFER);
+        int frame=131072*4+ringSlot*64, ready=131072*4+STORM_RING_SLOTS*64+ringSlot*4;
+        var contents=BufferUtils.createByteBuffer(ready+4);
+        for(int rank=0;rank<CAPACITY;rank++)contents.putInt(rank*4,(rank<<8)|(ringSlot+1));
+        contents.putFloat(frame+4,64).putFloat(frame+12,2).putFloat(frame+24,1).putFloat(frame+28,2)
+                .putFloat(frame+32,1).putFloat(frame+44,2);
+        GL45.glNamedBufferData(report,contents,GL15.GL_DYNAMIC_COPY);
+        GL45.glTextureBuffer(texture,GL30.GL_R32UI,report);
+        GL20.glUseProgram(program);
+        GL20.glUniform1i(GL20.glGetUniformLocation(program,"uStormRingEnabled"),1);
+        GL20.glUniform1i(GL20.glGetUniformLocation(program,"uStormRingReport"),1);
+        GL42.glBindImageTexture(7,texture,0,false,0,GL15.GL_READ_WRITE,GL30.GL_R32UI);
+        var written=BufferUtils.createIntBuffer(1);
+        var phaseWord=BufferUtils.createFloatBuffer(1).put(0,holding);
+        int streak=0, best=0;
+        try {
+            for(int i=0;i<115;i++){
+                float seconds=(40+i)/20f;
+                var commands=i==0?setup:i==36?List.of(hold):List.<StormControlJournal.Command>of();
+                journal.appendWorldSample(40+i,new StormControlJournal.Parameters(5,true,CAPACITY,19,0,64,0,2,
+                        0,0,0,1,seconds,6,false),commands,null,
+                        StormControlJournal.Target.ABSENT,0,List.of(),false,null,List.of(),false,
+                        i==0?StormTerrainEdits.pack(3,edits):null);
+                var tick=journal.sendable();
+                var input=BufferUtils.createByteBuffer(tick.bytes());
+                int slot=i<35?-1:0;
+                check(api.submitStormTick(worker,input,tick.encode(input),slot,false),"Ring readiness submission");
+                journal.sent(tick);
+                while(api.pollStormTick(worker,tick.sequence())==1){
+                    check(System.nanoTime()<deadline,"Ring readiness GPU timeout");Thread.sleep(1);
+                }
+                check(api.consumeStormTick(worker,tick.sequence())==2,api.stormControlDiagnostics(worker));
+                journal.receive(tick.sequence(),true);
+                if(slot<0)continue;
+                var meta=new long[2];
+                while(api.stagedStormDisplayTime(worker,slot,tick.sequence(),meta)<0){
+                    check(System.nanoTime()<deadline,"Ring readiness transfer timeout");Thread.sleep(1);
+                }
+                check(meta[0]==CAPACITY,"Incomplete ring snapshot");
+                staged.upload(slot,(int)meta[0],meta[1]);
+                if(i==36)GL45.glNamedBufferSubData(report,frame+44,phaseWord);
+                GL45.glNamedBufferSubData(report,ready,written.put(0,0));
+                GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,0,staged.buffer(slot));
+                GL20.glUniform1f(GL20.glGetUniformLocation(program,"uStormRingSeconds"),seconds);
+                GL43.glDispatchCompute(1,1,1);
+                GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT|GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+                GL45.glGetNamedBufferSubData(report,ready,written);
+                int count=Integer.bitCount(written.get(0));
+                long fence=GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE,0);
+                try {
+                    while(!api.recycleStormDisplay(worker,slot,tick.sequence(),fence)){
+                        check(System.nanoTime()<deadline,"Ring readiness display retirement");Thread.sleep(1);
+                    }
+                }finally{GL32.glDeleteSync(fence);}
+                if(i==35)check(count==0,"Approaching crew produced firing readiness");
+                if(i>=36){
+                    best=Math.max(best,count);
+                    streak=count>=15?streak+1:0;
+                    if(streak==3)break;
+                }
+            }
+            check(streak==3,"Three holding samples at slot 192 never reached 15 ready members (best "+best+")");
+            System.out.println("Ring slot 192 produced three firing-ready samples from native member poses");
+        } finally {
+            GL20.glUseProgram(0);
+            GL20.glDeleteProgram(program);
+            GL11.glDeleteTextures(texture);
+            GL15.glDeleteBuffers(report);
+        }
     }
 
     private static void verifyHelixGatherReceipt(StormControlNative api, long worker, StormControlJournal journal,

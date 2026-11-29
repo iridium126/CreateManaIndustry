@@ -336,7 +336,7 @@ public final class AllayStormManager {
         long now=level.getGameTime();
         if(!data.active||track==null||!track.active||!track.authority||!StormIdentity.of(level,data).equals(packet.identity())
                 ||packet.tick()<now-20||packet.tick()>now)return;
-        rt.rings.ready(packet.tick(),packet.ids());
+        rt.rings.ready(packet.tick(),packet.phase(),packet.ids());
     }
 
     private static void broadcastGeode(ServerLevel level, StormGeodePackets.Frame frame) {

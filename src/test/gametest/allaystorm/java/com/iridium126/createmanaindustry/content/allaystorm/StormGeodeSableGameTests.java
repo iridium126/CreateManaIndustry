@@ -88,13 +88,13 @@ public final class StormGeodeSableGameTests {
         };
         helper.succeedWhen(() -> {
             long now = level.getGameTime();
-            Vec3 stormCenter = center.add(0, 12, 0);
+            Vec3 stormCenter = center.add(0, 54, 0);
             geodes.tick(storm, stormCenter, List.of(), true, slots, (m, point, margin) -> {},
                     rings, ids::incrementAndGet, frames);
             rings.tick(level, storm, stormCenter, List.of(), List.of(), slots, (m, point, margin) -> {},
                     StormNearbyRoster.lazy(storm, stormCenter, now + 4, slots), ids::incrementAndGet, packet -> {
                         for (var frame : packet.frames()) {
-                            if (frame.phase() == StormRingGeometry.HOLDING) rings.ready(now, new int[]{frame.id()});
+                            if (frame.phase() == StormRingGeometry.HOLDING) rings.ready(now, frame.phase(), new int[]{frame.id()});
                             if (frame.phase() == StormRingGeometry.FIRING) fired.set(true);
                         }
                     }, packet -> {});

@@ -162,7 +162,7 @@ public class CreateManaIndustry {
     }
 
     private static void registerPayloads(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar(MODID).versioned("28");
+        PayloadRegistrar registrar = event.registrar(MODID).versioned("29");
         registrar.playToClient(ClientboundStormRingPacket.TYPE,ClientboundStormRingPacket.STREAM_CODEC,ClientboundStormRingPacket::handle);
         registrar.playToClient(ClientboundStormBlastPacket.TYPE,ClientboundStormBlastPacket.STREAM_CODEC,ClientboundStormBlastPacket::handle);
         registrar.playToServer(ServerboundStormRingReadyPacket.TYPE,ServerboundStormRingReadyPacket.STREAM_CODEC,ServerboundStormRingReadyPacket::handle);

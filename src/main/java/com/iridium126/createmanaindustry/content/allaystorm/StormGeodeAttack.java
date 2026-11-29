@@ -356,17 +356,20 @@ final class StormGeodeAttack {
             var obstacles = obstacles();
             if (!obstacles.isEmpty() || !inFlight.isEmpty()) {
                 if (obstacles.stream().anyMatch(pos -> blocked.contains(pos.asLong()))) return false;
+                drillRetry.long2LongEntrySet().removeIf(entry -> entry.getLongValue() <= now);
                 int count = Math.min(StormRingGeometry.EXCAVATION_PER_GEODE - inFlight.size(), rings.drillCapacity());
                 var chosen = new ArrayList<BlockPos>();
                 for (BlockPos block : obstacles) {
                     if (count <= 0) break;
-                    if (inFlight.contains(block.asLong()) || chosen.stream().anyMatch(pos -> pos.distSqr(block) < 16)) continue;
+                    if (inFlight.contains(block.asLong()) || drillRetry.containsKey(block.asLong())
+                            || chosen.stream().anyMatch(pos -> pos.distSqr(block) < 16)) continue;
                     chosen.add(block);
                     inFlight.add(block.asLong());
-                    rings.drill(new StormRings.Drill(block, () -> !closed && phase == 0,
+                    rings.drill(new StormRingDrill(id, block, approach, shaftRadius, () -> !closed && phase == 0,
                             pos -> inside(pos) && !naturalBlock(pos), result -> {
                                 inFlight.remove(block.asLong());
-                                if (result != null && (!result.accepted() || result.removed().isEmpty())
+                                if (result == null) drillRetry.put(block.asLong(), level.getGameTime() + 20);
+                                else if ((!result.accepted() || result.removed().isEmpty())
                                         && !level.getBlockState(block).getCollisionShape(level, block).isEmpty())
                                     blocked.add(block.asLong());
                             }));
@@ -563,6 +566,8 @@ final class StormGeodeAttack {
 
         private final Map<Long, Integer> roof = new HashMap<>();
         private final Map<Long, ColumnHead> columnHeads = new HashMap<>();
+        private final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap drillRetry =
+                new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
 
         private record ColumnHead(int top, int current) {}
 
