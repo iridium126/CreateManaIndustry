@@ -20,9 +20,10 @@ import static com.iridium126.createmanaindustry.content.allaystorm.StormRingGeom
 public record ClientboundStormRingPacket(StormIdentity identity, long tick, List<Frame> frames)
         implements CustomPacketPayload {
     public record Shot(long tick, float distance, Direction face) {}
-    public record Frame(int slot, int id, int phase, long startTick, Vec3 center, Vec3 axis, Vec3 right,
+    public record Frame(int slot, int id, int phase, boolean excavation, long startTick, Vec3 center, Vec3 axis, Vec3 right,
                         Vec3 velocity, int[] roster, Shot shot) {}
 
+    private static final int EXCAVATION = 0x80;
     private static final ClientPayloadHandler<ClientboundStormRingPacket> CLIENT = new ClientPayloadHandler<>();
     public static final Type<ClientboundStormRingPacket> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath("createmanaindustry", "storm_ring"));
@@ -37,7 +38,7 @@ public record ClientboundStormRingPacket(StormIdentity identity, long tick, List
         for (Frame frame : packet.frames) {
             out.writeByte(frame.slot);
             out.writeVarInt(frame.id);
-            out.writeByte(frame.phase);
+            out.writeByte(frame.phase | (frame.excavation ? EXCAVATION : 0));
             if (frame.phase == END) continue;
             out.writeVarLong(frame.startTick);
             out.writeDouble(frame.center.x).writeDouble(frame.center.y).writeDouble(frame.center.z);
@@ -63,12 +64,14 @@ public record ClientboundStormRingPacket(StormIdentity identity, long tick, List
         var frames = new ArrayList<Frame>(count);
         var seen = new BitSet(CAPACITY);
         for (int i = 0; i < count; i++) {
-            int slot = in.readUnsignedByte(), id = in.readVarInt(), phase = in.readUnsignedByte();
+            int slot = in.readUnsignedByte(), id = in.readVarInt(), flags = in.readUnsignedByte();
+            int phase = flags & ~EXCAVATION;
+            boolean excavation = (flags & EXCAVATION) != 0;
             if (slot >= CAPACITY || seen.get(slot) || id <= 0 || id >= (1 << 24) || phase < GATHER || phase > END)
                 throw new DecoderException("Invalid storm ring identity");
             seen.set(slot);
             if (phase == END) {
-                frames.add(new Frame(slot, id, phase, 0, Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, new int[0], null));
+                frames.add(new Frame(slot, id, phase, excavation, 0, Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, new int[0], null));
                 continue;
             }
             long start = in.readVarLong();
@@ -97,7 +100,7 @@ public record ClientboundStormRingPacket(StormIdentity identity, long tick, List
                     throw new DecoderException("Invalid storm ring shot");
                 shot = new Shot(shotTick, distance, face == 0 ? null : Direction.from3DDataValue(face - 1));
             }
-            frames.add(new Frame(slot, id, phase, start, center, axis, right, velocity, roster, shot));
+            frames.add(new Frame(slot, id, phase, excavation, start, center, axis, right, velocity, roster, shot));
         }
         return new ClientboundStormRingPacket(identity, tick, List.copyOf(frames));
     }

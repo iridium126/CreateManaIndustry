@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
 import com.mojang.authlib.GameProfile;
+import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket.Frame;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -23,6 +24,7 @@ import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.event.level.ExplosionEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import static com.iridium126.createmanaindustry.content.allaystorm.StormRingGeometry.*;
 
 @GameTestHolder("createmanaindustry")
 @PrefixGameTestTemplate(false)
@@ -257,6 +259,125 @@ public final class StormRingGameTests {
             level.removePlayerImmediately(first,Entity.RemovalReason.DISCARDED);
             level.removePlayerImmediately(second,Entity.RemovalReason.DISCARDED);
         }
+        helper.succeed();
+    }
+
+    @GameTest(template="storm_combat_test", timeoutTicks=240)
+    public static void drillsShareGatherAndLinearApproachWithAttacks(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var block = helper.absolutePos(new BlockPos(3, 0, 3)).atY(254);
+        var secondBlock = block.east(5);
+        var point = Vec3.atCenterOf(block);
+        var mouth = point.add(2, 2, 0);
+        var center = mouth.add(0, 56, 0);
+        for (int x = (block.getX()-12)>>4; x <= (block.getX()+12)>>4; x++)
+            for (int z = (block.getZ()-12)>>4; z <= (block.getZ()+12)>>4; z++) level.getChunk(x,z);
+        level.setBlockAndUpdate(block, Blocks.WHITE_WOOL.defaultBlockState());
+        level.setBlockAndUpdate(secondBlock, Blocks.WHITE_WOOL.defaultBlockState());
+        var player = player(level, "StormRingSharedFlight");
+        player.setNoGravity(true);
+        var playerPosition = point.add(-6, 1, 0);
+        player.setPos(playerPosition);
+        var data = AllayStormData.create(block, 256, level.getGameTime(), 17);
+        var reserved = new BitSet();
+        var rings = new StormRings();
+        var ids = new java.util.concurrent.atomic.AtomicInteger();
+        var first = new java.util.HashMap<Integer, Frame>();
+        var atHold = new java.util.HashMap<Integer, Frame>();
+        var fired = new java.util.HashMap<Integer, Frame>();
+        var reports = new java.util.HashMap<Integer, Long>();
+        var observers = List.<net.minecraft.server.level.ServerPlayer>of(player);
+        Consumer<com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket> check = packet -> {
+            for (Frame frame : packet.frames()) {
+                if (frame.phase() == GATHER) {
+                    first.put(frame.id(), frame);
+                    helper.assertTrue(frame.roster().length == MEMBERS, "Incomplete initial ring crew");
+                    var displacement = frame.center().subtract(center);
+                    helper.assertTrue(Math.abs(displacement.horizontalDistance() - StormRingOrbit.radius(data.count)) < 1e-6,
+                            "An assembly center left the shared orbit");
+                    double tier = (-displacement.y - StormRingOrbit.CENTER_DROP) / StormRingOrbit.TIER_SPACING;
+                    helper.assertTrue(Math.abs(tier - Math.rint(tier)) < 1e-6 && tier >= 0 && tier < StormRingOrbit.MAX_TIERS,
+                            "An assembly center left the shared vertical tiers");
+                }
+                if (frame.phase() == APPROACH) {
+                    var gather = first.get(frame.id());
+                    helper.assertTrue(gather != null && packet.tick() > gather.startTick(), "Skipped timed assembly");
+                    var motion = frame.center().subtract(gather.center());
+                    helper.assertTrue(motion.cross(gather.axis()).length() < 1e-6, "Approach left the target line");
+                    helper.assertTrue(frame.velocity().length() <= StormMotion.CRUISE + 1e-5, "Approach exceeded the shared speed");
+                }
+                if (frame.phase() == HOLDING) {
+                    if (atHold.putIfAbsent(frame.id(), frame) == null && frame.excavation())
+                        rings.ready(packet.tick(), APPROACH, new int[]{frame.id()});
+                    if (!frame.excavation()) continue;
+                    long start = reports.computeIfAbsent(frame.id(), unused -> packet.tick());
+                    if (packet.tick() >= start + 4) rings.ready(packet.tick(), HOLDING, new int[]{frame.id()});
+                }
+                if (frame.phase() == FIRING && frame.excavation()) {
+                    helper.assertTrue(packet.tick() > reports.get(frame.id()) + 4, "An approach report fired the ring");
+                    helper.assertTrue(frame.shot().distance() >= 36 && frame.shot().distance() <= 44,
+                            "Expected a long drill beam, got " + frame.shot().distance());
+                    helper.assertTrue(-frame.axis().y >= Math.sqrt(3)*.5 && frame.axis().horizontalDistance() > .01,
+                            "The offset target did not produce a valid oblique beam");
+                    fired.put(frame.id(), frame);
+                }
+            }
+        };
+        for (BlockPos target : List.of(block, secondBlock))
+            rings.drill(new StormRingDrill(1, target, mouth, 9, () -> true, target::equals, ignored -> {}));
+        rings.tick(level,data,center,observers,observers,reserved,(m,point1,margin)->{},
+                StormNearbyRoster.lazy(data,center,level.getGameTime()+4,reserved),ids::incrementAndGet,check,ignored->{});
+        helper.runAtTickTime(239, () -> level.removePlayerImmediately(player, Entity.RemovalReason.DISCARDED));
+        helper.succeedWhen(() -> {
+            player.setPos(playerPosition);
+            rings.tick(level,data,center,observers,List.of(),reserved,(m,point1,margin)->{},
+                    ()->{throw new AssertionError("Unexpected assembly");},ids::incrementAndGet,check,ignored->{});
+            helper.assertTrue(fired.size()==2, "Both drill rings must reach and fire from separate stations");
+            var shots = fired.values().iterator();
+            helper.assertTrue(shots.next().center().distanceTo(shots.next().center()) >= 6-1e-6,
+                    "Two drill stations were reserved within six blocks");
+            var attack = atHold.values().stream().filter(frame -> !frame.excavation()).findFirst();
+            helper.assertTrue(attack.isPresent(), "Attack ring did not reach its station");
+            helper.assertTrue(Math.abs(attack.get().center().distanceTo(player.getBoundingBox().getCenter())-24)<1e-5,
+                    "Attack ring lost its 24-block station");
+            level.removePlayerImmediately(player,Entity.RemovalReason.DISCARDED);
+        });
+    }
+
+    @GameTest(template="storm_combat_test", timeoutTicks=40)
+    public static void drillChecksDeepShaftEnvelopeAndFirstCollision(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var block = helper.absolutePos(new BlockPos(3, 0, 3)).atY(221);
+        var point = Vec3.atCenterOf(block);
+        var mouth = point.add(0, 65, 0);
+        var top = point.add(0, 72, 0);
+        var stop = point.add(0, 40, 0);
+        level.getChunkAt(block);
+        level.getChunkAt(block.offset(-3,0,-3));
+        level.getChunkAt(block.offset(3,0,3));
+        level.getChunkAt(block.offset(-3,0,3));
+        level.getChunkAt(block.offset(3,0,-3));
+        level.setBlockAndUpdate(block, Blocks.STONE_SLAB.defaultBlockState());
+        var drill = new StormRingDrill(1, block, mouth, 5, () -> true, block::equals, ignored -> {});
+        Vec3 target = drill.target(level);
+        helper.assertTrue(target != null && target.y < point.y, "The beam must aim inside the slab shape");
+        helper.assertTrue(drill.clear(level, top, stop) && drill.visible(level, stop, target),
+                "A clear, centered deep shaft should accept a long beam");
+        helper.assertFalse(drill.clear(level, top.add(3,0,0), stop.add(3,0,0)),
+                "Envelope extended through the declared shaft wall");
+        var obstruction = block.offset(2, 54, 0);
+        level.setBlockAndUpdate(obstruction, Blocks.COBBLESTONE.defaultBlockState());
+        helper.assertFalse(drill.clear(level, top, stop), "A block clear of the centerline still hit the revolving crew");
+        level.removeBlock(obstruction, false);
+        helper.assertTrue(drill.clear(level, top, stop), "A removed obstruction must allow a retry");
+        var occluder = block.above(20);
+        level.setBlockAndUpdate(occluder, Blocks.COBBLESTONE.defaultBlockState());
+        helper.assertFalse(drill.visible(level, stop, target), "The beam skipped a nearer collision");
+        level.removeBlock(occluder, false);
+        helper.assertTrue(drill.visible(level, stop, target), "The same target must be available after clearing its ray");
+        var unloaded = block.offset(512, 0, 512);
+        helper.assertFalse(drill.clear(level, top, Vec3.atCenterOf(unloaded.above(90))),
+                "An unloaded route was accepted");
         helper.succeed();
     }
 

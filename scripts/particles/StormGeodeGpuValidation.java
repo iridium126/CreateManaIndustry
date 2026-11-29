@@ -69,10 +69,24 @@ public final class StormGeodeGpuValidation {
                         cmiGeodeReport(3u);
                         cmiGeodeReport(3u);
                     }
+                    uint navigation=0u;
+                    if(cmiGeodeTarget(3u,vec3(1.92,36.,0.),target,reference,arrived)&&!arrived
+                            &&target.y < -42. && abs(target.x-1.92)<.01) navigation|=1u;
+                    if(cmiGeodeTarget(3u,vec3(8.,39.,0.),target,reference,arrived)&&!arrived
+                            &&abs(target.y-36.)<.01 && abs(target.x-1.92)<.01) navigation|=2u;
+                    if(cmiGeodeTarget(3u,vec3(8.,20.,0.),target,reference,arrived)&&!arrived
+                            &&abs(target.y-36.)<.01 && abs(target.x-8.)<.01) navigation|=4u;
+                    if(cmiGeodeTarget(3u,vec3(1.92,20.,0.),target,reference,arrived)&&!arrived
+                            &&target.y < -42.) navigation|=8u;
+                    imageStore(cmiStormRing, int(CMI_GEODE_READY_OFFSET+1u), uvec4(navigation));
                     vec3 axis;
                     uint phase=0u;
                     uint assignment=cmiRingSample(4u,target,reference,axis,phase);
                     cmiRingReport(assignment,phase,vec3(0,-1.75,0),vec3(-.91629786,0,0),target,reference);
+                    for (uint rank=1u;rank<16u;rank++) {
+                        assignment=cmiRingSample(4u+rank,target,reference,axis,phase);
+                        cmiRingReport(assignment,phase,target+(rank==15u?vec3(1,0,0):vec3(0)),reference,target,reference);
+                    }
                 }
                 """;
             int p=program("geode readiness",shader(GL43.GL_COMPUTE_SHADER,"geode readiness",prelude+test));
@@ -93,7 +107,7 @@ public final class StormGeodeGpuValidation {
             int report=GL45.glCreateBuffers();
             int lastRing = 131072 * 4 + 191 * 64;
             var results = ByteBuffer.allocateDirect(ready + 64 * 4 + 131072 / 8).order(ByteOrder.nativeOrder());
-            results.putInt(4 * 4, 192);
+            for(int rank=0;rank<16;rank++)results.putInt((4+rank)*4,192|(rank<<8));
             results.putFloat(lastRing + 12, 4).putFloat(lastRing + 24, 1).putFloat(lastRing + 28, 1);
             results.putFloat(lastRing + 32, 1).putFloat(lastRing + 44, 3);
             GL45.glNamedBufferData(report, results, GL15.GL_DYNAMIC_COPY);
@@ -105,10 +119,19 @@ public final class StormGeodeGpuValidation {
             var read=ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder());
             GL45.glGetNamedBufferSubData(report,ready,read);
             if(read.getInt(0)!=1)throw new AssertionError("one GPU-ready crew member counted more or fewer than once: "+read.getInt(0));
+            GL45.glGetNamedBufferSubData(report,ready+4,read);
+            if(read.getInt(0)!=15)throw new AssertionError("deep shaft entry or descent waypoint failed: "+read.getInt(0));
             System.out.println("PASS geode readiness aggregation");
+            System.out.println("PASS descent switches at the aligned shaft mouth");
             GL45.glGetNamedBufferSubData(report, ready - 4, read);
-            if (read.getInt(0) != 1) throw new AssertionError("Ring slot 192 did not report its ready member");
-            System.out.println("PASS ring slot 192");
+            if (read.getInt(0) != 0x7fff) throw new AssertionError("Ring slot 192 did not report exactly 15 ready members");
+            GL45.glNamedBufferSubData(report,lastRing+44,ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).putFloat(0,2));
+            GL45.glNamedBufferSubData(report,ready-4,read.putInt(0,0));
+            GL43.glDispatchCompute(1,1,1);
+            GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT|GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+            GL45.glGetNamedBufferSubData(report,ready-4,read);
+            if (read.getInt(0) != 0) throw new AssertionError("Ring slot 192 reported ready before holding");
+            System.out.println("PASS ring slot 192 and holding-only firing readiness");
             for(String name:new String[]{"dome_path.comp","update_storm_gl.comp"}) {
                 String text=source(name);
                 String clock="#extension GL_ARB_shader_clock : require\n";

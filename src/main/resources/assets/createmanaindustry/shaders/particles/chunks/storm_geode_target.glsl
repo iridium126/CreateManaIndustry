@@ -10,23 +10,29 @@ CMI_GEODE_FN vec3 cmiGeodeWaypoint(uint member, uint sector, uint phase, vec3 po
     vec3 radial = vec3(cos(angle),0.f,sin(angle));
     vec3 center = vec3(body.x,body.y,body.z);
     float radius = body.w;
-    float radialDistance = length(vec3(position.x-center.x,0.f,position.z-center.z));
     arrived = false;
     if (phase == CMI_RESOURCE_STORM_GEODE_GATHER) {
-        vec3 ledge = vec3(body.x,gatherHeight,body.z)
-                + radial*min(radius*.55f,8.f) + vec3(0.f,.3f+float(member%5u)*.27f,0.f);
+        // The mouth and ledge share a sector's descent lane. Once aligned horizontally,
+        // the crew can leave the mouth waypoint even while still above the rim.
         vec3 mouth = entrance + vec3(0.f,1.f,0.f) + radial*min(radius*.48f,6.f);
-        bool outside = radialDistance > max(2.f,radius*.72f);
+        vec3 ledge = vec3(mouth.x,gatherHeight+.3f+float(member%5u)*.27f,mouth.z);
         arrived = length(position-ledge) < 1.5f;
-        if (outside && position.y < mouth.y-2.f) return vec3(position.x,mouth.y,position.z);
-        return position.y > entrance.y+.5f || outside ? mouth : ledge;
+        vec3 laneError = vec3(position.x-mouth.x,0.f,position.z-mouth.z);
+        if (dot(laneError,laneError) <= .75f*.75f) return ledge;
+        if (position.y < mouth.y-2.f) {
+            float shaftDistance = length(vec3(position.x-entrance.x,0.f,position.z-entrance.z));
+            if (shaftDistance <= max(2.f,radius*.72f)) return ledge;
+            return vec3(position.x,mouth.y,position.z);
+        }
+        return mouth;
     }
     vec3 q = vec3(rotation.x,rotation.y,rotation.z);
     vec3 seat = anchor + local + cross(q, cross(q,local)+local*rotation.w)*2.f;
     if (phase == 2u && seat.y < body.y) {
         return center + radial*min(radius*.83f,13.f) + vec3(0.f,2.f,0.f);
     }
-    if (seat.y < body.y-1.f && position.y > body.y && radialDistance < radius*.68f) {
+    if (seat.y < body.y-1.f && position.y > body.y
+            && length(vec3(position.x-center.x,0.f,position.z-center.z)) < radius*.68f) {
         return center + radial*(radius*.83f) + vec3(0.f,1.f,0.f);
     }
     return seat;

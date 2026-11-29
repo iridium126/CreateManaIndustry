@@ -104,7 +104,7 @@ public final class StormRingClient {
                     dirtyMembers.set(member);
                 }
                 active++;
-            } else if (frame.phase() < slot.frame.phase()) continue;
+            } else if (frame.phase() < slot.frame.phase() || frame.excavation() != slot.frame.excavation()) continue;
             if (!create && frame.phase() != slot.frame.phase()) slot.streak = 0;
             slot.sample = packet.tick();
             slot.frame = frame;
@@ -274,7 +274,7 @@ public final class StormRingClient {
             if (++slot.streak >= 3) ids[count++] = slot.id;
         }
         if (count > 0) PacketDistributor.sendToServer(new ServerboundStormRingReadyPacket(identity,
-                capture.tick, Arrays.copyOf(ids, count)));
+                capture.tick, HOLDING, Arrays.copyOf(ids, count)));
     }
 
     public void clear() {
