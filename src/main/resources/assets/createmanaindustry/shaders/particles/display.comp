@@ -7,6 +7,7 @@ layout(local_size_x=256) in;
 #pragma cmi_include chunks/storm_trajectory.glsl
 #pragma cmi_include chunks/column_display.glsl
 #pragma cmi_include chunks/ordinary_roster.glsl
+#pragma cmi_include chunks/storm_geode.glsl
 layout(std430,binding=0) readonly buffer CurrentPool {vec4 rows[];} currentPool;
 layout(std430,binding=1) readonly buffer PreviousPool {vec4 rows[];} previousPool;
 layout(std430,binding=2) buffer DisplayPool {vec4 rows[];} displayPool;
@@ -25,6 +26,7 @@ layout(std430,binding=10) readonly buffer Population {uint modelCount;} populati
 layout(std430,binding=11) readonly buffer Emitters {vec4 rows[];} emitters;
 uniform uint phase;
 uniform bool uNativeStormDisplayState;
+uniform bool uDomePoseStorageEnabled;
 uniform usamplerBuffer cmi_StormPlayback;
 uniform uint uStormPlaybackStamp;
 uniform vec4 uStormPlaybackWeights;
@@ -83,7 +85,11 @@ void main(){
  bool relative=(fields&CMI_DISPLAY_CAMERA_RELATIVE)!=0u,model=(fields&CMI_DISPLAY_MODEL)!=0u;
  bool nativeMember=uStormPlaybackStamp!=0u&&model&&emitters.rows[hb+18u].x>.5;
  if(relative)p0.xyz+=currentCameraDelta;
- uint prior=alpha<1.&&fields!=0u?history.previousSlot[historyBase+i]:0u;
+ uint member=model&&emitters.rows[hb+18u].x>.5?cmiStarMember(p0.w):131072u;
+ uint navigation=CMI_NAV_EXTRA_BASE+member*16u;
+ bool corrected=member<131072u&&uDomePoseStorageEnabled&&!uNativeStormDisplayState&&navigation+15u<uint(currentStormDisplay.words.length())
+     &&CMI_STATE(currentStormDisplay,navigation+15u)==(uStormFrame|0x80000000u);
+ uint prior=!corrected&&alpha<1.&&fields!=0u?history.previousSlot[historyBase+i]:0u;
  if(prior>0u&&prior<=min(previousCount.live,capacity)){
   uint b=(prior-1u)*4u;
   vec4 q0=previousPool.rows[b];
@@ -145,6 +151,14 @@ void main(){
     if(uStormPlaybackWeights.w>0.)point+=uintBitsToFloat(texelFetch(cmi_StormPlayback,at+3).xyz)*uStormPlaybackWeights.w;
     p0.xyz=point;
    }
+  }
+ }
+ if(member<131072u&&p3.y>0.&&uStormGeodeEnabled&&uDomePoseStorageEnabled&&navigation+7u<uint(currentStormDisplay.words.length())){
+  uint marker=CMI_STATE(currentStormDisplay,navigation+7u);
+  uint geode=cmiGeodeIdentity(member);
+  vec3 seat,velocity;
+  if(geode!=0u&&marker==(geode|0x80000000u)&&cmiGeodeSeat(member,seat,velocity)){
+   p0.xyz=seat;p1.xyz=velocity;
   }
  }
  displayPool.rows[base]=p0;displayPool.rows[base+1u]=p1;displayPool.rows[base+2u]=p2;displayPool.rows[base+3u]=p3;

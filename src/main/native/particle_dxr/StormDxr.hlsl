@@ -44,10 +44,35 @@ uint domeContactOffset(uint slot) { return CMI_RESOURCE_STORM_DOME_CONTACT_OFFSE
 uint columnBatchOffset(uint slot) { return CMI_RESOURCE_STORM_COLUMN_BATCH_OFFSET+slot*CMI_RESOURCE_STORM_COLUMN_BATCH_STRIDE; }
 uint geodeBatchOffset(uint slot) { return CMI_RESOURCE_STORM_GEODE_BATCH_OFFSET+slot*8u; }
 
-bool claimSearch(uint kind,uint limit) {
-    uint previous;
-    InterlockedAdd(attempts[kind],1u,previous);
-    return previous < limit;
+#define CMI_NAV_FUNCTION
+#define CMI_NAV_PARAMETER
+#define CMI_NAV_ARGUMENT
+#define CMI_NAV_READ(at) attempts[at]
+#define CMI_NAV_WRITE(at,value) attempts[at]=value
+#define CMI_NAV_LSB(mask) uint(firstbitlow(mask))
+#define CMI_NAV_MEMBER_GRANTS
+#include "../particle_common/StormNavigationQueue.h"
+#undef CMI_NAV_MEMBER_GRANTS
+#undef CMI_NAV_FUNCTION
+#undef CMI_NAV_PARAMETER
+#undef CMI_NAV_ARGUMENT
+#undef CMI_NAV_READ
+#undef CMI_NAV_WRITE
+#undef CMI_NAV_LSB
+bool requestStormSearch(uint kind,uint member) {
+    uint word=kind*CMI_NAV_WORDS+(member>>5u), flag=1u<<(member&31u);
+    if((attempts[CMI_NAV_GRANTS+word]&flag)!=0u)return true;
+    uint old;
+    InterlockedOr(attempts[CMI_NAV_REQUESTS+word],flag,old);
+    if((old&flag)==0u)InterlockedAdd(attempts[4u+kind],1u);
+    return false;
+}
+void cancelStormSearch(uint kind,uint member) {
+    uint word=CMI_NAV_REQUESTS+kind*CMI_NAV_WORDS+(member>>5u), flag=1u<<(member&31u);
+    if((attempts[word]&flag)==0u)return;
+    uint old;
+    InterlockedAnd(attempts[word],~flag,old);
+    if((old&flag)!=0u)InterlockedAdd(attempts[4u+kind],0xffffffffu);
 }
 
 typedef float3 vec3;

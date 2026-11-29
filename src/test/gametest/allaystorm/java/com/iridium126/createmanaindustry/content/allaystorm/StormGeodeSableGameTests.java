@@ -46,8 +46,8 @@ public final class StormGeodeSableGameTests {
         runSable(helper);
     }
 
-    @GameTest(template = "storm_combat_test", timeoutTicks = 260)
-    public static void drillingUsesStormRingsAndLeavesTheShellForAssembly(GameTestHelper helper) {
+    @GameTest(template = "storm_combat_test", timeoutTicks = 360)
+    public static void unobservedDrillingAndLiftPreserveTheNaturalShell(GameTestHelper helper) {
         if (!ModList.get().isLoaded("sable")) {
             helper.succeed();
             return;
@@ -71,32 +71,28 @@ public final class StormGeodeSableGameTests {
         var slots = new java.util.BitSet();
         var ids = new java.util.concurrent.atomic.AtomicInteger();
         var bodyIds = new java.util.ArrayList<java.util.UUID>();
-        var fired = new java.util.concurrent.atomic.AtomicBoolean();
         var prepared = new java.util.concurrent.atomic.AtomicBoolean();
         var candidate = new StormGeodeSeed.Candidate(pos, center, shape, new int[]{0, 1, 1, 1});
         helper.assertTrue(geodes.admit(candidate, ids.incrementAndGet(), start), "Could not reserve the synthetic geode");
         java.util.function.Consumer<StormGeodePackets.Frame> frames = frame -> {
             if (frame.phase() == StormGeodePackets.GATHER) {
-                helper.assertTrue(fired.get() && level.isEmptyBlock(overhead), "Crew assembled before a StormRing cleared the shaft");
+                helper.assertTrue(level.isEmptyBlock(overhead), "Crew assembled before a logical ring cleared the shaft");
                 helper.assertTrue(level.getBlockState(pos).is(Blocks.SMOOTH_BASALT)
                         && level.getBlockState(pos.east()).is(Blocks.CALCITE)
                         && level.getBlockState(pos.south()).is(Blocks.AMETHYST_BLOCK), "Excavation damaged the geode");
                 prepared.set(true);
-                geodes.ready(new int[]{frame.id()}, new int[]{frame.seats().size()});
+                helper.assertTrue(frame.seats().size() == 4, "Only the four exposed smooth-basalt faces may have seats");
             }
             if (frame.phase() == StormGeodePackets.LIFT) bodyIds.add(frame.body());
         };
         helper.succeedWhen(() -> {
             long now = level.getGameTime();
             Vec3 stormCenter = center.add(0, 54, 0);
-            geodes.tick(storm, stormCenter, List.of(), true, slots, (m, point, margin) -> {},
+            geodes.tick(storm, stormCenter, List.of(), false, slots, (m, point, margin) -> {},
                     rings, ids::incrementAndGet, frames);
             rings.tick(level, storm, stormCenter, List.of(), List.of(), slots, (m, point, margin) -> {},
                     StormNearbyRoster.lazy(storm, stormCenter, now + 4, slots), ids::incrementAndGet, packet -> {
-                        for (var frame : packet.frames()) {
-                            if (frame.phase() == StormRingGeometry.HOLDING) rings.ready(now, frame.phase(), new int[]{frame.id()});
-                            if (frame.phase() == StormRingGeometry.FIRING) fired.set(true);
-                        }
+                        helper.assertTrue(packet.frames().isEmpty(), "A logical ring created a visual frame");
                     }, packet -> {});
             helper.assertTrue(prepared.get() && !bodyIds.isEmpty(), "The geode has not assembled");
             var body = StormGeodeSable.find(level, bodyIds.getFirst());

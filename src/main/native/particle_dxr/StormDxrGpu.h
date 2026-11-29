@@ -63,7 +63,7 @@ struct DisplayTransfer {
 class Gpu {
     enum Kernel {
         Controls, Move, Instances, MotionHints, Prepare, FinishDome, ClearFeathers, CompactFeathers,
-        Positions, CaptureColumns, Publish, Seal, GeodeMove, KernelCount
+        Positions, CaptureColumns, Publish, Seal, GeodeMove, Navigation, Route, Recover, KernelCount
     };
     struct Dispatch {
         uint32_t capacity, terrainMask, terrainRevision, terrainOverflow;

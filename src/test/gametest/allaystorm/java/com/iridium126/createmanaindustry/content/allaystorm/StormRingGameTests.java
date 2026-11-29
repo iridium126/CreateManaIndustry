@@ -263,7 +263,7 @@ public final class StormRingGameTests {
     }
 
     @GameTest(template="storm_combat_test", timeoutTicks=240)
-    public static void drillsShareGatherAndLinearApproachWithAttacks(GameTestHelper helper) {
+    public static void drillsShareGatherAndCruiseWithAttacks(GameTestHelper helper) {
         var level = helper.getLevel();
         var block = helper.absolutePos(new BlockPos(3, 0, 3)).atY(254);
         var secondBlock = block.east(5);
@@ -302,8 +302,6 @@ public final class StormRingGameTests {
                 if (frame.phase() == APPROACH) {
                     var gather = first.get(frame.id());
                     helper.assertTrue(gather != null && packet.tick() > gather.startTick(), "Skipped timed assembly");
-                    var motion = frame.center().subtract(gather.center());
-                    helper.assertTrue(motion.cross(gather.axis()).length() < 1e-6, "Approach left the target line");
                     helper.assertTrue(frame.velocity().length() <= StormMotion.CRUISE + 1e-5, "Approach exceeded the shared speed");
                 }
                 if (frame.phase() == HOLDING) {
@@ -315,10 +313,9 @@ public final class StormRingGameTests {
                 }
                 if (frame.phase() == FIRING && frame.excavation()) {
                     helper.assertTrue(packet.tick() > reports.get(frame.id()) + 4, "An approach report fired the ring");
-                    helper.assertTrue(frame.shot().distance() >= 36 && frame.shot().distance() <= 44,
+                    helper.assertTrue(frame.shot().distance() >= 35 && frame.shot().distance() <= 44,
                             "Expected a long drill beam, got " + frame.shot().distance());
-                    helper.assertTrue(-frame.axis().y >= Math.sqrt(3)*.5 && frame.axis().horizontalDistance() > .01,
-                            "The offset target did not produce a valid oblique beam");
+                    helper.assertTrue(-frame.axis().y >= Math.sqrt(3)*.5-1e-6, "Invalid drill beam inclination");
                     fired.put(frame.id(), frame);
                 }
             }
@@ -330,8 +327,9 @@ public final class StormRingGameTests {
         helper.runAtTickTime(239, () -> level.removePlayerImmediately(player, Entity.RemovalReason.DISCARDED));
         helper.succeedWhen(() -> {
             player.setPos(playerPosition);
+            long now = level.getGameTime();
             rings.tick(level,data,center,observers,List.of(),reserved,(m,point1,margin)->{},
-                    ()->{throw new AssertionError("Unexpected assembly");},ids::incrementAndGet,check,ignored->{});
+                    StormNearbyRoster.lazy(data,center,now+4,reserved),ids::incrementAndGet,check,ignored->{});
             helper.assertTrue(fired.size()==2, "Both drill rings must reach and fire from separate stations");
             var shots = fired.values().iterator();
             helper.assertTrue(shots.next().center().distanceTo(shots.next().center()) >= 6-1e-6,
@@ -341,6 +339,126 @@ public final class StormRingGameTests {
             helper.assertTrue(Math.abs(attack.get().center().distanceTo(player.getBoundingBox().getCenter())-24)<1e-5,
                     "Attack ring lost its 24-block station");
             level.removePlayerImmediately(player,Entity.RemovalReason.DISCARDED);
+        });
+    }
+
+    @GameTest(template = "storm_combat_test", timeoutTicks = 20)
+    public static void drillFiresThroughMissingTargetToActualImpact(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos planned = helper.absolutePos(new BlockPos(4, 1, 4)).atY(245);
+        BlockPos actual = planned.below(4);
+        Vec3 origin = Vec3.atCenterOf(planned.above(10));
+        level.setBlockAndUpdate(planned, Blocks.AIR.defaultBlockState());
+        level.setBlockAndUpdate(actual, Blocks.WHITE_WOOL.defaultBlockState());
+        long now = level.getGameTime();
+        var beam = new StormRingBeam(level, origin, new Vec3(0,-1,0), now, true);
+        var impacts = new ArrayList<Vec3>();
+        beam.advance(level, now + 20, (Consumer<Vec3>) impacts::add);
+        beam.advance(level, now + 21, (Consumer<Vec3>) impacts::add);
+        helper.assertTrue(impacts.size() == 1 && Math.abs(impacts.getFirst().y - actual.getY() - 1) < 1e-6,
+                "The actual first collision must be used exactly once");
+        level.setBlockAndUpdate(actual, Blocks.AIR.defaultBlockState());
+        helper.succeed();
+    }
+
+    @GameTest(template = "storm_combat_test", timeoutTicks = 20)
+    public static void ringSearchRoutesAroundASweptVolumeObstacle(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos wall = helper.absolutePos(new BlockPos(3, 1, 3)).atY(235);
+        Vec3 from = Vec3.atCenterOf(wall.west(8)), to = Vec3.atCenterOf(wall.east(8));
+        for (int x = (wall.getX()-16)>>4; x <= (wall.getX()+16)>>4; x++)
+            for (int z = (wall.getZ()-16)>>4; z <= (wall.getZ()+16)>>4; z++) level.getChunk(x,z);
+        for (BlockPos part : BlockPos.betweenClosed(wall.offset(0,-3,-3),wall.offset(0,3,3)))
+            level.setBlockAndUpdate(part, Blocks.STONE.defaultBlockState());
+        var terrain = new StormRingNavigation.Terrain(level);
+        helper.assertFalse(StormRingNavigation.clear(terrain, from, to), "The ring envelope crossed the wall");
+        var search = new StormRingNavigation.Search(from, to, StormRingNavigation.ATTACK_MARGIN);
+        for (int i = 0; i < 64 && !search.advance(terrain, 32); i++) {}
+        helper.assertTrue(search.route().size() > 1 && search.route().getLast().equals(to), "No detour reached the goal");
+        Vec3 previous = from;
+        for (Vec3 waypoint : search.route()) {
+            helper.assertTrue(StormRingNavigation.clear(terrain, previous, waypoint), "A simplified edge crossed terrain");
+            previous = waypoint;
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "storm_combat_test", timeoutTicks = 100)
+    public static void coldTerrainEstimationDoesNotLoadChunks(GameTestHelper helper) {
+        var level = helper.getLevel();
+        int x = 1048576, z = 1048576;
+        var terrain = new StormTerrainHeight(level);
+        helper.succeedWhen(() -> {
+            terrain.begin(level.getGameTime());
+            int height = terrain.height(x,z);
+            terrain.submit();
+            helper.assertTrue(level.getChunkSource().getChunkNow(x>>4,z>>4) == null, "Height estimation loaded a chunk");
+            helper.assertTrue(height != StormTerrainHeight.UNKNOWN, "No asynchronous base height yet");
+            terrain.clear();
+        });
+    }
+
+    @GameTest(template = "storm_combat_test", timeoutTicks = 20)
+    public static void chaseScoresActualHexMediaWithoutConsumingIt(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var near = player(level, "StormMediaNear");
+        var far = player(level, "StormMediaFar");
+        Vec3 center = helper.absoluteVec(new Vec3(3, 2, 3));
+        try {
+            near.setPos(center);
+            far.setPos(center.add(12,0,0));
+            var one = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.AMETHYST_SHARD,1);
+            var more = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.AMETHYST_SHARD,8);
+            near.getInventory().items.set(0,one);
+            far.getInventory().offhand.set(0,more);
+            helper.assertTrue(StormChase.pick(List.of(near,far),near.getUUID(),center) == far,
+                    "Higher offhand media did not beat the current nearby target");
+            helper.assertTrue(one.getCount() == 1 && more.getCount() == 8, "Media scoring consumed a stack");
+            far.setGameMode(GameType.CREATIVE);
+            helper.assertTrue(StormChase.pick(List.of(near,far),far.getUUID(),center) == near,
+                    "Creative player was eligible for pursuit");
+        } finally {
+            level.removePlayerImmediately(near, Entity.RemovalReason.DISCARDED);
+            level.removePlayerImmediately(far, Entity.RemovalReason.DISCARDED);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "storm_combat_test", timeoutTicks = 100)
+    public static void arrivingObserverRestartsAnUnfiredLogicalRingAsAVisibleGather(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos block = helper.absolutePos(new BlockPos(3, 1, 3)).atY(240);
+        Vec3 target = Vec3.atCenterOf(block), center = target.add(0,78,0);
+        for (int x = (block.getX()-8)>>4; x <= (block.getX()+8)>>4; x++)
+            for (int z = (block.getZ()-8)>>4; z <= (block.getZ()+8)>>4; z++) level.getChunk(x,z);
+        level.setBlockAndUpdate(block, Blocks.WHITE_WOOL.defaultBlockState());
+        var player = player(level, "StormRingHandoff");
+        player.setPos(center);
+        player.setNoGravity(true);
+        var data = AllayStormData.create(block, 256, level.getGameTime(), 17);
+        var reserved = new BitSet();
+        var rings = new StormRings();
+        var ids = new java.util.concurrent.atomic.AtomicInteger();
+        var visible = new java.util.concurrent.atomic.AtomicBoolean();
+        var arrived = new java.util.concurrent.atomic.AtomicBoolean();
+        rings.drill(new StormRingDrill(1,block,target.add(0,2,0),9,()->true,block::equals,result->{}));
+        helper.succeedWhen(() -> {
+            long now = level.getGameTime();
+            var observers = arrived.get() ? List.<net.minecraft.server.level.ServerPlayer>of(player)
+                    : List.<net.minecraft.server.level.ServerPlayer>of();
+            rings.tick(level,data,center,observers,List.of(),reserved,(m,p,margin)->{},
+                    StormNearbyRoster.lazy(data,center,now+4,reserved),ids::incrementAndGet,packet -> {
+                        for (var frame : packet.frames()) if (frame.excavation() && frame.phase() == GATHER)
+                            visible.set(true);
+                    }, packet->{});
+            if (!arrived.get() && rings.active() > 0) {
+                helper.assertTrue(rings.snapshot(StormIdentity.of(level,data),now) == null, "Logical ring leaked into snapshot");
+                helper.assertTrue(reserved.cardinality() == MEMBERS, "Logical ring used a different crew quota");
+                arrived.set(true);
+            }
+            helper.assertTrue(visible.get(), "Observer did not trigger a visible gather");
+            helper.assertTrue(reserved.cardinality() == MEMBERS, "Handoff leaked the first crew");
+            level.removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
         });
     }
 

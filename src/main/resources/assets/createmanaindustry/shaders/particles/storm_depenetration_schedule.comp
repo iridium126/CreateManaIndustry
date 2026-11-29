@@ -1,18 +1,34 @@
-// One invocation per member; no serial scan, nested loop or barrier analysis.
-layout(local_size_x=128) in;
+// Scan only the pending bitmap, starting after the last member that received a job.
+layout(local_size_x=1) in;
 layout(std430,binding=28) buffer State {uint words[];} state;
 uniform float uTimeSec;
 uniform uint uStormFrame;
+uniform uint uStormCollisionRevision;
 #pragma cmi_include chunks/storm_speeds.glsl
 void main(){
- uint rank=gl_GlobalInvocationID.x;if(rank>=131072u)return;
- uint member=(CMI_STATE(state,CMI_DEPEN_CONTROL+10u)+rank)&131071u,word=CMI_DEPEN_MASK+member/32u,bit=1u<<(member&31u);
- if((CMI_STATE(state,word)&bit)==0u)return;
- uint extra=CMI_NAV_EXTRA_BASE+member*16u;
- if((CMI_STATE(state,extra+15u)&0x7fffffffu)!=uStormFrame){atomicAnd(CMI_STATE(state,word),~bit);atomicAdd(CMI_STATE(state,CMI_DEPEN_CONTROL+9u),0xffffffffu);atomicAdd(CMI_STATE(state,CMI_DEPEN_CONTROL+2u),0xffffffffu);return;}
- float waited=max(0.,cmiStormElapsed(uTimeSec,uintBitsToFloat(CMI_STATE(state,extra+11u))));
- atomicMax(CMI_STATE(state,CMI_DEPEN_CONTROL+6u),floatBitsToUint(waited));
- if(cmiStormElapsed(uTimeSec,uintBitsToFloat(CMI_STATE(state,extra+3u)))>=0.){
-  uint at=atomicAdd(CMI_STATE(state,CMI_DEPEN_CONTROL+1u),1u);if(at<16u)CMI_STATE(state,CMI_DEPEN_JOBS+at)=member;
+ uint base=CMI_DEPEN_CONTROL,start=CMI_STATE(state,base)&131071u,next=start,jobs=0u;
+ uint firstWord=start>>5u,firstMask=0xffffffffu<<(start&31u);
+ for(uint scan=0u;scan<=4096u&&jobs<32u;scan++){
+  uint word=(firstWord+scan)&4095u,at=CMI_DEPEN_MASK+word,mask=CMI_STATE(state,at);
+  if(scan==0u)mask&=firstMask;
+  if(scan==4096u)mask&=~firstMask;
+  while(mask!=0u&&jobs<32u){
+   uint bit=uint(findLSB(mask)),member=word*32u+bit,extra=CMI_NAV_EXTRA_BASE+member*16u;
+   mask&=mask-1u;
+   if((CMI_STATE(state,extra+15u)&0x7fffffffu)!=uStormFrame){
+    CMI_STATE(state,at)&=~(1u<<bit);
+    CMI_STATE(state,base+9u)--;
+    CMI_STATE(state,base+2u)--;
+    continue;
+   }
+   float waited=max(0.,cmiStormElapsed(uTimeSec,uintBitsToFloat(CMI_STATE(state,extra+11u))));
+   CMI_STATE(state,base+6u)=max(CMI_STATE(state,base+6u),floatBitsToUint(waited));
+   uint retry=CMI_STATE(state,extra+3u);
+   bool ready=(retry&0x80000000u)!=0u?(retry&0x7fffffffu)!=(uStormCollisionRevision&0x7fffffffu)
+       :cmiStormElapsed(uTimeSec,uintBitsToFloat(retry))>=0.;
+   if(ready){CMI_STATE(state,CMI_DEPEN_JOBS+jobs++)=member;next=(member+1u)&131071u;}
+  }
  }
+ CMI_STATE(state,base)=next;
+ CMI_STATE(state,base+1u)=jobs;
 }

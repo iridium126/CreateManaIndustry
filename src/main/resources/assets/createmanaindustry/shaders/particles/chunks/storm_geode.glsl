@@ -19,14 +19,26 @@ uint cmiGeodeSlot(uint member) {
 }
 uint cmiGeodeIdentity(uint member) {
     uint slot = cmiGeodeSlot(member);
-    return slot == 0u ? 0u : uint(cmiGeodeRow(CMI_GEODE_SITE_OFFSET+(slot-1u)*20u+8u).w);
+    return slot == 0u ? 0u : cmiGeodeWord(CMI_GEODE_SITE_OFFSET+(slot-1u)*24u+11u);
 }
 #pragma cmi_include chunks/storm_geode_target.glsl
+
+bool cmiGeodeSeat(uint member,out vec3 seat,out vec3 velocity) {
+    uint slot=cmiGeodeSlot(member);
+    if(slot==0u)return false;
+    uint at=CMI_GEODE_SITE_OFFSET+(slot-1u)*24u;
+    uint phase=uint(cmiGeodeRow(at+4u).w);
+    if(phase<2u||phase>uint(CMI_RESOURCE_STORM_GEODE_CARRY))return false;
+    vec3 offset=cmiGeodeOffset(cmiGeodeRow(member*4u).xyz,cmiGeodeRow(at+12u));
+    seat=cmiGeodeRow(at+8u).xyz+offset;
+    velocity=cmiGeodeRow(at+16u).xyz+cross(cmiGeodeRow(at+20u).xyz,offset);
+    return true;
+}
 
 bool cmiGeodeTarget(uint member, vec3 position, out vec3 target, out vec3 reference, out bool arrived) {
     uint slot = cmiGeodeSlot(member);
     if (slot == 0u) return false;
-    uint at = CMI_GEODE_SITE_OFFSET+(slot-1u)*20u;
+    uint at = CMI_GEODE_SITE_OFFSET+(slot-1u)*24u;
     vec4 entrance = cmiGeodeRow(at+4u), motion = cmiGeodeRow(at+16u);
     uint phase = uint(entrance.w);
     if (phase == 0u) return false;
@@ -34,6 +46,8 @@ bool cmiGeodeTarget(uint member, vec3 position, out vec3 target, out vec3 refere
     reference = motion.xyz;
     target = cmiGeodeWaypoint(member, sector, phase, position, cmiGeodeRow(member*4u).xyz,
         cmiGeodeRow(at), entrance.xyz, motion.w, cmiGeodeRow(at+8u).xyz, cmiGeodeRow(at+12u), arrived);
+    vec3 seat,seatVelocity;
+    if(cmiGeodeSeat(member,seat,seatVelocity))reference=seatVelocity;
     return true;
 }
 #ifdef CMI_RING_REPORT

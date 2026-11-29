@@ -70,7 +70,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  *   <li><b>Regen</b>: vanilla 2 HP/s over the sparse damaged-alive table
  *       (iterating only damaged members; a full-HP boss costs nothing).</li>
  *   <li><b>Chase</b>: the anchor is not static — the center pursues the
- *       nearest player (horizontal distance) at {@link #CHASE_SPEED}, altitude
+ *       player with the most usable media at {@link #CHASE_SPEED}, altitude
  *       pinned to {@code ServerConfig.stormChaseY} (a sky storm). The center
  *       integrates as DOUBLES in the per-level runtime (no block staircase);
  *       {@code data.anchor} stays in sync as its containing block for
@@ -97,7 +97,7 @@ public final class AllayStormManager {
     public static final double HYSTERESIS = 64.0;
 
     private static final int SCAN_INTERVAL_TICKS = 20;
-    /** Chase speed toward the nearest player, blocks/s (horizontal only). */
+    /** Horizontal chase speed, blocks/s. */
     public static final double CHASE_SPEED = 2.0;
     /** Center-snapshot broadcast cadence in ticks (1 Hz; clients lerp one interval behind). */
     public static final int CENTER_INTERVAL_TICKS = 20;
@@ -192,6 +192,8 @@ public final class AllayStormManager {
         final StormMemberReturns returns=new StormMemberReturns();
         final StarfallColumns columns=new StarfallColumns();
         final StormRings rings=new StormRings();
+        final StormChase navigation = new StormChase();
+        final StormTerrainHeight terrain;
         final StormGeodeAttack geodes;
         final StarfallSnapshotSync columnSnapshots=new StarfallSnapshotSync();
         final StormAttackStats stats=new StormAttackStats();
@@ -199,7 +201,8 @@ public final class AllayStormManager {
 
         Runtime(ServerLevel level) {
             this.level = level;
-            geodes = new StormGeodeAttack(level);
+            terrain = new StormTerrainHeight(level);
+            geodes = new StormGeodeAttack(level, terrain);
         }
     }
 
@@ -224,17 +227,32 @@ public final class AllayStormManager {
         StormBlast.drain(level);
     }
 
+    public static void navigationTerrainChanged(ServerLevel level, BlockPos pos) {
+        Runtime runtime = RUNTIMES.get(level.dimension());
+        if (runtime == null) return;
+        runtime.rings.navigationChanged(pos);
+        runtime.geodes.terrainChanged(pos);
+    }
+
     @SubscribeEvent
     public static void onLevelUnload(LevelEvent.Unload event) {
         if (event.getLevel() instanceof ServerLevel level) {
             Runtime runtime = RUNTIMES.remove(level.dimension());
-            if (runtime != null) runtime.geodes.unload();
+            if (runtime != null) {
+                runtime.geodes.unload();
+                runtime.rings.clear();
+                runtime.terrain.clear();
+            }
             StormBlast.unload(level);
         }
     }
 
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
+        for (Runtime runtime : RUNTIMES.values()) {
+            runtime.rings.clear();
+            runtime.terrain.clear();
+        }
         RUNTIMES.clear();
         StormGeodeAttack.stop(event.getServer());
         StormBlast.stop(event.getServer());
@@ -315,6 +333,7 @@ public final class AllayStormManager {
             rt.scanCounter = 0;
             scan(level, rt, data);
         }
+        rt.terrain.submit();
     }
 
     private static void tickRings(ServerLevel level,AllayStormData data,Runtime rt,Vec3 center,
@@ -587,9 +606,7 @@ public final class AllayStormManager {
     }
 
     /**
-     * Integrates the center continuously toward the nearest player (horizontal
-     * distance) at {@link #CHASE_SPEED}; no players (or the player already
-     * overhead) means hover. {@code data.anchor} follows as the containing
+     * Integrates the fixed-altitude pursuit route. {@code data.anchor} follows as the containing
      * block so persistence, activation scanning and the hit reach check keep
      * working unchanged. Center snapshots fly every
      * {@link #CENTER_INTERVAL_TICKS}; clients lerp the last two one interval
@@ -602,30 +619,14 @@ public final class AllayStormManager {
             rt.chaseX = data.anchor.getX() + 0.5;
             rt.chaseZ = data.anchor.getZ() + 0.5;
         }
-        ServerPlayer target = null;
-        double best = Double.MAX_VALUE;
-        for (ServerPlayer p : level.players()) {
-            double dx = p.getX() - rt.chaseX;
-            double dz = p.getZ() - rt.chaseZ;
-            double d2 = dx * dx + dz * dz;
-            if (d2 < best) {
-                best = d2;
-                target = p;
-            }
-        }
-        double vx = 0.0;
-        double vz = 0.0;
-        if (target != null) {
-            double dx = target.getX() - rt.chaseX;
-            double dz = target.getZ() - rt.chaseZ;
-            double dist = Math.sqrt(dx * dx + dz * dz);
-            if (dist >= 1.0) {
-                vx = dx / dist * CHASE_SPEED;
-                vz = dz / dist * CHASE_SPEED;
-            }
-        }
-        rt.chaseVX = vx;
-        rt.chaseVZ = vz;
+        long now = level.getGameTime();
+        rt.terrain.begin(now);
+        Vec3 center = new Vec3(rt.chaseX, ServerConfig.stormChaseY, rt.chaseZ);
+        Vec3 next = rt.navigation.step(level, rt.terrain, center, AllayStormData.vortexRadius(data.count), now);
+        rt.chaseVX = (next.x - center.x) * 20;
+        rt.chaseVZ = (next.z - center.z) * 20;
+        rt.chaseX = next.x;
+        rt.chaseZ = next.z;
         // the anchor follows as the CONTAINING BLOCK of the chased center, at
         // the CONFIGURED altitude — synced every tick, not only while moving,
         // so a mid-flight config change to stormChaseY self-heals the anchor
@@ -635,10 +636,6 @@ public final class AllayStormManager {
         if (!containing.equals(data.anchor)) {
             data.anchor = containing;
             level.setData(CMIAttachments.STORM_DATA.get(), data);
-        }
-        if (vx != 0.0 || vz != 0.0) {
-            rt.chaseX += vx / 20.0;
-            rt.chaseZ += vz / 20.0;
         }
         if (++rt.centerTimer >= CENTER_INTERVAL_TICKS || rt.publishedCenter == null || !rt.publishedCenter.identity().equals(StormIdentity.of(level, data))) {
             rt.centerTimer = 0;
@@ -1183,6 +1180,7 @@ public final class AllayStormManager {
         rt.chaseZ = data.anchor.getZ() + 0.5;
         rt.chaseVX = 0.0;
         rt.chaseVZ = 0.0;
+        rt.navigation.reset();
         rt.centerTimer = CENTER_INTERVAL_TICKS; // broadcast on the first tick
         rt.scanCounter = SCAN_INTERVAL_TICKS; // force an immediate scan
         scan(level, rt, data);
@@ -1200,6 +1198,8 @@ public final class AllayStormManager {
             level.setData(CMIAttachments.STORM_DATA.get(), data);
         }
         Runtime rt = runtime(level);
+        rt.navigation.reset();
+        rt.terrain.clear();
         rt.columns.clear();
         rt.rings.clear();
         rt.columnSnapshots.clear();

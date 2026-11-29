@@ -6,8 +6,12 @@ import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundS
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 import java.util.function.Predicate;
@@ -15,18 +19,40 @@ import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import static com.iridium126.createmanaindustry.content.allaystorm.StormRingGeometry.*;
 
 final class StormRings {
     private static final int[] NO_ROSTER = new int[0];
-    private static final int DRILL_CHECKS_PER_TICK = 32, DRILL_CHECKS_PER_TARGET = 6;
+    private static final int SEARCH_SLICE = 32, ATTACK_SEARCHES_PER_TICK = 8;
+    private static final java.util.concurrent.Executor WORKERS = Executors.newFixedThreadPool(2,
+            Thread.ofPlatform().daemon().name("cmi-storm-drill-", 0).factory());
     private final Ring[] rings = new Ring[CAPACITY];
+    private int ringCursor;
     private long blastRevision;
+    private long terrainRevision, stationRevision;
     private double orbitAngle;
     private final ArrayList<BlockPos> pendingEdits = new ArrayList<>();
-    private final ArrayList<StormRingDrill> drills = new ArrayList<>();
+    private final LinkedHashMap<Integer, DrillQueue> drills = new LinkedHashMap<>();
+    private final it.unimi.dsi.fastutil.longs.Long2LongLinkedOpenHashMap edits = new it.unimi.dsi.fastutil.longs.Long2LongLinkedOpenHashMap();
     final StormAttackStats stats = new StormAttackStats();
+
+    private static final class DrillQueue {
+        final LinkedHashMap<BlockPos, StormRingDrill> pending = new LinkedHashMap<>();
+        final HashMap<BlockPos, DrillTarget> targets = new HashMap<>();
+        DrillWork work;
+        DrillWork failed;
+    }
+
+    private record DrillTarget(StormRingDrill drill, Vec3 point, List<StormRingDrill.Approach> stations) {
+        DrillTarget plan() { return stations == null ? new DrillTarget(drill, point, drill.stations(point)) : this; }
+    }
+    private record DrillPlan(StormRingDrill drill, StormRingDrill.Approach approach, List<Vec3> route) {}
+    private record DrillBatch(List<DrillTarget> targets, DrillPlan plan) {}
+    private record DrillWork(Vec3 storm, Vec3 center, boolean observed, long terrain, long stations, int count,
+                             StormRingNavigation.Terrain snapshot, CompletableFuture<DrillBatch> task) {}
 
     private static final class Ring {
         final int slot, id;
@@ -35,10 +61,17 @@ final class StormRings {
         final StormRingDrill drill;
         final StormRingDrill.Approach approach;
         final long start, assemble;
+        final Vec3 origin;
         final BitSet released = new BitSet(MEMBERS);
         int phase = GATHER;
         long entered, ready = Long.MIN_VALUE;
         Vec3 center, axis, right, velocity = Vec3.ZERO;
+        Vec3 goal, goalTarget;
+        List<Vec3> route = List.of();
+        int waypoint;
+        long retry, logicalFire;
+        boolean logical;
+        StormRingNavigation.Search search;
         StormRingBeam beam;
         boolean submitted, ended;
         StormBlast.Result drillResult;
@@ -52,6 +85,7 @@ final class StormRings {
             this.start = start;
             this.assemble = assemble;
             this.center = center;
+            this.origin = center;
             this.axis = axis;
             this.right = right;
             this.drill = drill;
@@ -73,7 +107,10 @@ final class StormRings {
 
     void clear() {
         java.util.Arrays.fill(rings, null);
+        for (DrillQueue queue : drills.values()) if (queue.work != null) queue.work.task.cancel(false);
         drills.clear();
+        edits.clear();
+        terrainRevision = stationRevision = 0;
         pendingEdits.clear();
         blastRevision = 0;
         orbitAngle = 0;
@@ -81,7 +118,7 @@ final class StormRings {
 
     ClientboundStormRingPacket snapshot(StormIdentity identity, long tick) {
         var frames = new ArrayList<Frame>();
-        for (Ring ring : rings) if (ring != null) frames.add(ring.frame(true));
+        for (Ring ring : rings) if (ring != null && !ring.logical) frames.add(ring.frame(true));
         return frames.isEmpty() ? null : new ClientboundStormRingPacket(identity, tick, List.copyOf(frames));
     }
 
@@ -94,21 +131,28 @@ final class StormRings {
     int drillCapacity() {
         int active = 0;
         for (Ring ring : rings) if (ring != null && ring.drill != null) active++;
-        return Math.max(0, Math.min(CAPACITY - PLAYER_SLOTS - active, CAPACITY - active() ) - drills.size());
+        return Math.max(0, Math.min(CAPACITY - PLAYER_SLOTS - active, CAPACITY - active()));
     }
 
     void drill(StormRingDrill drill) {
-        drills.add(drill);
+        drills.computeIfAbsent(drill.shaft(), unused -> new DrillQueue()).pending.putIfAbsent(drill.block(), drill);
     }
 
     void terrainEdited(List<BlockPos> positions) {
         pendingEdits.addAll(positions);
+        for (BlockPos pos : positions) navigationChanged(pos);
+    }
+
+    void navigationChanged(BlockPos pos) {
+        if (drills.isEmpty()) return;
+        edits.putAndMoveToLast(ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4), ++terrainRevision);
+        if (edits.size() > 4096) edits.removeFirstLong();
     }
 
     void ready(long sample, int phase, int[] ids) {
         if (phase != HOLDING) return;
         for (int id : ids) for (Ring ring : rings) {
-            if (ring != null && ring.id == id && ring.phase == phase
+            if (ring != null && !ring.logical && ring.id == id && ring.phase == phase
                     && sample >= ring.entered && sample > ring.ready) ring.ready = sample;
         }
     }
@@ -132,38 +176,69 @@ final class StormRings {
         long now = level.getGameTime();
         var identity = StormIdentity.of(level, data);
         var changed = new Frame[CAPACITY];
-        var observerById = new java.util.HashMap<UUID, ServerPlayer>();
+        var observerById = new HashMap<UUID, ServerPlayer>();
         for (ServerPlayer player : observers) observerById.put(player.getUUID(), player);
-        for (Ring ring : rings) if (ring != null) {
+        var terrain = new StormRingNavigation.Terrain(level);
+        int attacksSearched = 0, first = Math.floorMod(ringCursor++, CAPACITY);
+        for (int offset = 0; offset < CAPACITY; offset++) {
+            Ring ring = rings[(first + offset) % CAPACITY];
+            if (ring == null) continue;
             ServerPlayer target = observerById.get(ring.target);
             boolean targetValid = ring.drill != null ? ring.drill.valid().getAsBoolean()
                     : target != null && target.isAlive() && !target.isSpectator();
+            boolean observed = ring.drill == null || observed(observers, ring.drill.mouth(), stormCenter);
+            boolean handoff = ring.logical && observed && ring.phase != FIRING && targetValid;
+            if (!handoff && !observed && !ring.logical && ring.phase != FIRING) {
+                ring.logical = true;
+                ring.logicalFire = now + logicalFlightTicks(ring.origin, ring.approach.stop());
+                changed[ring.slot] = endFrame(ring);
+            }
             var oldPhase = ring.phase;
-            boolean keep = ring.phase == FIRING
-                    ? (ring.drill == null || targetValid) && ring.beam.advance(level, now, ring.drill == null,
-                        point -> blast(level, ring, point))
-                    : targetValid && ring.alive() >= READY_MEMBERS && advanceRing(level, ring, target, now);
+            boolean searchAllowed = ring.search != null && attacksSearched < ATTACK_SEARCHES_PER_TICK;
+            if (searchAllowed) attacksSearched++;
+            boolean keep = !handoff && (ring.phase == FIRING
+                    ? ring.beam.advance(level, now, point -> blast(level, ring, point))
+                    : targetValid && ring.alive() >= READY_MEMBERS
+                        && advanceRing(level, terrain, ring, target, now, searchAllowed));
             if (!keep) {
                 ring.ended = true;
-                if (ring.drill != null && (!ring.submitted || ring.drillResult != null))
+                if (handoff) drill(ring.drill);
+                else if (ring.drill != null && (!ring.submitted || ring.drillResult != null))
                     ring.drill.completion().accept(ring.drillResult);
                 StormAttackMembers.releaseUnfinished(reserved, ring.roster, ring.released);
-                for (int rank = 0; rank < MEMBERS; rank++) if (!ring.released.get(rank))
+                for (int rank = 0; !ring.logical && rank < MEMBERS; rank++) if (!ring.released.get(rank))
                     released.accept(ring.roster[rank], ring.center, 2);
                 rings[ring.slot] = null;
-                changed[ring.slot] = new Frame(ring.slot, ring.id, END, ring.drill != null, 0, Vec3.ZERO, Vec3.ZERO,
-                        Vec3.ZERO, Vec3.ZERO, NO_ROSTER, null);
-            } else if (ring.phase != oldPhase || (ring.phase == APPROACH || ring.phase == HOLDING) && (now & 1) == 0) {
+                if (ring.drill != null) stationRevision++;
+                if (!ring.logical) changed[ring.slot] = endFrame(ring);
+            } else if (!ring.logical && (ring.phase != oldPhase
+                    || (ring.phase == APPROACH || ring.phase == HOLDING) && (now & 1) == 0)) {
                 changed[ring.slot] = ring.frame(false);
             }
         }
         if (!due.isEmpty()) schedule(level, data, stormCenter, due, reserved, nearby, ids, now, changed);
-        scheduleDrills(level, data, stormCenter, reserved, nearby, ids, now, changed);
+        scheduleDrills(level, terrain, data, stormCenter, observers, reserved, nearby, ids, now, changed);
         var frames = new ArrayList<Frame>();
         for (Frame frame : changed) if (frame != null) frames.add(frame);
         if (!frames.isEmpty()) send.accept(new ClientboundStormRingPacket(identity, now, List.copyOf(frames)));
         sendBlasts(identity, pendingEdits, blast);
         pendingEdits.clear();
+    }
+
+    private static Frame endFrame(Ring ring) {
+        return new Frame(ring.slot, ring.id, END, ring.drill != null, 0, Vec3.ZERO, Vec3.ZERO,
+                Vec3.ZERO, Vec3.ZERO, NO_ROSTER, null);
+    }
+
+    static long logicalFlightTicks(Vec3 from, Vec3 stop) {
+        return (long) Math.ceil(from.distanceTo(stop) * (30.0 / StormMotion.CRUISE));
+    }
+
+    static boolean observed(List<ServerPlayer> observers, Vec3 site, Vec3 storm) {
+        double range = AllayStormManager.ACTIVATE_RANGE;
+        for (ServerPlayer player : observers)
+            if (player.distanceToSqr(site) < range * range || player.distanceToSqr(storm) < range * range) return true;
+        return false;
     }
 
     private void blast(ServerLevel level, Ring ring, Vec3 point) {
@@ -179,43 +254,133 @@ final class StormRings {
         });
     }
 
-    private void scheduleDrills(ServerLevel level, AllayStormData data, Vec3 stormCenter, BitSet reserved,
-                                Supplier<StormNearbyRoster> nearby, IntSupplier ids, long now, Frame[] changed) {
+    private void scheduleDrills(ServerLevel level, StormRingNavigation.Terrain live, AllayStormData data, Vec3 stormCenter,
+                                List<ServerPlayer> observers, BitSet reserved, Supplier<StormNearbyRoster> nearby,
+                                IntSupplier ids, long now, Frame[] changed) {
         if (drills.isEmpty()) return;
         int available = StormAttackMembers.available(data.count, data.dead, reserved);
         int activeDrills = 0;
         for (Ring ring : rings) if (ring != null && ring.drill != null) activeDrills++;
-        int[] budget = {DRILL_CHECKS_PER_TICK};
-        for (StormRingDrill drill : drills) {
-            int slot = available >= MEMBERS && activeDrills < CAPACITY - PLAYER_SLOTS && budget[0] > 0
-                    ? openSlot(changed) : CAPACITY;
-            Vec3 target = slot < CAPACITY ? drill.target(level) : null;
-            if (target != null) {
-                var aim = new StormRingDrill.Approach[1];
-                int[] checks = {DRILL_CHECKS_PER_TARGET};
-                Vec3 center = nextCenter(data, stormCenter, candidate -> {
-                    if (checks[0] == 0 || budget[0] == 0) return false;
-                    for (var station : drill.stations(candidate, target, stop -> stationAvailable(drill, stop))) {
-                        checks[0]--;
-                        budget[0]--;
-                        if (drill.visible(level, station.stop(), target) && drill.clear(level, candidate, station.stop())) {
-                            aim[0] = station;
-                            return true;
-                        }
-                        if (checks[0] == 0 || budget[0] == 0) break;
-                    }
-                    return false;
-                });
-                if (center != null && assemble(level, slot, center, target, null, drill, aim[0], reserved,
-                        nearby, ids, now, changed)) {
-                    available -= MEMBERS;
-                    activeDrills++;
+        for (var iterator = drills.values().iterator(); iterator.hasNext();) {
+            DrillQueue queue = iterator.next();
+            queue.pending.values().removeIf(drill -> {
+                if (drill.valid().getAsBoolean()) return false;
+                drill.completion().accept(null);
+                queue.targets.remove(drill.block());
+                return true;
+            });
+            if (queue.pending.isEmpty()) {
+                if (queue.work != null) queue.work.task.cancel(false);
+                iterator.remove();
+                continue;
+            }
+            int slot = available >= MEMBERS && activeDrills < CAPACITY - PLAYER_SLOTS ? openSlot(changed) : CAPACITY;
+            if (slot == CAPACITY) continue;
+            StormRingDrill first = queue.pending.firstEntry().getValue();
+            var occupied = new ArrayList<Vec3>();
+            for (Ring ring : rings) if (ring != null && ring.drill != null && ring.drill.shaft() == first.shaft())
+                occupied.add(ring.approach.stop());
+            if (occupied.size() >= EXCAVATION_PER_GEODE) continue;
+            boolean observed = observed(observers, first.mouth(), stormCenter);
+            if (queue.work != null) {
+                DrillWork work = queue.work;
+                if (!work.task.isDone()) continue;
+                queue.work = null;
+                if (work.task.isCompletedExceptionally()) {
+                    queue.failed = work;
                     continue;
                 }
+                DrillBatch batch = work.task.join();
+                for (DrillTarget item : batch.targets)
+                    if (queue.pending.get(item.drill.block()) == item.drill) queue.targets.put(item.drill.block(), item);
+                if (work.observed != observed || !work.snapshot.current(level, edits, work.terrain)) continue;
+                DrillPlan plan = batch.plan;
+                if (plan == null) {
+                    queue.failed = work;
+                    continue;
+                }
+                Vec3 center = work.center.add(stormCenter.subtract(work.storm));
+                if (queue.pending.get(plan.drill.block()) != plan.drill || !stationAvailable(plan.drill, plan.approach.stop())
+                        || !assemblyAvailable(center)) continue;
+                if (observed && !center.equals(work.center)
+                        && (!plan.drill.insideShaft(center, plan.route.getFirst())
+                            || !StormRingNavigation.clear(live, center, plan.route.getFirst()))) continue;
+                if (assemble(level, data, slot, center, plan.approach.target(), null, plan.drill, plan.approach,
+                        reserved, nearby, ids, now, changed, plan.route, !observed)) {
+                    queue.pending.remove(plan.drill.block());
+                    queue.targets.remove(plan.drill.block());
+                    queue.failed = null;
+                    available -= MEMBERS;
+                    activeDrills++;
+                }
+                continue;
             }
-            drill.completion().accept(null);
+            DrillWork failed = queue.failed;
+            if (failed != null && failed.count == queue.pending.size() && failed.observed == observed
+                    && failed.stations == stationRevision && sameGrid(failed.storm, stormCenter)
+                    && failed.snapshot.current(level, edits, failed.terrain)) continue;
+            Vec3 center = nextCenter(data, stormCenter, candidate -> !observed || StormRingNavigation.clear(live, candidate, candidate));
+            if (center == null) continue;
+            var candidates = new ArrayList<DrillTarget>();
+            var bounds = new AABB(first.mouth(), first.entry()).inflate(first.radius() + BEAM_RANGE);
+            for (var entries = queue.pending.values().iterator(); entries.hasNext();) {
+                StormRingDrill drill = entries.next();
+                Vec3 point = drill.target(level);
+                if (point == null) {
+                    if (!live.loaded(ChunkPos.asLong(drill.block().getX() >> 4, drill.block().getZ() >> 4))) continue;
+                    drill.completion().accept(new StormBlast.Result(true, List.of()));
+                    entries.remove();
+                    queue.targets.remove(drill.block());
+                    continue;
+                }
+                DrillTarget cached = queue.targets.get(drill.block());
+                candidates.add(cached != null && cached.point.equals(point) && cached.drill == drill
+                        ? cached : new DrillTarget(drill, point, null));
+                bounds = bounds.minmax(new AABB(point, point).inflate(BEAM_RANGE + 1));
+            }
+            if (candidates.isEmpty()) continue;
+            if (observed) bounds = bounds.minmax(new AABB(center, first.entry()).inflate(StormRingNavigation.DRILL_MARGIN + 4));
+            var snapshot = new StormRingNavigation.Terrain(level, bounds);
+            var task = CompletableFuture.supplyAsync(() -> planDrill(snapshot, center, observed, candidates, occupied), WORKERS);
+            queue.work = new DrillWork(stormCenter, center, observed, terrainRevision, stationRevision,
+                    queue.pending.size(), snapshot, task);
         }
-        drills.clear();
+    }
+
+    private static boolean sameGrid(Vec3 a, Vec3 b) {
+        return BlockPos.containing(a.scale(.5)).equals(BlockPos.containing(b.scale(.5)));
+    }
+
+    private static DrillBatch planDrill(StormRingNavigation.Terrain terrain, Vec3 center, boolean observed,
+                                        List<DrillTarget> candidates, List<Vec3> occupied) {
+        List<DrillTarget> planned = candidates.stream().map(DrillTarget::plan).toList();
+        DrillPlan indirect = null;
+        for (DrillTarget item : planned) for (var station : item.stations) {
+            if (occupied.stream().anyMatch(p -> p.distanceToSqr(station.stop())
+                    < StormRingDrill.STATION_GAP_SQUARED)) continue;
+            StormRingDrill drill = item.drill;
+            if (!drill.visible(terrain, station.stop(), item.point)) continue;
+            if (!observed) return new DrillBatch(planned, new DrillPlan(drill, station, List.of()));
+            if (!StormRingNavigation.clear(terrain, station.stop(), station.stop())) continue;
+            if (drill.insideShaft(center, station.stop()) && StormRingNavigation.clear(terrain, center, station.stop()))
+                return new DrillBatch(planned, new DrillPlan(drill, station, List.of(station.stop())));
+            if (indirect == null && (drill.insideClearedColumn(station.stop())
+                    || station.stop().y >= drill.mouth().y && StormRingNavigation.clear(terrain, drill.entry(), station.stop())))
+                indirect = new DrillPlan(drill, station, List.of());
+        }
+        if (indirect == null) return new DrillBatch(planned, null);
+        Vec3 entry = indirect.drill.entry();
+        var path = new ArrayList<Vec3>();
+        if (StormRingNavigation.clear(terrain, center, entry)) {
+            path.add(entry);
+        } else {
+            var search = new StormRingNavigation.Search(center, entry, StormRingNavigation.DRILL_MARGIN);
+            search.advance(terrain, 2048);
+            if (search.route().isEmpty()) return new DrillBatch(planned, null);
+            path.addAll(search.route());
+        }
+        path.add(indirect.approach.stop());
+        return new DrillBatch(planned, new DrillPlan(indirect.drill, indirect.approach, List.copyOf(path)));
     }
 
     private void schedule(ServerLevel level, AllayStormData data, Vec3 stormCenter, List<ServerPlayer> due,
@@ -236,9 +401,10 @@ final class StormRings {
             int slot = openSlot(changed);
             if (slot == CAPACITY) break;
             Vec3 target = player.getBoundingBox().getCenter();
-            Vec3 center = nextCenter(data, stormCenter, unused -> true);
-            if (center == null || !assemble(level, slot, center, target, player.getUUID(), null, null,
-                    reserved, nearby, ids, now, changed)) continue;
+            var terrain = new StormRingNavigation.Terrain(level);
+            Vec3 center = nextCenter(data, stormCenter, candidate -> StormRingNavigation.clear(terrain, candidate, candidate));
+            if (center == null || !assemble(level, data, slot, center, target, player.getUUID(), null, null,
+                    reserved, nearby, ids, now, changed, List.of(), false)) continue;
             active++;
             available -= MEMBERS;
             stats.count(StormAttackStats.Reason.LAUNCHED);
@@ -259,24 +425,42 @@ final class StormRings {
         return true;
     }
 
-    private boolean assemble(ServerLevel level, int slot, Vec3 center, Vec3 target, UUID player,
+    private boolean assemble(ServerLevel level, AllayStormData data, int slot, Vec3 center, Vec3 target, UUID player,
                              StormRingDrill drill, StormRingDrill.Approach approach, BitSet reserved,
-                             Supplier<StormNearbyRoster> nearby, IntSupplier ids, long now, Frame[] changed) {
-        Vec3 delta = target.subtract(center);
+                             Supplier<StormNearbyRoster> nearby, IntSupplier ids, long now, Frame[] changed,
+                             List<Vec3> route, boolean logical) {
+        Vec3 delta = target.subtract(approach == null ? center : approach.stop());
         Vec3 axis = delta.lengthSqr() < 1e-6 ? new Vec3(0, 1, 0) : delta.normalize();
         Vec3 right = StormRingGeometry.right(axis, Vec3.ZERO);
-        var slots = new Vec3[MEMBERS];
-        for (int rank = 0; rank < MEMBERS; rank++) slots[rank] = center.add(offset(axis, right, rank, 0));
-        var selection = nearby.get().match(slots, level.random.nextInt());
-        if (selection.members().length != MEMBERS) return false;
+        int seed = level.random.nextInt();
+        int[] roster;
+        double farthest = 0;
+        if (logical) {
+            roster = StormAttackMembers.selectExact(data.count, data.dead, reserved, MEMBERS, seed);
+        } else {
+            var slots = new Vec3[MEMBERS];
+            for (int rank = 0; rank < MEMBERS; rank++) slots[rank] = center.add(offset(axis, right, rank, 0));
+            var selection = nearby.get().match(slots, seed);
+            roster = selection.members();
+            farthest = selection.farthest();
+        }
+        if (roster.length != MEMBERS) return false;
         long start = now + 4;
         long assembled = start + Math.round(20 * StormNearbyRoster.gatherSeconds(
-                selection.farthest(), StormMotion.INTERCEPT - RADIUS * SPIN));
-        var ring = new Ring(slot, ids.getAsInt(), selection.members(), player, start, assembled,
+                farthest, StormMotion.INTERCEPT - RADIUS * SPIN));
+        var ring = new Ring(slot, ids.getAsInt(), roster, player, start, assembled,
                 center, axis, right, drill, approach);
+        ring.route = route;
+        ring.logical = logical;
+        if (logical) ring.logicalFire = now + logicalFlightTicks(center, approach.stop());
         rings[slot] = ring;
         StormAttackMembers.reserve(reserved, ring.roster);
-        changed[slot] = ring.frame(true);
+        if (!logical) changed[slot] = ring.frame(true);
+        return true;
+    }
+
+    private boolean assemblyAvailable(Vec3 center) {
+        for (Ring ring : rings) if (ring != null && StormRingOrbit.overlaps(ring.center, center)) return false;
         return true;
     }
 
@@ -290,53 +474,103 @@ final class StormRings {
                 double angle = orbitAngle;
                 orbitAngle = StormRingOrbit.wrap(orbitAngle + direction * step);
                 Vec3 center = StormRingOrbit.center(stormCenter, orbit, angle, tier);
-                boolean free = true;
-                for (Ring ring : rings) {
-                    if (ring != null && StormRingOrbit.overlaps(ring.center, center)) {
-                        free = false;
-                        break;
-                    }
-                }
-                if (free && fits.test(center)) return center;
+                if (assemblyAvailable(center) && fits.test(center)) return center;
             }
         }
         return null;
     }
 
-    private boolean advanceRing(ServerLevel level, Ring ring, ServerPlayer player, long now) {
+    private boolean advanceRing(ServerLevel level, StormRingNavigation.Terrain terrain, Ring ring,
+                                ServerPlayer player, long now, boolean searchAllowed) {
+        if (ring.logical) {
+            if (now >= ring.logicalFire) {
+                ring.center = ring.approach.stop();
+                fire(level, ring, now);
+            }
+            return true;
+        }
         if (ring.phase == GATHER) {
             if (now >= ring.assemble) ring.phase(APPROACH, now);
             return true;
         }
+        Vec3 target = ring.drill == null ? player.getBoundingBox().getCenter() : ring.approach.target();
         if (ring.phase == APPROACH) {
-            if (now - ring.entered > 1200) return false;
-            Vec3 target = ring.approach == null ? player.getBoundingBox().getCenter() : ring.approach.target();
-            double standOff = ring.approach == null ? FIRE_DISTANCE : ring.approach.standOff();
-            Vec3 delta = target.subtract(ring.center);
-            double distance = delta.length();
-            if (distance > 1e-3) {
-                ring.axis = delta.scale(1 / distance);
-                ring.right = StormRingGeometry.right(ring.axis, ring.right);
+            if (ring.drill == null) {
+                if (now - ring.entered > 1200) return false;
+                attackRoute(terrain, ring, target, now, searchAllowed);
+                aim(ring, target);
             }
-            double step = Math.clamp(distance - standOff, 0, StormMotion.CRUISE / 20.0);
-            Vec3 next = ring.center.add(ring.axis.scale(step));
-            if (ring.drill != null && !ring.drill.clear(level, ring.center, next)) return false;
-            ring.velocity = ring.axis.scale(step * 20);
+            if (ring.waypoint >= ring.route.size()) return true;
+            Vec3 destination = ring.route.get(ring.waypoint);
+            Vec3 delta = destination.subtract(ring.center);
+            double distance = delta.length(), step = StormMotion.CRUISE / 20.0;
+            Vec3 next = distance <= step ? destination : ring.center.add(delta.scale(step / distance));
+            if (ring.drill == null && !StormRingNavigation.clear(terrain, ring.center, next)) {
+                resetRoute(ring);
+                return true;
+            }
+            ring.velocity = next.subtract(ring.center).scale(20);
             ring.center = next;
-            if (distance - step <= standOff + 1e-5) {
+            if (distance <= step + 1e-8 && ++ring.waypoint == ring.route.size()) {
                 ring.phase(HOLDING, now);
                 ring.velocity = Vec3.ZERO;
             }
             return true;
         }
-        if (now - ring.entered > 40) return false;
-        if (ring.ready(now)) {
-            if (ring.drill != null && (!ring.drill.clear(level, ring.center, ring.center)
-                    || !ring.drill.visible(level, ring.center, ring.approach.target()))) return false;
-            ring.phase(FIRING, now);
-            ring.beam = new StormRingBeam(level, ring.center, ring.axis, now);
+        if (ring.drill == null) {
+            if (ring.goalTarget != null && target.distanceToSqr(ring.goalTarget) >= 4) {
+                resetRoute(ring);
+                ring.phase(APPROACH, now);
+                return true;
+            }
+            aim(ring, target);
         }
+        if (now - ring.entered > 40) return false;
+        if (ring.ready(now)) fire(level, ring, now);
         return true;
+    }
+
+    private static void attackRoute(StormRingNavigation.Terrain terrain, Ring ring, Vec3 target, long now, boolean searchAllowed) {
+        if (ring.goalTarget != null && target.distanceToSqr(ring.goalTarget) >= 4) resetRoute(ring);
+        if (ring.search != null) {
+            if (searchAllowed && ring.search.advance(terrain, SEARCH_SLICE)) {
+                ring.route = ring.search.route();
+                ring.search = null;
+                ring.retry = now + 8;
+            }
+            return;
+        }
+        if (!ring.route.isEmpty() || now < ring.retry) return;
+        Vec3 delta = target.subtract(ring.center);
+        double distance = delta.length();
+        ring.goal = distance <= FIRE_DISTANCE ? ring.center : target.subtract(delta.scale(FIRE_DISTANCE / distance));
+        ring.goalTarget = target;
+        if (StormRingNavigation.clear(terrain, ring.center, ring.goal)) {
+            ring.route = List.of(ring.goal);
+        } else {
+            ring.search = new StormRingNavigation.Search(ring.center, ring.goal, StormRingNavigation.ATTACK_MARGIN);
+        }
+    }
+
+    private static void resetRoute(Ring ring) {
+        ring.search = null;
+        ring.route = List.of();
+        ring.waypoint = 0;
+        ring.velocity = Vec3.ZERO;
+        ring.retry = 0;
+    }
+
+    private static void aim(Ring ring, Vec3 target) {
+        Vec3 direction = target.subtract(ring.center);
+        if (direction.lengthSqr() < 1e-6) return;
+        ring.axis = direction.normalize();
+        ring.right = StormRingGeometry.right(ring.axis, ring.right);
+    }
+
+    private static void fire(ServerLevel level, Ring ring, long now) {
+        ring.velocity = Vec3.ZERO;
+        ring.phase(FIRING, now);
+        ring.beam = new StormRingBeam(level, ring.center, ring.axis, now, ring.drill != null);
     }
 
     private void sendBlasts(StormIdentity identity, List<BlockPos> removed, Consumer<ClientboundStormBlastPacket> send) {

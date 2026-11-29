@@ -129,7 +129,7 @@ public final class StormNativeInputs {
     }
     public boolean hasGeodes(){return geodeCount!=0;}
     public void geode(int slot,StormGeodePackets.Frame frame,List<StormGeodePackets.Seat> seats,int phase,
-                      Vec3 center,Vec3 anchor,Quaternionfc rotation,Vec3 velocity){
+                      Vec3 center,Vec3 anchor,Quaternionfc rotation,Vec3 velocity,Vec3 angularVelocity){
         if(!active)return;
         long scope=StormControlJournal.Command.geodeScope(frame.id(),slot);
         geodeStates.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_STATE,0,1,phase==0?STORM_GEODE_PAUSED:phase,scope,
@@ -138,7 +138,7 @@ public final class StormNativeInputs {
             geodePoses.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_POSE,0,1,0,scope,vector(anchor,0),
                     new StormControlJournal.Float4(rotation.x(),rotation.y(),rotation.z(),rotation.w())));
             geodeMotion.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_MOTION,0,1,0,scope,vector(velocity,0),
-                    StormControlJournal.Float4.ZERO));
+                    vector(angularVelocity,0)));
         }
         var previous=geodes[slot];
         if(previous==null)geodeCount++;

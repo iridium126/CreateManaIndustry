@@ -376,6 +376,14 @@ void main() {
 
     if (!swept)
         pos += vel * uDt;
+    if(cmiCarryingGeode){
+        pos=cmiCarryingSeat;vel=cmiCarryingVelocity;
+        cmiStormEmbedded=false;cmiStormMissing=false;cmiTerrainClipped=false;cmiContactSweepValid=false;
+    }else if(uDomePoseStorageEnabled&&cmiOuterMember<131072u){
+        uint marker=cmiNavigationExtra(cmiOuterMember)+7u;
+        if(cmiGeodeReleased)CMI_STATE(starStateWrite,marker)=0xffffffffu;
+        else if((CMI_STATE(starStateWrite,marker)&0x80000000u)!=0u)CMI_STATE(starStateWrite,marker)=0u;
+    }
     if(cmiOuterFlight){
         uint at=uStormOuterData+cmiOuterMember*4u;
         vec3 destination=vec3(uintBitsToFloat(cmiStarWord(at+1u)),uintBitsToFloat(cmiStarWord(at+2u)),uintBitsToFloat(cmiStarWord(at+3u)));
