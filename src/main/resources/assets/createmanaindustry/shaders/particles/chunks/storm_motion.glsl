@@ -17,6 +17,9 @@
     // below still owns the final position move.
     float cmiStormFrameCap=max(stormA.w,.5);
     uint cmiManaRing=0u,cmiManaPhase=0u;
+    bool cmiCarryingGeode=false;
+    bool cmiGeodeReleased=false;
+    vec3 cmiCarryingSeat=vec3(0),cmiCarryingVelocity=vec3(0);
     vec3 cmiManaTarget=vec3(0),cmiManaReference=vec3(0),cmiManaAxis=vec3(0);
 #ifdef CMI_RING_REPORT
     vec3 cmiManaPrior=vel;
@@ -281,15 +284,33 @@
             vec3 geodeTarget, geodeReference;
             bool geodeArrived;
             if(cmiGeodeTarget(geodeMember,pos,geodeTarget,geodeReference,geodeArrived)){
+                uint seatId=cmiGeodeIdentity(geodeMember);
+                bool hasSeat=cmiGeodeSeat(geodeMember,cmiCarryingSeat,cmiCarryingVelocity);
+                if(hasSeat&&uDomePoseStorageEnabled){
+                    uint marker=cmiNavigationExtra(geodeMember)+7u;
+                    bool attached=CMI_STATE(starStateRead,marker)==(seatId|0x80000000u);
+                    cmiCarryingGeode=attached;
+                    if(!attached&&distance(pos,cmiCarryingSeat)<=.4){
+                        if(!cmiStormVoxel)cmiCarryingGeode=true;
+                        else{CmiStormBody body=cmiStormBody(cmiCarryingSeat);cmiCarryingGeode=body.complete&&!body.occupied;}
+                    }
+                    if(cmiCarryingGeode){
+                        if(!attached||CMI_STATE(starStateWrite,cmiNavigationExtra(geodeMember))!=0u)cmiNavigationCancel(geodeMember);
+                        CMI_STATE(starStateWrite,marker)=seatId|0x80000000u;
+                    }
+                }
+                if(!cmiCarryingGeode){
                 vec3 desired=geodeReference+(geodeTarget-pos)*4.;
                 float speed=length(desired);
-                if(speed>13.)desired*=13./speed;
+                float cap=hasSeat?13.+length(geodeReference):13.;
+                if(speed>cap)desired*=cap/speed;
                 if(uStarfallEnabled&&cmiStormVoxel){
-                    cmiNavigationIdentity(geodeMember,cmiGeodeIdentity(geodeMember),3u);
-                    desired=cmiNavigationSteer(geodeMember,pos,geodeTarget,desired,13.);
+                    cmiNavigationIdentity(geodeMember,seatId,3u);
+                    desired=cmiNavigationSteer(geodeMember,pos,geodeTarget,desired,cap);
                 }
                 vel=mix(cmiManaPrior,desired,min(1.,10.*uDt));
-                spMaxV=13.;
+                spMaxV=cap;
+                }
                 if(geodeArrived)cmiGeodeReport(geodeMember);
             }else if(uStarfallEnabled&&geodeMember<131072u&&CMI_STATE(starStateWrite,cmiNavigationExtra(geodeMember))==3u){
                 cmiNavigationCancel(geodeMember);
@@ -305,6 +326,18 @@
             }
         }
 #endif
+        if(!cmiCarryingGeode&&!corpse&&uDomePoseStorageEnabled&&cmiOuterMember<131072u
+               &&(CMI_STATE(starStateRead,cmiNavigationExtra(cmiOuterMember)+7u)&0x80000000u)!=0u){
+            float priorSpeed=length(p1.xyz);
+            if(priorSpeed>spMaxV){
+                float cap=max(spMaxV,priorSpeed-24.*uDt);
+                vec3 correction=vel-p1.xyz;
+                float change=length(correction);
+                vel=p1.xyz+correction*min(1.,24.*uDt/max(change,.000001));
+                cmiGeodeReleased=cap>spMaxV;
+                spMaxV=cap;
+            }
+        }
         cmiStormFrameCap=spMaxV;
         float spdV = length(vel);
         if (spdV > spMaxV)

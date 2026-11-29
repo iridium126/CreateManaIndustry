@@ -1,3 +1,16 @@
+uint64_t waitingForTerrain() {
+    return (uint64_t(1)<<63u)|uint64_t(terrainRevision);
+}
+
+void requestStormRecovery(inout StormStepMember member,uint index,inout vec3 velocity,vec3 beforeSweep) {
+    if((member.terrainState&(StormCoverageUnknown|StormEmbedded))!=StormEmbedded){
+        cancelStormSearch(CMI_NAV_ESCAPE,index);member.recoveryTick=0u;
+        return;
+    }
+    // Granted work runs in a separate dispatch before display or position readback.
+    if(member.recoveryTick!=waitingForTerrain()&&requestStormSearch(CMI_NAV_ESCAPE,index))velocity=beforeSweep;
+}
+
 void stepMember(uint index, StormTick tick, inout StormStepMember member,
         inout StormDomeMember assignment, inout StormRoute route) {
     vec3 position=member.position.xyz,velocity=member.velocity.xyz;
@@ -32,7 +45,9 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
             member.previous=member.position;
             vec3 end=position+velocity*dt;
             if(collision.body(position).complete&&collision.body(end).complete){
+                vec3 motion=velocity;
                 member.terrainState=liveSweep(collision,position,velocity);
+                requestStormRecovery(member,index,velocity,motion);
             }else{
                 position=end;
                 member.terrainState=StormCoverageUnknown;
@@ -65,7 +80,9 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
                 velocity=lerp(velocity,desired*(8.f/max(8.f,length(desired))),min(1.f,12.f*dt));
                 velocity=velocity*(8.f/max(8.f,length(velocity)));
                 member.previous=member.position;
+                vec3 motion=velocity;
                 member.terrainState=liveSweep(collision,position,velocity);
+                requestStormRecovery(member,index,velocity,motion);
                 member.position=float4(position,0.f);member.velocity=float4(velocity,0.f);
                 member.spatialSteering=0;
                 return;
@@ -96,6 +113,9 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
         bool column=assignment.kind==RegionalColumn;
         if(column&&assignment.phase!=DomeReturn){
             if(stepColumn(tick,member,assignment,route,collision,target,reference)){
+                vec3 motion=member.velocity.xyz;
+                requestStormRecovery(member,index,motion,velocity);
+                member.velocity.xyz=motion;
                 member.spatialSteering=float4(0.f,0.f,0.f,0.f);
                 return;
             }
@@ -126,7 +146,7 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
                     float blend=clamp((next-current)/max(1.f-current,.000001f),0.f,1.f);
                     proposed=velocity*(1.f-blend)+proposed*blend;
                 }
-                navigation=navigateStorm(collision,route,tick.tick,index,position,target,proposed,cap);
+                navigation=navigateStorm(collision,route,tick.tick,index,position,target,proposed,cap,CMI_NAV_RETURN);
                 proposed=navigation.altered?gatherVelocity(velocity,navigation.desired,cap,dt):navigation.desired;
                 assignment.progressSeconds=age+dt;
             }
@@ -160,6 +180,12 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
         }else if(elapsed>=0.f)batches.InterlockedAdd(CMI_RESOURCE_STORM_DOME_UNKNOWN_OFFSET+assignment.slot*4u,1u);
     }else assigned=false;
     if(ordinary)proposed=proposed+(separation+repelPlayers(position,tick.playerCount))*dt;
+    bool releasing=(member.terrainState&(StormGeodeAttached|StormGeodeReleased))!=0u&&length(velocity)>cap;
+    if(releasing){
+        cap=max(cap,length(velocity)-24.f*dt);
+        vec3 correction=proposed-velocity;
+        proposed=velocity+correction*min(1.f,24.f*dt/max(length(correction),.000001f));
+    }
     velocity=proposed;
     float speed=length(velocity);
     if(speed>cap)velocity=velocity*(cap/speed);
@@ -167,16 +193,8 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     member.previous=member.position;
     vec3 motionBeforeSweep=velocity;
     member.terrainState=liveSweep(collision,position,velocity);
-    static const uint fullyKnownEmbedding=StormCoverageUnknown|StormEmbedded;
-    if((member.terrainState&fullyKnownEmbedding)==StormEmbedded&&tick.tick>=member.recoveryTick
-        &&claimSearch(1,16)){
-        member.recoveryTick=tick.tick+2u;
-        if(escapeStormBody(collision,position,velocity)){
-            member.previous=float4(position,0.f);
-            member.terrainState|=StormDiscontinuity;
-            if(hasRoute)route=(StormRoute)0;
-        }
-    }
+    requestStormRecovery(member,index,velocity,motionBeforeSweep);
+    if(releasing&&length(velocity)>tick.speed)member.terrainState|=StormGeodeReleased;
     if(assigned&&hasHelix&&helixData.count&&elapsed>=0.f&&assignment.phase==DomeGather){
         int3 feet=voxelBlock(helixPoint.position+vec3(.0001f));
         int3 head=voxelBlock(helixPoint.position+vec3(.0001f,.6001f,.0001f));
@@ -269,15 +287,29 @@ void stepGeode(uint index,StormTick tick,StormGeode body,StormDomeMember seat,
     bool arrived;
     vec3 target=cmiGeodeWaypoint(index,seat.rank,body.phase,position,seat.joinOffset.xyz,
         body.centerRadius,body.entranceHeight.xyz,body.entranceHeight.w,body.anchor.xyz,body.rotation,arrived);
-    vec3 reference=body.phase==CMI_RESOURCE_STORM_GEODE_GATHER?vec3(0.f):body.velocity.xyz;
-    vec3 desired=reference+(target-position)*4.f;
-    desired=desired*(13.f/max(13.f,length(desired)));
     StormCollision collision=(StormCollision)0;
-    desired=navigateStorm(collision,route,tick.tick,index,position,target,desired,13.f,true).desired;
-    velocity=lerp(velocity,desired,min(1.f,10.f*dt));
-    velocity=velocity*(13.f/max(13.f,length(velocity)));
+    bool carrying=body.phase>=2u&&body.phase<=CMI_RESOURCE_STORM_GEODE_CARRY;
+    vec3 offset=cmiGeodeOffset(seat.joinOffset.xyz,body.rotation), seatPoint=body.anchor.xyz+offset;
+    vec3 reference=carrying?body.velocity.xyz+cross(body.angularVelocity.xyz,offset):vec3(0.f);
+    bool attached=carrying&&((member.terrainState&StormGeodeAttached)!=0u
+            ||(length(position-seatPoint)<=.4f&&bodyTerrain(collision,seatPoint)==CorridorFree));
     member.previous=member.position;
-    member.terrainState=liveSweep(collision,position,velocity);
+    if(attached){
+        if((member.terrainState&StormGeodeAttached)==0u)member.previous=float4(seatPoint,0.f);
+        position=seatPoint;velocity=reference;member.terrainState=StormGeodeAttached;
+        cancelStormSearch(CMI_NAV_GEODE,index);cancelStormSearch(CMI_NAV_ESCAPE,index);
+        route=(StormRoute)0;
+    }else{
+        float cap=13.f+length(reference);
+        vec3 desired=reference+(target-position)*4.f;
+        desired=desired*(cap/max(cap,length(desired)));
+        desired=navigateStorm(collision,route,tick.tick,index,position,target,desired,cap,CMI_NAV_GEODE).desired;
+        velocity=lerp(velocity,desired,min(1.f,10.f*dt));
+        velocity=velocity*(cap/max(cap,length(velocity)));
+        vec3 motion=velocity;
+        member.terrainState=liveSweep(collision,position,velocity);
+        requestStormRecovery(member,index,velocity,motion);
+    }
     member.position=float4(position,0.f);member.velocity=float4(velocity,0.f);
     member.spatialSteering=0;
     member.age+=dt;member.hurt=max(0.f,member.hurt-2.f*dt);member.hp=min(20.f,member.hp+2.f*dt);
@@ -332,4 +364,30 @@ void advanceGeodes(uint index:SV_DispatchThreadID) {
     members[index]=member;
     routes[index]=route;
     assignments[index].tracked=false;
+}
+
+[numthreads(32,1,1)]
+void recoverStormMembers(uint job:SV_DispatchThreadID) {
+    uint granted=min(288u,attempts[CMI_NAV_PREVIOUS]);
+    if(job>=granted)return;
+    uint work=attempts[CMI_NAV_PREVIOUS+1u+job], index=work&CMI_NAV_MEMBER_MASK;
+    StormTick tick=tickInput[0];
+    if((work>>17u)!=CMI_NAV_ESCAPE||index>=tick.population)return;
+    StormStepMember member=members[index];
+    if(member.identity!=tick.identity||member.state!=StormAlive
+        ||(member.terrainState&(StormCoverageUnknown|StormEmbedded))!=StormEmbedded
+        ||member.recoveryTick==waitingForTerrain())return;
+    StormCollision collision=(StormCollision)0;
+    vec3 position=member.position.xyz,velocity=member.velocity.xyz;
+    if(!escapeStormBody(collision,position,velocity)){
+        member.velocity.xyz=0;
+        member.recoveryTick=waitingForTerrain();
+    }else{
+        member.position=member.previous=float4(position,0.f);
+        member.velocity=float4(velocity,0.f);
+        member.terrainState=StormDiscontinuity;
+        member.recoveryTick=tick.tick;
+        if(hasRegional&&assignments[index].identity==tick.identity)routes[index]=(StormRoute)0;
+    }
+    members[index]=member;
 }

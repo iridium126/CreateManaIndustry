@@ -18,6 +18,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.HitResult;
@@ -27,7 +28,7 @@ import net.neoforged.fml.ModList;
 /** Server-owned construction, rigid-body control, and attack lifecycle for one storm. */
 final class StormGeodeAttack {
     private static final int MAX_TICKETS = 32, CACHE_SIZE = 4096;
-    private static final long WORK_TIMEOUT = 3600, FLIGHT_TIMEOUT = 300;
+    private static final long GATHER_TIMEOUT = 3600, FLIGHT_TIMEOUT = 300;
     private static final TicketType<UUID> TICKET = TicketType.create("cmi_storm_geode", UUID::compareTo);
     private static final Map<MinecraftServer, Work> SERVER_WORK = new IdentityHashMap<>();
     private static final ExecutorService WORKERS = Executors.newFixedThreadPool(2, Thread.ofPlatform()
@@ -35,6 +36,8 @@ final class StormGeodeAttack {
     private static final Direction[] SIDES = Direction.values();
 
     private final ServerLevel level;
+    private final StormTerrainHeight terrain;
+    private final boolean ownTerrain;
     private final ArrayList<Site> active = new ArrayList<>();
     private final LinkedHashMap<Long, StormGeodeSeed.Candidate> cache = new LinkedHashMap<>(128, .75f, true);
     private final Map<Long, Long> cooldown = new HashMap<>();
@@ -48,7 +51,13 @@ final class StormGeodeAttack {
     private static final class Work { int tickets, reserved; }
     private record Face(Vec3 local, int sector) {}
 
-    StormGeodeAttack(ServerLevel level) { this.level = level; }
+    StormGeodeAttack(ServerLevel level) { this(level, new StormTerrainHeight(level), true); }
+    StormGeodeAttack(ServerLevel level, StormTerrainHeight terrain) { this(level, terrain, false); }
+    private StormGeodeAttack(ServerLevel level, StormTerrainHeight terrain, boolean ownTerrain) {
+        this.level = level;
+        this.terrain = terrain;
+        this.ownTerrain = ownTerrain;
+    }
 
     private Work work() { return SERVER_WORK.computeIfAbsent(level.getServer(), unused -> new Work()); }
     private StormGeodeData data() { return StormGeodeData.get(level.getServer()); }
@@ -61,11 +70,12 @@ final class StormGeodeAttack {
     void tick(AllayStormData storm, Vec3 center, List<ServerPlayer> due, boolean observed, BitSet reserved,
               StormMemberReturns.Release release, StormRings rings, IntSupplier ids, Consumer<Frame> send) {
         long now = level.getGameTime();
+        terrain.begin(now);
         var identity = StormIdentity.of(level, storm);
         boolean enabled = available();
         if (enabled && now % 20 == 0) {
             restore(center, now, ids, storm.active);
-            if (storm.active && observed) {
+            if (storm.active && data().free(ServerConfig.stormGeodeMaxSublevels, work().reserved) > 0) {
                 search(center);
                 openSites(center, now, ids);
             }
@@ -86,11 +96,14 @@ final class StormGeodeAttack {
                     .min(Comparator.comparingDouble(candidate -> candidate.center().distanceToSqr(player.position()))).orElse(null);
             if (site != null) site.target = player.getUUID();
         }
+        if (ownTerrain) terrain.submit();
     }
 
     void unload() {
         if (scan != null) scan.cancel(false);
+        if (ownTerrain) terrain.clear();
         for (Site site : active) {
+            if (site.surfaceTask != null) site.surfaceTask.cancel(false);
             if (site.body != null) {
                 site.body.control = null;
                 if (site.phase != LAUNCH) site.body.retain(false);
@@ -100,6 +113,14 @@ final class StormGeodeAttack {
         }
         if (ModList.get().isLoaded("sable")) StormGeodeSable.unload(level);
         active.clear();
+    }
+
+    void terrainChanged(BlockPos pos) {
+        for (Site site : active) {
+            if (site.phase > GATHER || site.shaft == null || pos.getY() < Mth.floor(site.shaft.y)
+                    || !site.horizontal(pos.getX() + .5, pos.getZ() + .5)) continue;
+            site.dirtyColumns.add(BlockPos.asLong(pos.getX(), 0, pos.getZ()));
+        }
     }
 
     static void stop(MinecraftServer server) { SERVER_WORK.remove(server); }
@@ -249,7 +270,6 @@ final class StormGeodeAttack {
         final UUID ticket = UUID.randomUUID();
         final Set<ChunkPos> tickets = new HashSet<>();
         final LongOpenHashSet inFlight = new LongOpenHashSet(), blocked = new LongOpenHashSet();
-        final long entered;
         StormGeodeSable.Body body;
         StormGeodeMotion.Orbit orbit;
         UUID target;
@@ -260,7 +280,7 @@ final class StormGeodeAttack {
         List<Face> faces;
         List<BlockPos> crewBlocks;
         CompletableFuture<List<Face>> surfaceTask;
-        long nextCheck, readyTick, lifted, lowSince, launched;
+        long nextCheck, readyTick, lifted, lowSince, launched, gatherStarted;
         int phase, ready, stormCount;
         boolean reservation, verified, closed, orbitReady, orbiting, fired, finishing;
 
@@ -270,7 +290,6 @@ final class StormGeodeAttack {
             this.naturalCenter = naturalCenter;
             this.shape = shape;
             this.baseline = baseline;
-            entered = now;
         }
 
         Vec3 center() { return body == null ? naturalCenter : body.position(); }
@@ -297,10 +316,9 @@ final class StormGeodeAttack {
             if (phase == 0) return excavate(storm, observed, now, identity, reserved, rings, send);
             if (!maintainCrew(storm, now, identity, reserved, send)) return false;
             if (phase == GATHER) {
-                if (now - entered > WORK_TIMEOUT) return false;
-                if (ready * 4 < members.length * 3 || now - readyTick > 20) return true;
+                if (observed && now - gatherStarted > GATHER_TIMEOUT) return false;
+                if (observed && (ready * 4 < members.length * 3 || now - readyTick > 20)) return true;
                 List<BlockPos> blocks = liveBlocks();
-                columnHeads.clear();
                 if (blocks.isEmpty() || !crewBlocks.equals(blocks) || !obstacles().isEmpty()) return false;
                 if (body == null) {
                     body = StormGeodeSable.assemble(level, origin, blocks);
@@ -341,11 +359,11 @@ final class StormGeodeAttack {
 
         private boolean excavate(AllayStormData storm, boolean observed, long now, StormIdentity identity,
                                  BitSet reserved, StormRings rings, Consumer<Frame> send) {
-            if (now - entered > WORK_TIMEOUT) return false;
-            if (!observed || now < nextCheck || shape.isEmpty()) return true;
+            if (now < nextCheck || shape.isEmpty()) return true;
             nextCheck = now + 4;
             if (shaft == null) defineShaft();
-            if (!loadShaft()) return true;
+            if (!loadShaft(rings.drillCapacity() > 0
+                    && StormAttackMembers.available(storm.count, storm.dead, reserved) >= StormRingGeometry.MEMBERS)) return true;
             if (!verified) {
                 if (body == null && replay != null && !level.getBiome(origin).value().getGenerationSettings().hasFeature(replay.feature))
                     return false;
@@ -357,33 +375,31 @@ final class StormGeodeAttack {
             if (!obstacles.isEmpty() || !inFlight.isEmpty()) {
                 if (obstacles.stream().anyMatch(pos -> blocked.contains(pos.asLong()))) return false;
                 drillRetry.long2LongEntrySet().removeIf(entry -> entry.getLongValue() <= now);
-                int count = Math.min(StormRingGeometry.EXCAVATION_PER_GEODE - inFlight.size(), rings.drillCapacity());
-                var chosen = new ArrayList<BlockPos>();
                 for (BlockPos block : obstacles) {
-                    if (count <= 0) break;
-                    if (inFlight.contains(block.asLong()) || drillRetry.containsKey(block.asLong())
-                            || chosen.stream().anyMatch(pos -> pos.distSqr(block) < 16)) continue;
-                    chosen.add(block);
+                    if (inFlight.contains(block.asLong()) || drillRetry.containsKey(block.asLong())) continue;
                     inFlight.add(block.asLong());
                     rings.drill(new StormRingDrill(id, block, approach, shaftRadius, () -> !closed && phase == 0,
                             pos -> inside(pos) && !naturalBlock(pos), result -> {
                                 inFlight.remove(block.asLong());
                                 if (result == null) drillRetry.put(block.asLong(), level.getGameTime() + 20);
-                                else if ((!result.accepted() || result.removed().isEmpty())
-                                        && !level.getBlockState(block).getCollisionShape(level, block).isEmpty())
+                                else if (!result.accepted() && !level.getBlockState(block).getCollisionShape(level, block).isEmpty())
                                     blocked.add(block.asLong());
+                                else {
+                                    for (BlockPos removed : result.removed()) terrainChanged(removed);
+                                    dirtyColumns.add(BlockPos.asLong(block.getX(), 0, block.getZ()));
+                                    if (result.removed().isEmpty()) drillRetry.put(block.asLong(), level.getGameTime() + 20);
+                                }
                             }));
-                    count--;
                 }
                 return true;
             }
             if (surfaceTask == null) {
                 crewBlocks = List.copyOf(liveBlocks());
                 if (crewBlocks.isEmpty()) return false;
-                var core = crewBlocks.stream().filter(pos -> StormGeodeSeed.material(level.getBlockState(pos)) != 0).toList();
+                var basalt = crewBlocks.stream().filter(pos -> level.getBlockState(pos).is(Blocks.SMOOTH_BASALT)).toList();
                 var all = crewBlocks;
                 BlockPos anchor = anchor();
-                surfaceTask = CompletableFuture.supplyAsync(() -> surface(all, core, anchor), WORKERS);
+                surfaceTask = CompletableFuture.supplyAsync(() -> surface(all, basalt, anchor), WORKERS);
                 return true;
             }
             if (!surfaceTask.isDone()) return true;
@@ -398,6 +414,7 @@ final class StormGeodeAttack {
             }
             StormAttackMembers.reserve(reserved, members);
             phase = GATHER;
+            gatherStarted = now;
             send.accept(frame(identity, phase, center(), 0, true));
             return true;
         }
@@ -487,9 +504,10 @@ final class StormGeodeAttack {
 
         private boolean clearOrbit(Vec3 goal) {
             var chunk = new ChunkPos(BlockPos.containing(goal));
-            if (level.getChunkSource().getChunkNow(chunk.x, chunk.z) == null) return false;
-            if (level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Mth.floor(goal.x), Mth.floor(goal.z)) > goal.y - radius)
-                return false;
+            if (level.getChunkSource().getChunkNow(chunk.x, chunk.z) != null) {
+                if (level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Mth.floor(goal.x), Mth.floor(goal.z))
+                        > goal.y - radius) return false;
+            } else if (terrain.height(Mth.floor(goal.x), Mth.floor(goal.z)) > goal.y - radius) return false;
             for (Site other : active) if (other != this && other.body != null && other.id < id && other.phase != LAUNCH) {
                 double distance = radius + other.radius + 3;
                 if (other.body.position().distanceToSqr(goal) < distance * distance) return false;
@@ -565,59 +583,66 @@ final class StormGeodeAttack {
         }
 
         private final Map<Long, Integer> roof = new HashMap<>();
-        private final Map<Long, ColumnHead> columnHeads = new HashMap<>();
+        private final Map<Long, BlockPos> frontier = new HashMap<>();
+        private final LongOpenHashSet dirtyColumns = new LongOpenHashSet();
+        private Set<ChunkPos> shaftChunks;
+        private boolean rimReady;
         private final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap drillRetry =
                 new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
 
-        private record ColumnHead(int top, int current) {}
-
-        private boolean loadShaft() {
-            int x0 = Mth.floor(shaft.x - shaftRadius) >> 4, x1 = Mth.floor(shaft.x + shaftRadius) >> 4;
-            int z0 = Mth.floor(shaft.z - shaftRadius) >> 4, z1 = Mth.floor(shaft.z + shaftRadius) >> 4;
-            boolean ready = true;
-            for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++) {
-                var pos = new ChunkPos(x, z);
-                if (!tickets.contains(pos)) {
-                    if (work().tickets >= MAX_TICKETS) return false;
+        private boolean loadShaft(boolean allowCold) {
+            if (shaftChunks == null) {
+                shaftChunks = new LinkedHashSet<>();
+                for (int x = Mth.floor(shaft.x - shaftRadius); x <= Mth.floor(shaft.x + shaftRadius); x++)
+                    for (int z = Mth.floor(shaft.z - shaftRadius); z <= Mth.floor(shaft.z + shaftRadius); z++)
+                        if (horizontal(x + .5, z + .5)) {
+                            shaftChunks.add(new ChunkPos(x >> 4, z >> 4));
+                            dirtyColumns.add(BlockPos.asLong(x, 0, z));
+                        }
+                if (body == null) for (long key : shape.keySet()) shaftChunks.add(new ChunkPos(BlockPos.of(key)));
+            }
+            if (tickets.isEmpty()) {
+                if (work().tickets + shaftChunks.size() > MAX_TICKETS) return false;
+                if (!allowCold) for (ChunkPos pos : shaftChunks)
+                    if (level.getChunkSource().getChunkNow(pos.x, pos.z) == null) return false;
+                for (ChunkPos pos : shaftChunks) {
                     tickets.add(pos);
                     work().tickets++;
                     level.getChunkSource().addRegionTicket(TICKET, pos, 0, ticket);
                 }
-                if (level.getChunkSource().getChunkNow(x, z) == null) ready = false;
             }
-            if (!ready) return false;
+            for (ChunkPos pos : shaftChunks)
+                if (level.getChunkSource().getChunkNow(pos.x, pos.z) == null) return false;
+            if (rimReady) return true;
             double rim = approach.y - 1;
             for (int x = Mth.floor(shaft.x - shaftRadius); x <= Mth.floor(shaft.x + shaftRadius); x++)
                 for (int z = Mth.floor(shaft.z - shaftRadius); z <= Mth.floor(shaft.z + shaftRadius); z++)
                     if (horizontal(x + .5, z + .5)) rim = Math.max(rim, level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z));
             approach = new Vec3(shaft.x, rim + 1, shaft.z);
+            rimReady = true;
             return true;
         }
 
         private List<BlockPos> obstacles() {
-            var result = new ArrayList<BlockPos>();
-            int x0 = Mth.floor(shaft.x - shaftRadius), x1 = Mth.floor(shaft.x + shaftRadius);
-            int z0 = Mth.floor(shaft.z - shaftRadius), z1 = Mth.floor(shaft.z + shaftRadius);
             var cursor = new BlockPos.MutableBlockPos();
-            for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++) {
-                if (!horizontal(x + .5, z + .5)) continue;
+            var columns = dirtyColumns.iterator();
+            while (columns.hasNext()) {
+                long column = columns.nextLong();
+                int x = BlockPos.getX(column), z = BlockPos.getZ(column);
                 int top = level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z) - 1;
                 int bottom = Mth.floor(shaft.y);
-                long column = BlockPos.asLong(x, 0, z);
-                var head = columnHeads.get(column);
-                int start = head != null && head.top >= top ? Math.min(top, head.current) : top;
-                int next = bottom - 1;
-                for (int y = start; y >= bottom; y--) {
+                frontier.remove(column);
+                for (int y = top; y >= bottom; y--) {
                     cursor.set(x, y, z);
                     if (!inside(cursor) || naturalBlock(cursor) || level.getBlockState(cursor).getCollisionShape(level, cursor).isEmpty())
                         continue;
-                    result.add(cursor.immutable());
-                    next = y;
+                    frontier.put(column, cursor.immutable());
                     break;
                 }
-                columnHeads.put(column, new ColumnHead(top, next));
             }
-            result.sort(Comparator.<BlockPos>comparingInt(BlockPos::getY).reversed());
+            dirtyColumns.clear();
+            var result = new ArrayList<>(frontier.values());
+            result.sort(Comparator.<BlockPos>comparingInt(BlockPos::getY).reversed().thenComparingLong(BlockPos::asLong));
             return result;
         }
 

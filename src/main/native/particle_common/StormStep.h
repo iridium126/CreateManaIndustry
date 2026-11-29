@@ -87,9 +87,9 @@ struct StormColumn {
 struct StormGeode {
     uint64_t identity;
     uint32_t id, phase;
-    float4 centerRadius, entranceHeight, anchor, rotation, velocity;
+    float4 centerRadius, entranceHeight, anchor, rotation, velocity, angularVelocity;
 };
-static_assert(sizeof(StormGeode)==96);
+static_assert(sizeof(StormGeode)==112);
 struct StormColumnCurve {
     float radius, root, angle, endAngle, height, endHeight, radial, angular, vertical, arcWarp;
 };
@@ -238,5 +238,6 @@ static_assert(sizeof(StormColumnBatch) == CMI_RESOURCE_STORM_COLUMN_BATCH_STRIDE
 enum StormMemberState : uint32_t { StormAbsent, StormAlive, StormCorpse, StormDead };
 enum StormTerrainState : uint32_t {
     StormCoverageUnknown=1u, StormTerrainClipped=CMI_RESOURCE_STORM_DISPLAY_TERRAIN_CLIPPED,
-    StormEmbedded=4u, StormDiscontinuity=CMI_RESOURCE_STORM_DISPLAY_DISCONTINUITY
+    StormEmbedded=4u, StormDiscontinuity=CMI_RESOURCE_STORM_DISPLAY_DISCONTINUITY,
+    StormGeodeAttached=CMI_RESOURCE_STORM_DISPLAY_GEODE_ATTACHED, StormGeodeReleased=128u
 };

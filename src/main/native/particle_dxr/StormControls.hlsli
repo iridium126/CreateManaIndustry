@@ -12,6 +12,7 @@ void applyStormControlRow(StormTick tick,StormControl command,uint rank) {
                 geodes[slot].anchor=command.a;geodes[slot].rotation=command.b;
             }else if(command.op==CMI_RESOURCE_STORM_CONTROL_GEODE_MOTION){
                 geodes[slot].velocity=command.a;
+                geodes[slot].angularVelocity=command.b;
             }else{
                 if(command.flags==CMI_RESOURCE_STORM_GEODE_RELEASE){
                     StormDomeMember seat=assignments[index];
@@ -22,6 +23,7 @@ void applyStormControlRow(StormTick tick,StormControl command,uint rank) {
                     seat.identity=tick.identity;seat.id=id;seat.slot=slot;
                     seat.kind=RegionalGeode;seat.phase=DomeGather;seat.rank=command.flags;seat.joinOffset=command.a;
                     assignments[index]=seat;
+                    members[index].terrainState&=~(StormGeodeAttached|StormGeodeReleased);
                 }
                 routes[index]=(StormRoute)0;
             }

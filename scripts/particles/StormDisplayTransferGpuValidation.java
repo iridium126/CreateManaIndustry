@@ -48,14 +48,16 @@ public final class StormDisplayTransferGpuValidation {
             GLFW.glfwMakeContextCurrent(window);
             GL.createCapabilities();
             System.out.println("GL_RENDERER=" + GL11.glGetString(GL11.GL_RENDERER));
+            String adapter=List.of(args).stream().filter(arg->arg.startsWith("--dxr-adapter="))
+                    .map(arg->arg.substring("--dxr-adapter=".length())).findFirst().orElse("");
             if (List.of(args).contains("--renderer-only")) return;
             if (List.of(args).contains("--dxr-birth")) {
-                verifyDxrBirthAtCapacity();
+                verifyDxrBirthAtCapacity(adapter);
                 return;
             }
             boolean geodes = List.of(args).contains("--geode-only");
             if (geodes || List.of(args).contains("--ring-only")) {
-                validateStagedGameplay(List.of(args).contains("--dxr"),geodes);
+                validateStagedGameplay(List.of(args).contains("--dxr"),geodes,adapter);
                 return;
             }
             validateOpenGlStatus();
@@ -92,9 +94,11 @@ public final class StormDisplayTransferGpuValidation {
         }
     }
 
-    private static void validateStagedGameplay(boolean dxr,boolean geodes) throws Exception {
+    private static void validateStagedGameplay(boolean dxr,boolean geodes,String adapter) throws Exception {
         var api=new StormControlNative(dxr);
-        var devices=dxr?StormGpuDevices.discoverDxr().stream().map(gpu->gpu.selection().uuid()).toList()
+        var devices=dxr?StormGpuDevices.discoverDxr().stream()
+                .filter(gpu->adapter.isEmpty()||gpu.selection().label().equalsIgnoreCase(adapter))
+                .map(gpu->gpu.selection().uuid()).toList()
                 :List.of(StormGpuDevices.discoverCuda().getFirst().uuid());
         check(!devices.isEmpty(),"Native GPU enumeration");
         for(String device:devices) validateStagedGameplay(api,device,geodes);
@@ -345,10 +349,11 @@ public final class StormDisplayTransferGpuValidation {
         System.out.println("Storm DXR display transfer passed");
     }
 
-    private static void verifyDxrBirthAtCapacity() throws Exception {
+    private static void verifyDxrBirthAtCapacity(String adapter) throws Exception {
         int capacity=OpenGlStormScene.CAPACITY, population=65536;
         var render=StormGpuDevices.renderAdapter();
-        var devices=StormGpuDevices.discoverDxr();
+        var devices=StormGpuDevices.discoverDxr().stream()
+                .filter(gpu->adapter.isEmpty()||gpu.selection().label().equalsIgnoreCase(adapter)).toList();
         check(!devices.isEmpty(),"DXR device enumeration");
         var api=new StormControlNative(true);
         for(var device:devices){
@@ -356,6 +361,7 @@ public final class StormDisplayTransferGpuValidation {
             try(var staged=new StormStagedDisplay(capacity)){
                 long worker=StormDxrNative.create(capacity,device.selection().uuid(),staged.mappings,2,0,0);
                 long deadline=System.nanoTime()+90_000_000_000L;
+                Throwable failure=null;
                 try{
                     var journal=new StormControlJournal();
                     var pages=new java.util.HashMap<StormCollisionPages.Section,StormCollisionPages.Page>();
@@ -376,7 +382,9 @@ public final class StormDisplayTransferGpuValidation {
                         check(api.submitStormTick(worker,input,tick.encode(input),i,false),"DXR birth submission");
                         journal.sent(tick);
                         while(api.pollStormTick(worker,tick.sequence())==1){
-                            check(System.nanoTime()<deadline,"DXR birth timeout");Thread.sleep(1);
+                            if(System.nanoTime()>=deadline)
+                                throw new AssertionError("DXR birth tick "+tick.sequence()+" timed out: "+api.stormControlDiagnostics(worker));
+                            Thread.sleep(1);
                         }
                         check(api.consumeStormTick(worker,tick.sequence())==2,api.stormControlDiagnostics(worker));
                         journal.receive(tick.sequence(),true);
@@ -398,9 +406,18 @@ public final class StormDisplayTransferGpuValidation {
                         }finally{GL32.glDeleteSync(fence);}
                     }
                     System.out.println("DXR first three snapshots passed with "+population+" members; same adapter="+(device.luid()==render.luid()));
+                }catch(Exception|AssertionError error){
+                    failure=error;
+                    throw error;
                 }finally{
-                    while(!api.closeStormControl(worker)){
-                        check(System.nanoTime()<deadline,"DXR birth worker retirement");Thread.sleep(1);
+                    long retireDeadline=System.nanoTime()+10_000_000_000L;
+                    try {
+                        while(!api.closeStormControl(worker)){
+                            check(System.nanoTime()<retireDeadline,"DXR birth worker retirement");Thread.sleep(1);
+                        }
+                    } catch (Exception|AssertionError error) {
+                        if(failure==null)throw error;
+                        failure.addSuppressed(error);
                     }
                 }
             }

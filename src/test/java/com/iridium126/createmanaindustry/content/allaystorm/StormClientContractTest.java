@@ -9,7 +9,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class StormClientContractTest {
     @Test void sharedPathStateIsMemberKeyedAndBounded() throws Exception {
         assertEquals(StarfallGpuBuffers.DOME_FLOW_STATE+StarfallGpuBuffers.DOME_FLOW_WORDS,StarfallGpuBuffers.DOME_PATH_BASE);
-        assertEquals(128,StarfallGpuBuffers.DOME_PATH_TASK_COUNT);
+        assertEquals(256,StarfallGpuBuffers.DOME_PATH_TASK_COUNT);
+        assertEquals(32,StarfallGpuBuffers.DEPEN_JOB_COUNT);
         assertEquals(12,StarfallGpuBuffers.DOME_PATH_RECORD_WORDS);
         assertTrue(StarfallGpuBuffers.DOME_PATH_BYTES<=32*1024*1024);
         assertEquals(131072,StarfallGpuBuffers.DOME_PATH_RECORDS);

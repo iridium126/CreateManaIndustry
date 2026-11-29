@@ -49,11 +49,11 @@ float pathClearance(inout StormCollision terrain,float3 pos,float3 dir,float rea
 float3 routeCell(uint cell) {
     return float3(float(cell&7),float((cell>>3)&7),float(cell>>6));
 }
-void findStormRoute(inout StormCollision terrain,inout StormRoute path,float3 pos,float3 target) {
+void findStormRoute(inout StormCollision terrain,inout StormRoute path,float3 pos,float3 target,float cellSize) {
     static const uint start=292, missing=512;
-    float3 origin=pos-(float3)(4.f);
+    float3 origin=pos-(float3)(4.f*cellSize);
     float3 offset=target-origin;
-    bool inside=offset.x>=0.f&&offset.y>=0.f&&offset.z>=0.f&&offset.x<=7.f&&offset.y<=7.f&&offset.z<=7.f;
+    bool inside=offset.x>=0.f&&offset.y>=0.f&&offset.z>=0.f&&offset.x<=7.f*cellSize&&offset.y<=7.f*cellSize&&offset.z<=7.f*cellSize;
     float initial=length(pos-target);
     uint parents[512]=(uint[512])0;
     uint queue[512];
@@ -62,9 +62,9 @@ void findStormRoute(inout StormCollision terrain,inout StormRoute path,float3 po
     bool unknown=false;
     while(head<tail){
         uint cell=queue[head++];
-        float3 cellPosition=origin+routeCell(cell);
+        float3 cellPosition=origin+routeCell(cell)*cellSize;
         float remaining=length(cellPosition-target);
-        if((inside&&remaining<=1.f)||(!inside&&initial-remaining>=1.f)){
+        if((inside&&remaining<=cellSize)||(!inside&&initial-remaining>=1.f)){
             float3 toward=inside?target:cellPosition+unit(target-cellPosition,(float3)(0.f))*2.f;
             int result=pathSegment(terrain,cellPosition,toward);
             if(result==CorridorFree){end=cell;break;}
@@ -77,14 +77,14 @@ void findStormRoute(inout StormCollision terrain,inout StormRoute path,float3 po
             if((step<0&&coordinate==0)||(step>0&&coordinate==7))continue;
             uint next=uint(int(cell)+step*(int(1u<<shift)));
             if(parents[next])continue;
-            int result=pathSegment(terrain,cellPosition,origin+routeCell(next));
+            int result=pathSegment(terrain,cellPosition,origin+routeCell(next)*cellSize);
             unknown|=result==CorridorUnknown;
             if(result!=CorridorFree)continue;
             parents[next]=uint(cell+1);
             queue[tail++]=uint(next);
         }
     }
-    path.origin=float4(origin,0.f);
+    path.origin=float4(origin,cellSize);
     path.goal=float4(target,0.f);
     path.count=path.next=0;
     path.revision=terrainRevision;
@@ -107,11 +107,12 @@ void findStormRoute(inout StormCollision terrain,inout StormRoute path,float3 po
     path.count=count;
 }
 NavigationResult navigateStorm(inout StormCollision terrain,inout StormRoute path,
-        uint64_t tick,uint member,float3 pos,float3 goal,float3 desired,float cap,bool geode=false) {
+        uint64_t tick,uint member,float3 pos,float3 goal,float3 desired,float cap,uint kind=CMI_NAV_GATHER) {
     float remaining=length(goal-pos);
     float3 forward=unit(goal-pos,(float3)(0.f));
     int direct=pathSegment(terrain,pos,pos+forward*min(2.f,remaining));
     if(direct==CorridorFree){
+        cancelStormSearch(kind,member);
         path.count=0;path.blockedSeconds=0.f;path.searched=path.noRoute=false;
         { NavigationResult result={desired,false,false,false}; return result; }
     }
@@ -120,17 +121,16 @@ NavigationResult navigateStorm(inout StormCollision terrain,inout StormRoute pat
     }
     if(direct==CorridorBlocked){
         path.blockedSeconds+=.05f;
-        if(path.next>=path.count&&path.blockedSeconds>=.1f&&tick>=path.retryAt
-            &&(!geode||claimSearch(2,16))&&claimSearch(0,128)){
-            findStormRoute(terrain,path,pos,goal);
-            path.retryAt=tick+10u;
+        if(path.next>=path.count&&path.blockedSeconds>=.1f&&tick>=path.retryAt){
+            path.goal=float4(goal,0.f);
+            requestStormSearch(kind,member);
         }
     }else{
         path.blockedSeconds=0.f;
         path.searched=path.noRoute=false;
     }
     for(uint i=path.count;i>path.next;i--){
-        float3 target=path.origin.xyz+routeCell(path.waypoints[i-1]);
+        float3 target=path.origin.xyz+routeCell(path.waypoints[i-1])*path.origin.w;
         float3 delta=target-pos;
         float distance=length(delta);
         if(pathSegment(terrain,pos,target)!=CorridorFree)continue;
@@ -162,6 +162,38 @@ NavigationResult navigateStorm(inout StormCollision terrain,inout StormRoute pat
     { NavigationResult result={best*allowed,true,direct==CorridorBlocked,direct==CorridorUnknown}; return result; }
 }
 
+[numthreads(1,1,1)]
+void prepareStormNavigation() {
+    scheduleStormSearches(uint(tickInput[0].tick));
+}
+
+[numthreads(32,1,1)]
+void advanceStormRoutes(uint job:SV_DispatchThreadID) {
+    uint granted=min(288u,attempts[CMI_NAV_PREVIOUS]);
+    if(job>=granted)return;
+    uint work=attempts[CMI_NAV_PREVIOUS+1u+job], kind=work>>17u, index=work&CMI_NAV_MEMBER_MASK;
+    StormTick tick=tickInput[0];
+    if(kind>=CMI_NAV_ESCAPE||index>=tick.population||!hasRegional)return;
+    StormStepMember member=members[index];
+    StormDomeMember assignment=assignments[index];
+    StormRoute path=routes[index];
+    if(member.identity!=tick.identity||member.state!=StormAlive||assignment.identity!=tick.identity
+        ||tick.tick<path.retryAt||path.blockedSeconds<.1f||path.next<path.count)return;
+    bool geode=assignment.kind==RegionalGeode;
+    bool current=kind==CMI_NAV_RETURN?assignment.phase==DomeReturn&&!geode:
+        kind==CMI_NAV_GEODE?assignment.phase!=DomeHome&&geode:
+        assignment.phase==DomeGather&&assignment.kind==RegionalDome;
+    if(!current)return;
+    StormCollision collision=(StormCollision)0;
+    vec3 target=path.goal.xyz;
+    [loop] for(uint spacing=1u;spacing<=(kind==CMI_NAV_RETURN?2u:1u);spacing++){
+        findStormRoute(collision,path,member.position.xyz,target,float(spacing));
+        if(path.count!=0u)break;
+    }
+    path.retryAt=tick.tick+10u;
+    routes[index]=path;
+}
+
 float escapeDistance(inout StormCollision terrain,float3 origin,float3 direction,float limit) {
     int steps=int(ceil(limit*4.f));
     for(int i=1;i<=steps;i++){
@@ -189,23 +221,23 @@ bool escapeStormBody(inout StormCollision terrain,inout float3 origin,inout floa
         limits[5]=max(limits[5],float(z+1)-origin.z+.175f+.00002f);
     }
     float3 best=0;
-    float nearest=9.f;
+    float nearest=33.f;
     for(int i=0;i<6;i++){
         float sign=(i&1)==0?-1.f:1.f;
         float3 direction=i<2?float3(sign,0,0):i<4?float3(0,sign,0):float3(0,0,sign);
         float distance=escapeDistance(terrain,origin,direction,limits[i]);
         if(distance>0.f&&distance<nearest){nearest=distance;best=direction;}
     }
-    if(nearest>8.f){
+    for(float limit=8.f;limit<=32.f&&nearest>32.f;limit*=2.f){
         for(int i=0;i<27;i++){
             if(i==13)continue;
             float3 direction=unit(float3(float(i%3-1),float((i/3)%3-1),float(i/9-1)),(float3)(0.f));
-            float distance=escapeDistance(terrain,origin,direction,8.f);
+            float distance=escapeDistance(terrain,origin,direction,limit);
             if(distance>0.f&&distance<nearest){nearest=distance;best=direction;}
         }
     }
-    if(nearest>8.f)return false;
+    if(nearest>32.f||bodyTerrain(terrain,origin+best*nearest)!=CorridorFree)return false;
     origin=origin+best*nearest;
-    velocity=velocity-best*dot(velocity,best);
+    velocity=velocity-best*min(0.f,dot(velocity,best));
     return true;
 }

@@ -29,7 +29,7 @@ import org.lwjgl.opengl.*;
 /** Fixed member table and per-body transforms shared by the GPU steering and search kernels. */
 public final class StormGeodeClient {
     public static final StormGeodeClient INSTANCE = new StormGeodeClient();
-    private static final int MEMBERS = 131072, SITES = STORM_GEODE_SLOTS, STRIDE = 80;
+    private static final int MEMBERS = 131072, SITES = STORM_GEODE_SLOTS, STRIDE = 96;
     private static final int MEMBER_BYTES = MEMBERS * 16, SITE_BYTES = SITES * STRIDE;
     private static final int READ_BYTES = SITES * 4;
 
@@ -107,7 +107,6 @@ public final class StormGeodeClient {
     void captureNative(StormNativeInputs inputs) {
         if (!active() && !inputs.hasGeodes()) return;
         var game = Minecraft.getInstance();
-        float partial = game.getTimer().getGameTimeDeltaPartialTick(false);
         for (int slot = 0; slot < SITES; slot++) {
             var site = sites[slot];
             if (site == null) {
@@ -115,15 +114,16 @@ public final class StormGeodeClient {
                 continue;
             }
             Frame frame = site.frame;
-            var pose = sampleBody(frame, game, partial);
+            var pose = sampleBody(frame, game, 1);
             inputs.geode(slot, frame, site.seats, pose == null ? 0 : frame.phase(),
                     pose == null ? frame.center() : pose.center, pose == null ? frame.center() : pose.anchor,
-                    pose == null ? new Quaternionf() : pose.rotation, pose == null ? Vec3.ZERO : pose.velocity);
+                    pose == null ? new Quaternionf() : pose.rotation, pose == null ? Vec3.ZERO : pose.velocity,
+                    pose == null ? Vec3.ZERO : pose.angularVelocity);
         }
     }
 
     private static Pose sampleBody(Frame frame, Minecraft game, float partial) {
-        if (frame.phase() == GATHER) return new Pose(frame.center(), frame.center(), new Quaternionf(), Vec3.ZERO);
+        if (frame.phase() == GATHER) return new Pose(frame.center(), frame.center(), new Quaternionf(), Vec3.ZERO, Vec3.ZERO);
         return ClientSable.pose(game, frame.body(), partial);
     }
 
@@ -131,6 +131,21 @@ public final class StormGeodeClient {
         poll(authority);
         capturing = false;
         if (!active()) return;
+        boolean gather = upload(1);
+        if (authority && gather && fence == 0 && tick >= lastCapture + 2) {
+            reportBuffer = StormRingClient.INSTANCE.ensureBuffer();
+            GpuReplayCommands.namedBufferSubData(reportBuffer, StormRingClient.GEODE_REPORT_OFFSET, clear);
+            capturing = true;
+        }
+    }
+
+    public void bindDisplay(int program) {
+        var game = Minecraft.getInstance();
+        if (active()) upload(game.getTimer().getGameTimeDeltaPartialTick(true));
+        bind(program, false);
+    }
+
+    private boolean upload(float partial) {
         if (buffer == 0) {
             buffer = GL45.glCreateBuffers();
             GL45.glNamedBufferData(buffer, MEMBER_BYTES + SITE_BYTES, GL15.GL_DYNAMIC_COPY);
@@ -155,7 +170,6 @@ public final class StormGeodeClient {
             dirty = false;
         }
         var game = Minecraft.getInstance();
-        float partial = game.getTimer().getGameTimeDeltaPartialTick(false);
         boolean gather = false;
         siteUpload.clear();
         for (Site site : sites) {
@@ -168,17 +182,15 @@ public final class StormGeodeClient {
             gather |= frame.phase() == GATHER;
             vector(pose == null ? frame.center() : pose.center, frame.radius());
             vector(frame.entrance(), pose == null ? 0 : frame.phase());
-            vector(pose == null ? frame.center() : pose.anchor, frame.id());
+            Vec3 anchor = pose == null ? frame.center() : pose.anchor;
+            siteUpload.putFloat((float) anchor.x).putFloat((float) anchor.y).putFloat((float) anchor.z).putInt(frame.id());
             if (pose == null) siteUpload.putFloat(0).putFloat(0).putFloat(0).putFloat(1);
             else siteUpload.putFloat(pose.rotation.x).putFloat(pose.rotation.y).putFloat(pose.rotation.z).putFloat(pose.rotation.w);
             vector(pose == null ? Vec3.ZERO : pose.velocity, frame.gatherHeight());
+            vector(pose == null ? Vec3.ZERO : pose.angularVelocity, 0);
         }
         GpuReplayCommands.namedBufferSubData(buffer, MEMBER_BYTES, siteUpload.flip());
-        if (authority && gather && fence == 0 && tick >= lastCapture + 2) {
-            reportBuffer = StormRingClient.INSTANCE.ensureBuffer();
-            GpuReplayCommands.namedBufferSubData(reportBuffer, StormRingClient.GEODE_REPORT_OFFSET, clear);
-            capturing = true;
-        }
+        return gather;
     }
 
     private void vector(Vec3 vector, float w) {
@@ -253,7 +265,7 @@ public final class StormGeodeClient {
         buffer = texture = 0;
     }
 
-    private record Pose(Vec3 center, Vec3 anchor, Quaternionf rotation, Vec3 velocity) {}
+    private record Pose(Vec3 center, Vec3 anchor, Quaternionf rotation, Vec3 velocity, Vec3 angularVelocity) {}
 
     private static final class ClientSable {
         static Pose pose(Minecraft game, UUID id, float partial) {
@@ -264,10 +276,20 @@ public final class StormGeodeClient {
             var anchor = sub.getPlot().getCenterBlock();
             var p = pose.transformPosition(new org.joml.Vector3d(anchor.getX(), anchor.getY(), anchor.getZ()));
             var center = pose.position();
-            var old = sub.lastPose().position();
-            var now = sub.logicalPose().position();
+            var old = sub.lastPose();
+            var now = sub.logicalPose();
+            var oldAnchor = old.transformPosition(new org.joml.Vector3d(anchor.getX(), anchor.getY(), anchor.getZ()));
+            var newAnchor = now.transformPosition(new org.joml.Vector3d(anchor.getX(), anchor.getY(), anchor.getZ()));
+            var delta = new org.joml.Quaterniond(now.orientation())
+                    .mul(new org.joml.Quaterniond(old.orientation()).conjugate());
+            double sign = Math.copySign(1, delta.w);
+            Vec3 vector = new Vec3(delta.x * sign, delta.y * sign, delta.z * sign);
+            double sinHalfAngle = vector.length();
+            Vec3 angular = sinHalfAngle < 1e-9 ? Vec3.ZERO
+                    : vector.scale(40 * Math.atan2(sinHalfAngle, Math.abs(delta.w)) / sinHalfAngle);
             return new Pose(new Vec3(center.x(), center.y(), center.z()), new Vec3(p.x, p.y, p.z),
-                    new Quaternionf(pose.orientation()), new Vec3(now.x() - old.x(), now.y() - old.y(), now.z() - old.z()).scale(20));
+                    new Quaternionf(pose.orientation()),
+                    new Vec3(newAnchor.x - oldAnchor.x, newAnchor.y - oldAnchor.y, newAnchor.z - oldAnchor.z).scale(20), angular);
         }
     }
 }

@@ -31,6 +31,30 @@ __device__ float max(float a,float b) { return fmaxf(a,b); }
 #undef sin
 #undef cos
 #undef floor
+#define CMI_NAV_FUNCTION __device__
+#define CMI_NAV_PARAMETER uint* scheduler,
+#define CMI_NAV_ARGUMENT scheduler,
+#define CMI_NAV_READ(at) scheduler[at]
+#define CMI_NAV_WRITE(at,value) scheduler[at]=value
+#define CMI_NAV_LSB(mask) uint(__ffs(mask)-1)
+#include "StormNavigationQueue.h"
+#undef CMI_NAV_FUNCTION
+#undef CMI_NAV_PARAMETER
+#undef CMI_NAV_ARGUMENT
+#undef CMI_NAV_READ
+#undef CMI_NAV_WRITE
+#undef CMI_NAV_LSB
+__device__ bool requestStormSearch(uint* scheduler,uint kind,uint member) {
+    uint word=kind*CMI_NAV_WORDS+(member>>5u), flag=1u<<(member&31u);
+    if((scheduler[CMI_NAV_GRANTS+word]&flag)!=0u)return true;
+    if((atomicOr(scheduler+CMI_NAV_REQUESTS+word,flag)&flag)==0u)atomicAdd(scheduler+4u+kind,1u);
+    return false;
+}
+__device__ void cancelStormSearch(uint* scheduler,uint kind,uint member) {
+    uint word=CMI_NAV_REQUESTS+kind*CMI_NAV_WORDS+(member>>5u), flag=1u<<(member&31u);
+    if((scheduler[word]&flag)!=0u&&(atomicAnd(scheduler+word,~flag)&flag)!=0u)
+        atomicSub(scheduler+4u+kind,1u);
+}
 #include "StormNavigation.cuh"
 #include "StormDome.cuh"
 #include "StormHelix.cuh"
@@ -219,6 +243,7 @@ __device__ void applyStormControlRow(StormStepMember* members,StormTick tick,Sto
                 body.anchor=command.a;body.rotation=command.b;
             }else if(command.op==CMI_RESOURCE_STORM_CONTROL_GEODE_MOTION){
                 body.velocity=command.a;
+                body.angularVelocity=command.b;
             }else{
                 auto& seat=dome.assignments[index];
                 if(command.flags==CMI_RESOURCE_STORM_GEODE_RELEASE){
@@ -227,6 +252,7 @@ __device__ void applyStormControlRow(StormStepMember* members,StormTick tick,Sto
                 }else{
                     seat={};seat.identity=tick.identity;seat.id=id;seat.slot=slot;
                     seat.kind=RegionalGeode;seat.phase=DomeGather;seat.rank=command.flags;seat.joinOffset=command.a;
+                    members[index].terrainState&=~(StormGeodeAttached|StormGeodeReleased);
                 }
                 dome.routes[index]={};
             }
@@ -549,6 +575,27 @@ extern "C" __global__ void prepareStormSpatial(SpatialParams params){
     }
 }
 
+__device__ bool recoverStormMember(StormCollision& collision,StormStepMember& member,uint* scheduler,
+        uint index,uint64_t tick,vec3& position,vec3& velocity,vec3 beforeSweep) {
+    const uint64_t waiting=(uint64_t(1)<<63u)|uint64_t(collision.terrain.revision);
+    if((member.terrainState&(StormCoverageUnknown|StormEmbedded))!=StormEmbedded){
+        cancelStormSearch(scheduler,CMI_NAV_ESCAPE,index);member.recoveryTick=0;
+        return false;
+    }
+    if(member.recoveryTick==waiting||!requestStormSearch(scheduler,CMI_NAV_ESCAPE,index))return false;
+    auto corrected=beforeSweep;
+    if(!escapeStormBody(collision,position,corrected)){member.recoveryTick=waiting;return false;}
+    velocity=corrected;
+    member.previous=position.row(0.f);
+    member.terrainState=StormDiscontinuity;
+    member.recoveryTick=tick;
+    return true;
+}
+
+extern "C" __global__ void scheduleStormNavigation(uint32_t* scheduler,uint32_t rotation) {
+    scheduleStormSearches(scheduler,rotation);
+}
+
 extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick tick,StormTerrain terrain,
         StormDomeView view,const float4* players,const float4* hints,unsigned geodePass) {
     unsigned index=blockIdx.x*blockDim.x+threadIdx.x;
@@ -571,14 +618,30 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
             bool arrived;
             auto target=cmiGeodeWaypoint(index,assignment->rank,body.phase,position,vec3(assignment->joinOffset),
                 body.centerRadius,vec3(body.entranceHeight),body.entranceHeight.w,vec3(body.anchor),body.rotation,arrived);
-            auto reference=body.phase==CMI_RESOURCE_STORM_GEODE_GATHER?vec3(0.f):vec3(body.velocity);
-            auto desired=reference+(target-position)*4.f;
-            desired=desired*(13.f/fmaxf(13.f,length(desired)));
-            desired=navigateStorm(collision,view.routes[index],view.pathSearches,tick.tick,index,position,target,desired,13.f,true).desired;
-            velocity=velocity+(desired-velocity)*fminf(1.f,10.f*dt);
-            velocity=velocity*(13.f/fmaxf(13.f,length(velocity)));
+            bool carrying=body.phase>=2u&&body.phase<=CMI_RESOURCE_STORM_GEODE_CARRY;
+            auto offset=cmiGeodeOffset(vec3(assignment->joinOffset),body.rotation), seatPoint=vec3(body.anchor)+offset;
+            auto reference=carrying?vec3(body.velocity)+cross(vec3(body.angularVelocity),offset):vec3(0.f);
+            bool attached=carrying&&((member.terrainState&StormGeodeAttached)!=0u
+                    ||(length(position-seatPoint)<=.4f&&bodyTerrain(collision,seatPoint)==CorridorFree));
             member.previous=member.position;
-            member.terrainState=liveSweep(collision,view.featherCells,position,velocity);
+            auto& route=view.routes[index];
+            if(attached){
+                if((member.terrainState&StormGeodeAttached)==0u)member.previous=seatPoint.row(0.f);
+                position=seatPoint;velocity=reference;member.terrainState=StormGeodeAttached;
+                cancelStormSearch(view.pathSearches,CMI_NAV_GEODE,index);
+                cancelStormSearch(view.pathSearches,CMI_NAV_ESCAPE,index);
+                route={};
+            }else{
+                float cap=13.f+length(reference);
+                auto desired=reference+(target-position)*4.f;
+                desired=desired*(cap/fmaxf(cap,length(desired)));
+                desired=navigateStorm(collision,route,view.pathSearches,tick.tick,index,position,target,desired,cap,CMI_NAV_GEODE).desired;
+                velocity=velocity+(desired-velocity)*fminf(1.f,10.f*dt);
+                velocity=velocity*(cap/fmaxf(cap,length(velocity)));
+                auto motion=velocity;
+                member.terrainState=liveSweep(collision,view.featherCells,position,velocity);
+                if(recoverStormMember(collision,member,view.pathSearches,index,tick.tick,position,velocity,motion))route={};
+            }
             member.position=position.row(0.f);member.velocity=velocity.row(0.f);
             member.spatialSteering=make_float4(0,0,0,0);
             member.age+=dt;member.hurt=fmaxf(0.f,member.hurt-2.f*dt);member.hp=fminf(20.f,member.hp+2.f*dt);
@@ -619,7 +682,9 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
             member.previous=member.position;
             auto end=position+velocity*dt;
             if(collision.body(position).complete&&collision.body(end).complete){
+                auto motion=velocity;
                 member.terrainState=liveSweep(collision,view.featherCells,position,velocity);
+                recoverStormMember(collision,member,view.pathSearches,index,tick.tick,position,velocity,motion);
             }else{
                 position=end;
                 member.terrainState=StormCoverageUnknown;
@@ -651,7 +716,9 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
                 velocity=velocity+(desired*(8.f/fmaxf(8.f,length(desired)))-velocity)*fminf(1.f,12.f*dt);
                 velocity=velocity*(8.f/fmaxf(8.f,length(velocity)));
                 member.previous=member.position;
+                auto motion=velocity;
                 member.terrainState=liveSweep(collision,view.featherCells,position,velocity);
+                recoverStormMember(collision,member,view.pathSearches,index,tick.tick,position,velocity,motion);
                 member.position=position.row(0.f);member.velocity=velocity.row(0.f);
                 member.spatialSteering=make_float4(0,0,0,0);
                 return;
@@ -680,6 +747,11 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
         bool column=assignment->kind==RegionalColumn;
         if(column&&assignment->phase!=DomeReturn){
             if(stepColumn(view,tick,member,*assignment,*route,collision,target,reference)){
+                vec3 point(member.position),motion(member.velocity);
+                if(recoverStormMember(collision,member,view.pathSearches,index,tick.tick,point,motion,velocity)){
+                    member.position=point.row(0.f);member.velocity=motion.row(0.f);
+                    *route={};
+                }
                 member.spatialSteering=make_float4(0.f,0.f,0.f,0.f);
                 return;
             }
@@ -708,7 +780,7 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
                     float blend=clamp((next-current)/fmaxf(1.f-current,.000001f),0.f,1.f);
                     proposed=velocity*(1.f-blend)+proposed*blend;
                 }
-                navigation=navigateStorm(collision,*route,view.pathSearches,tick.tick,index,position,target,proposed,cap);
+                navigation=navigateStorm(collision,*route,view.pathSearches,tick.tick,index,position,target,proposed,cap,CMI_NAV_RETURN);
                 proposed=navigation.altered?gatherVelocity(velocity,navigation.desired,cap,dt):navigation.desired;
                 assignment->progressSeconds=age+dt;
             }
@@ -742,6 +814,12 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
         }else if(elapsed>=0.f)atomicAdd(&view.batch->unknown[assignment->slot],1u);
     }else assignment=nullptr;
     if(ordinary)proposed=proposed+(separation+repelPlayers(position,players,tick.playerCount))*dt;
+    bool releasing=(member.terrainState&(StormGeodeAttached|StormGeodeReleased))!=0u&&length(velocity)>cap;
+    if(releasing){
+        cap=fmaxf(cap,length(velocity)-24.f*dt);
+        auto correction=proposed-velocity;
+        proposed=velocity+correction*fminf(1.f,24.f*dt/fmaxf(length(correction),.000001f));
+    }
     velocity=proposed;
     float speed=length(velocity);
     if(speed>cap)velocity=velocity*(cap/speed);
@@ -749,16 +827,8 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
     member.previous=member.position;
     auto motionBeforeSweep=velocity;
     member.terrainState=liveSweep(collision,view.featherCells,position,velocity);
-    constexpr unsigned fullyKnownEmbedding=StormCoverageUnknown|StormEmbedded;
-    if((member.terrainState&fullyKnownEmbedding)==StormEmbedded&&tick.tick>=member.recoveryTick
-        &&atomicAdd(view.pathSearches+1,1u)<16u){
-        member.recoveryTick=tick.tick+2u;
-        if(escapeStormBody(collision,position,velocity)){
-            member.previous=position.row(0.f);
-            member.terrainState|=StormDiscontinuity;
-            if(route)*route={};
-        }
-    }
+    if(recoverStormMember(collision,member,view.pathSearches,index,tick.tick,position,velocity,motionBeforeSweep)&&route)*route={};
+    if(releasing&&length(velocity)>tick.speed)member.terrainState|=StormGeodeReleased;
     if(assignment&&helix&&helix->count&&elapsed>=0.f&&assignment->phase==DomeGather){
         auto feet=StormCollision::block(helixPoint.point+vec3(.0001f));
         auto head=StormCollision::block(helixPoint.point+vec3(.0001f,.6001f,.0001f));
@@ -925,7 +995,7 @@ extern "C" __global__ void publishStormDisplay(StormDisplayHeader* header,const 
     unsigned rank=base+__popc(mask&((1u<<lane)-1u));
     auto& out=reinterpret_cast<StormDisplayRecord*>(header+1)[rank];
     const auto& member=members[index];
-    uint32_t attack=0,attackRank=0,flags=member.terrainState&15u;
+    uint32_t attack=0,attackRank=0,flags=member.terrainState&(15u|StormGeodeAttached);
     if(member.birthSequence==tick.sequence)flags|=CMI_RESOURCE_STORM_DISPLAY_BIRTH;
     if(member.state==StormAlive&&view.assignments){
         const auto& assignment=view.assignments[index];

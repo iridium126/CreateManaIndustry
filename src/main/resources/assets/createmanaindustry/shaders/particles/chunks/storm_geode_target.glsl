@@ -4,6 +4,11 @@
 #define CMI_GEODE_SHADER
 #endif
 
+CMI_GEODE_FN vec3 cmiGeodeOffset(vec3 local,vec4 rotation) {
+    vec3 q=vec3(rotation.x,rotation.y,rotation.z);
+    return local+cross(q,cross(q,local)+local*rotation.w)*2.f;
+}
+
 CMI_GEODE_FN vec3 cmiGeodeWaypoint(uint member, uint sector, uint phase, vec3 position, vec3 local,
         vec4 body, vec3 entrance, float gatherHeight, vec3 anchor, vec4 rotation, CMI_GEODE_OUT(bool) arrived) {
     float angle = float(sector)*.7853981634f + .07f*(float(member%7u)-3.f);
@@ -26,8 +31,7 @@ CMI_GEODE_FN vec3 cmiGeodeWaypoint(uint member, uint sector, uint phase, vec3 po
         }
         return mouth;
     }
-    vec3 q = vec3(rotation.x,rotation.y,rotation.z);
-    vec3 seat = anchor + local + cross(q, cross(q,local)+local*rotation.w)*2.f;
+    vec3 seat = anchor + cmiGeodeOffset(local,rotation);
     if (phase == 2u && seat.y < body.y) {
         return center + radial*min(radius*.83f,13.f) + vec3(0.f,2.f,0.f);
     }

@@ -5,9 +5,6 @@ void prepareFeedback(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
     StormTick tick=tickInput[0];
     uint slot=group.x;
     if(slot==0&&lane==0) {
-        attempts[0]=0;
-        attempts[1]=0;
-        attempts[2]=0;
         batches.Store(CMI_RESOURCE_STORM_OUTER_BATCH_OFFSET,0);
         batches.Store(CMI_RESOURCE_STORM_POSITION_BATCH_OFFSET,0);
         if(featherEnabled)feathers.Store(0,0);
@@ -169,7 +166,7 @@ void publishSnapshot(uint index:SV_DispatchThreadID) {
     base=WaveReadLaneFirst(base);
     if(!visible)return;
     uint offset=CMI_RESOURCE_STORM_DISPLAY_HEADER_BYTES+(base+prefix)*CMI_RESOURCE_STORM_DISPLAY_RECORD_BYTES;
-    uint attack=0,rank=0,flags=member.terrainState&15u;
+    uint attack=0,rank=0,flags=member.terrainState&(15u|StormGeodeAttached);
     if(member.birthSequence==tick.sequence)flags|=CMI_RESOURCE_STORM_DISPLAY_BIRTH;
     if(member.state==StormAlive&&hasRegional) {
         StormDomeMember assignment=assignments[index];

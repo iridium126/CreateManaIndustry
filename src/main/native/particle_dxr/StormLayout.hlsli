@@ -78,7 +78,7 @@ struct StormColumn {
 struct StormGeode {
     uint64_t identity;
     uint id, phase;
-    float4 centerRadius, entranceHeight, anchor, rotation, velocity;
+    float4 centerRadius, entranceHeight, anchor, rotation, velocity, angularVelocity;
 };
 struct StormColumnCurve {
     float radius, root, angle, endAngle, height, endHeight, radial, angular, vertical, arcWarp;
@@ -177,4 +177,6 @@ static const uint StormCoverageUnknown=1u;
 static const uint StormTerrainClipped=CMI_RESOURCE_STORM_DISPLAY_TERRAIN_CLIPPED;
 static const uint StormEmbedded=4u;
 static const uint StormDiscontinuity=CMI_RESOURCE_STORM_DISPLAY_DISCONTINUITY;
+static const uint StormGeodeAttached=CMI_RESOURCE_STORM_DISPLAY_GEODE_ATTACHED;
+static const uint StormGeodeReleased=128u;
 #endif

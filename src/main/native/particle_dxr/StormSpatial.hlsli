@@ -60,7 +60,7 @@ void queryMotion(uint index:SV_DispatchThreadID) {
     StormStepMember member=members[index];
     float4 steering=member.spatialSteering;
     float speed=length(steering.xyz);
-    if(member.identity!=tick.identity||member.state!=StormAlive||steering.w<=0||speed<.01f) {
+    if(member.identity!=tick.identity||member.state!=StormAlive||member.birthSequence==tick.sequence||steering.w<=0||speed<.01f) {
         hints[index]=0;
         return;
     }

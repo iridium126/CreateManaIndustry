@@ -1,5 +1,6 @@
 #include "StormDxrGpu.h"
 #include "StormInput.h"
+#include "../particle_common/StormNavigationQueue.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -239,7 +240,7 @@ void Gpu::initializeBuffers(std::array<DisplayTransfer, slots>& displays) {
         args.capacity*strides[0],args.capacity*strides[1],args.capacity*strides[2],domeSlots*strides[3],
         domeSlots*strides[4],(columnSlots+CMI_RESOURCE_STORM_RING_SLOTS)*strides[5],columnSlots*columnMembers*strides[6],
         columnSlots*columnMembers*strides[7],sizeof(StormDomeBatch),featherImpactLimit*strides[9],featherBytes,
-        12,0,32,sizeof(D3D12_RAYTRACING_INSTANCE_DESC)*(args.capacity+1),args.capacity*strides[15],domeSlots*domeFlows*4,
+        CMI_NAV_STORAGE_WORDS*sizeof(uint32_t),0,32,sizeof(D3D12_RAYTRACING_INSTANCE_DESC)*(args.capacity+1),args.capacity*strides[15],domeSlots*domeFlows*4,
         CMI_RESOURCE_STORM_GEODE_SLOTS*strides[17]
     };
     const std::array<size_t, 10> inputBytes{sizeof(StormTick),maxControls,playerBytes(CMI_RESOURCE_STORM_PLAYER_LIMIT),
@@ -264,7 +265,7 @@ void Gpu::initializeBuffers(std::array<DisplayTransfer, slots>& displays) {
     auto zero = buffer(*std::max_element(bytes.begin(), bytes.end()), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
     std::memset(zero.mapping, 0, zero.size);
     compute.begin();
-    for (unsigned index : {0u,1u,2u,3u,4u,5u,6u,7u,8u,17u}) {
+    for (unsigned index : {0u,1u,2u,3u,4u,5u,6u,7u,8u,11u,17u}) {
         auto& dst = storage[index];
         transition(dst, D3D12_RESOURCE_STATE_COPY_DEST);
         compute.list->CopyBufferRegion(dst.resource.Get(), 0, zero.resource.Get(), 0, dst.size);
@@ -497,7 +498,10 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
 
     if (boxes && !boxes->empty()) buildBoxes(terrainBlas,boxes->data(),geometryCount);
     args.terrainBlas = geometryCount ? terrainBlas.address() : 0;
-    if ((tick.active&1u) && tick.population) {
+    const bool activePopulation = (tick.active&1u) && tick.population;
+    // Fresh storage contains only members born by this tick's controls. They are
+    // published immediately and first need motion queries on the following tick.
+    if (activePopulation && tick.sequence > 1) {
         unsigned count = tick.population+(geometryCount ? 1u : 0u);
         dispatch(Instances, groups(count));
         mark(2, timed);
@@ -513,12 +517,16 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
         mark(3, timed);
         dispatch(MotionHints, groups(tick.population));
         mark(4, timed);
+        constexpr unsigned navigationGroups = 288 / 32;
+        dispatch(Navigation,1);
+        if (regional) dispatch(Route,navigationGroups);
         dispatch(Move, groups(tick.population));
         if(tick.active&CMI_RESOURCE_STORM_GEODE_WORK) dispatch(GeodeMove,groups(tick.population));
-        if (tick.positionSnapshot) dispatch(Positions, groups(tick.population));
+        dispatch(Recover,navigationGroups);
     } else {
         for (unsigned index=2; index<=4; ++index) mark(index,timed);
     }
+    if (activePopulation && tick.positionSnapshot) dispatch(Positions,groups(tick.population));
     mark(5, timed);
     if (args.feathers) dispatch(CompactFeathers, groups(featherImpactLimit));
     if (tick.columnCaptureCount) dispatch(CaptureColumns,tick.columnCaptureCount);

@@ -5,6 +5,7 @@
 #include "StormSpatial.h"
 #include "StormDisplayTransfer.h"
 #include "StormTerrain.h"
+#include "StormNavigationQueue.h"
 #include "CudaOpenGlInterop.h"
 #include <array>
 #include <algorithm>
@@ -96,6 +97,7 @@ class StormControlSession {
     CUfunction control{},controlBatch{},advance{},seal{},domePrepare{},domeFinish{},positionSnapshot{},prepareSpatial{},captureColumns{};
     CUfunction displayPrepare{},displayPublish{},displaySeal{};
     CUfunction compactFeather{};
+    CUfunction navigationSchedule{};
     CUdeviceptr members{},deviceControls{},devicePlayers{};
     CUdeviceptr terrainRows{},terrainCells{};
     CUdeviceptr terrainEdits{};
@@ -539,6 +541,7 @@ public:
             checked(cuModuleGetFunction(&control,module,"applyStormControl"));
             checked(cuModuleGetFunction(&controlBatch,module,"applyStormControlBatch"));
             checked(cuModuleGetFunction(&advance,module,"advanceStormVortex"));
+            checked(cuModuleGetFunction(&navigationSchedule,module,"scheduleStormNavigation"));
             checked(cuModuleGetFunction(&compactFeather,module,"compactStormFeatherImpacts"));
             checked(cuModuleGetFunction(&prepareSpatial,module,"prepareStormSpatial"));
             checked(cuModuleGetFunction(&positionSnapshot,module,"publishStormPositions"));
@@ -550,7 +553,8 @@ public:
             checked(cuModuleGetFunction(&displayPublish,module,"publishStormDisplay"));
             checked(cuModuleGetFunction(&displaySeal,module,"sealStormDisplay"));
             allocate(members,size_t(capacity)*sizeof(StormStepMember));
-            allocate(domeSearches,3*sizeof(uint32_t));
+            allocate(domeSearches,CMI_NAV_STORAGE_WORDS*sizeof(uint32_t));
+            checked(cuMemsetD32Async(domeSearches,0,CMI_NAV_STORAGE_WORDS,stream));
             checked(cuMemsetD8Async(members,0,size_t(capacity)*sizeof(StormStepMember),stream));
             for(auto& s:ring){
                 checked(cuEventCreate(&s.done,CU_EVENT_DISABLE_TIMING));
@@ -815,7 +819,9 @@ public:
             s.terrainCount=workerGeometryCount;
             if(active&&input.population){
                 stage="Storm spatial query";
-                checked(cuMemsetD32Async(domeSearches,0,3,stream));
+                uint32_t rotation=uint32_t(input.tick);
+                void* scheduleArgs[]={&domeSearches,&rotation};
+                checked(cuLaunchKernel(navigationSchedule,1,1,1,1,1,1,0,stream,scheduleArgs,nullptr));
                 StormTerrain terrain{reinterpret_cast<const int4*>(terrainRows),reinterpret_cast<const uint32_t*>(terrainCells),
                         terrainMask,terrainRevision,terrainOverflow,terrainEdited?reinterpret_cast<const uint32_t*>(terrainEdits):nullptr};
                 auto hints=queryStormSpatial(*spatial,unsigned((input.sequence-1)%slots),prepareSpatial,members,input,

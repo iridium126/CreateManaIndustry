@@ -53,11 +53,11 @@ __device__ float pathClearance(StormCollision& terrain,vec3 pos,vec3 dir,float r
 __device__ vec3 routeCell(unsigned cell) {
     return vec3(float(cell&7),float((cell>>3)&7),float(cell>>6));
 }
-__device__ __noinline__ void findStormRoute(StormCollision& terrain,StormRoute& path,vec3 pos,vec3 target) {
+__device__ __noinline__ void findStormRoute(StormCollision& terrain,StormRoute& path,vec3 pos,vec3 target,float cellSize) {
     constexpr unsigned start=292, missing=512;
-    auto origin=pos-vec3(4.f);
+    auto origin=pos-vec3(4.f*cellSize);
     auto offset=target-origin;
-    bool inside=offset.x>=0.f&&offset.y>=0.f&&offset.z>=0.f&&offset.x<=7.f&&offset.y<=7.f&&offset.z<=7.f;
+    bool inside=offset.x>=0.f&&offset.y>=0.f&&offset.z>=0.f&&offset.x<=7.f*cellSize&&offset.y<=7.f*cellSize&&offset.z<=7.f*cellSize;
     float initial=length(pos-target);
     uint16_t parents[512]{};
     uint16_t queue[512];
@@ -66,9 +66,9 @@ __device__ __noinline__ void findStormRoute(StormCollision& terrain,StormRoute& 
     bool unknown=false;
     while(head<tail){
         unsigned cell=queue[head++];
-        auto point=origin+routeCell(cell);
+        auto point=origin+routeCell(cell)*cellSize;
         float remaining=length(point-target);
-        if((inside&&remaining<=1.f)||(!inside&&initial-remaining>=1.f)){
+        if((inside&&remaining<=cellSize)||(!inside&&initial-remaining>=1.f)){
             auto toward=inside?target:point+unit(target-point,vec3(0.f))*2.f;
             auto result=pathSegment(terrain,point,toward);
             if(result==CorridorFree){end=cell;break;}
@@ -81,14 +81,14 @@ __device__ __noinline__ void findStormRoute(StormCollision& terrain,StormRoute& 
             if((step<0&&coordinate==0)||(step>0&&coordinate==7))continue;
             unsigned next=unsigned(int(cell)+step*(1<<shift));
             if(parents[next])continue;
-            auto result=pathSegment(terrain,point,origin+routeCell(next));
+            auto result=pathSegment(terrain,point,origin+routeCell(next)*cellSize);
             unknown|=result==CorridorUnknown;
             if(result!=CorridorFree)continue;
             parents[next]=uint16_t(cell+1);
             queue[tail++]=uint16_t(next);
         }
     }
-    path.origin=origin.row(0.f);
+    path.origin=origin.row(cellSize);
     path.goal=target.row(0.f);
     path.count=path.next=0;
     path.revision=terrain.terrain.revision;
@@ -111,11 +111,12 @@ __device__ __noinline__ void findStormRoute(StormCollision& terrain,StormRoute& 
     path.count=count;
 }
 __device__ NavigationResult navigateStorm(StormCollision& terrain,StormRoute& path,uint32_t* searches,
-        uint64_t tick,unsigned member,vec3 pos,vec3 goal,vec3 desired,float cap,bool geode=false) {
+        uint64_t tick,unsigned member,vec3 pos,vec3 goal,vec3 desired,float cap,uint kind=CMI_NAV_GATHER) {
     float remaining=length(goal-pos);
     auto forward=unit(goal-pos,vec3(0.f));
     auto direct=pathSegment(terrain,pos,pos+forward*fminf(2.f,remaining));
     if(direct==CorridorFree){
+        cancelStormSearch(searches,kind,member);
         path.count=0;path.blockedSeconds=0.f;path.searched=path.noRoute=false;
         return {desired,false,false,false};
     }
@@ -125,8 +126,9 @@ __device__ NavigationResult navigateStorm(StormCollision& terrain,StormRoute& pa
     if(direct==CorridorBlocked){
         path.blockedSeconds+=.05f;
         if(path.next>=path.count&&path.blockedSeconds>=.1f&&tick>=path.retryAt
-            &&(!geode||atomicAdd(searches+2,1u)<16u)&&atomicAdd(searches,1u)<128u){
-            findStormRoute(terrain,path,pos,goal);
+            &&requestStormSearch(searches,kind,member)){
+            findStormRoute(terrain,path,pos,goal,1.f);
+            if(kind==CMI_NAV_RETURN&&path.count==0u)findStormRoute(terrain,path,pos,goal,2.f);
             path.retryAt=tick+10u;
         }
     }else{
@@ -134,7 +136,7 @@ __device__ NavigationResult navigateStorm(StormCollision& terrain,StormRoute& pa
         path.searched=path.noRoute=false;
     }
     for(unsigned i=path.count;i>path.next;i--){
-        auto target=vec3(path.origin)+routeCell(path.waypoints[i-1]);
+        auto target=vec3(path.origin)+routeCell(path.waypoints[i-1])*path.origin.w;
         auto delta=target-pos;
         float distance=length(delta);
         if(pathSegment(terrain,pos,target)!=CorridorFree)continue;
@@ -193,23 +195,23 @@ __device__ __noinline__ bool escapeStormBody(StormCollision& terrain,vec3& origi
         limits[5]=fmaxf(limits[5],float(z+1)-origin.z+.175f+.00002f);
     }
     vec3 best(0.f);
-    float nearest=9.f;
+    float nearest=33.f;
     for(int i=0;i<6;i++){
         float sign=(i&1)==0?-1.f:1.f;
         vec3 direction=i<2?vec3(sign,0,0):i<4?vec3(0,sign,0):vec3(0,0,sign);
         float distance=escapeDistance(terrain,origin,direction,limits[i]);
         if(distance>0.f&&distance<nearest){nearest=distance;best=direction;}
     }
-    if(nearest>8.f){
+    for(float limit=8.f;limit<=32.f&&nearest>32.f;limit*=2.f){
         for(int i=0;i<27;i++){
             if(i==13)continue;
             auto direction=unit(vec3(float(i%3-1),float((i/3)%3-1),float(i/9-1)),vec3(0.f));
-            float distance=escapeDistance(terrain,origin,direction,8.f);
+            float distance=escapeDistance(terrain,origin,direction,limit);
             if(distance>0.f&&distance<nearest){nearest=distance;best=direction;}
         }
     }
-    if(nearest>8.f)return false;
+    if(nearest>32.f||bodyTerrain(terrain,origin+best*nearest)!=CorridorFree)return false;
     origin=origin+best*nearest;
-    velocity=velocity-best*dot(velocity,best);
+    velocity=velocity-best*fminf(0.f,dot(velocity,best));
     return true;
 }

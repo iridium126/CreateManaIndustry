@@ -23,6 +23,7 @@ public final class StormDepenetration {
             com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1f(program,GpuUniforms.loc(program,"uTimeSec"),time);
         }
         StormCollisionRuntime.bindCurrent(search);
+        StormCollisionRuntime.bindCurrent(schedule);
         dispatch(prepare,schedule,search,stars,storage,indirect);
     }
     /** Standalone real-driver fixtures supply the same immutable collision publication. */
@@ -38,7 +39,7 @@ public final class StormDepenetration {
         try{com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(schedule);ParticleDiagnostics.INSTANCE.call();com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.dispatchComputeIndirect(0);}
         finally{GpuBindings.bind(GL43.GL_DISPATCH_INDIRECT_BUFFER,previous);GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,29,previousStorage);}
         com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
-        com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(search);ParticleDiagnostics.INSTANCE.call();com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.dispatchCompute(16,1,1);
+        com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(search);ParticleDiagnostics.INSTANCE.call();com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.dispatchCompute(StarfallGpuBuffers.DEPEN_JOB_COUNT,1,1);
         com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
     }
 }

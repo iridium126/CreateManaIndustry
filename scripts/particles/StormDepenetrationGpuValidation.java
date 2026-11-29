@@ -41,7 +41,7 @@ public class StormDepenetrationGpuValidation extends StarfallGpuValidation {
   void bindings(int count){bind(0,fixture.pool);bind(1,output);bind(3,fixture.counter);bind(5,fixture.emit);bind(13,grid);bind(14,fixture.previous);bind(16,damage);bind(18,players);bind(19,correction);bind(21,map);put(fixture.previous,bytes(16).putInt(0,count));}
   void publish(Map<StormCollisionPages.Section,StormCollisionPages.Page> geometry,int program){DomePathGpuValidation.publish(collision,geometry,program);}
   void depenetrate(int schedule,int search,int frame,float clock){
-   for(int p:new int[]{prepare,schedule,search}){stars.bind(p,true);f(p,"uTimeSec",clock);}bool(search,"uStormCollisionEnabled",true);collision.bind(search);StormDepenetration.dispatch(prepare,schedule,search,stars);
+   for(int p:new int[]{prepare,schedule,search}){stars.bind(p,true);f(p,"uTimeSec",clock);}bool(search,"uStormCollisionEnabled",true);collision.bind(search);collision.bind(schedule);StormDepenetration.dispatch(prepare,schedule,search,stars);
   }
   public void close(){collision.close();stars.close();fixture.close();}
  }
@@ -98,11 +98,11 @@ public class StormDepenetrationGpuValidation extends StarfallGpuValidation {
     var result=read(r.output,n*64);
     for(int member=0;member<n;member++){
      double distance=Math.sqrt(Math.pow(result.getFloat(member*64)-x,2)+Math.pow(result.getFloat(member*64+4)-y,2)+Math.pow(result.getFloat(member*64+8)-z,2));
-     if(distance>.00001){check(distance<=8.0001,"Correction exceeded 8m");seen.set(member);}
+     if(distance>.00001){check(distance<=32.0001,"Correction exceeded 32 blocks");seen.set(member);}
     }
     r.stars.commit();
    }
-   boolean expected=scenario!=6&&scenario!=7&&scenario!=9&&scenario!=10;
+   boolean expected=scenario!=6&&scenario!=9&&scenario!=10;
    check(expected?seen.cardinality()==n:seen.isEmpty(),"Exit/unknown/normal blocker outcome scenario="+scenario+" corrected="+seen.cardinality());
    if(scenario==0){var result=read(r.output,n*64);for(int member=0;member<n;member++)check(result.getFloat(member*64+16)==2&&result.getFloat(member*64+20)==0&&result.getFloat(member*64+24)==4,"Correction discarded tangential velocity");}
   }

@@ -124,6 +124,7 @@ public final class ModelRenderPublication implements AutoCloseable {
         GpuBindings.bindBase(GL31.GL_UNIFORM_BUFFER,DisplayParameters.BINDING,s.parameters);
         GpuReplayCommands.copyNamedBufferSubData(current.commands(),s.commands,0,0,ParticleBuffers.INDIRECT_UINTS*4L);
         StarfallGpuBuffers.INSTANCE.bind(program,false);StarfallGpuBuffers.INSTANCE.bindDisplayHistory(program);
+        com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.INSTANCE.bindDisplay(program);
         ui(program,"uStormPlaybackStamp",stormPlayback==null?0:stormPlayback.stamp());
         if(stormPlayback!=null){
             GpuBindings.texture(com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.SAMPLER_MERGED_GEOMETRY,
