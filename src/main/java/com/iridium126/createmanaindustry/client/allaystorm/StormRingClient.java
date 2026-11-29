@@ -35,6 +35,8 @@ public final class StormRingClient {
     private static final int FRAME_OFFSET = MEMBER_LIMIT * 4, FRAME_BYTES = 64;
     private static final int READY_OFFSET = FRAME_OFFSET + CAPACITY * FRAME_BYTES;
     private static final int READY_BYTES = CAPACITY * 4;
+    static final int GEODE_REPORT_OFFSET = READY_OFFSET + READY_BYTES;
+    static final int GEODE_REPORT_BYTES = 64 * 4 + MEMBER_LIMIT / 8;
 
     private final Slot[] slots = new Slot[CAPACITY];
     private final long[] lastPacketTick = new long[CAPACITY];
@@ -149,13 +151,7 @@ public final class StormRingClient {
         collecting = false;
         reportIssued = false;
         if (active == 0) return;
-        if (buffer == 0) {
-            buffer = GL45.glCreateBuffers();
-            GL45.glNamedBufferData(buffer, READY_OFFSET + READY_BYTES, GL15.GL_DYNAMIC_COPY);
-            texture = GL45.glCreateTextures(GL31.GL_TEXTURE_BUFFER);
-            GL45.glTextureBuffer(texture,GL30.GL_R32UI,buffer);
-            GpuReplayCommands.clearNamedBufferData(buffer, GL30.GL_R32UI, GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT, (IntBuffer) null);
-        }
+        ensureBuffer();
         for (int start = dirtyMembers.nextSetBit(0); start >= 0;) {
             int end = Math.min(dirtyMembers.nextClearBit(start), start + staging.capacity() / 4);
             staging.clear();
@@ -176,6 +172,21 @@ public final class StormRingClient {
             GpuReplayCommands.namedBufferSubData(buffer, READY_OFFSET, zeros);
             collecting = true;
         }
+    }
+
+    int ensureBuffer() {
+        if (buffer != 0) return buffer;
+        buffer = GL45.glCreateBuffers();
+        GL45.glNamedBufferData(buffer, GEODE_REPORT_OFFSET + GEODE_REPORT_BYTES, GL15.GL_DYNAMIC_COPY);
+        texture = GL45.glCreateTextures(GL31.GL_TEXTURE_BUFFER);
+        GL45.glTextureBuffer(texture, GL30.GL_R32UI, buffer);
+        GpuReplayCommands.clearNamedBufferData(buffer, GL30.GL_R32UI, GL30.GL_RED_INTEGER,
+                GL11.GL_UNSIGNED_INT, (IntBuffer) null);
+        return buffer;
+    }
+
+    void bindReports() {
+        if (buffer != 0) GpuBindings.image(IMAGE, texture, 0, false, 0, GL15.GL_READ_WRITE, GL30.GL_R32UI);
     }
 
     private boolean hasWaiting() {

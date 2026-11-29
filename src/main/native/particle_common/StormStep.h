@@ -53,7 +53,7 @@ constexpr unsigned domeMembers=CMI_RESOURCE_STORM_DOME_MEMBERS;
 constexpr unsigned domeFlows=CMI_RESOURCE_STORM_DOME_FLOWS;
 constexpr unsigned domeBitmapWords=domeMembers/32;
 enum StormDomePhase : uint32_t { DomeUnassigned, DomeGather, DomeReleasePending, DomeAttack, DomeReturn, DomeHome };
-enum StormRegionalKind : uint32_t { RegionalDome=1, RegionalHelix=2, RegionalColumn=3, RegionalRing=4 };
+enum StormRegionalKind : uint32_t { RegionalDome=1, RegionalHelix=2, RegionalColumn=3, RegionalRing=4, RegionalGeode=5 };
 constexpr unsigned columnSlots=CMI_RESOURCE_STORM_COLUMN_SLOTS;
 constexpr unsigned columnMembers=CMI_RESOURCE_STORM_COLUMN_MEMBERS;
 struct StormDome {
@@ -84,6 +84,12 @@ struct StormColumn {
     float start, assemble, touch, end, restoreElapsed;
     float4 ringAxisStart, ringRight, ringVelocity;
 };
+struct StormGeode {
+    uint64_t identity;
+    uint32_t id, phase;
+    float4 centerRadius, entranceHeight, anchor, rotation, velocity;
+};
+static_assert(sizeof(StormGeode)==96);
 struct StormColumnCurve {
     float radius, root, angle, endAngle, height, endHeight, radial, angular, vertical, arcWarp;
 };
@@ -154,6 +160,7 @@ struct StormDomeBatch {
     StormHelixReference helixReferences[domeSlots];
     StormColumnBatch columns[columnSlots];
     StormOuterBatch outer;
+    uint32_t geodes[CMI_RESOURCE_STORM_GEODE_SLOTS][2];
     StormPositionBatch positions;
     float columnCaptures[CMI_RESOURCE_STORM_COLUMN_CAPTURE_LIMIT][columnMembers][CMI_RESOURCE_STORM_COLUMN_CAPTURE_FLOATS];
 };
@@ -167,6 +174,7 @@ struct StormDomeView {
     StormDome* attacks;
     StormHelix* helixes;
     StormColumn* columns;
+    StormGeode* geodes;
     StormColumnMember* columnStates;
     StormColumnRestore* columnRestores;
     StormDomeMember* assignments;
@@ -222,6 +230,7 @@ static_assert(offsetof(StormDomeBatch,helixReferences) == CMI_RESOURCE_STORM_HEL
 static_assert(sizeof(StormHelixReference) == CMI_RESOURCE_STORM_HELIX_REFERENCE_BYTES);
 static_assert(offsetof(StormDomeBatch,columns) == CMI_RESOURCE_STORM_COLUMN_BATCH_OFFSET);
 static_assert(offsetof(StormDomeBatch,outer) == CMI_RESOURCE_STORM_OUTER_BATCH_OFFSET);
+static_assert(offsetof(StormDomeBatch,geodes) == CMI_RESOURCE_STORM_GEODE_BATCH_OFFSET);
 static_assert(offsetof(StormDomeBatch,positions) == CMI_RESOURCE_STORM_POSITION_BATCH_OFFSET);
 static_assert(offsetof(StormDomeBatch,columnCaptures) == CMI_RESOURCE_STORM_COLUMN_CAPTURE_OFFSET);
 static_assert(sizeof(StormPositionRow) == CMI_RESOURCE_STORM_POSITION_ROW_BYTES);

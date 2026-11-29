@@ -1,0 +1,33 @@
+package com.iridium126.createmanaindustry.mixin.allaystorm.sable;
+
+import com.iridium126.createmanaindustry.content.allaystorm.StormGeodeSable;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import org.spongepowered.asm.mixin.Final;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.injection.At;
+
+@Mixin(targets = "dev.ryanhcode.sable.physics.impl.rapier.RapierPhysicsPipeline", remap = false)
+abstract class StormGeodeContactMixin {
+    @Shadow @Final private Int2ObjectMap<ServerSubLevel> activeSubLevels;
+
+    @WrapOperation(method = "processCollisionEffects", at = @At(value = "INVOKE",
+            target = "Ldev/ryanhcode/sable/physics/impl/rapier/Rapier3D;clearCollisions(J)[D"))
+    private double[] cmi$geodeContacts(long scene, Operation<double[]> original) {
+        double[] contacts = original.call(scene);
+        for (int offset = 0; offset + 14 < contacts.length; offset += 15) {
+            int first = (int) contacts[offset];
+            int second = (int) contacts[offset + 1];
+            int id = first == -1 ? second : second == -1 ? first : -1;
+            if (id == -1) continue;
+            ServerSubLevel body = activeSubLevels.get(id);
+            int point = offset + (first == -1 ? 12 : 9);
+            if (body != null) StormGeodeSable.observeContacts(body, contacts[point], contacts[point + 1], contacts[point + 2]);
+        }
+        return contacts;
+    }
+}
+

@@ -41,8 +41,13 @@ public final class StormDisplayTransferGpuValidation {
             GL.createCapabilities();
             System.out.println("GL_RENDERER=" + GL11.glGetString(GL11.GL_RENDERER));
             if (List.of(args).contains("--renderer-only")) return;
-            if (List.of(args).contains("--ring-only")) {
-                validateStagedRing(List.of(args).contains("--dxr"));
+            if (List.of(args).contains("--dxr-birth")) {
+                verifyDxrBirthAtCapacity();
+                return;
+            }
+            boolean geodes = List.of(args).contains("--geode-only");
+            if (geodes || List.of(args).contains("--ring-only")) {
+                validateStagedGameplay(List.of(args).contains("--dxr"),geodes);
                 return;
             }
             validateOpenGlStatus();
@@ -79,22 +84,106 @@ public final class StormDisplayTransferGpuValidation {
         }
     }
 
-    private static void validateStagedRing(boolean dxr) throws Exception {
+    private static void validateStagedGameplay(boolean dxr,boolean geodes) throws Exception {
         var api=new StormControlNative(dxr);
-        String device=dxr?StormGpuDevices.discoverDxr().getFirst().selection().uuid()
-                :StormGpuDevices.discoverCuda().getFirst().uuid();
+        var devices=dxr?StormGpuDevices.discoverDxr().stream().map(gpu->gpu.selection().uuid()).toList()
+                :List.of(StormGpuDevices.discoverCuda().getFirst().uuid());
+        check(!devices.isEmpty(),"Native GPU enumeration");
+        for(String device:devices) validateStagedGameplay(api,device,geodes);
+    }
+
+    private static void validateStagedGameplay(StormControlNative api,String device,boolean geodes) throws Exception {
         try(var stage=new StormStagedDisplay(CAPACITY)){
-            long worker=dxr?StormDxrNative.create(CAPACITY,device,stage.mappings,2,0,0)
+            long worker=api.dxr()?StormDxrNative.create(CAPACITY,device,stage.mappings,2,0,0)
                     :SpatialNative.createStagedStormControl(CAPACITY,device,stage.mappings,2);
             long deadline=System.nanoTime()+180_000_000_000L;
             try{
-                verifyRingTerrainEdits(api,worker,new StormControlJournal(),0,stage,null,deadline);
+                var journal=new StormControlJournal();
+                if(geodes)verifyGeodeCrew(api,worker,journal,deadline);
+                else verifyRingTerrainEdits(api,worker,journal,0,stage,null,deadline);
+                if(api.dxr())System.out.println("DXR_ACTIVE="+StormGpuDevices.shortModel(StormDxrNative.gpuModel(worker)));
             }finally{
                 while(!api.closeStormControl(worker)){
                     check(System.nanoTime()<deadline,"Staged ring worker retirement");Thread.sleep(1);
                 }
             }
         }
+    }
+
+    private static void verifyGeodeCrew(StormControlNative api,long worker,StormControlJournal journal,
+                                        long deadline) throws Exception {
+        var pages=new java.util.HashMap<StormCollisionPages.Section,StormCollisionPages.Page>();
+        for(int x=-1;x<=1;x++)for(int y=2;y<=5;y++)for(int z=-1;z<=1;z++)
+            pages.put(new StormCollisionPages.Section(x,y,z),new StormCollisionPages.Page(1,StormCollisionPages.AIR,null));
+        int slot=STORM_GEODE_SLOTS-1,id=91;
+        int base=STORM_GEODE_BATCH_OFFSET+slot*8;
+        long scope=StormControlJournal.Command.geodeScope(id,slot);
+        var zero=StormControlJournal.Float4.ZERO;
+        var local=new StormControlJournal.Float4(2,1,0,0);
+        var batch=BufferUtils.createByteBuffer(STORM_DOME_BATCH_BYTES);
+        int bothReadyAt=-1,carryingAt=-1,endedAt=-1;
+        for(int i=0;i<150;i++){
+            var commands=new ArrayList<StormControlJournal.Command>();
+            if(i==0){
+                commands.add(StormControlJournal.Command.lifecycle(true));
+                commands.add(StormControlJournal.Command.spawn(0,MEMBERS,false));
+            }else {
+                int phase=endedAt>=0?0:carryingAt>=0?STORM_GEODE_CARRY:STORM_GEODE_GATHER;
+                if(endedAt<0||i==endedAt+1)commands.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_STATE,0,1,phase,scope,
+                        new StormControlJournal.Float4(0,46,0,6),new StormControlJournal.Float4(0,64,0,47)));
+                if(i==1){
+                    commands.add(StormControlJournal.Command.geodeSeat(scope,0,0,local));
+                    commands.add(StormControlJournal.Command.geodeSeat(scope,1,2,local));
+                }
+                if(bothReadyAt>=0&&i==bothReadyAt+1)
+                    commands.add(StormControlJournal.Command.geodeSeat(scope,1,STORM_GEODE_RELEASE,zero));
+                if(carryingAt>=0&&endedAt<0){
+                    float half=(float)Math.sqrt(.5);
+                    commands.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_POSE,0,1,0,scope,
+                            new StormControlJournal.Float4(8,57,-2,0),new StormControlJournal.Float4(0,half,0,half)));
+                    commands.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_MOTION,0,1,0,scope,zero,zero));
+                }
+            }
+            var players=List.of(new StormControlJournal.Float4(8,58,-4,57));
+            journal.appendWorldSample(20+i,new StormControlJournal.Parameters(1,true,MEMBERS,19,0,64,0,2,
+                    0,0,0,1,1+i*.05f,6,false),commands,i==0?StormControlTerrain.capture(pages):null,
+                    StormControlJournal.Target.ABSENT,0,players,true,null,List.of(),false);
+            var tick=journal.sendable();
+            var input=BufferUtils.createByteBuffer(tick.bytes());
+            check(api.submitStormTick(worker,input,tick.encode(input),-1,false),"Geode tick submission");
+            journal.sent(tick);
+            while(api.pollStormTick(worker,tick.sequence())==1){
+                check(System.nanoTime()<deadline,"Geode worker timeout");Thread.sleep(1);
+            }
+            check(api.pollStormTick(worker,tick.sequence())==2,api.stormControlDiagnostics(worker));
+            check(api.copyStormDomeBatch(worker,tick.sequence(),batch),"Geode gameplay receipt");
+            check(api.consumeStormTick(worker,tick.sequence())==2,"Geode control receipt");
+            journal.receive(tick.sequence(),true);
+            if(i>0&&carryingAt<0){
+                check(batch.getInt(base)==id&&batch.getInt(base+4)<=MEMBERS,"Gather feedback identity and nonduplicated count");
+                if(bothReadyAt<0&&batch.getInt(base+4)==2)bothReadyAt=i;
+                else if(bothReadyAt>=0){
+                    check(batch.getInt(base+4)==1,"Released seat must stop contributing readiness");
+                    carryingAt=i;
+                }
+            }
+            if(carryingAt>=0&&i>carryingAt){
+                int count=batch.getInt(STORM_POSITION_BATCH_OFFSET);
+                int row=STORM_POSITION_BATCH_OFFSET+16;
+                for(int n=0;n<count;n++,row+=STORM_POSITION_ROW_BYTES){
+                    if(batch.getFloat(row)!=0)continue;
+                    var position=new Vec3(batch.getFloat(row+8),64+batch.getFloat(row+12),batch.getFloat(row+16));
+                    double error=position.distanceTo(new Vec3(8,58,-4));
+                    if(endedAt<0&&error<.75)endedAt=i;
+                    else if(endedAt>=0&&i>=endedAt+8){
+                        check(error>1,"Released crew member should return towards the storm");
+                        System.out.println("Geode slot 64, deep gather, readiness, seat release, rotated carry and return passed");
+                        return;
+                    }
+                }
+            }
+        }
+        throw new AssertionError("Geode crew did not complete: gather="+bothReadyAt+", carry="+carryingAt+", end="+endedAt);
     }
 
     private static void validateOpenGlStatus() {
@@ -231,6 +320,68 @@ public final class StormDisplayTransferGpuValidation {
         }
         check(GL11.glGetError() == GL11.GL_NO_ERROR, "OpenGL DXR display lifecycle");
         System.out.println("Storm DXR display transfer passed");
+    }
+
+    private static void verifyDxrBirthAtCapacity() throws Exception {
+        int capacity=OpenGlStormScene.CAPACITY, population=65536;
+        var render=StormGpuDevices.renderAdapter();
+        var devices=StormGpuDevices.discoverDxr();
+        check(!devices.isEmpty(),"DXR device enumeration");
+        var api=new StormControlNative(true);
+        for(var device:devices){
+            System.out.println("DXR full-capacity birth on "+device.selection().label());
+            try(var staged=new StormStagedDisplay(capacity)){
+                long worker=StormDxrNative.create(capacity,device.selection().uuid(),staged.mappings,2,0,0);
+                long deadline=System.nanoTime()+90_000_000_000L;
+                try{
+                    var journal=new StormControlJournal();
+                    var pages=new java.util.HashMap<StormCollisionPages.Section,StormCollisionPages.Page>();
+                    for(int x=-7;x<=7;x++)for(int z=-7;z<=7;z++) {
+                        pages.put(new StormCollisionPages.Section(x,3,z),new StormCollisionPages.Page(1,StormCollisionPages.SOLID,null));
+                        for(int y=4;y<=7;y++)pages.put(new StormCollisionPages.Section(x,y,z),
+                                new StormCollisionPages.Page(1,StormCollisionPages.AIR,null));
+                    }
+                    for(int i=0;i<3;i++){
+                        var commands=i==0?List.of(StormControlJournal.Command.lifecycle(true),
+                                StormControlJournal.Command.spawn(0,population,false)):List.<StormControlJournal.Command>of();
+                        journal.appendWorldSample(30+i,new StormControlJournal.Parameters(2,true,population,19,0,72,0,90,
+                                0,0,0,1,.05f*i,13,false),commands,i==0?StormControlTerrain.capture(pages):null,
+                                StormControlJournal.Target.ABSENT,0,List.of(new StormControlJournal.Float4(0,73,0,72)),
+                                i==0,null,List.of(),true);
+                        var tick=journal.sendable();
+                        var input=BufferUtils.createByteBuffer(tick.bytes());
+                        check(api.submitStormTick(worker,input,tick.encode(input),i,false),"DXR birth submission");
+                        journal.sent(tick);
+                        while(api.pollStormTick(worker,tick.sequence())==1){
+                            check(System.nanoTime()<deadline,"DXR birth timeout");Thread.sleep(1);
+                        }
+                        check(api.consumeStormTick(worker,tick.sequence())==2,api.stormControlDiagnostics(worker));
+                        journal.receive(tick.sequence(),true);
+                        long[] meta=new long[2];
+                        while(api.stagedStormDisplayTime(worker,i,tick.sequence(),meta)<0){
+                            check(System.nanoTime()<deadline,"DXR birth staged readback timeout");Thread.sleep(1);
+                        }
+                        check(meta[0]==population,"DXR birth did not publish all members");
+                        staged.upload(i,(int)meta[0],meta[1]);
+                        var displayed=BufferUtils.createByteBuffer(STORM_DISPLAY_HEADER_BYTES);
+                        GL45.glGetNamedBufferSubData(staged.buffer(i),0,displayed);
+                        check(displayed.getInt(8)==population&&displayed.getInt(STORM_DISPLAY_READY_OFFSET)==1,
+                                "DXR birth was not uploaded to the OpenGL display");
+                        long fence=GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE,0);
+                        try{
+                            while(!api.recycleStormDisplay(worker,i,tick.sequence(),fence)){
+                                check(System.nanoTime()<deadline,"DXR birth display retirement");Thread.sleep(1);
+                            }
+                        }finally{GL32.glDeleteSync(fence);}
+                    }
+                    System.out.println("DXR first three snapshots passed with "+population+" members; same adapter="+(device.luid()==render.luid()));
+                }finally{
+                    while(!api.closeStormControl(worker)){
+                        check(System.nanoTime()<deadline,"DXR birth worker retirement");Thread.sleep(1);
+                    }
+                }
+            }
+        }
     }
 
     private static List<ByteBuffer> exercise(StormControlNative api, long worker, long bridge, StormStagedDisplay staged,

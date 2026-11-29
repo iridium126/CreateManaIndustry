@@ -10,36 +10,40 @@ uint cmiDomeFlowWord(uint at){return CMI_STATE(starStateWrite,at);}
 #pragma cmi_include chunks/dome_gather.glsl
 #pragma cmi_include chunks/dome_path_state.glsl
 #pragma cmi_include chunks/dome_path_segment.glsl
+#pragma cmi_include chunks/storm_geode.glsl
 uint cmiNavigationMode(uint member){uint mode=CMI_STATE(starStateWrite,cmiNavigationExtra(member));if(mode!=0u)return mode;uint a=cmiStarWord(16u+member);return a!=0u&&cmiDome(cmiStarBase(cmiStarSlot(a)))?1u:0u;}
 bool cmiDomePathActive(uint member){
  if(member>=131072u)return false;uint record=cmiNavigationRecord(member),assignment=cmiStarWord(16u+member),phase=CMI_STATE(starStateWrite,member*2u+1u)&255u,mode=cmiNavigationMode(member);
+ if(mode==3u)return cmiGeodeIdentity(member)!=0u&&cmiGeodeIdentity(member)==CMI_STATE(starStateWrite,record);
  if(CMI_STATE(starStateWrite,member*2u)!=CMI_STATE(starStateWrite,record))return false;
  if(mode==2u)return phase==6u&&(cmiStarWord(201456u+member/32u)&(1u<<(member&31u)))==0u&&(assignment==0u||(uint(cmiStarVec(cmiStarBase(cmiStarSlot(assignment))).x+.5)==CMI_STATE(starStateWrite,record)));
  return mode==1u&&assignment!=0u&&cmiDome(cmiStarBase(cmiStarSlot(assignment)))&&cmiStarVec(cmiStarBase(cmiStarSlot(assignment))+20u).y==1.&&phase==1u&&uint(cmiStarVec(cmiStarBase(cmiStarSlot(assignment))).x+.5)==CMI_STATE(starStateWrite,record);
 }
-shared uint requestWords[4096],scheduledCount,queuedCount,requestsRemaining,classCount[2];
+shared uint requestWords[4096],scheduledCount,queuedCount,requestsRemaining,classCount[3];
 bool cmiDomePathTaskValid(uint task,uint member){
  uint record=cmiNavigationRecord(member),extra=cmiNavigationExtra(member);
  vec3 goal=vec3(uintBitsToFloat(CMI_STATE(starStateWrite,extra+8u)),uintBitsToFloat(CMI_STATE(starStateWrite,extra+9u)),uintBitsToFloat(CMI_STATE(starStateWrite,extra+10u)));
  vec3 saved=vec3(uintBitsToFloat(CMI_STATE(starStateWrite,task+5u)),uintBitsToFloat(CMI_STATE(starStateWrite,task+6u)),uintBitsToFloat(CMI_STATE(starStateWrite,task+7u)));
  return cmiDomePathActive(member)&&CMI_STATE(starStateWrite,record)==CMI_STATE(starStateWrite,task+1u)
   &&(CMI_STATE(starStateWrite,record+1u)&15u)==CMI_DOME_PATH_SEARCHING&&CMI_STATE(starStateWrite,record+3u)==CMI_STATE(starStateWrite,task+8u)
-  &&CMI_STATE(starStateWrite,record+2u)==CMI_STATE(starStateWrite,task+16u)&&(cmiNavigationMode(member)!=2u||distance(goal,saved)<=2.);
+  &&CMI_STATE(starStateWrite,record+2u)==CMI_STATE(starStateWrite,task+16u)&&(cmiNavigationMode(member)<2u||distance(goal,saved)<=2.);
 }
 void cmiDomePathSchedule(){
  uint lane=gl_LocalInvocationID.x,control=CMI_DOME_PATH_CONTROL;
  if(lane<8u)CMI_STATE(starStateWrite,control+8u+lane)=0u;
- if(lane==0u){scheduledCount=0u;queuedCount=0u;requestsRemaining=CMI_STATE(starStateWrite,control+1u);classCount[0]=0u;classCount[1]=0u;CMI_STATE(starStateWrite,control+4u)=0u;CMI_STATE(starStateWrite,control+5u)=1u;CMI_STATE(starStateWrite,control+6u)=1u;pathDispatch.groups=0u;pathDispatch.rows=1u;pathDispatch.slices=1u;}
+ if(lane==0u){scheduledCount=0u;queuedCount=0u;requestsRemaining=CMI_STATE(starStateWrite,control+1u);classCount[0]=0u;classCount[1]=0u;classCount[2]=0u;CMI_STATE(starStateWrite,control+4u)=0u;CMI_STATE(starStateWrite,control+5u)=1u;CMI_STATE(starStateWrite,control+6u)=1u;pathDispatch.groups=0u;pathDispatch.rows=1u;pathDispatch.slices=1u;}
  barrier();
  if(CMI_STATE(starStateWrite,control+1u)==0u&&CMI_STATE(starStateWrite,control+2u)==0u)return;
  bool pending=CMI_STATE(starStateWrite,control+1u)!=0u;
- for(uint word=lane;word<4096u;word+=128u){uint mask=pending?CMI_STATE(starStateWrite,CMI_DOME_PATH_REQUESTS+word):0u;requestWords[word]=mask;while(mask!=0u){uint bit=uint(findLSB(mask)),member=word*32u+bit;mask&=mask-1u;if(!cmiDomePathActive(member)){requestWords[word]&=~(1u<<bit);continue;}uint mode=cmiNavigationMode(member);if(mode>0u&&mode<=2u)atomicAdd(classCount[mode-1u],1u);}}
- memoryBarrierBuffer();barrier();if(lane==0u)requestsRemaining=classCount[0]+classCount[1];barrier();
+ for(uint word=lane;word<4096u;word+=128u){uint mask=pending?CMI_STATE(starStateWrite,CMI_DOME_PATH_REQUESTS+word):0u;requestWords[word]=mask;while(mask!=0u){uint bit=uint(findLSB(mask)),member=word*32u+bit;mask&=mask-1u;if(!cmiDomePathActive(member)){requestWords[word]&=~(1u<<bit);continue;}uint mode=cmiNavigationMode(member);if(mode>0u&&mode<=3u)atomicAdd(classCount[mode-1u],1u);}}
+ memoryBarrierBuffer();barrier();if(lane==0u)requestsRemaining=classCount[0]+classCount[1]+classCount[2];barrier();
  uint task=CMI_DOME_PATH_TASKS+lane*CMI_DOME_PATH_TASK_WORDS;
- if(CMI_STATE(starStateWrite,task)!=0u&&!cmiDomePathTaskValid(task,CMI_STATE(starStateWrite,task)-1u)){uint record=cmiNavigationRecord(CMI_STATE(starStateWrite,task)-1u);CMI_STATE(starStateWrite,record+1u)&=0xffff8000u;CMI_STATE(starStateWrite,task)=0u;}
+ if(CMI_STATE(starStateWrite,task)!=0u){uint member=CMI_STATE(starStateWrite,task)-1u;if(!cmiDomePathTaskValid(task,member)||(cmiNavigationMode(member)==3u&&classCount[0]+classCount[1]>=112u)){uint record=cmiNavigationRecord(member);CMI_STATE(starStateWrite,record+1u)&=0xffff8000u;CMI_STATE(starStateWrite,task)=0u;}}
  memoryBarrierBuffer();barrier();
  if(CMI_STATE(starStateWrite,task)==0u&&pending){
   bool selected=false;uint preferred=classCount[0]>0u&&classCount[1]>0u?(lane<min(96u,classCount[0])?1u:lane>=96u&&lane<96u+min(32u,classCount[1])?2u:classCount[0]>96u?1u:2u):(classCount[0]>0u?1u:2u),rotation=CMI_STATE(starStateWrite,control)%4u;
+  if(lane>=112u&&classCount[2]>0u&&classCount[0]+classCount[1]<112u)preferred=3u;
+  if(classCount[preferred-1u]==0u)selected=true;
   for(uint pass=0u;pass<4u&&!selected&&requestsRemaining!=0u;pass++){
    uint slot=(lane+rotation+pass)%4u;
    for(uint scan=0u;scan<4096u&&!selected&&requestsRemaining!=0u;scan++){

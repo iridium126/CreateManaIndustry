@@ -184,6 +184,9 @@ public final class StarfallColumnGameTests {
             double oldChance=ServerConfig.stormStarfallChance,oldInterval=ServerConfig.stormStarfallInterval;int oldCapacity=ServerConfig.stormStarfallMaxActiveColumns;
             try{ServerConfig.stormStarfallChance=1;ServerConfig.stormStarfallInterval=.5;ServerConfig.stormStarfallMaxActiveColumns=1;
                 long tick=h.getLevel().getGameTime();
+                // These fake players are outside the test structure's forced chunks.
+                // Reestablish both landing chunks so the test measures draw order, not terrain fallback.
+                for (var candidate : candidates) h.getLevel().getChunkAt(candidate.blockPosition());
                 var due=f.data.active?draw.due(StormAttackKind.COLUMNS,candidates,net.minecraft.server.level.ServerPlayer::getUUID,tick,()->0.0,new StormAttackStats()):List.<net.minecraft.server.level.ServerPlayer>of();
                 f.columns.tick(h.getLevel(),f.data,f.packet.centerX(),f.packet.centerZ(),due,f.reserved,ids::incrementAndGet,p->{});
             }finally{ServerConfig.stormStarfallChance=oldChance;ServerConfig.stormStarfallInterval=oldInterval;ServerConfig.stormStarfallMaxActiveColumns=oldCapacity;}

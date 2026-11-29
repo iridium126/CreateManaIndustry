@@ -5,6 +5,7 @@ import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -38,10 +39,14 @@ final class StormRingBeam {
     }
 
     boolean advance(ServerLevel level, long now, List<BlockPos> removed) {
+        return advance(level, now, true, point -> removed.addAll(StormBlast.explode(level, point)));
+    }
+
+    boolean advance(ServerLevel level, long now, boolean directDamage, Consumer<Vec3> blast) {
         double age = (now - shot.tick()) / 20.0;
         double next = Math.min(shot.distance(), age * BEAM_SPEED);
         if (next > head) {
-            damagePlayers(level, origin.add(axis.scale(Math.max(0, head))), origin.add(axis.scale(next)), hitPlayers);
+            if (directDamage) damagePlayers(level, origin.add(axis.scale(Math.max(0, head))), origin.add(axis.scale(next)), hitPlayers);
             head = next;
         }
         if (!impacted && head >= shot.distance()) {
@@ -50,7 +55,7 @@ final class StormRingBeam {
                 var pos = block.getBlockPos();
                 var shape = level.getBlockState(pos).getCollisionShape(level, pos);
                 var hit = shape.clip(origin, block.getLocation().add(axis.scale(.001)), pos);
-                if (hit != null) removed.addAll(StormBlast.explode(level, hit.getLocation()));
+                if (hit != null) blast.accept(hit.getLocation());
             }
         }
         return age < shot.distance() / BEAM_SPEED + HOLD + FADE;

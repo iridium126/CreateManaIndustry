@@ -271,12 +271,29 @@
             }
             if(uStarfallEnabled&&cmiStormVoxel&&!cmiOuterFlight){uint member=cmiStarMember(p0.w);if(member<131072u){uint actual=CMI_STATE(starStateWrite,member*2u+1u)&255u,id=CMI_STATE(starStateWrite,member*2u);
                 if(!waveEngaged&&actual==6u&&id!=0u&&(cmiStarWord(201456u+member/32u)&(1u<<(member&31u)))==0u){cmiNavigationReturnIdentity(member,id);vec3 navigated=cmiNavigationSteer(member,pos,target,candidate,ordinaryCap);candidate=cmiNavigationApplied?cmiGatherVelocity(vel,navigated,ordinaryCap,uDt):navigated;}
-                else if(CMI_STATE(starStateWrite,cmiNavigationExtra(member))!=0u)cmiNavigationCancel(member);
+                else if(CMI_STATE(starStateWrite,cmiNavigationExtra(member))!=0u&&CMI_STATE(starStateWrite,cmiNavigationExtra(member))!=3u)cmiNavigationCancel(member);
             }}
             vel=candidate;
         }
 #ifdef CMI_RING_REPORT
         if(!cmiOuterFlight){
+            uint geodeMember=cmiStarMember(p0.w);
+            vec3 geodeTarget, geodeReference;
+            bool geodeArrived;
+            if(cmiGeodeTarget(geodeMember,pos,geodeTarget,geodeReference,geodeArrived)){
+                vec3 desired=geodeReference+(geodeTarget-pos)*4.;
+                float speed=length(desired);
+                if(speed>13.)desired*=13./speed;
+                if(uStarfallEnabled&&cmiStormVoxel){
+                    cmiNavigationIdentity(geodeMember,cmiGeodeIdentity(geodeMember),3u);
+                    desired=cmiNavigationSteer(geodeMember,pos,geodeTarget,desired,13.);
+                }
+                vel=mix(cmiManaPrior,desired,min(1.,10.*uDt));
+                spMaxV=13.;
+                if(geodeArrived)cmiGeodeReport(geodeMember);
+            }else if(uStarfallEnabled&&geodeMember<131072u&&CMI_STATE(starStateWrite,cmiNavigationExtra(geodeMember))==3u){
+                cmiNavigationCancel(geodeMember);
+            }
             cmiManaRing=cmiRingSample(cmiStarMember(p0.w),cmiManaTarget,cmiManaReference,cmiManaAxis,cmiManaPhase);
             if(cmiManaRing!=0u){
                 vec3 desired=cmiManaReference+(cmiManaTarget-pos)*4.;

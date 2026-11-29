@@ -1,0 +1,219 @@
+package com.iridium126.createmanaindustry.content.allaystorm;
+
+import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicketType;
+import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData;
+import dev.ryanhcode.sable.platform.SableEventPlatform;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
+import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Consumer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Unit;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3d;
+import org.joml.Vector3dc;
+
+/** This linkage boundary is only used when Sable is installed. */
+public final class StormGeodeSable {
+    private static final String KEY = "createmanaindustry:storm_geode";
+    private static final Map<ServerLevel, Map<UUID, Body>> BY_LEVEL = new IdentityHashMap<>();
+    private static boolean initialized;
+
+    private StormGeodeSable() {}
+
+    public static void installIfPresent() {
+        if (net.neoforged.fml.ModList.get().isLoaded("sable")) install();
+    }
+
+    private static void install() {
+        if (initialized) return;
+        Tickets.TYPE.name();
+        SableEventPlatform.INSTANCE.onPhysicsTick(StormGeodeSable::physics);
+        initialized = true;
+    }
+
+    static boolean ready(ServerLevel level) {
+        install();
+        return SubLevelContainer.getContainer(level) != null
+                && SubLevelContainer.getContainer(level).physicsSystem().getPipeline()
+                    .getClass().getName().endsWith(".RapierPhysicsPipeline");
+    }
+
+    static Body assemble(ServerLevel level, BlockPos anchor, java.util.List<BlockPos> blocks) {
+        var min = new BlockPos.MutableBlockPos(anchor.getX(), anchor.getY(), anchor.getZ());
+        var max = new BlockPos.MutableBlockPos(anchor.getX(), anchor.getY(), anchor.getZ());
+        for (BlockPos pos : blocks) {
+            min.set(Math.min(min.getX(), pos.getX()), Math.min(min.getY(), pos.getY()), Math.min(min.getZ(), pos.getZ()));
+            max.set(Math.max(max.getX(), pos.getX()), Math.max(max.getY(), pos.getY()), Math.max(max.getZ(), pos.getZ()));
+        }
+        var bounds = new BoundingBox3i(min.getX(), min.getY(), min.getZ(), max.getX(), max.getY(), max.getZ());
+        var sub = SubLevelAssemblyHelper.assembleBlocks(level, anchor, blocks, bounds);
+        return wrap(level, sub);
+    }
+
+    static Body find(ServerLevel level, UUID id) {
+        var container = SubLevelContainer.getContainer(level);
+        if (container == null || !(container.getSubLevel(id) instanceof ServerSubLevel sub) || sub.isRemoved()) return null;
+        return wrap(level, sub);
+    }
+
+    static void reconcile(ServerLevel level, StormGeodeData saved) {
+        var container = SubLevelContainer.getContainer(level);
+        if (container == null) return;
+        for (ServerSubLevel sub : container.getAllSubLevels()) {
+            CompoundTag tag = sub.getUserDataTag();
+            if (!sub.isRemoved() && tag != null && tag.contains(KEY) && tag.getCompound(KEY).contains("Origin")) {
+                saved.add(sub.getUniqueId(), level.dimension().location(), BlockPos.of(tag.getCompound(KEY).getLong("Origin")));
+            }
+        }
+    }
+
+    private static Body wrap(ServerLevel level, ServerSubLevel sub) {
+        return BY_LEVEL.computeIfAbsent(level, unused -> new HashMap<>())
+                .computeIfAbsent(sub.getUniqueId(), unused -> new Body(level, sub));
+    }
+
+    private static void physics(SubLevelPhysicsSystem system, double dt) {
+        var bodies = BY_LEVEL.get(system.getLevel());
+        if (bodies == null) return;
+        for (Body body : bodies.values()) {
+            if (!body.sub.isRemoved() && body.control != null) body.control.accept(new Step(body, system, dt));
+        }
+    }
+
+    static void unload(ServerLevel level) {
+        BY_LEVEL.remove(level);
+    }
+
+    public static void removed(ServerLevel level, ServerSubLevel sub, SubLevelRemovalReason reason) {
+        var bodies = BY_LEVEL.get(level);
+        if (bodies != null) bodies.remove(sub.getUniqueId());
+        if (reason == SubLevelRemovalReason.REMOVED && sub.getUserDataTag() != null
+                && sub.getUserDataTag().contains(KEY)) StormGeodeData.get(level.getServer()).remove(sub.getUniqueId());
+    }
+
+    public static void observeContacts(ServerSubLevel sub, double x, double y, double z) {
+        var bodies = BY_LEVEL.get(sub.getLevel());
+        if (bodies == null) return;
+        Body body = bodies.get(sub.getUniqueId());
+        if (body == null) return;
+        body.grounded = true;
+        if (!body.armed || body.impact != null) return;
+        var pose = sub.logicalPose();
+        var point = pose.orientation().transform(new Vector3d(x, y, z)).add(pose.position());
+        body.impact = vec(point);
+    }
+
+    static Vec3 vec(Vector3dc v) {
+        return new Vec3(v.x(), v.y(), v.z());
+    }
+
+    static final class Body {
+        final ServerLevel level;
+        private final ServerSubLevel sub;
+        Consumer<Step> control;
+        Vec3 impact;
+        boolean grounded;
+        boolean armed;
+
+        Body(ServerLevel level, ServerSubLevel sub) {
+            this.level = level;
+            this.sub = sub;
+        }
+
+        UUID id() { return sub.getUniqueId(); }
+        boolean removed() { return sub.isRemoved(); }
+        Vec3 position() { return vec(sub.logicalPose().position()); }
+        Vec3 rotationPoint() { return vec(sub.logicalPose().rotationPoint()); }
+        BlockPos plotAnchor() { return sub.getPlot().getCenterBlock(); }
+        Vec3 velocity() {
+            var system = SubLevelContainer.getContainer(level).physicsSystem();
+            return vec(system.getPhysicsHandle(sub).getLinearVelocity(new Vector3d()));
+        }
+        Vec3 transform(Vec3 point) {
+            return vec(sub.logicalPose().transformPosition(new Vector3d(point.x, point.y, point.z)));
+        }
+        AABB bounds() {
+            var bounds = sub.boundingBox();
+            return new AABB(bounds.minX(), bounds.minY(), bounds.minZ(), bounds.maxX(), bounds.maxY(), bounds.maxZ());
+        }
+        boolean onTerrain() {
+            if (grounded) return true;
+            var bounds = bounds();
+            int y = net.minecraft.util.Mth.floor(bounds.minY - .15);
+            for (int x = net.minecraft.util.Mth.floor(bounds.minX); x <= bounds.maxX; x++) {
+                for (int z = net.minecraft.util.Mth.floor(bounds.minZ); z <= bounds.maxZ; z++) {
+                    var pos = new BlockPos(x, y, z);
+                    if (level.hasChunkAt(pos) && !level.getBlockState(pos).getCollisionShape(level, pos).isEmpty())
+                        return grounded = true;
+                }
+            }
+            return false;
+        }
+        void retain(boolean retain) {
+            var container = SubLevelContainer.getContainer(level);
+            if (retain) container.addForceLoadTicket(sub, Tickets.TYPE, Unit.INSTANCE);
+            else container.removeForceLoadTicket(sub, Tickets.TYPE, Unit.INSTANCE);
+        }
+        void persist(CompoundTag tag) {
+            var data = sub.getUserDataTag();
+            if (data == null) {
+                data = new CompoundTag();
+                sub.setUserDataTag(data);
+            }
+            data.put(KEY, tag);
+        }
+        CompoundTag data() {
+            CompoundTag data = sub.getUserDataTag();
+            return data == null ? new CompoundTag() : data.getCompound(KEY);
+        }
+        void forget() {
+            var bodies = BY_LEVEL.get(level);
+            if (bodies != null) bodies.remove(id());
+        }
+        void remove() {
+            retain(false);
+            SubLevelContainer.getContainer(level).removeSubLevel(sub, SubLevelRemovalReason.REMOVED);
+            forget();
+        }
+    }
+
+    static final class Step {
+        final Body body;
+        final double dt;
+        final Vec3 gravity;
+        final double drag;
+        private final SubLevelPhysicsSystem system;
+
+        Step(Body body, SubLevelPhysicsSystem system, double dt) {
+            this.body = body;
+            this.system = system;
+            this.dt = dt;
+            gravity = vec(DimensionPhysicsData.getGravity(system.getLevel()));
+            drag = DimensionPhysicsData.getUniversalDrag(system.getLevel());
+        }
+
+        void impulse(Vec3 worldImpulsePerMass) {
+            var local = body.sub.logicalPose().orientation().transformInverse(
+                    new Vector3d(worldImpulsePerMass.x, worldImpulsePerMass.y, worldImpulsePerMass.z));
+            local.mul(body.sub.getMassTracker().getMass());
+            system.getPhysicsHandle(body.sub).applyLinearImpulse(local);
+        }
+    }
+
+    private static final class Tickets {
+        static final SubLevelLoadingTicketType<Unit> TYPE = SubLevelLoadingTicketType.create(
+                net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("createmanaindustry", "storm_geode"), Unit.CODEC);
+    }
+}
+

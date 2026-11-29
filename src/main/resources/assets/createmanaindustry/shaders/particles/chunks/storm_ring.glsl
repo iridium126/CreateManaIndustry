@@ -1,4 +1,7 @@
-// Word layout is shared with StormRingClient. The last 64 words are per-frame rank masks.
+// Word layout is shared with StormRingClient. The last 192 words are per-frame rank masks.
+const uint CMI_RING_CAPACITY = 192u;
+const uint CMI_RING_FRAME_OFFSET = 131072u;
+const uint CMI_RING_READY_OFFSET = CMI_RING_FRAME_OFFSET + CMI_RING_CAPACITY * 16u;
 #ifdef CMI_RING_REPORT
 layout(r32ui,binding=7) uniform uimageBuffer cmiStormRing;
 uniform bool uStormRingReport;
@@ -21,8 +24,8 @@ float cmiRingElapsed(float now, float start) {
 uint cmiRingSample(uint member, out vec3 target, out vec3 reference, out vec3 axis, out uint phase) {
     if (!uStormRingEnabled || member >= 131072u) return 0u;
     uint assignment = imageLoad(cmiStormRing,int(member)).x, slot = assignment & 255u;
-    if (slot == 0u || slot > 64u) return 0u;
-    uint at = 131072u + (slot-1u)*16u;
+    if (slot == 0u || slot > CMI_RING_CAPACITY) return 0u;
+    uint at = CMI_RING_FRAME_OFFSET + (slot-1u)*16u;
     vec4 center = cmiRingRow(at), a = cmiRingRow(at+4u), right = cmiRingRow(at+8u), travel = cmiRingRow(at+12u);
     float age = cmiRingElapsed(uStormRingSeconds, a.w);
     phase = uint(right.w);
@@ -40,6 +43,6 @@ uint cmiRingSample(uint member, out vec3 target, out vec3 reference, out vec3 ax
 void cmiRingReport(uint assignment, uint phase, vec3 pos, vec3 vel, vec3 target, vec3 reference) {
     if (!uStormRingReport || assignment == 0u || phase != 3u) return;
     if (distance(pos,target) <= .4 && distance(vel,reference) <= 1.)
-        imageAtomicOr(cmiStormRing,int(132096u+(assignment&255u)-1u),1u<<(assignment>>8u));
+        imageAtomicOr(cmiStormRing,int(CMI_RING_READY_OFFSET+(assignment&255u)-1u),1u<<(assignment>>8u));
 }
 #endif

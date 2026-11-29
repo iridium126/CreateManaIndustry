@@ -111,7 +111,7 @@ __device__ __noinline__ void findStormRoute(StormCollision& terrain,StormRoute& 
     path.count=count;
 }
 __device__ NavigationResult navigateStorm(StormCollision& terrain,StormRoute& path,uint32_t* searches,
-        uint64_t tick,unsigned member,vec3 pos,vec3 goal,vec3 desired,float cap) {
+        uint64_t tick,unsigned member,vec3 pos,vec3 goal,vec3 desired,float cap,bool geode=false) {
     float remaining=length(goal-pos);
     auto forward=unit(goal-pos,vec3(0.f));
     auto direct=pathSegment(terrain,pos,pos+forward*fminf(2.f,remaining));
@@ -125,7 +125,7 @@ __device__ NavigationResult navigateStorm(StormCollision& terrain,StormRoute& pa
     if(direct==CorridorBlocked){
         path.blockedSeconds+=.05f;
         if(path.next>=path.count&&path.blockedSeconds>=.1f&&tick>=path.retryAt
-            &&atomicAdd(searches,1u)<128u){
+            &&(!geode||atomicAdd(searches+2,1u)<16u)&&atomicAdd(searches,1u)<128u){
             findStormRoute(terrain,path,pos,goal);
             path.retryAt=tick+10u;
         }

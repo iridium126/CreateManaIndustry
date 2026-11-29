@@ -8,7 +8,7 @@ bool cmiNavigationPathFollow(uint member,vec3 pos,vec3 reference,out vec3 waypoi
  uint status=flags&15u;if(status!=CMI_DOME_PATH_READY&&status!=CMI_DOME_PATH_NO_ROUTE)return false;
  vec3 base=vec3(uintBitsToFloat(CMI_STATE(starStateWrite,record+9u)),uintBitsToFloat(CMI_STATE(starStateWrite,record+10u)),uintBitsToFloat(CMI_STATE(starStateWrite,record+11u)));
  vec3 goal=vec3(uintBitsToFloat(CMI_STATE(starStateWrite,extra+12u)),uintBitsToFloat(CMI_STATE(starStateWrite,extra+13u)),uintBitsToFloat(CMI_STATE(starStateWrite,extra+14u)));
- if(cmiStormElapsed(cmiNavigationTime(member),uintBitsToFloat(CMI_STATE(starStateWrite,record+8u)))>1.||any(lessThan(pos,base-vec3(.25)))||any(greaterThan(pos,base+vec3(7.25)))||(CMI_STATE(starStateWrite,extra)==2u&&distance(reference,goal)>2.)){CMI_STATE(starStateWrite,record+1u)=flags&0xffff8000u;atomicAdd(CMI_STATE(starStateWrite,CMI_DOME_PATH_CONTROL+25u),1u);return false;}
+ if(cmiStormElapsed(cmiNavigationTime(member),uintBitsToFloat(CMI_STATE(starStateWrite,record+8u)))>1.||any(lessThan(pos,base-vec3(.25)))||any(greaterThan(pos,base+vec3(7.25)))||(CMI_STATE(starStateWrite,extra)>=2u&&distance(reference,goal)>2.)){CMI_STATE(starStateWrite,record+1u)=flags&0xffff8000u;atomicAdd(CMI_STATE(starStateWrite,CMI_DOME_PATH_CONTROL+25u),1u);return false;}
  if(status!=CMI_DOME_PATH_READY)return false;
  float remaining=distance(pos,reference),reach=min(2.,remaining);
  if(remaining<.00001||cmiDomeCorridor(pos,(reference-pos)/remaining,reach)>=reach){CMI_STATE(starStateWrite,record+1u)=flags&0xffff8000u;return false;}

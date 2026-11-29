@@ -33,10 +33,11 @@ final class NativeStormControl {
     record OuterFeedback(long identity,int[] rows) {}
     record PositionFeedback(long identity,long tick,float[] rows) {}
     record FeatherFeedback(long identity,float[] rows) {}
+    record GeodeFeedback(long identity,int[] ids,int[] counts) {}
     record SnapshotFeedback(long identity,long tick,float seconds,ClientboundStormColumnSnapshotRequest request,float[] values) {}
     private record Batches(List<RegionalFeedback> regional,List<ColumnFeedback> columns,OuterFeedback outer,
-                           PositionFeedback positions,List<SnapshotFeedback> snapshots) {
-        private static final Batches EMPTY=new Batches(List.of(),List.of(),null,null,List.of());
+                           PositionFeedback positions,List<SnapshotFeedback> snapshots,GeodeFeedback geodes) {
+        private static final Batches EMPTY=new Batches(List.of(),List.of(),null,null,List.of(),null);
     }
     private static final class DisplaySlot {
         final int index;
@@ -71,6 +72,7 @@ final class NativeStormControl {
     private final Consumer<PositionFeedback> positionFeedback;
     private final Consumer<FeatherFeedback> featherFeedback;
     private final Consumer<SnapshotFeedback> snapshotFeedback;
+    private final Consumer<GeodeFeedback> geodeFeedback;
     private final ByteBuffer domeResult;
     private final DisplaySlot[] displaySlots=new DisplaySlot[RT_SLOTS];
     private DisplaySlot published;
@@ -113,7 +115,7 @@ final class NativeStormControl {
     NativeStormControl(int capacity,StormGpuDevices.Route selection,StormControlJournal journal,Consumer<RegionalFeedback> feedback,
                        Consumer<ColumnFeedback> columnFeedback,Consumer<OuterFeedback> outerFeedback,
                        Consumer<PositionFeedback> positionFeedback,Consumer<SnapshotFeedback> snapshotFeedback,
-                       Consumer<FeatherFeedback> featherFeedback) throws java.io.IOException{
+                       Consumer<FeatherFeedback> featherFeedback,Consumer<GeodeFeedback> geodeFeedback) throws java.io.IOException{
         this.journal=journal;
         this.feedback=feedback;
         this.columnFeedback=columnFeedback;
@@ -121,6 +123,7 @@ final class NativeStormControl {
         this.positionFeedback=positionFeedback;
         this.snapshotFeedback=snapshotFeedback;
         this.featherFeedback=featherFeedback;
+        this.geodeFeedback=geodeFeedback;
         nativeApi=new StormControlNative(selection.dxr());
         if(selection.dxr()) StormDxrNative.load();
         else SpatialNative.load(ParticleNativeModules.prepareOptix());
@@ -236,7 +239,19 @@ final class NativeStormControl {
             snapshots.add(new SnapshotFeedback(tick.parameters().identity(),tick.gameTime(),tick.parameters().seconds(),
                     tick.columnCaptures().get(capture).request(),values));
         }
-        return new Batches(result,columns,outer,positions,snapshots);
+        GeodeFeedback geodes=null;
+        if(tick.geodeWork()){
+            for(int slot=0;slot<STORM_GEODE_SLOTS;slot++){
+                int offset=STORM_GEODE_BATCH_OFFSET+slot*2*Integer.BYTES;
+                int count=domeResult.getInt(offset+Integer.BYTES);
+                if(count==0)continue;
+                if(geodes==null)geodes=new GeodeFeedback(tick.parameters().identity(),
+                        new int[STORM_GEODE_SLOTS],new int[STORM_GEODE_SLOTS]);
+                geodes.ids()[slot]=domeResult.getInt(offset);
+                geodes.counts()[slot]=count;
+            }
+        }
+        return new Batches(result,columns,outer,positions,snapshots,geodes);
     }
     private Hit hit(int offset){
         int target=domeResult.getInt(offset);
@@ -366,6 +381,7 @@ final class NativeStormControl {
                     if(batch.outer()!=null)outerFeedback.accept(batch.outer());
                     if(batch.positions()!=null)positionFeedback.accept(batch.positions());
                     if(feather!=null)featherFeedback.accept(feather);
+                    if(batch.geodes()!=null)geodeFeedback.accept(batch.geodes());
                     batch.snapshots().forEach(snapshotFeedback);
                 }catch(RuntimeException|LinkageError error){stop(error.toString());}
             }

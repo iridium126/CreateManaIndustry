@@ -2,7 +2,8 @@
 bool cmiNavigationApplied=false,cmiNavigationKnownBlocked=false,cmiNavigationCoverageUnknown=false;
 vec3 cmiNavigationReference=vec3(0);uint cmiNavigationCurrentMember=131072u;
 void cmiNavigationCancel(uint member){uint record=cmiNavigationRecord(member),extra=cmiNavigationExtra(member);CMI_STATE(starStateWrite,record+1u)=member<<15u;CMI_STATE(starStateWrite,extra)=0u;if((atomicAnd(CMI_STATE(starStateWrite,CMI_DOME_PATH_REQUESTS+member/32u),~(1u<<(member&31u)))&(1u<<(member&31u)))!=0u)atomicAdd(CMI_STATE(starStateWrite,CMI_DOME_PATH_CONTROL+1u),0xffffffffu);}
-void cmiNavigationReturnIdentity(uint member,uint id){uint record=cmiNavigationRecord(member),extra=cmiNavigationExtra(member);if(CMI_STATE(starStateWrite,record)!=id||CMI_STATE(starStateWrite,extra)!=2u){cmiNavigationCancel(member);for(uint k=0u;k<16u;k++)CMI_STATE(starStateWrite,extra+k)=0u;CMI_STATE(starStateWrite,extra)=2u;CMI_STATE(starStateWrite,record)=id;CMI_STATE(starStateWrite,record+2u)=floatBitsToUint(-1000000.);CMI_STATE(starStateWrite,record+3u)=id;}}
+void cmiNavigationIdentity(uint member,uint id,uint mode){uint record=cmiNavigationRecord(member),extra=cmiNavigationExtra(member);if(CMI_STATE(starStateWrite,record)!=id||CMI_STATE(starStateWrite,extra)!=mode){cmiNavigationCancel(member);for(uint k=0u;k<16u;k++)CMI_STATE(starStateWrite,extra+k)=0u;CMI_STATE(starStateWrite,extra)=mode;CMI_STATE(starStateWrite,record)=id;CMI_STATE(starStateWrite,record+2u)=floatBitsToUint(-1000000.);CMI_STATE(starStateWrite,record+3u)=id;}}
+void cmiNavigationReturnIdentity(uint member,uint id){cmiNavigationIdentity(member,id,2u);}
 vec3 cmiNavigationAvoid(uint member,vec3 pos,vec3 desired,float cap){
  uint extra=cmiNavigationExtra(member);float speed=length(desired);if(speed<.00001)return vec3(0);
  vec3 forward=desired/speed;float reach=min(2.,max(.25,speed*speed/36.+.1)),clear=cmiDomeCorridor(pos,forward,reach);

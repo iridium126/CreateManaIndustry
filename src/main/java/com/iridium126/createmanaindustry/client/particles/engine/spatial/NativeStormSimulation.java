@@ -3,6 +3,7 @@ package com.iridium126.createmanaindustry.client.particles.engine.spatial;
 import com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime;
 import com.iridium126.createmanaindustry.client.allaystorm.ColumnSnapshotClient;
 import com.iridium126.createmanaindustry.client.allaystorm.StormFeedback;
+import com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient;
 import com.iridium126.createmanaindustry.infrastructure.config.ClientConfig;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -67,6 +68,10 @@ public final class NativeStormSimulation {
         if(batch.identity()==inputs.generation()&&storm.identity()!=null)
             com.iridium126.createmanaindustry.client.particles.engine.AllayFeatherGpu.INSTANCE.acceptNativeImpacts(storm.identity(),batch.rows());
     }
+    private void acceptGeodes(NativeStormControl.GeodeFeedback batch){
+        if(batch.identity()==inputs.generation()&&storm.ringAuthority())
+            StormGeodeClient.INSTANCE.reportReady(batch.ids(),java.nio.IntBuffer.wrap(batch.counts()));
+    }
     private void acceptSnapshot(NativeStormControl.SnapshotFeedback batch){
         if(batch.identity()==inputs.generation())
             ColumnSnapshotClient.INSTANCE.publishCapture(batch.request(),batch.tick(),batch.seconds(),batch.values());
@@ -90,7 +95,8 @@ public final class NativeStormSimulation {
         if(control==null&&inputs.failure().isEmpty()&&inputs.journal().retained()>0){
             try{
                 control=new NativeStormControl(OpenGlStormScene.CAPACITY,StormGpuDevices.resolve(selection),inputs.journal(),
-                        this::acceptRegional,this::acceptColumn,this::acceptOuter,this::acceptPositions,this::acceptSnapshot,this::acceptFeathers);
+                        this::acceptRegional,this::acceptColumn,this::acceptOuter,this::acceptPositions,this::acceptSnapshot,
+                        this::acceptFeathers,this::acceptGeodes);
             }catch(IOException|RuntimeException|LinkageError failure){
                 inputs.stop(failure.toString());
                 com.iridium126.createmanaindustry.CreateManaIndustry.LOGGER.warn(CMILog.PARTICLES + "Native Storm initialization failed",failure);

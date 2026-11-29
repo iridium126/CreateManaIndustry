@@ -33,6 +33,7 @@ public final class ParticleShaderReloadListener {
                 // Runs on the game thread after a resource reload; the engine
                 // recompiles lazily on the render thread's next frame.
                 com.iridium126.createmanaindustry.client.packages.world.PackageCollisionRuntime.closeCurrent();
+                com.iridium126.createmanaindustry.client.allaystorm.StormGeodeEffects.reload();
                 com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.requestProgramRebuild();
             }
         });

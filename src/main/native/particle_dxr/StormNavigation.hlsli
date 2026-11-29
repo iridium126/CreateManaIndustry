@@ -107,7 +107,7 @@ void findStormRoute(inout StormCollision terrain,inout StormRoute path,float3 po
     path.count=count;
 }
 NavigationResult navigateStorm(inout StormCollision terrain,inout StormRoute path,
-        uint64_t tick,uint member,float3 pos,float3 goal,float3 desired,float cap) {
+        uint64_t tick,uint member,float3 pos,float3 goal,float3 desired,float cap,bool geode=false) {
     float remaining=length(goal-pos);
     float3 forward=unit(goal-pos,(float3)(0.f));
     int direct=pathSegment(terrain,pos,pos+forward*min(2.f,remaining));
@@ -121,7 +121,7 @@ NavigationResult navigateStorm(inout StormCollision terrain,inout StormRoute pat
     if(direct==CorridorBlocked){
         path.blockedSeconds+=.05f;
         if(path.next>=path.count&&path.blockedSeconds>=.1f&&tick>=path.retryAt
-            &&claimSearch(0,128)){
+            &&(!geode||claimSearch(2,16))&&claimSearch(0,128)){
             findStormRoute(terrain,path,pos,goal);
             path.retryAt=tick+10u;
         }

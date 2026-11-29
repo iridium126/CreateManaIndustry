@@ -36,6 +36,19 @@ __device__ float max(float a,float b) { return fmaxf(a,b); }
 #include "StormHelix.cuh"
 #include "StormContact.cuh"
 #include "StormColumn.cuh"
+#define vec4 float4
+#define CMI_GEODE_FN __device__
+#define CMI_GEODE_OUT(T) T&
+#define cos cosf
+#define sin sinf
+#define min fminf
+#include "storm_geode_target.glsl"
+#undef min
+#undef sin
+#undef cos
+#undef CMI_GEODE_OUT
+#undef CMI_GEODE_FN
+#undef vec4
 
 __device__ vec3 center(StormTick tick) { return vec3(tick.centerX,tick.centerY,tick.centerZ); }
 __device__ void home(StormTick tick,float seed,vec3& position,vec3& velocity) {
@@ -194,6 +207,32 @@ extern "C" __global__ void compactStormFeatherImpacts(const StormFeatherCell* ce
 __device__ void applyStormControlRow(StormStepMember* members,StormTick tick,StormControl command,StormDomeView dome,unsigned rank) {
     unsigned index=command.member+rank;
     unsigned id=unsigned(command.scope),slot=unsigned(command.scope>>32);
+    if(command.op>=CMI_RESOURCE_STORM_CONTROL_GEODE_STATE&&command.op<=CMI_RESOURCE_STORM_CONTROL_GEODE_SEAT){
+        auto& body=dome.geodes[slot];
+        bool same=body.identity==tick.identity&&body.id==id;
+        if(command.op==CMI_RESOURCE_STORM_CONTROL_GEODE_STATE){
+            if(!command.flags){if(same)body.phase=0;return;}
+            body.identity=tick.identity;body.id=id;body.phase=command.flags;
+            body.centerRadius=command.a;body.entranceHeight=command.b;
+        }else if(same&&body.phase){
+            if(command.op==CMI_RESOURCE_STORM_CONTROL_GEODE_POSE){
+                body.anchor=command.a;body.rotation=command.b;
+            }else if(command.op==CMI_RESOURCE_STORM_CONTROL_GEODE_MOTION){
+                body.velocity=command.a;
+            }else{
+                auto& seat=dome.assignments[index];
+                if(command.flags==CMI_RESOURCE_STORM_GEODE_RELEASE){
+                    if(seat.identity!=tick.identity||seat.kind!=RegionalGeode||seat.id!=id||seat.slot!=slot)return;
+                    seat.phase=DomeHome;
+                }else{
+                    seat={};seat.identity=tick.identity;seat.id=id;seat.slot=slot;
+                    seat.kind=RegionalGeode;seat.phase=DomeGather;seat.rank=command.flags;seat.joinOffset=command.a;
+                }
+                dome.routes[index]={};
+            }
+        }
+        return;
+    }
     if(command.op>=CMI_RESOURCE_STORM_CONTROL_RING_STATE&&command.op<=CMI_RESOURCE_STORM_CONTROL_RING_ASSIGN){
         auto& ring=dome.columns[columnSlots+slot];
         bool same=ring.identity==tick.identity&&ring.id==id;
@@ -419,6 +458,11 @@ extern "C" __global__ void prepareStormDome(StormDomeView view,StormTick tick) {
         if(tick.positionSnapshot)view.batch->positions.count=0;
     }
     if(!view.attacks)return;
+    if(slot==0&&lane<CMI_RESOURCE_STORM_GEODE_SLOTS&&view.geodes&&(tick.active&CMI_RESOURCE_STORM_GEODE_WORK)){
+        const auto& body=view.geodes[lane];
+        view.batch->geodes[lane][0]=body.identity==tick.identity&&body.phase==CMI_RESOURCE_STORM_GEODE_GATHER?body.id:0;
+        view.batch->geodes[lane][1]=0;
+    }
     if(slot==0&&lane<columnSlots){
         auto& batch=view.batch->columns[lane];
         batch={};
@@ -506,7 +550,7 @@ extern "C" __global__ void prepareStormSpatial(SpatialParams params){
 }
 
 extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick tick,StormTerrain terrain,
-        StormDomeView view,const float4* players,const float4* hints) {
+        StormDomeView view,const float4* players,const float4* hints,unsigned geodePass) {
     unsigned index=blockIdx.x*blockDim.x+threadIdx.x;
     if(index>=tick.population)return;
     StormStepMember& member=members[index];
@@ -514,6 +558,37 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
         ||member.birthSequence==tick.sequence)return;
     vec3 position(member.position),velocity(member.velocity);
     StormCollision collision{terrain};
+    StormDomeMember* assignment=view.assignments?view.assignments+index:nullptr;
+    bool deferGeode=false;
+    if(assignment&&assignment->identity==tick.identity&&assignment->kind==RegionalGeode&&assignment->phase!=DomeHome){
+        const auto& body=view.geodes[assignment->slot];
+        bool current=body.identity==tick.identity&&body.id==assignment->id&&body.phase!=0;
+        bool outerFlight=member.outerCycle&&(member.outerState&outerPublished)==0u;
+        deferGeode=(tick.active&CMI_RESOURCE_STORM_GEODE_WORK)&&current
+            &&body.phase!=CMI_RESOURCE_STORM_GEODE_PAUSED&&member.state==StormAlive;
+        if(deferGeode&&!geodePass)return; // Leave the remaining route search slots to the geode pass.
+        if(deferGeode&&!outerFlight){
+            bool arrived;
+            auto target=cmiGeodeWaypoint(index,assignment->rank,body.phase,position,vec3(assignment->joinOffset),
+                body.centerRadius,vec3(body.entranceHeight),body.entranceHeight.w,vec3(body.anchor),body.rotation,arrived);
+            auto reference=body.phase==CMI_RESOURCE_STORM_GEODE_GATHER?vec3(0.f):vec3(body.velocity);
+            auto desired=reference+(target-position)*4.f;
+            desired=desired*(13.f/fmaxf(13.f,length(desired)));
+            desired=navigateStorm(collision,view.routes[index],view.pathSearches,tick.tick,index,position,target,desired,13.f,true).desired;
+            velocity=velocity+(desired-velocity)*fminf(1.f,10.f*dt);
+            velocity=velocity*(13.f/fmaxf(13.f,length(velocity)));
+            member.previous=member.position;
+            member.terrainState=liveSweep(collision,view.featherCells,position,velocity);
+            member.position=position.row(0.f);member.velocity=velocity.row(0.f);
+            member.spatialSteering=make_float4(0,0,0,0);
+            member.age+=dt;member.hurt=fmaxf(0.f,member.hurt-2.f*dt);member.hp=fminf(20.f,member.hp+2.f*dt);
+            if(arrived)atomicAdd(&view.batch->geodes[assignment->slot][1],1u);
+            return;
+        }
+        if(!geodePass&&!current){assignment->phase=DomeHome;view.routes[index]={};}
+        assignment=nullptr;
+    }
+    if(geodePass&&!deferGeode)return;
     vec3 separation=vec3(hints[index])*(fminf(6.f,length(velocity))*6.f);
     if(member.state==StormCorpse){
         if(member.hp<=-1.f){
@@ -561,7 +636,6 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
     vec3 target(0.f),reference(0.f);
     home(tick,member.seed,target,reference);
     auto proposed=velocity+((target-position)*24.f+(reference-velocity)*6.f)*dt;
-    StormDomeMember* assignment=view.assignments?view.assignments+index:nullptr;
     if(assignment&&assignment->identity==tick.identity&&assignment->kind==RegionalRing&&assignment->phase!=DomeHome){
         const auto& ring=view.columns[columnSlots+assignment->slot];
         if(ring.identity!=tick.identity||ring.id!=assignment->id||!ring.state)assignment->phase=DomeHome;

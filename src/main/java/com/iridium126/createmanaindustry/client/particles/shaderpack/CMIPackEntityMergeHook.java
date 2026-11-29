@@ -225,6 +225,8 @@ public final class CMIPackEntityMergeHook {
         if(frustum instanceof net.irisshaders.iris.shadows.frustum.CullEverythingFrustum){
             com.iridium126.createmanaindustry.client.render.scene.ParticleRenderer.INSTANCE.shaderPackShadowStatus="off (Iris rejected all entities)";return;
         }
+        com.iridium126.createmanaindustry.client.allaystorm.StormGeodeEffects.shadows(
+                camera.getPosition(), ShadowRenderer.MODELVIEW, ShadowRenderer.PROJECTION);
 
         if(!com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.currentFrameReady()){com.iridium126.createmanaindustry.client.render.scene.ParticleRenderer.INSTANCE.shaderPackShadowStatus="current frame unavailable";return;}
         if(!ClientConfig.shaderPackIntegration||!IrisVeilCompat.isShaderPackInUse()||com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication()==null)return;

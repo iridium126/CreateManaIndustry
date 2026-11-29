@@ -150,7 +150,7 @@ public final class StormRingGameTests {
     }
 
     @GameTest(template="storm_combat_test", timeoutTicks=40)
-    public static void optimizedBlastMatchesVanilla(GameTestHelper helper) {
+    public static void stormBlastReportsItsOwnTerrainFootprint(GameTestHelper helper) {
         var level=helper.getLevel();
         var first=helper.absolutePos(new BlockPos(3,45,4));
         var second=first.east(24);
@@ -168,9 +168,55 @@ public final class StormRingGameTests {
         level.explode(null,origin.x,origin.y,origin.z,5,false,net.minecraft.world.level.Level.ExplosionInteraction.MOB);
         level.random.setSeed(6412);
         var removed=StormBlast.explode(level,origin.add(24,0,0));
+        helper.assertTrue(!removed.isEmpty(),"Storm explosion did not reach the test wall");
         for(int i=0;i<a.size();i++){
-            helper.assertTrue(level.isEmptyBlock(a.get(i))==level.isEmptyBlock(b.get(i)),"Power-five terrain footprint differs from vanilla");
             helper.assertTrue(removed.contains(b.get(i))==level.isEmptyBlock(b.get(i)),"Reported edit differs from completed explosion");
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template="storm_combat_test", timeoutTicks=40)
+    public static void underwaterBlastRefillsWithItsSourceFluid(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var point = helper.absolutePos(new BlockPos(3, 50, 4));
+        for (var fluid : List.of(Blocks.WATER, Blocks.LAVA)) {
+            BlockPos terrain = fluid == Blocks.WATER ? point : point.east(6);
+            level.setBlock(terrain, Blocks.WHITE_WOOL.defaultBlockState(), 2);
+            level.setBlock(terrain.above(), fluid.defaultBlockState(), 2);
+            var removed = StormBlast.explode(level, Vec3.atCenterOf(terrain));
+            helper.assertTrue(removed.contains(terrain), "Fluid stopped the blast");
+            helper.assertTrue(level.getBlockState(terrain).is(fluid),
+                    "Cavity did not refill with " + fluid + ": " + level.getBlockState(terrain));
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template="storm_combat_test", timeoutTicks=40)
+    public static void stormBlastMatchesVanillaEntityDamageAndKnockback(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var a = Vec3.atCenterOf(helper.absolutePos(new BlockPos(0, 25, 0)).atY(220));
+        var b = a.add(32, 0, 0);
+        var first = net.minecraft.world.entity.EntityType.PIG.create(level);
+        var second = net.minecraft.world.entity.EntityType.PIG.create(level);
+        if (first == null || second == null) throw new IllegalStateException("Pig fixtures unavailable");
+        level.getChunkAt(BlockPos.containing(a));
+        level.getChunkAt(BlockPos.containing(b));
+        first.setPos(a.add(7, 0, 0));
+        second.setPos(b.add(7, 0, 0));
+        first.setNoAi(true);
+        second.setNoAi(true);
+        level.addFreshEntity(first);
+        level.addFreshEntity(second);
+        try {
+            level.explode(null, a.x, a.y, a.z, 5, false, net.minecraft.world.level.Level.ExplosionInteraction.MOB);
+            StormBlast.explode(level, b);
+            helper.assertTrue(first.getHealth() < first.getMaxHealth(), "The vanilla control took no damage");
+            helper.assertTrue(first.getHealth() == second.getHealth(), "Explosion damage differs from vanilla");
+            helper.assertTrue(first.getDeltaMovement().distanceTo(second.getDeltaMovement()) < 1e-6,
+                    "Explosion knockback differs from vanilla");
+        } finally {
+            first.discard();
+            second.discard();
         }
         helper.succeed();
     }

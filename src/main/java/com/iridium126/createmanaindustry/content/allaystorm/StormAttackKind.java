@@ -4,7 +4,7 @@ import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
 
 /** Drawable storm attacks and the config/range rules they share. */
 public enum StormAttackKind {
-    COLUMNS, RING, HELIX, DOME;
+    COLUMNS, RING, HELIX, DOME, GEODE;
 
     private static final StormAttackKind[] ALL = values();
 
@@ -27,6 +27,7 @@ public enum StormAttackKind {
             case RING -> StormRingGeometry.MEMBERS;
             case HELIX -> 16384;
             case DOME -> AllayDome.MIN_MEMBERS;
+            case GEODE -> 1;
         };
     }
 
@@ -36,6 +37,7 @@ public enum StormAttackKind {
             case RING -> ServerConfig.stormRingInterval;
             case HELIX -> ServerConfig.stormHelixIntervalMin;
             case DOME -> ServerConfig.stormDomeIntervalMin;
+            case GEODE -> ServerConfig.stormGeodeIntervalMin;
         };
     }
 
@@ -45,6 +47,7 @@ public enum StormAttackKind {
             case RING -> ServerConfig.stormRingInterval;
             case HELIX -> ServerConfig.stormHelixIntervalMax;
             case DOME -> ServerConfig.stormDomeIntervalMax;
+            case GEODE -> ServerConfig.stormGeodeIntervalMax;
         };
     }
 
@@ -54,6 +57,7 @@ public enum StormAttackKind {
             case RING -> ServerConfig.stormRingChance;
             case HELIX -> ServerConfig.stormHelixChance;
             case DOME -> ServerConfig.stormDomeChance;
+            case GEODE -> ServerConfig.stormGeodeChance;
         };
     }
 

@@ -1,6 +1,7 @@
 package com.iridium126.createmanaindustry;
 
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket;
+import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormBlastPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormRingReadyPacket;
 
@@ -161,10 +162,12 @@ public class CreateManaIndustry {
     }
 
     private static void registerPayloads(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar(MODID).versioned("27");
+        PayloadRegistrar registrar = event.registrar(MODID).versioned("28");
         registrar.playToClient(ClientboundStormRingPacket.TYPE,ClientboundStormRingPacket.STREAM_CODEC,ClientboundStormRingPacket::handle);
         registrar.playToClient(ClientboundStormBlastPacket.TYPE,ClientboundStormBlastPacket.STREAM_CODEC,ClientboundStormBlastPacket::handle);
         registrar.playToServer(ServerboundStormRingReadyPacket.TYPE,ServerboundStormRingReadyPacket.STREAM_CODEC,ServerboundStormRingReadyPacket::handle);
+        registrar.playToClient(StormGeodePackets.Frame.TYPE, StormGeodePackets.Frame.CODEC, StormGeodePackets.Frame::handle);
+        registrar.playToServer(StormGeodePackets.Ready.TYPE, StormGeodePackets.Ready.CODEC, StormGeodePackets.Ready::handle);
         registrar.playToClient(com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPacket.TYPE,com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPacket.STREAM_CODEC,com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPacket::handle);
         registrar.playToServer(com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPreferencePacket.TYPE,com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPreferencePacket.STREAM_CODEC,com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPreferencePacket::handle);
         registrar.playToClient(com.iridium126.createmanaindustry.content.allaystorm.rift.AllaySkyPacket.TYPE,com.iridium126.createmanaindustry.content.allaystorm.rift.AllaySkyPacket.STREAM_CODEC,com.iridium126.createmanaindustry.content.allaystorm.rift.AllaySkyPacket::handle);
@@ -319,6 +322,8 @@ public class CreateManaIndustry {
      * not in the constructor where entries are still unbound.
      */
     private static void registerDefaultsAfterRegistration(FMLCommonSetupEvent event) {
+        if (ModList.get().isLoaded("sable"))
+            event.enqueueWork(com.iridium126.createmanaindustry.content.allaystorm.StormGeodeSable::installIfPresent);
         event.enqueueWork(() -> {
             // Allay Burner provides seething-equivalent boiler heat while ALLAYHEATED.
             // The custom BoilerHeater reads the Allay Burner's own HEAT_LEVEL (it has
