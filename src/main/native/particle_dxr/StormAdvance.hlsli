@@ -49,7 +49,7 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     vec3 target=0,reference=0;
     home(tick,member.seed,target,reference);
     vec3 proposed=velocity+((target-position)*24.f+(reference-velocity)*6.f)*dt;
-    bool assigned=assignment.identity==tick.identity;
+    bool assigned=assignment.identity==tick.identity&&assignment.kind!=RegionalGeode;
     if(assigned&&assignment.kind==RegionalRing&&assignment.phase!=DomeHome){
         StormColumn ring=columns[columnSlots+assignment.slot];
         if(ring.identity!=tick.identity||ring.id!=assignment.id||!ring.state)assignment.phase=DomeHome;
@@ -263,6 +263,27 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
 }
 
 
+void stepGeode(uint index,StormTick tick,StormGeode body,StormDomeMember seat,
+        inout StormStepMember member,inout StormRoute route) {
+    vec3 position=member.position.xyz,velocity=member.velocity.xyz;
+    bool arrived;
+    vec3 target=cmiGeodeWaypoint(index,seat.rank,body.phase,position,seat.joinOffset.xyz,
+        body.centerRadius,body.entranceHeight.xyz,body.entranceHeight.w,body.anchor.xyz,body.rotation,arrived);
+    vec3 reference=body.phase==CMI_RESOURCE_STORM_GEODE_GATHER?vec3(0.f):body.velocity.xyz;
+    vec3 desired=reference+(target-position)*4.f;
+    desired=desired*(13.f/max(13.f,length(desired)));
+    StormCollision collision=(StormCollision)0;
+    desired=navigateStorm(collision,route,tick.tick,index,position,target,desired,13.f,true).desired;
+    velocity=lerp(velocity,desired,min(1.f,10.f*dt));
+    velocity=velocity*(13.f/max(13.f,length(velocity)));
+    member.previous=member.position;
+    member.terrainState=liveSweep(collision,position,velocity);
+    member.position=float4(position,0.f);member.velocity=float4(velocity,0.f);
+    member.spatialSteering=0;
+    member.age+=dt;member.hurt=max(0.f,member.hurt-2.f*dt);member.hp=min(20.f,member.hp+2.f*dt);
+    if(arrived){uint ignored;batches.InterlockedAdd(geodeBatchOffset(seat.slot)+4,1u,ignored);}
+}
+
 [numthreads(128,1,1)]
 void advanceStorm(uint index:SV_DispatchThreadID) {
     StormTick tick=tickInput[0];
@@ -276,10 +297,39 @@ void advanceStorm(uint index:SV_DispatchThreadID) {
         assignment=assignments[index];
         if(assignment.identity==tick.identity)route=routes[index];
     }
+    if(assignment.identity==tick.identity&&assignment.kind==RegionalGeode&&assignment.phase!=DomeHome){
+        StormGeode body=geodes[assignment.slot];
+        bool current=body.identity==tick.identity&&body.id==assignment.id&&body.phase!=0;
+        bool outerFlight=member.outerCycle&&(member.outerState&outerPublished)==0u;
+        assignment.tracked=(tick.activity&CMI_RESOURCE_STORM_GEODE_WORK)!=0&&current
+            &&body.phase!=CMI_RESOURCE_STORM_GEODE_PAUSED&&!outerFlight&&member.state==StormAlive;
+        if(assignment.tracked){
+            // Geodes borrow search slots after the normal advance has finished.
+            assignments[index].tracked=true;
+            return;
+        }
+        if(!current){
+            assignment.phase=DomeHome;route=(StormRoute)0;
+        }
+    }
     stepMember(index,tick,member,assignment,route);
     members[index]=member;
     if(assignment.identity==tick.identity) {
         assignments[index]=assignment;
         routes[index]=route;
     }
+}
+
+[numthreads(128,1,1)]
+void advanceGeodes(uint index:SV_DispatchThreadID) {
+    StormTick tick=tickInput[0];
+    if(index>=tick.population)return;
+    StormDomeMember assignment=assignments[index];
+    if(assignment.identity!=tick.identity||assignment.kind!=RegionalGeode||!assignment.tracked)return;
+    StormStepMember member=members[index];
+    StormRoute route=routes[index];
+    stepGeode(index,tick,geodes[assignment.slot],assignment,member,route);
+    members[index]=member;
+    routes[index]=route;
+    assignments[index].tracked=false;
 }

@@ -10,16 +10,20 @@ import com.iridium126.createmanaindustry.content.allaystorm.HelixGatherRecovery;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.StarfallColumns;
+import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets;
 import com.iridium126.createmanaindustry.content.allaystorm.StormRingGeometry;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormWavePacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.StormColumnSnapshotPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket;
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaternionfc;
 import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.*;
 
 /** Accepted client events, held independently of the render thread's native work slots. */
@@ -32,6 +36,14 @@ public final class StormNativeInputs {
     private final ClientboundStormWavePacket[] helixPackets=new ClientboundStormWavePacket[STORM_DOME_SLOTS];
     private final HelixGatherRecovery[] helixRecovery=new HelixGatherRecovery[STORM_DOME_SLOTS];
     private final int[] outerCycles=new int[131072];
+    private record GeodeRoster(int id,List<StormGeodePackets.Seat> seats) {}
+    private final GeodeRoster[] geodes=new GeodeRoster[STORM_GEODE_SLOTS];
+    private final Int2ObjectOpenHashMap<StormGeodePackets.Seat> previousSeats=new Int2ObjectOpenHashMap<>();
+    private final ArrayList<StormControlJournal.Command> geodeStates=new ArrayList<>(STORM_GEODE_SLOTS);
+    private final ArrayList<StormControlJournal.Command> geodePoses=new ArrayList<>(STORM_GEODE_SLOTS);
+    private final ArrayList<StormControlJournal.Command> geodeMotion=new ArrayList<>(STORM_GEODE_SLOTS);
+    private final ArrayDeque<StormControlJournal.Command> geodeSeats=new ArrayDeque<>();
+    private int geodeCount;
     private int outerCount;
     private long generation=1, terrainVersion=Long.MIN_VALUE, projectedSequence;
     private long lastPositionSnapshot=Long.MIN_VALUE;
@@ -65,6 +77,12 @@ public final class StormNativeInputs {
         Arrays.fill(helixRecovery,null);
         Arrays.fill(outerCycles,0);
         outerCount=0;
+        Arrays.fill(geodes,null);
+        geodeCount=0;
+        geodeStates.clear();
+        geodePoses.clear();
+        geodeMotion.clear();
+        geodeSeats.clear();
         add(StormControlJournal.Command.lifecycle(active));
     }
     public void invalidateTargetEdge(){previousTarget=null;previousAim=null;}
@@ -108,6 +126,62 @@ public final class StormNativeInputs {
     }
     private static StormControlJournal.Float4 vector(Vec3 value,float w){
         return new StormControlJournal.Float4((float)value.x,(float)value.y,(float)value.z,w);
+    }
+    public boolean hasGeodes(){return geodeCount!=0;}
+    public void geode(int slot,StormGeodePackets.Frame frame,List<StormGeodePackets.Seat> seats,int phase,
+                      Vec3 center,Vec3 anchor,Quaternionfc rotation,Vec3 velocity){
+        if(!active)return;
+        long scope=StormControlJournal.Command.geodeScope(frame.id(),slot);
+        geodeStates.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_STATE,0,1,phase==0?STORM_GEODE_PAUSED:phase,scope,
+                vector(center,frame.radius()),vector(frame.entrance(),frame.gatherHeight())));
+        if(phase>STORM_GEODE_GATHER){
+            geodePoses.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_POSE,0,1,0,scope,vector(anchor,0),
+                    new StormControlJournal.Float4(rotation.x(),rotation.y(),rotation.z(),rotation.w())));
+            geodeMotion.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_MOTION,0,1,0,scope,vector(velocity,0),
+                    StormControlJournal.Float4.ZERO));
+        }
+        var previous=geodes[slot];
+        if(previous==null)geodeCount++;
+        else if(previous.id()==frame.id()&&previous.seats()==seats)return;
+        if(previous!=null&&previous.id()==frame.id()){
+            for(var seat:previous.seats())previousSeats.put(seat.member(),seat);
+        }
+        for(var seat:seats){
+            if(seat.equals(previousSeats.remove(seat.member())))continue;
+            geodeSeats.addLast(StormControlJournal.Command.geodeSeat(scope,seat.member(),seat.sector(),vector(seat.local(),0)));
+        }
+        var remaining=previousSeats.keySet().iterator();
+        while(remaining.hasNext())geodeSeats.addLast(StormControlJournal.Command.geodeSeat(scope,remaining.nextInt(),
+                STORM_GEODE_RELEASE,StormControlJournal.Float4.ZERO));
+        previousSeats.clear();
+        geodes[slot]=new GeodeRoster(frame.id(),seats);
+    }
+    public void clearGeode(int slot){
+        var previous=geodes[slot];
+        if(previous==null)return;
+        geodes[slot]=null;
+        geodeCount--;
+        geodeStates.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_STATE,0,1,0,
+                StormControlJournal.Command.geodeScope(previous.id(),slot),StormControlJournal.Float4.ZERO,
+                StormControlJournal.Float4.ZERO));
+    }
+    private void appendGeodes(int population){
+        for(var command:geodeStates)add(command);
+        for(var command:geodePoses)add(command);
+        for(var command:geodeMotion)add(command);
+        geodeStates.clear();
+        geodePoses.clear();
+        geodeMotion.clear();
+        while(!geodeSeats.isEmpty()&&pending.size()<STORM_MAX_CONTROLS){
+            var command=geodeSeats.getFirst();
+            var roster=geodes[(int)(command.scope()>>>32)];
+            if(roster==null||roster.id()!=(int)command.scope()){
+                geodeSeats.removeFirst();
+                continue;
+            }
+            if(command.member()>=population)break; // The population update may arrive after its assignment.
+            add(geodeSeats.removeFirst());
+        }
     }
     boolean outerExpected(int member,int cycle){
         return member>=0&&member<outerCycles.length&&outerCycles[member]==cycle;
@@ -237,6 +311,7 @@ public final class StormNativeInputs {
         var captures=active?ColumnSnapshotClient.INSTANCE.reserveNativeCaptures():List.<ColumnSnapshotClient.NativeCapture>of();
         boolean featherImpacts=active&&com.iridium126.createmanaindustry.client.particles.engine.AllayFeatherGpu.INSTANCE.needsPlayers();
         var edits=active?StormCollisionRuntime.terrainEdits():StormTerrainEdits.EMPTY;
+        if(active)appendGeodes(population);
         journal.appendWorldSample(gameTime,p,pending,terrain,contact,projectedSequence,samples,positionSnapshot,geometry,captures,
                 featherImpacts,edits==lastEdits?null:edits);
         lastEdits=edits;

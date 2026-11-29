@@ -4,7 +4,7 @@ find_package(JNI REQUIRED)
 find_program(DXC NAMES dxc REQUIRED HINTS "$ENV{WindowsSdkDir}/bin/$ENV{WindowsSDKVersion}/x64")
 set(CMAKE_CXX_STANDARD 17)
 set(SHADERS applyControls advanceStorm prepareInstances queryMotion prepareFeedback finishDome
-    clearFeathers compactFeathers publishPositions captureColumns publishSnapshot sealTick)
+    clearFeathers compactFeathers publishPositions captureColumns publishSnapshot sealTick advanceGeodes)
 set(STORM_MATH_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../resources/assets/createmanaindustry/shaders/particles/chunks")
 file(GLOB SHADER_INCLUDES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.hlsli")
 set(DXIL_OUTPUTS)
@@ -15,7 +15,8 @@ foreach(KERNEL IN LISTS SHADERS)
     add_custom_command(OUTPUT "${BYTECODE}"
         COMMAND "${DXC}" -HV 2021 -Gis -T cs_6_5 -E "${KERNEL}" -I "${STORM_MATH_DIR}"
             -Fo "${BYTECODE}" "${CMAKE_CURRENT_SOURCE_DIR}/StormDxr.hlsl"
-        DEPENDS StormDxr.hlsl ${SHADER_INCLUDES} ../particle_common/ResourceLayout.h "${STORM_MATH_DIR}/storm_home.glsl"
+        DEPENDS StormDxr.hlsl ${SHADER_INCLUDES} ../particle_common/ResourceLayout.h
+            "${STORM_MATH_DIR}/storm_home.glsl" "${STORM_MATH_DIR}/storm_geode_target.glsl"
         VERBATIM)
     list(APPEND DXIL_OUTPUTS "${BYTECODE}")
     string(APPEND DXIL_RESOURCES "${RESOURCE_ID} RCDATA \"${BYTECODE}\"\n")

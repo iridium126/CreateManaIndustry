@@ -85,6 +85,7 @@ class StormAttackDrawTest {
         assertEquals(2, draw.start(dome));
         assertEquals(2, draw.start(columns | ring));
         assertEquals(3, draw.start(helix | dome));
+        assertEquals(4, draw.start(columns | helix));
         assertEquals(0, draw.start(columns | helix));
         draw.reset();
         assertEquals(0, draw.start(columns | ring));
@@ -92,8 +93,9 @@ class StormAttackDrawTest {
         assertEquals(StormAttackKind.RING, StormAttackKind.at(1));
         assertEquals(StormAttackKind.HELIX, StormAttackKind.at(2));
         assertEquals(StormAttackKind.DOME, StormAttackKind.at(3));
-        assertEquals(StormAttackKind.COLUMNS, StormAttackKind.at(4));
-        assertEquals(StormAttackKind.DOME, StormAttackKind.at(-1));
+        assertEquals(StormAttackKind.GEODE, StormAttackKind.at(4));
+        assertEquals(StormAttackKind.COLUMNS, StormAttackKind.at(5));
+        assertEquals(StormAttackKind.GEODE, StormAttackKind.at(-1));
     }
 
     @Test void resetAndForgetClearOnlyTheRequestedState() {

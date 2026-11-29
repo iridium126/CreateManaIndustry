@@ -681,6 +681,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
             ParticleDiagnostics.INSTANCE.beginPreparation(ParticleDiagnostics.UpdateStage.INPUT_STATE,updateFrame,updateGeneration);
             if(AllayStormRuntime.INSTANCE.active())ParticleRuntime.this.gpu.ensureStormIdentities();
             StormRingClient.INSTANCE.prepare(simulationTick,AllayStormRuntime.INSTANCE.ringAuthority());
+            if(nativeStorm==null)com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.INSTANCE.prepare(simulationTick,AllayStormRuntime.INSTANCE.ringAuthority());
             ParticleRuntime.this.gpu.ensureCarrierCapacity(AllayStormRuntime.INSTANCE.carrierCount());
             if(AllayStormRuntime.INSTANCE.active()||StarfallGpuBuffers.INSTANCE.bytes()>0)
                 StarfallGpuBuffers.INSTANCE.prepare(ParticleRuntime.this.committedGeneration+1,nativeStorm!=null);
@@ -814,7 +815,10 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                 }
                 if(pass==1)ClientFrameCapture.INSTANCE.simulationInput(updateFrame,AllayStormRuntime.INSTANCE.timeSec(),dt);
                 if(pass==3&&spatial!=null)spatial.bindUpdate(updateProgram,simulationTick);else setIntUniform(updateProgram,"uSpatialEnabled",0);
-                if(pass==3)StormRingClient.INSTANCE.bind(updateProgram,AllayStormRuntime.INSTANCE.timeSec(),true);
+                if(pass==3){
+                    StormRingClient.INSTANCE.bind(updateProgram,AllayStormRuntime.INSTANCE.timeSec(),true);
+                    com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.INSTANCE.bind(updateProgram,true);
+                }
                 ParticleRuntime.this.gpu.dispatch(pass==0?0:pass==1?ParticleBuffers.ORDINARY_DISPATCH:pass==2?ParticleBuffers.MODEL_DISPATCH:ParticleBuffers.STORM_DISPATCH);
                 AllayAnimationGpu.barrier();
                 firstDone=true;}finally{ParticleDiagnostics.INSTANCE.endUpdate(firstDone);}
@@ -1178,6 +1182,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
             waveTargetPrevious=targetAim;waveTargetTick=simulationTick;waveTargetIdentity=targetIdentity;waveTargetEpoch=gpu.identityEpoch();
             stormBatches.commit(stormBatch);
             StormRingClient.INSTANCE.committed(simulationTick);
+            com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.INSTANCE.committed(simulationTick);
             committed=true;step=5;
             return drawInput;
         }
@@ -1424,6 +1429,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         return id >= 0 ? (float) id : 0f;
     }
     public void resetWorld() {
+        com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.INSTANCE.close();
         var owner=com.iridium126.createmanaindustry.client.particles.engine.spatial.NativeStormSimulation.selected();
         if(owner!=null)owner.retire();
         stormProjection.close();

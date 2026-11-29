@@ -88,6 +88,8 @@ public class CreateManaIndustryClient {
         com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket.installClientHandler(com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE::outer);
         ClientboundStormRingPacket.installClientHandler(com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE::applyRings);
         ClientboundStormBlastPacket.installClientHandler(StormCollisionRuntime::acceptBlast);
+        com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.install(
+                com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.INSTANCE::accept);
         com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket.installClientHandler(com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE::completeAttack);
         ClientboundStormWavePacket.installClientHandler(AllayStormClientHandler::onWave);
         com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnSnapshotRequest.installClientHandler(com.iridium126.createmanaindustry.client.allaystorm.ColumnSnapshotClient.INSTANCE::request);
@@ -167,7 +169,12 @@ public class CreateManaIndustryClient {
         // NB: Stage is a plain class of constants (not an enum) in this NeoForge
         // version, so stage dispatch must use identity comparison, not switch.
         var stage = event.getStage();
-        if(stage==RenderLevelStageEvent.Stage.AFTER_ENTITIES)com.iridium126.createmanaindustry.client.packages.feedback.PackageLightClient.render(event);
+        if(stage==RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
+            com.iridium126.createmanaindustry.client.packages.feedback.PackageLightClient.render(event);
+            com.iridium126.createmanaindustry.client.allaystorm.StormGeodeEffects.packSolid(event);
+        }
+        if(stage==RenderLevelStageEvent.Stage.AFTER_PARTICLES)
+            com.iridium126.createmanaindustry.client.allaystorm.StormGeodeEffects.render(event);
         // ALLVR terrain is rendered by Sodium's normal terrain pass.  There is
         // deliberately no second ALLVR terrain draw here; Iris therefore sees
         // the same pass/framebuffer/material path as ordinary Sodium sections.

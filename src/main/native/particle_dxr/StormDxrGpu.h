@@ -31,7 +31,7 @@ struct Queue {
     ~Queue();
     void initialize(ID3D12Device5* owner, D3D12_COMMAND_LIST_TYPE type);
     void begin();
-    void finish(ID3D12Fence* published = nullptr, uint64_t value = 0);
+    void finish(const char* stage, ID3D12Fence* published = nullptr, uint64_t value = 0);
 };
 
 struct DomeUpload {
@@ -63,7 +63,7 @@ struct DisplayTransfer {
 class Gpu {
     enum Kernel {
         Controls, Move, Instances, MotionHints, Prepare, FinishDome, ClearFeathers, CompactFeathers,
-        Positions, CaptureColumns, Publish, Seal, KernelCount
+        Positions, CaptureColumns, Publish, Seal, GeodeMove, KernelCount
     };
     struct Dispatch {
         uint32_t capacity, terrainMask, terrainRevision, terrainOverflow;
@@ -82,7 +82,7 @@ class Gpu {
     ComPtr<ID3D12QueryHeap> queries;
     UINT64 frequency{};
     UINT descriptorSize{};
-    Buffer inputs[10], storage[17];
+    Buffer inputs[10], storage[18];
     Buffer results, upload, tlas, terrainBlas, unitBlas, accelerationScratch, dummySnapshot;
     size_t uploadOffset{};
     std::vector<Buffer> retiredBuffers;

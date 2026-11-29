@@ -4,6 +4,15 @@ gradle.projectsEvaluated {
     p.configureCmiGameTests(name: 'allaystorm', sources: 'src/test/gametest/allaystorm/java',
             structure: 'storm_combat_test', size: 8, trickster: false)
     p.neoForge.runs.gameTestServer.logLevel = org.slf4j.event.Level.INFO
+    if (p.hasProperty('geodeSable')) {
+        def runDir = p.file('build/gametest/allaystorm-sable')
+        p.neoForge.runs.gameTestServer.gameDirectory.set(runDir)
+        def sable = p.tasks.register('copyGeodeGameTestSable', Copy) {
+            from(p.configurations.sableDistribution)
+            into(new File(runDir, 'mods'))
+        }
+        p.tasks.named('runGameTestServer').configure { dependsOn(sable) }
+    }
     if (p.hasProperty('domeEvidence')) {
         p.tasks.named('runGameTestServer', JavaExec).configure {
             systemProperty 'cmi.dome.evidence', p.file(p.property('domeEvidence')).absolutePath

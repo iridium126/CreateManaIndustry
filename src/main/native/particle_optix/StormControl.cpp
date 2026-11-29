@@ -1,6 +1,7 @@
 #include "CudaRuntime.h"
 #include "ParticleDevice.h"
 #include "StormStep.h"
+#include "StormGeodeInput.h"
 #include "StormSpatial.h"
 #include "StormDisplayTransfer.h"
 #include "StormTerrain.h"
@@ -105,7 +106,7 @@ class StormControlSession {
     std::shared_ptr<const TerrainSnapshot> workerGeometry;
     unsigned workerGeometryCount{};
     CUdeviceptr domeAttacks{},helixAttacks{},domeAssignments{},domeRoutes{},domeSearches{},domeBatch{};
-    CUdeviceptr columns{},columnStates{},columnRestores{};
+    CUdeviceptr columns{},columnStates{},columnRestores{},geodes{};
     CUdeviceptr featherCells{},featherResult{};
     CUdeviceptr domeRecords{},domeKeys{},domeFlowsDevice{};
     void* domeUpload{};
@@ -174,14 +175,16 @@ class StormControlSession {
     static size_t playerBytes(unsigned count){return size_t(count)*sizeof(float4);}
     static size_t batchBytes(const StormTick& input){
         if(input.columnCaptureCount)return sizeof(StormDomeBatch);
-        return input.positionSnapshot?offsetof(StormDomeBatch,columnCaptures):offsetof(StormDomeBatch,positions);
+        if(input.positionSnapshot)return offsetof(StormDomeBatch,columnCaptures);
+        return input.active&CMI_RESOURCE_STORM_GEODE_WORK?offsetof(StormDomeBatch,positions):offsetof(StormDomeBatch,geodes);
     }
     static size_t maxTerrainUpload(){return rowBytes(CMI_RESOURCE_STORM_TERRAIN_MAX_ROWS+CMI_RESOURCE_STORM_TERRAIN_MAX_SECTIONS)+cellBytes(CMI_RESOURCE_STORM_TERRAIN_MAX_PAGES);}
     static bool ringCommand(StormControl op){
         return op.op>=CMI_RESOURCE_STORM_CONTROL_RING_STATE&&op.op<=CMI_RESOURCE_STORM_CONTROL_RING_ASSIGN;
     }
     static bool regionalCommand(StormControl op){
-        return (op.op>=CMI_RESOURCE_STORM_CONTROL_DOME_STATE&&op.op<=CMI_RESOURCE_STORM_CONTROL_COLUMN_RESTORE_ROW)||ringCommand(op);
+        return (op.op>=CMI_RESOURCE_STORM_CONTROL_DOME_STATE&&op.op<=CMI_RESOURCE_STORM_CONTROL_COLUMN_RESTORE_ROW)
+            ||ringCommand(op)||geodeCommand(op);
     }
     static bool columnCommand(StormControl op){
         return (op.op>=CMI_RESOURCE_STORM_CONTROL_COLUMN_STATE&&op.op<=CMI_RESOURCE_STORM_CONTROL_COLUMN_RESTORE_ROW)||ringCommand(op);
@@ -199,6 +202,9 @@ class StormControlSession {
             case CMI_RESOURCE_STORM_CONTROL_COLUMN_STATE:
             case CMI_RESOURCE_STORM_CONTROL_COLUMN_RESTORE:
             case CMI_RESOURCE_STORM_CONTROL_RING_STATE:
+            case CMI_RESOURCE_STORM_CONTROL_GEODE_STATE:
+            case CMI_RESOURCE_STORM_CONTROL_GEODE_POSE:
+            case CMI_RESOURCE_STORM_CONTROL_GEODE_MOTION:
             case CMI_RESOURCE_STORM_CONTROL_RING_BASIS:return true;
             case CMI_RESOURCE_STORM_CONTROL_COLUMN_RESTORE_ROW:return true;
             default:return false;
@@ -217,7 +223,8 @@ class StormControlSession {
             hasTemplate?reinterpret_cast<const uint32_t*>(domeKeys):nullptr,
             hasTemplate?reinterpret_cast<const uint32_t*>(domeFlowsDevice):nullptr,
             reinterpret_cast<StormDome*>(domeAttacks),reinterpret_cast<StormHelix*>(helixAttacks),
-            reinterpret_cast<StormColumn*>(columns),reinterpret_cast<StormColumnMember*>(columnStates),
+            reinterpret_cast<StormColumn*>(columns),reinterpret_cast<StormGeode*>(geodes),
+            reinterpret_cast<StormColumnMember*>(columnStates),
             reinterpret_cast<StormColumnRestore*>(columnRestores),
             reinterpret_cast<StormDomeMember*>(domeAssignments),
             reinterpret_cast<StormRoute*>(domeRoutes),reinterpret_cast<uint32_t*>(domeSearches),
@@ -238,6 +245,12 @@ class StormControlSession {
         if(domeBatch)return;
         allocate(domeBatch,sizeof(StormDomeBatch));
         checked(cuMemsetD8Async(domeBatch,0,sizeof(StormDomeBatch),stream));
+    }
+    void ensureGeodes(){
+        if(geodes)return;
+        constexpr auto bytes=CMI_RESOURCE_STORM_GEODE_SLOTS*sizeof(StormGeode);
+        allocate(geodes,bytes);
+        checked(cuMemsetD8Async(geodes,0,bytes,stream));
     }
     void ensureDome(){
         if(domeAttacks)return;
@@ -278,7 +291,7 @@ class StormControlSession {
             ||(input.positionSnapshot&&!input.playerCount)||(!(input.active&1u)&&(input.playerCount||input.columnCaptureCount))
             ||bytes!=sizeof(StormTick)+commandBytes(input.controls)+rowBytes(input.terrainRows)+cellBytes(input.terrainPages)
                 +playerBytes(input.playerCount)+input.terrainEditBytes)reject("layout or feedback counts");
-        if(input.active>3||(input.active&2u&&!domeStaged)||input.population>capacity||input.seed>0xffffffu||(!(input.active&1u)&&input.population)
+        if(input.active>7||(input.active&2u&&!domeStaged)||input.population>capacity||input.seed>0xffffffu||(!(input.active&1u)&&input.population)
             ||!std::isfinite(input.centerX)||std::abs(input.centerX)>31000000.f
             ||!std::isfinite(input.centerY)||std::abs(input.centerY)>31000000.f
             ||!std::isfinite(input.centerZ)||std::abs(input.centerZ)>31000000.f
@@ -310,11 +323,13 @@ class StormControlSession {
             if(!attackWide(op)&&(op.member>=memberLimit||op.span>memberLimit-op.member))
                 throw std::runtime_error("Storm command exceeds member range");
             if(regionalCommand(op)){
-            unsigned limit=ringCommand(op)?CMI_RESOURCE_STORM_RING_SLOTS:columnCommand(op)?columnSlots:domeSlots;
+                unsigned limit=geodeCommand(op)?CMI_RESOURCE_STORM_GEODE_SLOTS:
+                    ringCommand(op)?CMI_RESOURCE_STORM_RING_SLOTS:columnCommand(op)?columnSlots:domeSlots;
                 unsigned span=op.op==CMI_RESOURCE_STORM_CONTROL_COLUMN_RESTORE?columnMembers:1;
                 if(unsigned(op.scope)==0||op.scope>>32>=limit||op.span!=span)
                     throw std::runtime_error("Invalid regional attack identity");
             }else if(op.scope!=0)throw std::runtime_error("Unexpected Storm command scope");
+            if(geodeCommand(op)){validateGeodeCommand(op);continue;}
             switch(op.op){
                 case CMI_RESOURCE_STORM_CONTROL_SPAWN:
                     if(op.flags>1)throw std::runtime_error("Invalid Storm birth flags");
@@ -439,6 +454,7 @@ class StormControlSession {
             bool needDome=regionalCommand(op);
             bool needColumns=columnCommand(op);
             bool needOuter=outerCommand(op);
+            bool needGeodes=geodeCommand(op);
             if(memberOnly(op)){
                 if(++controlGroup==0){
                     std::fill(memberMarks.begin(),memberMarks.end(),0u);controlGroup=1;
@@ -452,6 +468,16 @@ class StormControlSession {
                     needDome|=regionalCommand(next);
                     needColumns|=columnCommand(next);
                     needOuter|=outerCommand(next);
+                    needGeodes|=geodeCommand(next);
+                }
+            }else if(geodeBodyCommand(op)){
+                uint64_t seen=1ull<<(op.scope>>32);
+                for(;end<input.controls;end++){
+                    auto next=read(end);
+                    if(next.identity!=input.identity||next.op!=op.op)break;
+                    auto bit=1ull<<(next.scope>>32);
+                    if(seen&bit)break;
+                    seen|=bit;
                 }
             }else if(payloadPart(op)){
                 std::array<uint64_t,4> mask{};
@@ -467,6 +493,7 @@ class StormControlSession {
             }
             if(needDome)ensureDome();
             if(needColumns)ensureColumns();
+            if(needGeodes)ensureGeodes();
             if(needOuter)ensureBatch();
             auto view=domeView((input.active&2u)!=0);
             unsigned count=end-first;
@@ -523,7 +550,7 @@ public:
             checked(cuModuleGetFunction(&displayPublish,module,"publishStormDisplay"));
             checked(cuModuleGetFunction(&displaySeal,module,"sealStormDisplay"));
             allocate(members,size_t(capacity)*sizeof(StormStepMember));
-            allocate(domeSearches,2*sizeof(uint32_t));
+            allocate(domeSearches,3*sizeof(uint32_t));
             checked(cuMemsetD8Async(members,0,size_t(capacity)*sizeof(StormStepMember),stream));
             for(auto& s:ring){
                 checked(cuEventCreate(&s.done,CU_EVENT_DISABLE_TIMING));
@@ -566,7 +593,7 @@ public:
         if(terrainCells)cuMemFree(terrainCells);
         if(deviceControls)cuMemFree(deviceControls);
         if(devicePlayers)cuMemFree(devicePlayers);
-        for(auto allocation:{columns,columnStates,columnRestores})if(allocation)cuMemFree(allocation);
+        for(auto allocation:{columns,columnStates,columnRestores,geodes})if(allocation)cuMemFree(allocation);
         for(auto allocation:{domeAttacks,helixAttacks,domeAssignments,domeRoutes,domeSearches,domeBatch,domeRecords,domeKeys,domeFlowsDevice,featherCells,featherResult})
             if(allocation)cuMemFree(allocation);
         if(domeUpload)cuMemFreeHost(domeUpload);
@@ -788,13 +815,19 @@ public:
             s.terrainCount=workerGeometryCount;
             if(active&&input.population){
                 stage="Storm spatial query";
-                checked(cuMemsetD32Async(domeSearches,0,2,stream));
+                checked(cuMemsetD32Async(domeSearches,0,3,stream));
                 StormTerrain terrain{reinterpret_cast<const int4*>(terrainRows),reinterpret_cast<const uint32_t*>(terrainCells),
                         terrainMask,terrainRevision,terrainOverflow,terrainEdited?reinterpret_cast<const uint32_t*>(terrainEdits):nullptr};
                 auto hints=queryStormSpatial(*spatial,unsigned((input.sequence-1)%slots),prepareSpatial,members,input,
                     s.geometry?s.geometry.get():workerGeometry.get(),terrain,timed?s.marks.data()+2:nullptr);
                 stage="Storm member advance";
-                void* args[]={&members,&input,&terrain,&view,&devicePlayers,&hints};launch(advance,input.population,args);
+                unsigned geodePass=0;
+                void* args[]={&members,&input,&terrain,&view,&devicePlayers,&hints,&geodePass};
+                launch(advance,input.population,args);
+                if(input.active&CMI_RESOURCE_STORM_GEODE_WORK){
+                    geodePass=1;
+                    launch(advance,input.population,args);
+                }
                 mark(5);
                 if(input.positionSnapshot){
                     void* snapshotArgs[]={&members,&input,&devicePlayers,&domeBatch};

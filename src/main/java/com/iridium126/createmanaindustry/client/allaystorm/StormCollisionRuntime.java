@@ -95,6 +95,17 @@ public final class StormCollisionRuntime implements AutoCloseable {
             minY=Math.min(minY,Math.min(a.y,b.y)-12);maxY=Math.max(maxY,Math.max(a.y,b.y)+12);
             minZ=Math.min(minZ,Math.min(a.z,b.z)-12);maxZ=Math.max(maxZ,Math.max(a.z,b.z)+12);
         }
+        for (var geode : StormGeodeClient.INSTANCE.frames()) {
+            double extent = geode.radius() + 12;
+            var point = geode.body() == null ? null : StormGeodeClient.bodyCenter(geode.body(), 0);
+            if (point == null) point = geode.center();
+            minX = Math.min(minX, point.x - extent); maxX = Math.max(maxX, point.x + extent);
+            minY = Math.min(minY, point.y - extent); maxY = Math.max(maxY, point.y + extent);
+            minZ = Math.min(minZ, point.z - extent); maxZ = Math.max(maxZ, point.z + extent);
+            if (geode.phase() <= com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.LIFT) {
+                maxY = Math.max(maxY, geode.entrance().y + extent);
+            }
+        }
         int[] next={(int)Math.floor(minX/16),(int)Math.floor(minY/16),(int)Math.floor(minZ/16),(int)Math.floor(maxX/16),(int)Math.floor(maxY/16),(int)Math.floor(maxZ/16)};
         if(!active)next=new int[]{0,0,0,-1,-1,-1};
         long tick=level.getGameTime();boolean changed=!Arrays.equals(bounds,next);

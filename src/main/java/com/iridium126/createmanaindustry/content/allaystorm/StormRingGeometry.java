@@ -3,7 +3,8 @@ package com.iridium126.createmanaindustry.content.allaystorm;
 import net.minecraft.world.phys.Vec3;
 
 public final class StormRingGeometry {
-    public static final int MEMBERS = 16, CAPACITY = 64;
+    public static final int MEMBERS = 16, CAPACITY = 192;
+    public static final int PLAYER_SLOTS = 32, EXCAVATION_PER_GEODE = 32;
     /** Ready members (and survivors) required to fire; one loss is tolerated. */
     public static final int READY_MEMBERS = MEMBERS - 1;
     public static final float RADIUS = 1.75f, FIRE_DISTANCE = 24, BEAM_RANGE = 48, BEAM_SPEED = 60;

@@ -149,9 +149,9 @@ public class StormCollisionGpuValidation extends StarfallGpuValidation {
     cmiRingReport(assignment,phase,vec3(0,-1.75,0),vec3(-.91629786,0,0),target,reference);
    }
    """);
-  int frame=131072+63*16, ready=131072+64*16;
-  var data=bytes((ready+64)*4);
-  data.putInt(0,64);
+  int frame=131072+191*16, ready=131072+192*16;
+  var data=bytes((ready+192)*4);
+  data.putInt(0,192);
   data.putFloat((frame+3)*4,4);
   data.putFloat((frame+6)*4,1).putFloat((frame+7)*4,1);
   data.putFloat((frame+8)*4,1).putFloat((frame+11)*4,1);
@@ -162,9 +162,9 @@ public class StormCollisionGpuValidation extends StarfallGpuValidation {
    bind(10,output);bool(p,"uStormRingEnabled",true);bool(p,"uStormRingReport",true);f(p,"uStormRingSeconds",4);
    dispatch(p,1);GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT|GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
    var q=read(output,16);var mask=read(storage,data.capacity());
-   check(Math.abs(q.getFloat(0))<.001&&Math.abs(q.getFloat(4)+1.75)<.001&&q.getFloat(12)==64,
+   check(Math.abs(q.getFloat(0))<.001&&Math.abs(q.getFloat(4)+1.75)<.001&&q.getFloat(12)==192,
        "Ring rank zero rotates clockwise from observer view");
-   check(mask.getInt((ready+63)*4)==1,"Ring readiness reaches the highest slot");
+   check(mask.getInt((ready+191)*4)==1,"Ring readiness reaches the highest slot");
   }finally{GL11.glDeleteTextures(texture);GL15.glDeleteBuffers(output);GL15.glDeleteBuffers(storage);deleteProgram(p);}
   int update=compile("update_storm_gl.comp"),animate=compile("allay_animate.comp"),projection=compile("storm_projection.comp");
   try{

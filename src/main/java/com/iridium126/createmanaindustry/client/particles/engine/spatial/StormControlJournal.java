@@ -21,7 +21,7 @@ import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.
  */
 final class StormControlJournal {
     record Float4(float x,float y,float z,float w) {
-        private static final Float4 ZERO=new Float4(0,0,0,0);
+        static final Float4 ZERO=new Float4(0,0,0,0);
         private static Float4 at(float[] values,int offset){
             return new Float4(values[offset],values[offset+1],values[offset+2],values[offset+3]);
         }
@@ -52,6 +52,13 @@ final class StormControlJournal {
         static Command outer(int member,int cycle,Float4 target){
             return new Command(target==null?STORM_CONTROL_OUTER_RELEASE:STORM_CONTROL_OUTER_START,
                     member,1,cycle,0,target==null?Float4.ZERO:target,Float4.ZERO);
+        }
+        static long geodeScope(int id,int slot){
+            if(id<=0||slot<0||slot>=STORM_GEODE_SLOTS)throw new IllegalArgumentException("Invalid geode identity");
+            return Integer.toUnsignedLong(id)|((long)slot<<32);
+        }
+        static Command geodeSeat(long scope,int member,int flags,Float4 local){
+            return new Command(STORM_CONTROL_GEODE_SEAT,member,1,flags,scope,local,Float4.ZERO);
         }
         static Command domeState(int id,int slot,int phase,boolean create,Float4 centerYaw,float start,
                                  float lockElapsed,float endElapsed,float radius){
@@ -170,6 +177,12 @@ final class StormControlJournal {
     record Tick(long sequence,long tick,long gameTime,Parameters parameters,List<Command> commands,StormControlTerrain terrain,
                 Target target,long projectedSequence,List<Float4> players,boolean positionSnapshot,Geometry geometry,
                 List<ColumnSnapshotClient.NativeCapture> columnCaptures,boolean featherImpacts,StormTerrainEdits.Snapshot edits) {
+        boolean geodeWork(){
+            if(!parameters.active())return false;
+            for(var command:commands)if(command.operation()==STORM_CONTROL_GEODE_STATE
+                    &&(command.generation()==0||command.generation()==parameters.identity())&&command.flags()!=0)return true;
+            return false;
+        }
         int bytes(){
             return STORM_TICK_HEADER_BYTES+commands.size()*STORM_CONTROL_BYTES+(terrain==null?0:terrain.bytes())
                     +players.size()*STORM_PLAYER_BYTES+(edits==null?0:edits.bytes());
@@ -178,7 +191,8 @@ final class StormControlJournal {
             var p=parameters;
             out.clear();
             out.putInt(STORM_TICK_MAGIC).putInt(ABI).putInt(commands.size()).putInt(p.population())
-                    .putLong(sequence).putLong(tick).putLong(p.identity()).putInt((p.active()?1:0)|(p.domeAvailable()?2:0)).putInt(p.seed())
+                    .putLong(sequence).putLong(tick).putLong(p.identity())
+                    .putInt((p.active()?1:0)|(p.domeAvailable()?2:0)|(geodeWork()?STORM_GEODE_WORK:0)).putInt(p.seed())
                     .putFloat(p.x()).putFloat(p.y()).putFloat(p.z()).putFloat(p.radius())
                     .putFloat(p.rotation()).putFloat(p.conveyor()).putFloat(p.conveyorRate()).putFloat(p.omega())
                     .putFloat(p.seconds()).putFloat(p.speed()).putInt(terrain==null?0:terrain.rows()).putInt(terrain==null?0:terrain.pages());

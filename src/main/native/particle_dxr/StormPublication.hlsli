@@ -7,6 +7,7 @@ void prepareFeedback(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
     if(slot==0&&lane==0) {
         attempts[0]=0;
         attempts[1]=0;
+        attempts[2]=0;
         batches.Store(CMI_RESOURCE_STORM_OUTER_BATCH_OFFSET,0);
         batches.Store(CMI_RESOURCE_STORM_POSITION_BATCH_OFFSET,0);
         if(featherEnabled)feathers.Store(0,0);
@@ -18,6 +19,11 @@ void prepareFeedback(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
         }
     }
     if(!hasRegional)return;
+    if(slot==0&&lane<CMI_RESOURCE_STORM_GEODE_SLOTS&&(tick.activity&CMI_RESOURCE_STORM_GEODE_WORK)!=0) {
+        StormGeode body=geodes[lane];
+        batches.Store2(geodeBatchOffset(lane),uint2(
+            body.identity==tick.identity&&body.phase==CMI_RESOURCE_STORM_GEODE_GATHER?body.id:0u,0u));
+    }
     if(slot==0&&lane<columnSlots) {
         uint offset=columnBatchOffset(lane);
         StormColumn column=columns[lane];

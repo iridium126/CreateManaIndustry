@@ -1,6 +1,33 @@
 void applyStormControlRow(StormTick tick,StormControl command,uint rank) {
     uint index=command.member+rank;
     uint id=uint(command.scope),slot=uint(command.scope>>32);
+    if(command.op>=CMI_RESOURCE_STORM_CONTROL_GEODE_STATE&&command.op<=CMI_RESOURCE_STORM_CONTROL_GEODE_SEAT){
+        bool same=geodes[slot].identity==tick.identity&&geodes[slot].id==id;
+        if(command.op==CMI_RESOURCE_STORM_CONTROL_GEODE_STATE){
+            if(!command.flags){if(same)geodes[slot].phase=0;return;}
+            geodes[slot].identity=tick.identity;geodes[slot].id=id;geodes[slot].phase=command.flags;
+            geodes[slot].centerRadius=command.a;geodes[slot].entranceHeight=command.b;
+        }else if(same&&geodes[slot].phase){
+            if(command.op==CMI_RESOURCE_STORM_CONTROL_GEODE_POSE){
+                geodes[slot].anchor=command.a;geodes[slot].rotation=command.b;
+            }else if(command.op==CMI_RESOURCE_STORM_CONTROL_GEODE_MOTION){
+                geodes[slot].velocity=command.a;
+            }else{
+                if(command.flags==CMI_RESOURCE_STORM_GEODE_RELEASE){
+                    StormDomeMember seat=assignments[index];
+                    if(seat.identity!=tick.identity||seat.kind!=RegionalGeode||seat.id!=id||seat.slot!=slot)return;
+                    assignments[index].phase=DomeHome;
+                }else{
+                    StormDomeMember seat=(StormDomeMember)0;
+                    seat.identity=tick.identity;seat.id=id;seat.slot=slot;
+                    seat.kind=RegionalGeode;seat.phase=DomeGather;seat.rank=command.flags;seat.joinOffset=command.a;
+                    assignments[index]=seat;
+                }
+                routes[index]=(StormRoute)0;
+            }
+        }
+        return;
+    }
     if(command.op>=CMI_RESOURCE_STORM_CONTROL_RING_STATE&&command.op<=CMI_RESOURCE_STORM_CONTROL_RING_ASSIGN){
         uint ringSlot=columnSlots+slot;
         bool same=columns[ringSlot].identity==tick.identity&&columns[ringSlot].id==id;

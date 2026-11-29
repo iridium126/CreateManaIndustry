@@ -78,6 +78,8 @@ allprojects {
             mainClass = 'com.iridium126.createmanaindustry.client.particles.engine.spatial.StormDisplayTransferGpuValidation'
             if (project.hasProperty('stormDxr')) args '--dxr'
             if (project.hasProperty('stormRingOnly')) args '--ring-only'
+            if (project.hasProperty('stormGeodeOnly')) args '--geode-only'
+            if (project.hasProperty('stormDxrBirth')) args '--dxr-birth'
         }
         tasks.register('validateSimulationReadbackGpu',JavaExec){
             dependsOn simulationSnapshotHarness
@@ -345,6 +347,11 @@ allprojects {
             mainClass = 'StormNavigationGpuValidation'
             if (project.hasProperty('navigationQuick')) args '--quick'
             if (project.hasProperty('navigationFallbackOnly')) args '--fallback-only'
+        }
+        tasks.register('validateStormGeodeGpu', JavaExec) {
+            dependsOn tasks.named('classes')
+            classpath = validationClasspath
+            mainClass = 'scripts/particles/StormGeodeGpuValidation.java'
         }
         tasks.register('validateStarfallGpu', JavaExec) {
             dependsOn 'compileStarfallHarness'

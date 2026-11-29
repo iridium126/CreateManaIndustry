@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
+import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -22,7 +24,12 @@ final class StormRings {
     private final Ring[] rings = new Ring[CAPACITY];
     private long blastRevision;
     private double orbitAngle;
+    private final ArrayList<BlockPos> pendingEdits = new ArrayList<>();
+    private final ArrayList<Drill> drills = new ArrayList<>();
     final StormAttackStats stats = new StormAttackStats();
+
+    record Drill(BlockPos block, BooleanSupplier valid, Predicate<BlockPos> mask,
+                 Consumer<StormBlast.Result> completion) {}
 
     private static final class Ring {
         final int slot, id;
@@ -34,6 +41,9 @@ final class StormRings {
         long entered, ready = Long.MIN_VALUE;
         Vec3 center, axis, right, velocity = Vec3.ZERO;
         StormRingBeam beam;
+        Drill drill;
+        boolean submitted, ended;
+        StormBlast.Result drillResult;
 
         Ring(int slot, int id, int[] roster, UUID target, long start, long assemble,
              Vec3 center, Vec3 axis, Vec3 right) {
@@ -63,6 +73,8 @@ final class StormRings {
 
     void clear() {
         java.util.Arrays.fill(rings, null);
+        drills.clear();
+        pendingEdits.clear();
         blastRevision = 0;
         orbitAngle = 0;
     }
@@ -77,6 +89,20 @@ final class StormRings {
         int count = 0;
         for (Ring ring : rings) if (ring != null) count++;
         return count;
+    }
+
+    int drillCapacity() {
+        int active = 0;
+        for (Ring ring : rings) if (ring != null && ring.drill != null) active++;
+        return Math.max(0, Math.min(CAPACITY - PLAYER_SLOTS - active, CAPACITY - active() ) - drills.size());
+    }
+
+    void drill(Drill drill) {
+        drills.add(drill);
+    }
+
+    void terrainEdited(List<BlockPos> positions) {
+        pendingEdits.addAll(positions);
     }
 
     void ready(long sample, int[] ids) {
@@ -105,15 +131,21 @@ final class StormRings {
         long now = level.getGameTime();
         var identity = StormIdentity.of(level, data);
         var changed = new Frame[CAPACITY];
-        var removed = new ArrayList<BlockPos>();
+        var observerById = new java.util.HashMap<UUID, ServerPlayer>();
+        for (ServerPlayer player : observers) observerById.put(player.getUUID(), player);
         for (Ring ring : rings) if (ring != null) {
-            ServerPlayer target = level.getServer().getPlayerList().getPlayer(ring.target);
-            boolean targetValid = target != null && observers.contains(target) && target.isAlive() && !target.isSpectator();
+            ServerPlayer target = observerById.get(ring.target);
+            boolean targetValid = ring.drill != null ? ring.drill.valid.getAsBoolean()
+                    : target != null && target.isAlive() && !target.isSpectator();
             var oldPhase = ring.phase;
             boolean keep = ring.phase == FIRING
-                    ? ring.beam.advance(level, now, removed)
+                    ? (ring.drill == null || targetValid) && ring.beam.advance(level, now, ring.drill == null,
+                        point -> blast(level, ring, point))
                     : targetValid && ring.alive() >= READY_MEMBERS && advanceRing(level, ring, target, now);
             if (!keep) {
+                ring.ended = true;
+                if (ring.drill != null && (!ring.submitted || ring.drillResult != null))
+                    ring.drill.completion.accept(ring.drillResult);
                 StormAttackMembers.releaseUnfinished(reserved, ring.roster, ring.released);
                 for (int rank = 0; rank < MEMBERS; rank++) if (!ring.released.get(rank))
                     released.accept(ring.roster[rank], ring.center, 2);
@@ -125,16 +157,64 @@ final class StormRings {
             }
         }
         if (!due.isEmpty()) schedule(level, data, stormCenter, due, reserved, nearby, ids, now, changed);
+        scheduleDrills(level, data, reserved, nearby, ids, now, changed);
         var frames = new ArrayList<Frame>();
         for (Frame frame : changed) if (frame != null) frames.add(frame);
         if (!frames.isEmpty()) send.accept(new ClientboundStormRingPacket(identity, now, List.copyOf(frames)));
-        sendBlasts(identity, removed, blast);
+        sendBlasts(identity, pendingEdits, blast);
+        pendingEdits.clear();
+    }
+
+    private void blast(ServerLevel level, Ring ring, Vec3 point) {
+        ring.submitted = true;
+        Drill drill = ring.drill;
+        StormBlast.enqueue(level, point, 5, drill == null ? unused -> true
+                : pos -> drill.valid.getAsBoolean() && drill.mask.test(pos), List.of(), drill != null, result -> {
+            terrainEdited(result.removed());
+            if (drill != null) {
+                ring.drillResult = result;
+                if (ring.ended) drill.completion.accept(result);
+            }
+        });
+    }
+
+    private void scheduleDrills(ServerLevel level, AllayStormData data, BitSet reserved,
+                                Supplier<StormNearbyRoster> nearby, IntSupplier ids, long now, Frame[] changed) {
+        int available = -1;
+        for (Drill drill : drills) {
+            if (available < 0) available = StormAttackMembers.available(data.count, data.dead, reserved);
+            int slot = 0;
+            while (slot < CAPACITY && (rings[slot] != null || changed[slot] != null)) slot++;
+            if (drill.valid.getAsBoolean() && available >= MEMBERS && slot < CAPACITY) {
+                Vec3 center = Vec3.atCenterOf(drill.block).add(0, 7, 0);
+                Vec3 axis = new Vec3(0, -1, 0);
+                Vec3 right = StormRingGeometry.right(axis, Vec3.ZERO);
+                var positions = new Vec3[MEMBERS];
+                for (int rank = 0; rank < MEMBERS; rank++) positions[rank] = center.add(offset(axis, right, rank, 0));
+                var selection = nearby.get().match(positions, level.random.nextInt());
+                if (selection.members().length == MEMBERS) {
+                    long start = now + 4;
+                    long assembled = start + Math.round(20 * StormNearbyRoster.gatherSeconds(
+                            selection.farthest(), StormMotion.INTERCEPT - RADIUS * SPIN));
+                    var ring = new Ring(slot, ids.getAsInt(), selection.members(), null, start, assembled, center, axis, right);
+                    ring.drill = drill;
+                    rings[slot] = ring;
+                    StormAttackMembers.reserve(reserved, ring.roster);
+                    changed[slot] = ring.frame(true);
+                    available -= MEMBERS;
+                    continue;
+                }
+            }
+            drill.completion.accept(null);
+        }
+        drills.clear();
     }
 
     private void schedule(ServerLevel level, AllayStormData data, Vec3 stormCenter, List<ServerPlayer> due,
                           BitSet reserved, Supplier<StormNearbyRoster> nearby, IntSupplier ids, long now, Frame[] changed) {
         int available = -1;
-        int active = active();
+        int active = 0;
+        for (Ring ring : rings) if (ring != null && ring.drill == null) active++;
         for (var player : due) {
             if (active >= ServerConfig.stormRingMaxActive) {
                 stats.count(StormAttackStats.Reason.CAPACITY);
@@ -197,7 +277,7 @@ final class StormRings {
 
     private boolean advanceRing(ServerLevel level, Ring ring, ServerPlayer player, long now) {
         if (ring.phase == GATHER) {
-            if (now >= ring.assemble) ring.phase(APPROACH, now);
+            if (now >= ring.assemble) ring.phase(ring.drill == null ? APPROACH : HOLDING, now);
             return true;
         }
         if (ring.phase == APPROACH) {

@@ -13,7 +13,7 @@ using namespace stormInput;
 namespace {
 constexpr unsigned threadCount = 128;
 constexpr size_t featherBytes = sizeof(StormFeatherReceipt);
-constexpr unsigned descriptorSrvs = 10, descriptorUavs = 17;
+constexpr unsigned descriptorSrvs = 10, descriptorUavs = 18;
 constexpr size_t batchOffset = 32;
 constexpr size_t featherOffset = batchOffset + sizeof(StormDomeBatch);
 constexpr size_t timingOffset = featherOffset + featherBytes;
@@ -24,7 +24,7 @@ constexpr size_t maxRows = (CMI_RESOURCE_STORM_TERRAIN_MAX_ROWS + CMI_RESOURCE_S
 constexpr size_t maxCells = CMI_RESOURCE_STORM_TERRAIN_MAX_PAGES * CMI_RESOURCE_STORM_TERRAIN_PAGE_BYTES;
 // HLSL's structured buffers have natural scalar alignment. External
 // buffers instead use the shared ABI offsets and are checked by fixtures.
-constexpr std::array<unsigned, descriptorUavs> strides{184,128,112,320,1408,368,432,152,0,32,0,4,0,0,0,16,4};
+constexpr std::array<unsigned, descriptorUavs> strides{184,128,112,320,1408,368,432,152,0,32,0,4,0,0,0,16,4,sizeof(StormGeode)};
 constexpr std::array<unsigned, 10> inputStrides{sizeof(StormTick),sizeof(StormControl),16,16,4,4,4,4,0,4};
 
 unsigned groups(unsigned rows) { return (rows + threadCount - 1) / threadCount; }
@@ -43,6 +43,7 @@ std::pair<const void*, size_t> shader(unsigned index) {
     if (!memory) throw std::runtime_error("Cannot load embedded Storm shader");
     return {LockResource(memory), SizeofResource(module, resource)};
 }
+
 }
 
 Queue::~Queue() {
@@ -66,7 +67,7 @@ void Queue::begin() {
     check(list->Reset(allocator.Get(), nullptr), "Resetting Storm command list");
 }
 
-void Queue::finish(ID3D12Fence* published, uint64_t value) {
+void Queue::finish(const char* stage, ID3D12Fence* published, uint64_t value) {
     check(list->Close(), "Closing Storm command list");
     ID3D12CommandList* const lists[]{list.Get()};
     queue->ExecuteCommandLists(1, lists);
@@ -78,7 +79,7 @@ void Queue::finish(ID3D12Fence* published, uint64_t value) {
         if (WaitForSingleObject(event, INFINITE) != WAIT_OBJECT_0) throw std::runtime_error("Storm queue fence wait failed");
     }
     if (completion->GetCompletedValue() == UINT64_MAX)
-        check(device->GetDeviceRemovedReason(), "Storm GPU completion");
+        check(device->GetDeviceRemovedReason(), stage);
 }
 
 Buffer Gpu::buffer(size_t bytes, D3D12_HEAP_TYPE type, D3D12_RESOURCE_STATES state, D3D12_RESOURCE_FLAGS flags,
@@ -238,7 +239,8 @@ void Gpu::initializeBuffers(std::array<DisplayTransfer, slots>& displays) {
         args.capacity*strides[0],args.capacity*strides[1],args.capacity*strides[2],domeSlots*strides[3],
         domeSlots*strides[4],(columnSlots+CMI_RESOURCE_STORM_RING_SLOTS)*strides[5],columnSlots*columnMembers*strides[6],
         columnSlots*columnMembers*strides[7],sizeof(StormDomeBatch),featherImpactLimit*strides[9],featherBytes,
-        8,0,32,sizeof(D3D12_RAYTRACING_INSTANCE_DESC)*(args.capacity+1),args.capacity*strides[15],domeSlots*domeFlows*4
+        12,0,32,sizeof(D3D12_RAYTRACING_INSTANCE_DESC)*(args.capacity+1),args.capacity*strides[15],domeSlots*domeFlows*4,
+        CMI_RESOURCE_STORM_GEODE_SLOTS*strides[17]
     };
     const std::array<size_t, 10> inputBytes{sizeof(StormTick),maxControls,playerBytes(CMI_RESOURCE_STORM_PLAYER_LIMIT),
         maxRows,maxCells,4,4,4,0,16};
@@ -262,13 +264,13 @@ void Gpu::initializeBuffers(std::array<DisplayTransfer, slots>& displays) {
     auto zero = buffer(*std::max_element(bytes.begin(), bytes.end()), D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
     std::memset(zero.mapping, 0, zero.size);
     compute.begin();
-    for (unsigned index : {0u,1u,2u,3u,4u,5u,6u,7u,8u}) {
+    for (unsigned index : {0u,1u,2u,3u,4u,5u,6u,7u,8u,17u}) {
         auto& dst = storage[index];
         transition(dst, D3D12_RESOURCE_STATE_COPY_DEST);
         compute.list->CopyBufferRegion(dst.resource.Get(), 0, zero.resource.Get(), 0, dst.size);
         transition(dst, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     }
-    compute.finish();
+    compute.finish("Initializing Storm GPU buffers");
 }
 
 void Gpu::buildAcceleration(Buffer& target, D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS input) {
@@ -340,7 +342,7 @@ void Gpu::initializeGeometry() {
     unit.velocity = {1.f,1.f,1.f,0.f};
     compute.begin();
     buildBoxes(unitBlas, &unit, 1);
-    compute.finish();
+    compute.finish("Building the Storm unit BLAS");
     args.unitBlas = unitBlas.address();
 }
 
@@ -379,6 +381,15 @@ void Gpu::dispatchControls(const StormTick& tick, const unsigned char* commands)
                 if (next.identity!=tick.identity||next.op==CMI_RESOURCE_STORM_CONTROL_LIFECYCLE
                         ||!memberOnly(next)||commandMarks[next.member]==commandGroup) break;
                 commandMarks[next.member]=commandGroup;
+            }
+        } else if (geodeBodyCommand(op)) {
+            uint64_t seen=1ull<<(op.scope>>32);
+            for (;end<tick.controls;++end) {
+                auto next=read(end);
+                if(next.identity!=tick.identity||next.op!=op.op)break;
+                auto bit=1ull<<(next.scope>>32);
+                if(seen&bit)break;
+                seen|=bit;
             }
         } else if (payloadPart(op)) {
             std::array<uint64_t, 4> mask{};
@@ -503,6 +514,7 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
         dispatch(MotionHints, groups(tick.population));
         mark(4, timed);
         dispatch(Move, groups(tick.population));
+        if(tick.active&CMI_RESOURCE_STORM_GEODE_WORK) dispatch(GeodeMove,groups(tick.population));
         if (tick.positionSnapshot) dispatch(Positions, groups(tick.population));
     } else {
         for (unsigned index=2; index<=4; ++index) mark(index,timed);
@@ -536,7 +548,7 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
     if (timed) compute.list->ResolveQueryData(queries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0,timingMarks,
             results.resource.Get(),timingOffset);
     const auto encoded = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-    compute.finish(display ? display->sharedFence.Get() : nullptr, tick.sequence * 2 - 1);
+    compute.finish("Executing the Storm simulation", display ? display->sharedFence.Get() : nullptr, tick.sequence * 2 - 1);
     retiredBuffers.clear();
 
     std::memcpy(&result.receipt,results.mapping,sizeof(result.receipt));
@@ -593,7 +605,7 @@ void Gpu::copyDisplay(DisplayTransfer& display, const StormTick& tick, bool time
             auto [offset,bytes]=ranges[index];
             transfer.list->CopyBufferRegion(display.readback.resource.Get(),offset,display.snapshot.resource.Get(),offset,bytes);
         }
-        transfer.finish();
+        transfer.finish("Reading the Storm display");
     }
     display.copyNanos = timed ? static_cast<int64_t>(display.headerNanos+nanos(std::chrono::steady_clock::now()-start)) : 0;
     std::memcpy(display.mapping,&header,sizeof(header));

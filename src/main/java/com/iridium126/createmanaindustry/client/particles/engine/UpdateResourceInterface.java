@@ -13,6 +13,7 @@ public final class UpdateResourceInterface {
             new Texture("uStormCollisionAtlas",GL30.GL_UNSIGNED_INT_SAMPLER_3D,1),new Texture("uStormCollisionTable",GL31.GL_INT_SAMPLER_BUFFER,2),
             new Texture("cmi_AllayAnimationRead",GL31.GL_UNSIGNED_INT_SAMPLER_BUFFER,3),
             new Texture("uStormTerrainEdits",GL31.GL_UNSIGNED_INT_SAMPLER_BUFFER,6),
+            new Texture("uStormGeodeData",GL31.GL_UNSIGNED_INT_SAMPLER_BUFFER,com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.SAMPLER_STORM_GEODE),
             new Texture("cmiDomeKeys",GL31.GL_UNSIGNED_INT_SAMPLER_BUFFER,com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.SAMPLER_DOME_KEYS));
     public static final List<Texture> IMAGES=List.of(new Texture("cmi_AllayAnimationWrite",GL42.GL_UNSIGNED_INT_IMAGE_BUFFER,0),
             new Texture("cmi_AllayAnimationInitial",GL42.GL_UNSIGNED_INT_IMAGE_BUFFER,1),new Texture("cmi_ModelMembersWrite",GL42.GL_UNSIGNED_INT_IMAGE_BUFFER,2),

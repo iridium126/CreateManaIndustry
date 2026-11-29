@@ -129,7 +129,7 @@ public final class StarfallGpuBuffers implements AutoCloseable {
   if(domeKeyUploaded==keys.length){words[2]=1;readyVersion++;}
  }
  public boolean navigationReady(){return allocatedStateWords>=STATE_WORDS&&data[0]!=0;}
- public boolean navigationWork(){return hasDome()||StormCollisionRuntime.returning();}
+ public boolean navigationWork(){return hasDome()||StormCollisionRuntime.returning()||StormGeodeClient.INSTANCE.active();}
  public boolean hasDome(){for(int slot=0;slot<4;slot++)if(words[HEADER+ROSTER+slot*WAVE_WORDS+20]==Float.floatToRawIntBits(1f)&&previousIds[slot]!=0)return true;return false;}
  public void rebuild(ClientboundStormWavePacket[] waves){
   for(int slot=0;slot<4;slot++){var p=slot<waves.length?waves[slot]:null;referencePackets[slot]=p!=null&&p.helixAttack()&&p.gatherFrames().length>0?p:null;}

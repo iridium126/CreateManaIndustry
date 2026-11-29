@@ -37,10 +37,12 @@ RWByteAddressBuffer receipt : register(u13);
 RWByteAddressBuffer instances : register(u14);
 RWStructuredBuffer<float4> hints : register(u15);
 RWStructuredBuffer<uint> domePauseBits : register(u16);
+RWStructuredBuffer<StormGeode> geodes : register(u17);
 
 uint domeBitmapOffset(uint base,uint slot,uint word) { return base+(slot*domeBitmapWords+word)*4u; }
 uint domeContactOffset(uint slot) { return CMI_RESOURCE_STORM_DOME_CONTACT_OFFSET+slot*CMI_RESOURCE_STORM_DOME_CONTACT_BYTES; }
 uint columnBatchOffset(uint slot) { return CMI_RESOURCE_STORM_COLUMN_BATCH_OFFSET+slot*CMI_RESOURCE_STORM_COLUMN_BATCH_STRIDE; }
+uint geodeBatchOffset(uint slot) { return CMI_RESOURCE_STORM_GEODE_BATCH_OFFSET+slot*8u; }
 
 bool claimSearch(uint kind,uint limit) {
     uint previous;
@@ -57,6 +59,13 @@ float3 stormVec3(float x,float y,float z) { return float3(x,y,z); }
 #define CMI_STORM_FN
 #define CMI_STORM_OUT(T) out T
 #include "storm_home.glsl"
+#define vec4 float4
+#define CMI_GEODE_FN
+#define CMI_GEODE_OUT(T) out T
+#include "storm_geode_target.glsl"
+#undef CMI_GEODE_OUT
+#undef CMI_GEODE_FN
+#undef vec4
 #undef CMI_STORM_FN
 #undef CMI_STORM_OUT
 
