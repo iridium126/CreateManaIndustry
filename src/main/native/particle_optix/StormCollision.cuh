@@ -4,6 +4,7 @@ struct StormCollision {
     StormTerrain terrain;
     int3 cached{};
     int page=-1;
+    unsigned cachedRow=0;
     bool hasPage=false;
     bool hitDown=false;
     vec3 impactPoint{0.f};
@@ -37,27 +38,54 @@ struct StormCollision {
         for(unsigned i=0;i<8;i++,row=(row+1)&terrain.mask){
             auto v=terrain.rows[row];
             if(v.w==-1)break;
-            if(v.x==p.x&&v.y==p.y&&v.z==p.z){page=v.w;break;}
+            if(v.x==p.x&&v.y==p.y&&v.z==p.z){page=v.w;cachedRow=row;break;}
         }
         if(page==-1){
             unsigned lo=terrain.mask+1,hi=lo+terrain.overflow;
             while(lo<hi){unsigned mid=lo+(hi-lo)/2;auto v=terrain.rows[mid];
                 int c=v.x<p.x?-1:v.x>p.x?1:v.y<p.y?-1:v.y>p.y?1:v.z<p.z?-1:v.z>p.z?1:0;
-                if(c<0)lo=mid+1;else if(c>0)hi=mid;else{page=v.w;break;}}
+                if(c<0)lo=mid+1;else if(c>0)hi=mid;else{page=v.w;cachedRow=mid;break;}}
         }
         return page;
     }
+    __device__ unsigned baseWord(int id,unsigned word) const {
+        if(id<0)return id==-3?0xffffffffu:0u;
+        return terrain.cells[unsigned(id)*128u+word];
+    }
+    __device__ unsigned editedWord(unsigned bits,int edit,unsigned word) const {
+        if(edit<0)return bits;
+        auto words=terrain.edits;
+        unsigned slot=unsigned(edit),flags=slot>>29u;
+        unsigned at=4u+4u*(words[0]+words[1])+(slot&0x1fffffffu)*128u+word;
+        if(flags==1u)return bits|words[at];
+        bits&=~words[at];
+        return flags==2u?bits|words[at+128u]:bits;
+    }
     __device__ bool solid(int3 p,int id) const{
-        if(id<0&&id!=-3)return false;
-        unsigned cell=unsigned((p.x&15)|((p.z&15)<<4)|((p.y&15)<<8));
-        int edit=editPage(section(p));
-        if(edit>=0){
-            auto words=terrain.edits;
-            unsigned at=4u+4u*(words[0]+words[1])+unsigned(edit)*128u+(cell>>5);
-            if((words[at]&(1u<<(cell&31u)))!=0u)return false;
+        if(id==-1)return false;
+        unsigned cell=unsigned((p.x&15)|((p.z&15)<<4)|((p.y&15)<<8)),word=cell>>5u;
+        unsigned bits=editedWord(baseWord(id,word),editPage(section(p)),word);
+        return (bits&(1u<<(cell&31u)))!=0u;
+    }
+    __device__ unsigned fingerprint(int3 key){
+        int id=lookup(key);
+        if(id==-1)return 0xa1b73955u;
+        auto stamps=reinterpret_cast<const unsigned*>(terrain.rows+terrain.mask+1u+terrain.overflow);
+        unsigned hash=id==-2?0u:id==-3?0x3962f7eu:stamps[cachedRow];
+        int edit=editPage(key);
+        if(edit>=0)for(unsigned word=0u;word<128u;word++){
+            unsigned before=baseWord(id,word),after=editedWord(before,edit,word);
+            if(before!=after){unsigned salt=word*0x9e3779b9u;hash^=stormMix(salt^before)^stormMix(salt^after);}
         }
-        if(id==-3)return true;
-        return (terrain.cells[unsigned(id)*128u+(cell>>5)]&(1u<<(cell&31u)))!=0;
+        return hash;
+    }
+    __device__ unsigned footprint(vec3 origin,float stride) {
+        auto lo=section(block(origin-vec3(2.175f,2.f,2.175f)));
+        auto hi=section(block(origin+vec3(7.f*stride)+vec3(2.175f,2.6f,2.175f)));
+        unsigned hash=0x2c9277b5u;
+        for(int x=lo.x;x<=hi.x;x++)for(int y=lo.y;y<=hi.y;y++)for(int z=lo.z;z<=hi.z;z++)
+            hash=stormMix(hash^fingerprint(make_int3(x,y,z)));
+        return hash;
     }
     __device__ bool editedProbe(float3 start,float3 end) const {
         if(!terrain.edits)return false;
@@ -97,7 +125,7 @@ struct StormCollision {
         auto key=section(lo);
         bool single=same(key,section(hi));
         int shared=single?lookup(key):-4;
-        if(single&&shared<0&&(shared!=-3||editPage(key)<0))return {shared==-3,shared!=-1};
+        if(single&&shared<0&&(shared==-1||editPage(key)<0))return {shared==-3,shared!=-1};
         StormBody result{false,true};
         for(int x=lo.x;x<=hi.x;x++)for(int y=lo.y;y<=hi.y;y++)for(int z=lo.z;z<=hi.z;z++){
             auto p=make_int3(x,y,z);
@@ -109,7 +137,7 @@ struct StormCollision {
     }
     __device__ bool airSweep(vec3 start,vec3 end) {
         auto key=section(block(start));
-        if(lookup(key)!=-2)return false;
+        if(lookup(key)!=-2||editPage(key)>=int(1u<<29u))return false;
         auto lo=section(block(vec3(fminf(start.x,end.x)-.175f,fminf(start.y,end.y),fminf(start.z,end.z)-.175f)));
         auto hi=section(block(vec3(fmaxf(start.x,end.x)+.175f,fmaxf(start.y,end.y)+.6f,fmaxf(start.z,end.z)+.175f)));
         return same(key,lo)&&same(key,hi);

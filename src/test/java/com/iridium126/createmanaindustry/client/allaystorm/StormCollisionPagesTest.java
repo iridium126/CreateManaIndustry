@@ -70,4 +70,49 @@ class StormCollisionPagesTest {
         assertEquals(AIR,cache.get(loaded).kind());assertNull(cache.get(unknown));assertEquals(1,cache.ready().size());
         long version=cache.version();cache.demand(Set.of());assertEquals(0,cache.requested());assertTrue(cache.version()>version);
     }
+
+    @Test void editedPageStaysKnownUntilItsOwnReplacementIsPublished(){
+        var cache=new StormCollisionCache();
+        var key=new Section(-1,2,3);
+        cache.demand(Set.of(key));
+        var oldBits=new int[WORDS];
+        oldBits[0]=1;
+        var newBits=new int[WORDS];
+        newBits[0]=2;
+        var source=new StormCollisionCache.Source(){
+            int[] bits=oldBits;
+            public boolean loaded(Section section){return true;}
+            public Page snapshot(Section section,long revision){return page(revision,bits);}
+            public boolean solid(Section section,int cell){throw new AssertionError();}
+        };
+        cache.capture(source,Long.MAX_VALUE);
+        var old=cache.get(key);
+        try(var edits=new StormTerrainEdits()){
+            assertTrue(edits.observe(key,0,false,true,true));
+            assertTrue(edits.observe(key,1,true,false,true));
+            cache.refresh(key);
+            assertSame(old,cache.get(key));
+            assertNull(cache.fresh(key));
+            var cursor=cache.cursor();
+            assertSame(old,cursor.poll().entries().getFirst().page());
+
+            var override=edits.snapshot();
+            var words=override.words();
+            int row=lookup(new Index(Arrays.copyOfRange(words,4,4+(words[0]+words[1])*4),words[0]),key);
+            assertEquals(1<<30,row);
+            assertEquals(1,words[4+(words[0]+words[1])*4]);
+            assertEquals(2,words[4+(words[0]+words[1])*4+WORDS]);
+
+            source.bits=newBits;
+            cache.capture(source,Long.MAX_VALUE);
+            var replacement=cache.fresh(key);
+            assertSame(replacement,cursor.poll().entries().getFirst().page());
+            edits.retire(cache,(section,page)->false);
+            assertSame(override,edits.snapshot(),"A CPU capture alone cannot retire the GPU override");
+            edits.retire(cache,(section,page)->section.equals(key)&&page==replacement);
+            assertEquals(0,edits.snapshot().words()[0]);
+            assertFalse(replacement.solid(0));
+            assertTrue(replacement.solid(1));
+        }
+    }
 }

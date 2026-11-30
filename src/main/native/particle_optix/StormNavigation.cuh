@@ -89,7 +89,7 @@ __device__ __noinline__ void findStormRoute(StormCollision& terrain,StormRoute& 
         }
     }
     path.origin=origin.row(cellSize);
-    path.goal=target.row(0.f);
+    path.goal=target.row(__uint_as_float(terrain.footprint(origin,cellSize)));
     path.count=path.next=0;
     path.revision=terrain.terrain.revision;
     path.searched=true;
@@ -120,8 +120,14 @@ __device__ NavigationResult navigateStorm(StormCollision& terrain,StormRoute& pa
         path.count=0;path.blockedSeconds=0.f;path.searched=path.noRoute=false;
         return {desired,false,false,false};
     }
-    if(path.revision!=terrain.terrain.revision||length(goal-vec3(path.goal))>2.f){
+    if(length(goal-vec3(path.goal))>2.f){
         path.count=0;path.searched=path.noRoute=false;
+    }else if(path.searched&&path.count==0u&&path.revision!=terrain.terrain.revision){
+        if(__float_as_uint(path.goal.w)!=terrain.footprint(vec3(path.origin),path.origin.w)){
+            path.searched=path.noRoute=false;
+            path.retryAt=0;
+        }
+        path.revision=terrain.terrain.revision;
     }
     if(direct==CorridorBlocked){
         path.blockedSeconds+=.05f;
@@ -135,15 +141,19 @@ __device__ NavigationResult navigateStorm(StormCollision& terrain,StormRoute& pa
         path.blockedSeconds=0.f;
         path.searched=path.noRoute=false;
     }
+    bool reached=false;
     for(unsigned i=path.count;i>path.next;i--){
         auto target=vec3(path.origin)+routeCell(path.waypoints[i-1])*path.origin.w;
         auto delta=target-pos;
         float distance=length(delta);
         if(pathSegment(terrain,pos,target)!=CorridorFree)continue;
-        if(distance<=.3f){path.next=i;break;}
+        if(distance<=.3f){path.next=i;reached=true;break;}
         path.next=i-1;
         float speed=fminf(cap,sqrtf(36.f*fmaxf(0.f,distance-.15f)));
         return {delta*(speed/distance),true,true,false};
+    }
+    if(!reached&&path.next<path.count){
+        path.count=0;path.searched=path.noRoute=false;path.retryAt=0;
     }
     float speed=length(desired);
     if(speed<.00001f)return {vec3(0.f),true,direct==CorridorBlocked,direct==CorridorUnknown};

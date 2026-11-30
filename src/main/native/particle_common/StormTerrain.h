@@ -21,6 +21,9 @@ CMI_TERRAIN_FN inline uint32_t stormSectionHash(int x,int y,int z){
 #undef CMI_TERRAIN_FN
 
 #ifndef __CUDACC__
+inline constexpr size_t stormMaxTerrainIndexBytes =
+    (CMI_RESOURCE_STORM_TERRAIN_MAX_ROWS + CMI_RESOURCE_STORM_TERRAIN_MAX_SECTIONS) * 20u;
+
 inline std::array<uint32_t,4> validateStormTerrainEdits(const unsigned char* input,uint32_t bytes){
     std::array<uint32_t,4> header{};
     if(!bytes)return header;
@@ -28,13 +31,14 @@ inline std::array<uint32_t,4> validateStormTerrainEdits(const unsigned char* inp
         throw std::runtime_error("Invalid Storm terrain edit size");
     std::memcpy(header.data(),input,sizeof(header));
     auto [primary,overflow,count,revision]=header;
-    if(primary>CMI_RESOURCE_STORM_TERRAIN_MAX_ROWS||overflow>count||count>CMI_RESOURCE_STORM_TERRAIN_MAX_SECTIONS
-        ||(primary&&(primary<16||(primary&(primary-1))!=0||primary<count*2))
+    if(primary>CMI_RESOURCE_STORM_TERRAIN_MAX_ROWS||overflow>count||count>2u*CMI_RESOURCE_STORM_TERRAIN_MAX_SECTIONS
+        ||(primary&&(primary<16||(primary&(primary-1))!=0))
         ||(!primary&&count)||bytes!=16+(primary+overflow)*16+count*CMI_RESOURCE_STORM_TERRAIN_PAGE_BYTES)
         throw std::runtime_error("Invalid Storm terrain edit index");
     for(unsigned i=0;i<primary+overflow;i++){
         int4 row;std::memcpy(&row,input+16+i*16,sizeof(row));
-        if(row.w< -1||row.w>=int(count)||(i>=primary&&row.w<0))
+        unsigned slot=uint32_t(row.w)&0x1fffffffu, flags=uint32_t(row.w)>>29u;
+        if(row.w< -1||(row.w<0&&i>=primary)||(row.w>=0&&(flags>2u||slot+(flags==2u?2u:1u)>count)))
             throw std::runtime_error("Invalid Storm terrain edit section");
     }
     return header;
@@ -43,12 +47,20 @@ inline std::array<uint32_t,4> validateStormTerrainEdits(const unsigned char* inp
 /** Worker-owned incremental occupancy. GPU readers see one stream-ordered revision. */
 class StormTerrainCache {
     using Key=std::tuple<int,int,int>;
-    struct Page {int slot=-2;std::vector<SpatialParticle> boxes;};
+    struct Page {int slot;uint32_t fingerprint;std::vector<SpatialParticle> boxes;};
     std::map<Key,Page> pages;
     std::vector<unsigned> freeSlots;
     unsigned nextSlot{};
     uint64_t revision{};
     bool initialized{};
+    static uint32_t fingerprint(const uint32_t* words) {
+        uint32_t hash=0;
+        if(words)for(uint32_t i=0;i<128u;i++)if(words[i]){
+            uint32_t salt=i*0x9e3779b9u;
+            hash^=stormMix(salt^words[i])^stormMix(salt);
+        }
+        return hash;
+    }
     static std::vector<SpatialParticle> geometry(const int4& row,const uint32_t* words){
         std::vector<SpatialParticle> boxes;
         if(row.w==-2)return boxes;
@@ -105,19 +117,26 @@ public:
                 uploads.emplace_back(unsigned(slot),unsigned(row.w));
                 words=reinterpret_cast<const uint32_t*>(input+size_t(tick.terrainRows)*16+size_t(row.w)*512);
             }
-            pages.emplace(key,Page{slot,geometry(row,words)});
+            pages.emplace(key,Page{slot,fingerprint(words),geometry(row,words)});
         }
         if(pages.size()>CMI_RESOURCE_STORM_TERRAIN_MAX_SECTIONS)
             throw std::runtime_error("Storm collision sections="+std::to_string(pages.size())+" exceed limit=32768");
         primary=16;while(primary<pages.size()*2)primary*=2;
         index.assign(primary,int4{0,0,0,-1});
+        std::vector<uint32_t> fingerprints(primary);
         // Ordered map iteration also produces the exact signed lexicographic overflow order.
         for(const auto& entry:pages){
             auto [x,y,z]=entry.first;unsigned row=stormSectionHash(x,y,z)&(primary-1),probe=0;
             while(probe<8&&index[row].w!=-1){row=(row+1)&(primary-1);probe++;}
-            int4 value{x,y,z,entry.second.slot};if(probe==8)index.push_back(value);else index[row]=value;
+            int4 value{x,y,z,entry.second.slot};
+            if(probe==8){index.push_back(value);fingerprints.push_back(entry.second.fingerprint);}
+            else {index[row]=value;fingerprints[row]=entry.second.fingerprint;}
         }
-        overflow=unsigned(index.size())-primary;revision=tick.terrainRevision;initialized=true;return true;
+        unsigned rows=unsigned(index.size());
+        overflow=rows-primary;
+        index.resize(rows+(rows+3u)/4u);
+        std::memcpy(index.data()+rows,fingerprints.data(),fingerprints.size()*sizeof(uint32_t));
+        revision=tick.terrainRevision;initialized=true;return true;
     }
     std::vector<SpatialParticle> geometryRows()const{
         std::vector<SpatialParticle> result;

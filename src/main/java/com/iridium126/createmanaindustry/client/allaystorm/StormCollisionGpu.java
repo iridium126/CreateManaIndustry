@@ -13,8 +13,11 @@ import static com.iridium126.createmanaindustry.client.allaystorm.StormCollision
 
 /** Independent bit atlas, versioned replacement pages and four nonblocking table banks. */
 public final class StormCollisionGpu implements AutoCloseable {
-    private record Resident(Page page,int slot) {}
-    private static final class Bank {int buffer,texture,mask,overflow,progress,rows,storageBytes;long fence,serial;ByteBuffer staging;java.util.concurrent.CompletableFuture<Index> index;final BitSet references=new BitSet();java.util.List<Section> surfaceChanges=java.util.List.of();}
+    private record Resident(Page page,int slot,int fingerprint) {
+        Resident(Page page,int slot) { this(page,slot,page.fingerprint()); }
+    }
+    private record Table(int primaryRows,int overflow,int[] words) {}
+    private static final class Bank {int buffer,texture,mask,overflow,progress,rows,storageBytes;long fence,serial;ByteBuffer staging;java.util.concurrent.CompletableFuture<Table> index;final BitSet references=new BitSet();java.util.List<Section> surfaceChanges=java.util.List.of();}
     private final Bank[] banks={new Bank(),new Bank(),new Bank(),new Bank()};
     private final java.util.concurrent.ExecutorService indexWorker=java.util.concurrent.Executors.newSingleThreadExecutor(task->{
         var thread=new Thread(task,"CMI Storm collision index");thread.setDaemon(true);return thread;
@@ -91,21 +94,35 @@ public final class StormCollisionGpu implements AutoCloseable {
     private void startTable(){
         if(building>=0||published==serial)return;
         for(int i=0;i<banks.length;i++)if(i!=current&&complete(banks[i])){
-            var bank=banks[i];var rows=new HashMap<Section,Integer>();bank.references.clear();
-            residents.forEach((key,resident)->{rows.put(key,resident.slot);if(resident.slot>=0)bank.references.set(resident.slot);});
+            var bank=banks[i];var rows=new HashMap<>(residents);bank.references.clear();
+            rows.values().forEach(resident->{if(resident.slot>=0)bank.references.set(resident.slot);});
             bank.surfaceChanges=java.util.List.copyOf(surfaceChanges.keySet());
             bank.rows=rows.size();bank.serial=serial;bank.progress=0;
-            bank.index=java.util.concurrent.CompletableFuture.supplyAsync(()->table(rows),indexWorker);
+            bank.index=java.util.concurrent.CompletableFuture.supplyAsync(()->buildTable(rows),indexWorker);
             building=i;return;
         }
     }
+    private static Table buildTable(Map<Section,Resident> pages) {
+        var rows = new HashMap<Section,Integer>();
+        pages.forEach((key, resident) -> rows.put(key, resident.slot));
+        var index = table(rows);
+        int length = index.words().length, count = length / 4;
+        var words = Arrays.copyOf(index.words(), length + (count + 3 & ~3));
+        for (int row = 0; row < count; row++) {
+            int at = row * 4;
+            if (words[at + 3] < 0) continue;
+            words[length + row] = pages.get(new Section(words[at], words[at + 1], words[at + 2])).fingerprint;
+        }
+        return new Table(index.primaryRows(), index.overflow(), words);
+    }
+
     private boolean prepareTable(Bank bank){
         if(bank.index!=null){
             if(!bank.index.isDone())return false;
             var index=bank.index.join();bank.index=null;
             bank.mask=index.primaryRows()-1;bank.overflow=index.overflow();
             int bytes=index.words().length*4;
-            int capacity=Math.min((MAX_ROWS+MAX_SECTIONS)*16,Integer.highestOneBit(bytes-1)<<1);
+            int capacity=Math.min((MAX_ROWS+MAX_SECTIONS)*20,Integer.highestOneBit(bytes-1)<<1);
             if(bank.staging==null)bank.staging=MemoryUtil.memAlloc(capacity).order(ByteOrder.nativeOrder());
             else if(bank.staging.capacity()<bytes)bank.staging=MemoryUtil.memRealloc(bank.staging,capacity).order(ByteOrder.nativeOrder());
             bank.staging.clear().limit(bytes);bank.staging.asIntBuffer().put(index.words());
@@ -167,6 +184,10 @@ public final class StormCollisionGpu implements AutoCloseable {
     public long revision(){return current<0?-1:banks[current].serial;}
     public int tableSize(){return current<0?0:banks[current].mask+1+banks[current].overflow;}
     public int ready(){return current<0?0:banks[current].rows;}
+    boolean published(Section key, Page page) {
+        var resident = residents.get(key);
+        return current >= 0 && resident != null && resident.page == page && !surfaceChanges.containsKey(key);
+    }
     public boolean settled(){return pending.isEmpty()&&building<0&&published==serial;}
     public long uploaded(){return uploaded;}
     public long bytes(){long bytes=(long)capacity*BYTES;for(var bank:banks)bytes+=bank.storageBytes;return atlas==0?0:bytes;}

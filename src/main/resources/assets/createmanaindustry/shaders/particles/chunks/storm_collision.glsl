@@ -38,35 +38,43 @@ int cmiStormEditPage(ivec3 key){
  }
  return -1;
 }
-bool cmiStormCleared(ivec3 block,uint cell){
- int page=cmiStormEditPage(block>>4);if(page<0)return false;
- uint base=4u+4u*(texelFetch(uStormTerrainEdits,0).x+texelFetch(uStormTerrainEdits,1).x);
- uint bits=texelFetch(uStormTerrainEdits,int(base+uint(page)*128u+(cell>>5u))).x;
- return (bits&(1u<<(cell&31u)))!=0u;
+uint cmiStormEditedWord(uint bits,int edit,uint word){
+ if(edit<0)return bits;
+ uint slot=uint(edit),flags=slot>>29u;
+ uint at=4u+4u*(texelFetch(uStormTerrainEdits,0).x+texelFetch(uStormTerrainEdits,1).x)
+         +(slot&0x1fffffffu)*128u+word;
+ uint first=texelFetch(uStormTerrainEdits,int(at)).x;
+ if(flags==1u)return bits|first;
+ bits&=~first;
+ if(flags==2u)bits|=texelFetch(uStormTerrainEdits,int(at+128u)).x;
+ return bits;
 }
-int cmiStormLookupPage(ivec3 key){
- int page=-1;
+ivec2 cmiStormLookupEntry(ivec3 key){
  if(uStormCollisionOn){uint row=cmiStormSectionHash(key)&uStormCollisionMask;
   // A uniform bound avoids exponential driver unrolling in nested body probes.
-  uint probes=min(8u,uStormCollisionMask+1u);for(uint i=0u;i<probes;i++,row=(row+1u)&uStormCollisionMask){ivec4 entry=texelFetch(uStormCollisionTable,int(row));if(entry.w==-1)break;if(all(equal(entry.xyz,key)))return entry.w;}
+  uint probes=min(8u,uStormCollisionMask+1u);for(uint i=0u;i<probes;i++,row=(row+1u)&uStormCollisionMask){ivec4 entry=texelFetch(uStormCollisionTable,int(row));if(entry.w==-1)break;if(all(equal(entry.xyz,key)))return ivec2(row,entry.w);}
   uint lo=uStormCollisionMask+1u,hi=lo+uStormCollisionOverflow;
   while(lo<hi){uint mid=lo+(hi-lo)/2u;ivec4 entry=texelFetch(uStormCollisionTable,int(mid));
    int c=entry.x<key.x?-1:entry.x>key.x?1:entry.y<key.y?-1:entry.y>key.y?1:entry.z<key.z?-1:entry.z>key.z?1:0;
-   if(c<0)lo=mid+1u;else if(c>0)hi=mid;else return entry.w;}
+   if(c<0)lo=mid+1u;else if(c>0)hi=mid;else return ivec2(mid,entry.w);}
  }
- return page;
+ return ivec2(-1);
 }
+int cmiStormLookupPage(ivec3 key){return cmiStormLookupEntry(key).y;}
 int cmiStormPage(ivec3 key){
  if(all(equal(key,cmiStormCached)))return cmiStormCachedPage;
  int page=cmiStormLookupPage(key);cmiStormCached=key;cmiStormCachedPage=page;return page;
 }
-bool cmiStormSolidInPage(ivec3 block,int page){
- if(page<0&&page!=-3)return false;
- uint cell=uint((block.x&15)|((block.z&15)<<4)|((block.y&15)<<8)),word=cell>>5u;
- if(uStormTerrainEdited&&cmiStormCleared(block,cell))return false;
- if(page==-3)return true;
+uint cmiStormBaseWord(int page,uint word){
+ if(page<0)return page==-3?0xffffffffu:0u;
  ivec3 texel=ivec3((page&31)*4+int(word&3u),((page>>5)&31)*4+int((word>>2u)&3u),(page>>10)*8+int(word>>4u));
- return (texelFetch(uStormCollisionAtlas,texel,0).r&(1u<<(cell&31u)))!=0u;
+ return texelFetch(uStormCollisionAtlas,texel,0).r;
+}
+bool cmiStormSolidInPage(ivec3 block,int page){
+ if(page==-1)return false;
+ uint cell=uint((block.x&15)|((block.z&15)<<4)|((block.y&15)<<8)),word=cell>>5u;
+ uint bits=cmiStormEditedWord(cmiStormBaseWord(page,word),cmiStormEditPage(block>>4),word);
+ return (bits&(1u<<(cell&31u)))!=0u;
 }
 bool cmiStormKnown(vec3 p){return cmiStormPage(ivec3(floor(p))>>4)!=-1;}
 bool cmiStormSolid(vec3 p){
@@ -81,14 +89,14 @@ struct CmiStormBody {bool occupied;bool complete;};
 // axis-separated intermediate position. Border/mixed/unknown pages use the
 // full query below. Conservative bounds keep touching faces on that path.
 bool cmiStormAirSweep(vec3 start,vec3 end){
- ivec3 section=ivec3(floor(start/16.));if(cmiStormPage(section)!=-2)return false;
+ ivec3 section=ivec3(floor(start/16.));if(cmiStormPage(section)!=-2||cmiStormEditPage(section)>=int(1u<<29u))return false;
  vec3 origin=vec3(section*16),lo=min(start,end)-origin+vec3(-.175,0.,-.175),hi=max(start,end)-origin+vec3(.175,.6,.175);
  return all(greaterThanEqual(lo,vec3(0)))&&all(lessThan(hi,vec3(16)));
 }
 CmiStormBody cmiStormBody(vec3 feet){
  ivec3 lo=ivec3(floor(feet+vec3(-.17499,.00001,-.17499))),hi=ivec3(floor(feet+vec3(.17499,.59999,.17499)));
  bool same=all(equal(lo>>4,hi>>4));int sharedPage=same?cmiStormPage(lo>>4):-4;
- if(same&&sharedPage<0&&(sharedPage!=-3||cmiStormEditPage(lo>>4)<0))return CmiStormBody(sharedPage==-3,sharedPage!=-1);
+ if(same&&sharedPage<0&&(sharedPage==-1||cmiStormEditPage(lo>>4)<0))return CmiStormBody(sharedPage==-3,sharedPage!=-1);
  bool occupied=false,complete=true;
  for(int x=lo.x;x<=hi.x;x++)for(int y=lo.y;y<=hi.y;y++)for(int z=lo.z;z<=hi.z;z++){
   ivec3 cell=ivec3(x,y,z);int page=same?sharedPage:cmiStormLookupPage(cell>>4);

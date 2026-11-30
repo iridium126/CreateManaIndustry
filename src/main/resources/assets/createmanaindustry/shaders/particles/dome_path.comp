@@ -7,6 +7,7 @@ uniform uint uMode;
 uint cmiDomeFlowWord(uint at){return CMI_STATE(starStateWrite,at);}
 #pragma cmi_include chunks/allay_storm.glsl
 #pragma cmi_include chunks/storm_collision.glsl
+#pragma cmi_include chunks/storm_terrain_footprint.glsl
 #pragma cmi_include chunks/dome_gather.glsl
 #pragma cmi_include chunks/dome_path_state.glsl
 #pragma cmi_include chunks/dome_path_segment.glsl
@@ -53,7 +54,6 @@ void cmiSchedulePathMode(uint mode,uint quota,uint gatherSlot){
    for(uint k=2u;k<=4u;k++)CMI_STATE(starStateWrite,task+k)=0u;
    CMI_STATE(starStateWrite,task+8u)=CMI_STATE(starStateWrite,record+3u);
    CMI_STATE(starStateWrite,task+14u)=0u;
-   CMI_STATE(starStateWrite,task+15u)=uStormCollisionRevision;
    CMI_STATE(starStateWrite,task+16u)=CMI_STATE(starStateWrite,record+2u);
    CMI_STATE(starStateWrite,task+17u)=1u;
    for(uint k=0u;k<3u;k++){
@@ -187,7 +187,11 @@ void cmiDomePathFinish(uint task,uint record,uint status){
  CMI_STATE(starStateWrite,record+8u)=floatBitsToUint(time);
  CMI_STATE(starStateWrite,task)=0u;
  atomicAdd(CMI_STATE(starStateWrite,CMI_DOME_PATH_CONTROL+2u),0xffffffffu);
- if(status!=CMI_DOME_PATH_READY)CMI_STATE(starStateWrite,record+4u)=uStormCollisionRevision;
+ if(status==CMI_DOME_PATH_NO_ROUTE){
+  CMI_STATE(starStateWrite,record+4u)=CMI_STATE(starStateWrite,task+18u);
+  CMI_STATE(starStateWrite,record+5u)=uStormCollisionRevision;
+  CMI_STATE(starStateWrite,record+6u)=CMI_STATE(starStateWrite,task+17u);
+ }
  if(status==CMI_DOME_PATH_NO_ROUTE)atomicAdd(CMI_STATE(starStateWrite,CMI_DOME_PATH_CONTROL+13u),1u);
  else if(status==CMI_DOME_PATH_UNKNOWN)atomicAdd(CMI_STATE(starStateWrite,CMI_DOME_PATH_CONTROL+12u),1u);
  else if(status==CMI_DOME_PATH_READY)atomicAdd(CMI_STATE(starStateWrite,CMI_DOME_PATH_CONTROL+14u),1u);
@@ -219,20 +223,28 @@ void cmiDomePathExpand(uint task,uint record){
  for(uint k=2u;k<=4u;k++)CMI_STATE(starStateWrite,task+k)=0u;
  CMI_STATE(starStateWrite,task+14u)=0u;CMI_STATE(starStateWrite,task+17u)=2u;
 }
-shared uint batchCells[8],batchCount,batchHead,foundCell,searching,initializeTask,taskPresent;
+shared uint batchCells[8],batchCount,batchHead,foundCell,initializeTask,taskPresent;
 void cmiDomePathSearch(uint task){
  uint lane=gl_LocalInvocationID.x,rank=CMI_STATE(starStateWrite,task)-1u,record=cmiNavigationRecord(rank);
- if(lane==0u){searching=1u;initializeTask=CMI_STATE(starStateWrite,task+14u);if(CMI_STATE(starStateWrite,task+15u)!=uStormCollisionRevision){cmiDomePathFinish(task,record,CMI_DOME_PATH_UNKNOWN);searching=0u;}}
- memoryBarrierBuffer();barrier();if(searching==0u)return;
+ vec3 base=vec3(uintBitsToFloat(CMI_STATE(starStateWrite,record+9u)),uintBitsToFloat(CMI_STATE(starStateWrite,record+10u)),uintBitsToFloat(CMI_STATE(starStateWrite,record+11u)));
+ float cellSize=float(CMI_STATE(starStateWrite,task+17u));
+ if(lane==0u){
+  initializeTask=CMI_STATE(starStateWrite,task+14u);
+  if(initializeTask==0u||CMI_STATE(starStateWrite,task+15u)!=uStormCollisionRevision){
+   uint footprint=cmiStormTerrainFootprint(base,cellSize);
+   if(CMI_STATE(starStateWrite,task+18u)!=footprint)initializeTask=0u;
+   CMI_STATE(starStateWrite,task+15u)=uStormCollisionRevision;
+   CMI_STATE(starStateWrite,task+18u)=footprint;
+  }
+ }
+ memoryBarrierBuffer();barrier();
  if(initializeTask==0u){
   for(uint cell=lane;cell<512u;cell+=128u)CMI_STATE(starStateWrite,task+24u+cell)=0u;
   memoryBarrierBuffer();barrier();
-  if(lane==0u){CMI_STATE(starStateWrite,task+24u+292u)=293u;CMI_STATE(starStateWrite,task+536u)=292u;CMI_STATE(starStateWrite,task+3u)=1u;CMI_STATE(starStateWrite,task+14u)=1u;for(uint axis=0u;axis<3u;axis++)CMI_STATE(starStateWrite,task+5u+axis)=CMI_STATE(starStateWrite,record+4u+axis);}
+  if(lane==0u){CMI_STATE(starStateWrite,task+2u)=0u;CMI_STATE(starStateWrite,task+4u)=0u;CMI_STATE(starStateWrite,task+24u+292u)=293u;CMI_STATE(starStateWrite,task+536u)=292u;CMI_STATE(starStateWrite,task+3u)=1u;CMI_STATE(starStateWrite,task+14u)=1u;for(uint axis=0u;axis<3u;axis++)CMI_STATE(starStateWrite,task+5u+axis)=CMI_STATE(starStateWrite,record+4u+axis);}
  }
  memoryBarrierBuffer();barrier();
- vec3 base=vec3(uintBitsToFloat(CMI_STATE(starStateWrite,record+9u)),uintBitsToFloat(CMI_STATE(starStateWrite,record+10u)),uintBitsToFloat(CMI_STATE(starStateWrite,record+11u)));
  vec3 goal=vec3(uintBitsToFloat(CMI_STATE(starStateWrite,task+5u)),uintBitsToFloat(CMI_STATE(starStateWrite,task+6u)),uintBitsToFloat(CMI_STATE(starStateWrite,task+7u)));
- float cellSize=float(CMI_STATE(starStateWrite,task+17u));
  bool inside=all(greaterThanEqual(goal,base))&&all(lessThanEqual(goal,base+7.*cellSize));
  float initialDistance=distance(base+vec3(4.*cellSize),goal);
  for(uint iteration=0u;iteration<8u;iteration++){

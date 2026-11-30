@@ -19,6 +19,10 @@ public class ModelPopulationGpuValidation {
     static int compile(String name){long began=System.nanoTime();System.out.println("Compiling "+name+" at "+java.time.Instant.now());String text=source(name);String clock="#extension GL_ARB_shader_clock : require\n";boolean clocked=text.contains(clock);if(clocked)text=text.replace(clock,"");int p=com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderCompiler.compute(name,"#version 450 core\n"+(clocked?clock:"")+ParticlePrograms.commonPrelude()+text);System.out.println("Compiled "+name+" in "+((System.nanoTime()-began)/1e9)+" s");if(name.equals("dome_contacts.comp")&&text.contains("#define CMI_DOME_PASS"))DomeBodyContacts.register(new DomeBodyContacts.Programs(compile("dome_contact_control.comp"),p,compile("dome_contact_apply.comp"),compile("dome_contact_audit.comp")));return p;}
     static void deleteProgram(int program){var parts=DomeBodyContacts.unregister(program);if(parts!=null)for(int part:new int[]{parts.control(),parts.apply(),parts.audit()}){com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.clearUniformProgram(part);com.iridium126.createmanaindustry.client.gpu.shader.GpuPrograms.delete(part);}com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.clearUniformProgram(program);com.iridium126.createmanaindustry.client.gpu.shader.GpuPrograms.delete(program);}
 
+    static int compileText(String name,String text){
+        return com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderCompiler.compute(name,
+                "#version 450 core\n"+ParticlePrograms.commonPrelude()+text);
+    }
     static int buffer(ByteBuffer b){int id=GL15.glGenBuffers();GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,id);GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER,b,GL15.GL_DYNAMIC_COPY);return id;}
     static void bind(int slot,int id){GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,slot,id);}
     static void put(int id,ByteBuffer b){com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,id);GL15.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER,0,b);}

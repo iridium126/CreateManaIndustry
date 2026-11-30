@@ -180,7 +180,7 @@ class StormControlSession {
         if(input.positionSnapshot)return offsetof(StormDomeBatch,columnCaptures);
         return input.active&CMI_RESOURCE_STORM_GEODE_WORK?offsetof(StormDomeBatch,positions):offsetof(StormDomeBatch,geodes);
     }
-    static size_t maxTerrainUpload(){return rowBytes(CMI_RESOURCE_STORM_TERRAIN_MAX_ROWS+CMI_RESOURCE_STORM_TERRAIN_MAX_SECTIONS)+cellBytes(CMI_RESOURCE_STORM_TERRAIN_MAX_PAGES);}
+    static size_t maxTerrainUpload(){return stormMaxTerrainIndexBytes+cellBytes(CMI_RESOURCE_STORM_TERRAIN_MAX_PAGES);}
     static bool ringCommand(StormControl op){
         return op.op>=CMI_RESOURCE_STORM_CONTROL_RING_STATE&&op.op<=CMI_RESOURCE_STORM_CONTROL_RING_ASSIGN;
     }
@@ -735,7 +735,7 @@ public:
             if(timed)s.terrainMs=std::chrono::duration<double,std::milli>(terrainEnd-terrainStart).count();
             size_t indexBytes=terrainCache.index.size()*sizeof(int4);
             if(terrainChanged){
-                if(!terrainRows)allocate(terrainRows,rowBytes(CMI_RESOURCE_STORM_TERRAIN_MAX_ROWS+CMI_RESOURCE_STORM_TERRAIN_MAX_SECTIONS));
+                if(!terrainRows)allocate(terrainRows,stormMaxTerrainIndexBytes);
                 if(!terrainCells&&!terrainCache.uploads.empty())allocate(terrainCells,cellBytes(CMI_RESOURCE_STORM_TERRAIN_MAX_PAGES));
                 if(!s.terrainUpload)checked(cuMemAllocHost(&s.terrainUpload,maxTerrainUpload()));
                 std::memcpy(s.terrainUpload,terrainCache.index.data(),indexBytes);

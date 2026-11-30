@@ -8,7 +8,7 @@ import com.iridium126.createmanaindustry.client.particles.engine.*;
 import static com.iridium126.createmanaindustry.client.allaystorm.StormCollisionPages.*;
 
 /** Production page uploader / hash lookup and growth; no game client. */
-public class StormCollisionGpuValidation extends StarfallGpuValidation {
+public class StormCollisionGpuValidation extends ModelPopulationGpuValidation {
  static void inheritedGlError(){
   try(var gpu=new StormCollisionGpu()){
    gpu.offer(Map.of(new Section(0,0,0),new Page(1,SOLID,null)));
@@ -138,6 +138,66 @@ public class StormCollisionGpuValidation extends StarfallGpuValidation {
   }finally{GL11.glDeleteTextures(texture);GL15.glDeleteBuffers(output);deleteProgram(p);}
   System.out.println("PASS Storm sparse edits in resident full-solid pages with terrain upload paused");
  }
+ static void terrainHandoff()throws Exception{
+  int p=compileText("Storm terrain footprint handoff",source("chunks/storm_collision.glsl")
+          +source("chunks/storm_terrain_footprint.glsl")+"""
+   layout(local_size_x=1) in;
+   layout(std430,binding=10) buffer Output { uvec4 values; } result;
+   void main(){
+    CmiStormBody a=cmiStormBody(vec3(.5,.1,.5)),b=cmiStormBody(vec3(1.5,.1,.5));
+    uint state=(a.complete?1u:0u)|(a.occupied?2u:0u)|(b.occupied?4u:0u);
+    result.values=uvec4(cmiStormTerrainFootprint(vec3(4),1.),
+        cmiStormTerrainFootprint(vec3(164,4,4),1.),state,0);
+   }
+   """);
+  int output=buffer(bytes(16)),texture=GL45.glCreateTextures(GL31.GL_TEXTURE_BUFFER),editBuffer=0;
+  var local=new Section(0,0,0);var remote=new Section(10,0,0);
+  int[] before=new int[128],after=new int[128];before[0]=1;after[0]=2;
+  try(var gpu=new StormCollisionGpu()){
+   gpu.offer(Map.of(local,page(1,before),remote,new Page(1,AIR,null)));
+   publishTerrain(gpu);
+   gpu.bind(p);bind(10,output);bool(p,"uStormTerrainEdited",false);dispatch(p,1);
+   var initial=read(output,16);int oldHash=initial.getInt(0),remoteHash=initial.getInt(4);
+   check(initial.getInt(8)==3,"Initial mixed page must be known and block only the first body");
+
+   int[] packed=StormTerrainEdits.pack(1,Map.of(local,before)).words();
+   int[] both=Arrays.copyOf(packed,packed.length+128);
+   for(int row=0;row<both[0]+both[1];row++){
+    int at=4+row*4+3;
+    if(both[at]>=0)both[at]|=1<<30;
+   }
+   both[2]=2;both[packed.length]=2;
+   var staged=bytes(both.length*4);for(int word:both)staged.putInt(word);staged.flip();
+   editBuffer=buffer(staged);
+   GL45.glTextureBuffer(texture,GL30.GL_R32UI,editBuffer);GL45.glBindTextureUnit(6,texture);
+   bool(p,"uStormTerrainEdited",true);dispatch(p,1);
+   var patched=read(output,16);int patchedHash=patched.getInt(0);
+   check(patched.getInt(8)==5&&patchedHash!=oldHash&&patched.getInt(4)==remoteHash,
+       "A clear and fill must update only the local footprint and preserve known coverage");
+
+   gpu.offer(Map.of(local,page(2,after),remote,new Page(2,SOLID,null)));
+   publishTerrain(gpu);
+   gpu.bind(p);bool(p,"uStormTerrainEdited",false);dispatch(p,1);
+   var retired=read(output,16);
+   check(retired.getInt(0)==patchedHash&&retired.getInt(8)==5&&retired.getInt(4)!=remoteHash,
+       "Replacement must preserve the local footprint while a distant edit changes its own");
+
+   gpu.offer(Map.of(remote,new Page(2,SOLID,null)));
+   publishTerrain(gpu);
+   gpu.bind(p);bool(p,"uStormTerrainEdited",true);dispatch(p,1);
+   check(read(output,16).getInt(8)==0,"An override cannot create coverage after its base page is lost");
+  }finally{
+   if(editBuffer!=0)GL15.glDeleteBuffers(editBuffer);
+   GL11.glDeleteTextures(texture);GL15.glDeleteBuffers(output);deleteProgram(p);
+  }
+ }
+ static void publishTerrain(StormCollisionGpu gpu)throws Exception{
+  long deadline=System.nanoTime()+10_000_000_000L;
+  while(!gpu.settled()&&System.nanoTime()<deadline){
+   gpu.pump(131072,50_000_000);GL11.glFlush();Thread.sleep(1);
+  }
+  check(gpu.settled(),"Terrain publication timed out");
+ }
  static void ring()throws Exception{
   int p=compileText("storm ring reference","#define CMI_RING_REPORT\n"+source("chunks/storm_ring.glsl")+"""
    layout(local_size_x=1) in;
@@ -180,7 +240,7 @@ public class StormCollisionGpuValidation extends StarfallGpuValidation {
    System.out.println(GL11.glGetString(GL11.GL_RENDERER));
    if(List.of(args).contains("--ring-only"))ring();
    else{inheritedGlError();atlas();production();}
-   edits();check(GL11.glGetError()==0,"storm collision GL state");
+   edits();terrainHandoff();check(GL11.glGetError()==0,"storm collision GL state");
    System.out.println("Storm collision GPU: "+checks+" assertions passed");
   }
   finally{GpuValidationSupport.close(window);}

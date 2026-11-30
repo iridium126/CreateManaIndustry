@@ -37,6 +37,7 @@ struct StormBody { bool occupied, complete; };
 struct StormCollision {
     int3 cached;
     int page;
+    uint cachedRow;
     bool hasPage;
     bool hitDown;
     float3 impactPoint;
@@ -52,26 +53,53 @@ struct StormCollision {
         for(uint i=0;i<8;i++,row=(row+1)&terrainMask){
             int4 v=terrainRows[row];
             if(v.w==-1)break;
-            if(v.x==p.x&&v.y==p.y&&v.z==p.z){page=v.w;break;}
+            if(v.x==p.x&&v.y==p.y&&v.z==p.z){page=v.w;cachedRow=row;break;}
         }
         if(page==-1){
             uint lo=terrainMask+1,hi=lo+terrainOverflow;
             while(lo<hi){uint mid=lo+(hi-lo)/2;int4 v=terrainRows[mid];
                 int c=v.x<p.x?-1:v.x>p.x?1:v.y<p.y?-1:v.y>p.y?1:v.z<p.z?-1:v.z>p.z?1:0;
-                if(c<0)lo=mid+1;else if(c>0)hi=mid;else{page=v.w;break;}}
+                if(c<0)lo=mid+1;else if(c>0)hi=mid;else{page=v.w;cachedRow=mid;break;}}
         }
         return page;
     }
+    uint baseWord(int id,uint word){
+        if(id<0)return id==-3?0xffffffffu:0u;
+        return terrainCells[uint(id)*128u+word];
+    }
+    uint editedWord(uint bits,int edit,uint word){
+        if(edit<0)return bits;
+        uint slot=uint(edit),flags=slot>>29u;
+        uint at=4u+4u*(terrainEdits[0]+terrainEdits[1])+(slot&0x1fffffffu)*128u+word;
+        if(flags==1u)return bits|terrainEdits[at];
+        bits&=~terrainEdits[at];
+        return flags==2u?bits|terrainEdits[at+128u]:bits;
+    }
     bool solid(int3 p,int id){
-        if(id<0&&id!=-3)return false;
-        uint cell=uint((p.x&15)|((p.z&15)<<4)|((p.y&15)<<8));
-        int edit=stormEditPage(voxelSection(p));
-        if(edit>=0){
-            uint at=4u+4u*(terrainEdits[0]+terrainEdits[1])+uint(edit)*128u+(cell>>5);
-            if((terrainEdits[at]&(1u<<(cell&31u)))!=0u)return false;
+        if(id==-1)return false;
+        uint cell=uint((p.x&15)|((p.z&15)<<4)|((p.y&15)<<8)),word=cell>>5u;
+        uint bits=editedWord(baseWord(id,word),stormEditPage(voxelSection(p)),word);
+        return (bits&(1u<<(cell&31u)))!=0u;
+    }
+    uint fingerprint(int3 key){
+        int id=lookup(key);
+        if(id==-1)return 0xa1b73955u;
+        uint tableRows=terrainMask+1u+terrainOverflow;
+        uint hash=id==-2?0u:id==-3?0x3962f7eu:asuint(terrainRows[tableRows+(cachedRow>>2u)][cachedRow&3u]);
+        int edit=stormEditPage(key);
+        if(edit>=0)for(uint word=0u;word<128u;word++){
+            uint before=baseWord(id,word),after=editedWord(before,edit,word);
+            if(before!=after){uint salt=word*0x9e3779b9u;hash^=stormMix(salt^before)^stormMix(salt^after);}
         }
-        if(id==-3)return true;
-        return (terrainCells[uint(id)*128u+(cell>>5)]&(1u<<(cell&31u)))!=0;
+        return hash;
+    }
+    uint footprint(float3 origin,float stride){
+        int3 lo=voxelSection(voxelBlock(origin-float3(2.175f,2.f,2.175f)));
+        int3 hi=voxelSection(voxelBlock(origin+7.f*stride+float3(2.175f,2.6f,2.175f)));
+        uint hash=0x2c9277b5u;
+        for(int x=lo.x;x<=hi.x;x++)for(int y=lo.y;y<=hi.y;y++)for(int z=lo.z;z<=hi.z;z++)
+            hash=stormMix(hash^fingerprint(int3(x,y,z)));
+        return hash;
     }
     StormBody body(float3 feet){
         int3 lo=voxelBlock(feet+float3(-.17499f,.00001f,-.17499f));
@@ -79,7 +107,7 @@ struct StormCollision {
         int3 key=voxelSection(lo);
         bool single=sameSection(key,voxelSection(hi));
         int pageSlot=single?lookup(key):-4;
-        if(single&&pageSlot<0&&(pageSlot!=-3||stormEditPage(key)<0)){StormBody body={pageSlot==-3,pageSlot!=-1};return body;}
+        if(single&&pageSlot<0&&(pageSlot==-1||stormEditPage(key)<0)){StormBody body={pageSlot==-3,pageSlot!=-1};return body;}
         StormBody result={false,true};
         for(int x=lo.x;x<=hi.x;x++)for(int y=lo.y;y<=hi.y;y++)for(int z=lo.z;z<=hi.z;z++){
             int3 p=int3(x,y,z);
@@ -91,7 +119,7 @@ struct StormCollision {
     }
     bool airSweep(float3 start,float3 end) {
         int3 key=voxelSection(voxelBlock(start));
-        if(lookup(key)!=-2)return false;
+        if(lookup(key)!=-2||stormEditPage(key)>=int(1u<<29u))return false;
         int3 lo=voxelSection(voxelBlock(float3(min(start.x,end.x)-.175f,min(start.y,end.y),min(start.z,end.z)-.175f)));
         int3 hi=voxelSection(voxelBlock(float3(max(start.x,end.x)+.175f,max(start.y,end.y)+.6f,max(start.z,end.z)+.175f)));
         return sameSection(key,lo)&&sameSection(key,hi);

@@ -37,6 +37,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
@@ -225,7 +226,23 @@ public final class AllayStormManager {
     public static void onLevelTick(LevelTickEvent.Post event) {
         if (!(event.getLevel() instanceof ServerLevel level)) return;
         if (level.hasData(CMIAttachments.STORM_DATA.get())) tick(level);
-        StormBlast.drain(level);
+    }
+
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {
+        StormBlast.drain(event.getServer()).forEach((level, cleared) -> {
+            if (cleared.isEmpty()) return;
+            var rt = RUNTIMES.get(level.dimension());
+            if (rt == null || rt.level != level) return;
+            var data = level.getData(CMIAttachments.STORM_DATA.get());
+            if (!data.active) return;
+            rt.rings.sendBlasts(StormIdentity.of(level, data), cleared, packet -> {
+                for (var player : level.players()) {
+                    var track = rt.tracks.get(player.getUUID());
+                    if (track != null && track.active) PacketDistributor.sendToPlayer(player, packet);
+                }
+            });
+        });
     }
 
     public static void navigationTerrainChanged(ServerLevel level, BlockPos pos) {
@@ -343,7 +360,6 @@ public final class AllayStormManager {
         rt.rings.tick(level,data,center,observers,due,rt.waveReserved,
                 (member,point,margin)->offerOrReturn(rt,data,level.getGameTime(),member,point,margin),
                 nearby,()->nextAttackId(rt),
-                packet->{for(var player:observers)PacketDistributor.sendToPlayer(player,packet);},
                 packet->{for(var player:observers)PacketDistributor.sendToPlayer(player,packet);});
     }
 

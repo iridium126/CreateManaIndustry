@@ -8,6 +8,8 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -65,7 +67,7 @@ public final class StormBlast {
     private static List<BlockPos> explode(Job job) {
         Plan plan = begin(job) ? complete(job) : null;
         if (plan == null) return List.of();
-        while (plan.advance()) {}
+        while (plan.advance(null)) {}
         plan.flushDrops();
         return List.copyOf(plan.removed);
     }
@@ -97,11 +99,16 @@ public final class StormBlast {
     }
 
     static void drain(ServerLevel level) {
-        Queue queue = QUEUES.get(level.getServer());
-        if (queue == null || queue.jobs.isEmpty() && queue.refills.isEmpty()) return;
-        int tick = level.getServer().getTickCount();
-        if (queue.tick == tick) return;
+        drain(level.getServer());
+    }
+
+    static Map<ServerLevel, LinkedHashSet<BlockPos>> drain(MinecraftServer server) {
+        Queue queue = QUEUES.get(server);
+        if (queue == null || queue.jobs.isEmpty() && queue.refills.isEmpty()) return Map.of();
+        int tick = server.getTickCount();
+        if (queue.tick == tick) return Map.of();
         queue.tick = tick;
+        var cleared = new LinkedHashMap<ServerLevel, LinkedHashSet<BlockPos>>();
         long deadline = System.nanoTime() + MAX_NANOS;
         int writes = 0;
         while (!queue.refills.isEmpty() && writes < 128 && System.nanoTime() < deadline) {
@@ -136,8 +143,9 @@ public final class StormBlast {
                 continue;
             }
             int slice = 0;
+            Consumer<BlockPos> report = pos -> cleared.computeIfAbsent(job.level, unused -> new LinkedHashSet<>()).add(pos);
             while (job.plan.pending() && slice < 128 && writes < MAX_WRITES && System.nanoTime() < deadline) {
-                job.plan.advance();
+                job.plan.advance(report);
                 slice++;
                 writes++;
             }
@@ -145,6 +153,9 @@ public final class StormBlast {
             if (!job.plan.pending()) job.result.accept(new Result(true, List.copyOf(job.plan.removed)));
             else queue.jobs.addLast(job);
         }
+        cleared.forEach((level, cells) -> cells.removeIf(pos -> !loaded(level, pos)
+                || !level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()));
+        return cleared;
     }
 
     static void unload(ServerLevel level) {
@@ -407,7 +418,7 @@ public final class StormBlast {
             return index < blocks.size() || !fill.isEmpty();
         }
 
-        boolean advance() {
+        boolean advance(Consumer<BlockPos> cleared) {
             if (index < blocks.size()) {
                 BlockPos pos = blocks.get(index++);
                 if (loaded(level, pos) && level.getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING) && mask.test(pos)) {
@@ -420,9 +431,9 @@ public final class StormBlast {
                         }
                         boolean solid = collider(pos);
                         state.onExplosionHit(level, pos, context, this::drop);
-                        if (solid) report(pos);
+                        if (solid) report(pos, cleared);
                         for (var direction : DIRECTIONS) {
-                            if ((nearby & (1 << direction.ordinal())) != 0) report(pos.relative(direction));
+                            if ((nearby & (1 << direction.ordinal())) != 0) report(pos.relative(direction), cleared);
                         }
                     }
                 }
@@ -437,8 +448,10 @@ public final class StormBlast {
             return loaded(level, pos) && !level.getBlockState(pos).getCollisionShape(level, pos).isEmpty();
         }
 
-        private void report(BlockPos pos) {
-            if (!collider(pos) && reported.add(pos.asLong())) removed.add(pos);
+        private void report(BlockPos pos, Consumer<BlockPos> cleared) {
+            if (!loaded(level, pos) || !level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()) return;
+            if (reported.add(pos.asLong())) removed.add(pos);
+            if (cleared != null) cleared.accept(pos);
         }
 
         private record Drop(BlockPos position, ItemStack stack) {}

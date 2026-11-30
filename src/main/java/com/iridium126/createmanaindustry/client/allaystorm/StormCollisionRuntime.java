@@ -29,6 +29,10 @@ public final class StormCollisionRuntime implements AutoCloseable {
     private final StormCollisionCache cache=new StormCollisionCache();
     private final StormCollisionGpu gpu=new StormCollisionGpu();
     private final StormTerrainEdits edits=new StormTerrainEdits();
+    private record CellChanges(BitSet affected, BitSet written) {
+        CellChanges() { this(new BitSet(4096), new BitSet(4096)); }
+    }
+    private final Map<Section,CellChanges> blockChanges = new HashMap<>();
     private long lastActive;
     private long nativeCaptureTick=Long.MIN_VALUE;
     private StormCollisionCache.Cursor gpuCursor;
@@ -150,6 +154,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
     public static StormTerrainEdits.Snapshot terrainEdits(){return current==null?StormTerrainEdits.EMPTY:current.edits.snapshot();}
     public static void acceptBlast(ClientboundStormBlastPacket packet){
         if(current==null||!packet.identity().equals(AllayStormRuntime.INSTANCE.identity()))return;
+        current.applyBlockChanges();
         current.edits.accept(packet,current.cache);
     }
     public static void bindEdits(int program){
@@ -159,6 +164,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
     public static Map<Section,Page> spatialPages(){return current==null?Map.of():current.cache.ready();}
     public static void captureForNativeTick(){
         if(current!=null){
+            current.applyBlockChanges();
             current.cache.capture(current.source,1_000_000);
             current.nativeCaptureTick=current.level.getGameTime();
         }
@@ -171,12 +177,13 @@ public final class StormCollisionRuntime implements AutoCloseable {
             com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1i(program,com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.loc(program,"uStormCollisionOn"),0);StormSurfaceCapture.captureRemaining(1_000_000);return;
         }
         try{
+            current.applyBlockChanges();
             if(current.nativeCaptureTick!=current.level.getGameTime())current.cache.capture(current.source,1_000_000);
             if(current.gpuCursor==null)current.gpuCursor=current.cache.cursor();
             var changes=current.gpuCursor.poll();if(changes!=null)current.gpu.offer(changes);
             if(surfaceBegin!=0)StormSurfaceCapture.captureRemaining(Math.max(0,1_000_000-(System.nanoTime()-surfaceBegin)));
             long before=current.gpu.uploaded();current.gpu.pump(131072,500_000);surfaceUploadBudget=(int)Math.max(0,131072-(current.gpu.uploaded()-before));current.gpu.bind(program);
-            current.edits.retire(current.cache,current.gpu.settled());
+            current.edits.retire(current.cache,current.gpu::published);
             current.edits.prepare();
             bindEdits(program);
         }catch(RuntimeException|LinkageError failure){
@@ -205,13 +212,50 @@ public final class StormCollisionRuntime implements AutoCloseable {
     public static void blockChanged(ClientLevel level,BlockPos pos){
         RenderTerrain.blockChanged(level,pos);StormSurfaceCapture.blockChanged(level,pos);FeatherSupportGpu.INSTANCE.blockChanged(level,pos);
         if(current==null||current.level!=level)return;
-        boolean restoring=current.edits.covers(pos)&&!level.getBlockState(pos).getCollisionShape(level,pos).isEmpty();
-        if(restoring)current.edits.restored(pos);
-        int x=pos.getX()>>4,y=pos.getY()>>4,z=pos.getZ()>>4;
-        for(int dx=-1;dx<=1;dx++)for(int dy=-1;dy<=1;dy++)for(int dz=-1;dz<=1;dz++){
-            var key=new Section(x+dx,y+dy,z+dz);current.cache.dirty(key);
-            if(current.edits.covers(key)||(restoring&&dx==0&&dy==0&&dz==0))current.cache.retainForEdit(key);
+        current.queueBlockChange(pos);
+    }
+    private void queueBlockChange(BlockPos pos) {
+        int x = pos.getX(), y = pos.getY(), z = pos.getZ();
+        // Each section retains only the cells touched by the block's one-cell shape neighbourhood.
+        for (int sx = (x - 1) >> 4; sx <= (x + 1) >> 4; sx++) {
+            for (int sy = (y - 1) >> 4; sy <= (y + 1) >> 4; sy++) {
+                for (int sz = (z - 1) >> 4; sz <= (z + 1) >> 4; sz++) {
+                    var key = new Section(sx, sy, sz);
+                    if (!cache.requested(key)) continue;
+                    var changes = blockChanges.computeIfAbsent(key, unused -> new CellChanges());
+                    int minX = Math.max(0, x - 1 - sx * 16), maxX = Math.min(15, x + 1 - sx * 16);
+                    int minY = Math.max(0, y - 1 - sy * 16), maxY = Math.min(15, y + 1 - sy * 16);
+                    int minZ = Math.max(0, z - 1 - sz * 16), maxZ = Math.min(15, z + 1 - sz * 16);
+                    for (int ly = minY; ly <= maxY; ly++) for (int lz = minZ; lz <= maxZ; lz++) {
+                        int row = (ly << 8) | (lz << 4);
+                        changes.affected.set(row + minX, row + maxX + 1);
+                    }
+                    if (sx == x >> 4 && sy == y >> 4 && sz == z >> 4)
+                        changes.written.set(ClientboundStormBlastPacket.pack(pos));
+                }
+            }
         }
+    }
+    private void applyBlockChanges() {
+        if (blockChanges.isEmpty()) return;
+        blockChanges.forEach((key, changes) -> {
+            if (!cache.requested(key)) return;
+            if (!source.loaded(key)) {
+                cache.unavailable(key);
+                edits.forget(key);
+                return;
+            }
+            var base = cache.get(key);
+            boolean refresh = base == null;
+            if (base != null) {
+                for (int cell = changes.affected.nextSetBit(0); cell >= 0; cell = changes.affected.nextSetBit(cell + 1)) {
+                    boolean solid = source.solid(key, cell);
+                    refresh |= edits.observe(key, cell, solid, base.solid(cell), changes.written.get(cell));
+                }
+            }
+            if (refresh) cache.refresh(key);
+        });
+        blockChanges.clear();
     }
     public static void cubeChanged(long packed){
         RenderTerrain.cubeChanged(packed);
@@ -224,11 +268,12 @@ public final class StormCollisionRuntime implements AutoCloseable {
             var key=new Section(cube.getX()*n+x,cube.getY()*n+y,cube.getZ()*n+z);
             current.cache.unavailable(key);
             current.edits.forget(key);
+            current.blockChanges.remove(key);
         }
     }
     @SubscribeEvent public static void loaded(ChunkEvent.Load event){changed(event);}
     @SubscribeEvent public static void unloaded(ChunkEvent.Unload event){changed(event);}
-    private static void changed(ChunkEvent event){if(event.getLevel() instanceof ClientLevel level){var p=event.getChunk().getPos();RenderTerrain.chunkChanged(level,p.x,p.z);StormSurfaceCapture.changed(level,p.x,p.z);FeatherSupportGpu.INSTANCE.chunkChanged(level,p.x,p.z);}if(current!=null&&event.getLevel()==current.level){var pos=event.getChunk().getPos();current.cache.dirtyColumn(pos.x,pos.z);current.edits.forgetColumn(pos.x,pos.z);}}
+    private static void changed(ChunkEvent event){if(event.getLevel() instanceof ClientLevel level){var p=event.getChunk().getPos();RenderTerrain.chunkChanged(level,p.x,p.z);StormSurfaceCapture.changed(level,p.x,p.z);FeatherSupportGpu.INSTANCE.chunkChanged(level,p.x,p.z);}if(current!=null&&event.getLevel()==current.level){var pos=event.getChunk().getPos();current.cache.dirtyColumn(pos.x,pos.z);current.edits.forgetColumn(pos.x,pos.z);current.blockChanges.keySet().removeIf(key->key.x()==pos.x&&key.z()==pos.z);}}
     public static void reset(){if(current!=null){current.close();current=null;}}
     @Override public void close(){edits.close();gpu.close();}
 }

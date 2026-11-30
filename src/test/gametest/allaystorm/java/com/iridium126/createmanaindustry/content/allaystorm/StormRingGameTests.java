@@ -315,7 +315,7 @@ public final class StormRingGameTests {
             var packets=new ArrayList<com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket>();
             attacks.tick(level,data,center,players,players,reserved,(m,point,margin)->{},
                     StormNearbyRoster.lazy(data,center,level.getGameTime()+4,reserved),
-                    nextId::incrementAndGet,packets::add,packet->{});
+                    nextId::incrementAndGet,packets::add);
             helper.assertTrue(attacks.active()==2&&reserved.cardinality()==37&&packets.getFirst().frames().size()==2,
                     "Both independent rings should reserve disjoint 16-member groups");
             int member=packets.getFirst().frames().getFirst().roster()[0];
@@ -323,11 +323,11 @@ public final class StormRingGameTests {
             helper.assertTrue(reserved.cardinality()==36&&!reserved.get(member),"Dead ring member did not release");
             attacks.tick(level,data,center,players,List.of(),reserved,(m,point,margin)->{},
                     ()->{throw new AssertionError("No candidate search expected");},
-                    nextId::incrementAndGet,packets::add,packet->{});
+                    nextId::incrementAndGet,packets::add);
             helper.assertTrue(attacks.active()==2,"A single ring member death aborted the ring");
             attacks.tick(level,data,center,List.of(),List.of(),reserved,(m,point,margin)->{},
                     ()->{throw new AssertionError("No candidate search expected");},
-                    nextId::incrementAndGet,packets::add,packet->{});
+                    nextId::incrementAndGet,packets::add);
             helper.assertTrue(attacks.active()==0&&reserved.cardinality()==5&&packets.getLast().frames().size()==2,
                     "Target departure did not release only the two ring rosters");
         } finally {
@@ -398,13 +398,13 @@ public final class StormRingGameTests {
         for (BlockPos target : List.of(block, secondBlock))
             rings.drill(new StormRingDrill(1, target, mouth, 9, () -> true, target::equals, ignored -> {}));
         rings.tick(level,data,center,observers,observers,reserved,(m,point1,margin)->{},
-                StormNearbyRoster.lazy(data,center,level.getGameTime()+4,reserved),ids::incrementAndGet,check,ignored->{});
+                StormNearbyRoster.lazy(data,center,level.getGameTime()+4,reserved),ids::incrementAndGet,check);
         helper.runAtTickTime(239, () -> level.removePlayerImmediately(player, Entity.RemovalReason.DISCARDED));
         helper.succeedWhen(() -> {
             player.setPos(playerPosition);
             long now = level.getGameTime();
             rings.tick(level,data,center,observers,List.of(),reserved,(m,point1,margin)->{},
-                    StormNearbyRoster.lazy(data,center,now+4,reserved),ids::incrementAndGet,check,ignored->{});
+                    StormNearbyRoster.lazy(data,center,now+4,reserved),ids::incrementAndGet,check);
             helper.assertTrue(fired.size()==2, "Both drill rings must reach and fire from separate stations");
             var shots = fired.values().iterator();
             helper.assertTrue(shots.next().center().distanceTo(shots.next().center()) >= 6-1e-6,
@@ -526,7 +526,7 @@ public final class StormRingGameTests {
                     StormNearbyRoster.lazy(data,center,now+4,reserved),ids::incrementAndGet,packet -> {
                         for (var frame : packet.frames()) if (frame.excavation() && frame.phase() == GATHER)
                             visible.set(true);
-                    }, packet->{});
+                    });
             if (!arrived.get() && rings.active() > 0) {
                 helper.assertTrue(rings.snapshot(StormIdentity.of(level,data),now) == null, "Logical ring leaked into snapshot");
                 helper.assertTrue(reserved.cardinality() == MEMBERS, "Logical ring used a different crew quota");

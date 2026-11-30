@@ -56,7 +56,7 @@ void main(){
   ivec3 lo=ivec3(floor(origin+vec3(-.17499,.00001,-.17499))),hi=ivec3(floor(origin+vec3(.17499,.59999,.17499)));
   float push=0.;
   for(int x=lo.x;x<=hi.x;x++)for(int y=lo.y;y<=hi.y;y++)for(int z=lo.z;z<=hi.z;z++){
-   ivec3 cell=ivec3(x,y,z);int page=cmiStormLookupPage(cell>>4);if(page!=-3&&(page<0||!cmiStormSolidInPage(cell,page)))continue;
+   ivec3 cell=ivec3(x,y,z);int page=cmiStormLookupPage(cell>>4);if(!cmiStormSolidInPage(cell,page))continue;
    float lower=axis==1?0.:-.175,upper=axis==1?.6:.175;
    float candidate=sign>0.?float(cell[axis]+1)-origin[axis]-lower+.00002:origin[axis]+upper-float(cell[axis])+.00002;
    push=max(push,candidate);
