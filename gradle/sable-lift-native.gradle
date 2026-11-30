@@ -1,0 +1,39 @@
+def source = file('src/main/native/sable_lift')
+def prebuilt = file('src/main/native/prebuilt/windows-x86_64/sable_lift')
+def generated = layout.buildDirectory.dir('generated/sableLiftNativeResources')
+def output = generated.map { it.dir('native/sable_lift/windows-x86_64') }
+def members = ['release.properties', 'cmi_sable_lift.dll', 'LICENSE-Sable.md', 'LICENSE-Rapier.txt']
+
+def prepare = tasks.register('prepareSableLiftNativeResources') {
+    inputs.files(new File(source, 'abi.properties'), new File(source, 'cmi_lift.rs'))
+    inputs.files(members.collect { new File(prebuilt, it) })
+    outputs.dir(output)
+    doLast {
+        if (!members.every { new File(prebuilt, it).isFile() }) {
+            throw new GradleException('Sable lift companion bundle is incomplete. Run scripts/allaystorm/sable-lift/build.py --install.')
+        }
+        def abi = new Properties()
+        def release = new Properties()
+        new File(source, 'abi.properties').withInputStream { abi.load(it) }
+        new File(prebuilt, 'release.properties').withInputStream { release.load(it) }
+        def wanted = new File(source, 'cmi_lift.rs').getText('UTF-8').replace('\r\n', '\n').getBytes('UTF-8')
+        def content = java.security.MessageDigest.getInstance('SHA-256')
+        if (!abi.every { key, value -> release.getProperty(key) == value }
+                || content.digest(wanted).encodeHex().toString() != release.getProperty('companion.source.sha256')
+                || content.digest(new File(prebuilt, 'cmi_sable_lift.dll').bytes).encodeHex().toString()
+                        != release.getProperty('companion.dll.sha256')) {
+            throw new GradleException('Sable lift companion bundle is stale. Run scripts/allaystorm/sable-lift/build.py --install.')
+        }
+        def destination = output.get().asFile.toPath()
+        java.nio.file.Files.createDirectories(destination)
+        members.each { member ->
+            java.nio.file.Files.copy(new File(prebuilt, member).toPath(), destination.resolve(member),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+}
+
+tasks.named('processResources') {
+    dependsOn(prepare)
+    from(generated)
+}

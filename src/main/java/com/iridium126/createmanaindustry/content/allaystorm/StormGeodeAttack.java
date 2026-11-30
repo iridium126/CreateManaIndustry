@@ -20,9 +20,7 @@ import net.minecraft.server.level.TicketType;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 
@@ -30,6 +28,7 @@ import net.neoforged.fml.ModList;
 final class StormGeodeAttack {
     private static final int MAX_TICKETS = 32, CACHE_SIZE = 4096;
     private static final long GATHER_TIMEOUT = 3600, FLIGHT_TIMEOUT = 300;
+    private static final long LIFT_TIMEOUT = 1200, ORBIT_ACQUISITION_TIMEOUT = 1200, ORBIT_RECOVERY_GRACE = 100;
     private static final TicketType<UUID> TICKET = TicketType.create("cmi_storm_geode", UUID::compareTo);
     private static final Map<MinecraftServer, Work> SERVER_WORK = new IdentityHashMap<>();
     private static final ExecutorService WORKERS = Executors.newFixedThreadPool(2, Thread.ofPlatform()
@@ -54,6 +53,11 @@ final class StormGeodeAttack {
     private record CrewLayout(List<BlockPos> blocks, List<BlockPos> basalt) {}
 
     static boolean crewReady(int ready, int seats) { return ready * 4 >= seats; }
+
+    static boolean orbitExpired(long now, long orbitStarted, long lastReadyTick) {
+        return lastReadyTick < 0 ? now - orbitStarted > ORBIT_ACQUISITION_TIMEOUT
+                : now - lastReadyTick > ORBIT_RECOVERY_GRACE;
+    }
 
     static List<CarrySeat> surface(List<BlockPos> blocks, List<BlockPos> basalt, BlockPos anchor) {
         if (basalt.isEmpty()) return List.of();
@@ -155,6 +159,7 @@ final class StormGeodeAttack {
         for (Site site : active) {
             if (site.surfaceTask != null) site.surfaceTask.cancel(false);
             if (site.body != null) {
+                site.body.ignoreStaticTerrain(false);
                 site.body.control = null;
                 if (site.phase != LAUNCH) site.body.retain(false);
             }
@@ -337,9 +342,10 @@ final class StormGeodeAttack {
         List<CarrySeat> seats;
         CrewLayout crew;
         CompletableFuture<List<CarrySeat>> surfaceTask;
-        long nextCheck, readyTick, lifted, lowSince, launched, gatherStarted;
+        long nextCheck, readyTick, motionStarted, lowSince, launched, gatherStarted;
+        long lastOrbitReadyTick = -1;
         int phase, ready, stormCount;
-        boolean reservation, verified, excavated, closed, orbitReady, orbiting, fired, finishing, crewDirty, refilling;
+        boolean reservation, verified, excavated, closed, orbitReady, fired, finishing, crewDirty, refilling;
 
         Site(int id, BlockPos origin, Vec3 naturalCenter, Long2ByteOpenHashMap shape, int[] baseline, LongSet footprint) {
             this.id = id;
@@ -410,23 +416,21 @@ final class StormGeodeAttack {
                     releaseReservation();
                     refilling = StormBlast.refillGeode(level, footprint, () -> {
                         refilling = false;
-                        if (orbiting || closed) closeTickets();
+                        if (phase >= CARRY || closed) closeTickets();
                     });
                 }
                 body.retain(true);
                 liftOrigin = body.position();
-                lifted = now;
+                motionStarted = now;
                 phase = LIFT;
+                body.ignoreStaticTerrain(true);
                 body.control = this::physics;
                 send.accept(frame(identity, phase, center(), 0, false));
                 return true;
             }
-            if (phase == LIFT && center().y >= liftOrigin.y + 2.5) {
-                phase = CARRY;
-                send.accept(frame(identity, phase, center(), 0, false));
-            }
-            if (!orbiting && body.bounds().minY > approach.y + .5) {
-                orbiting = true;
+            if (phase == LIFT) {
+                if (body.bounds().minY <= approach.y + .5) return now - motionStarted <= LIFT_TIMEOUT;
+                if (!body.ignoreStaticTerrain(false)) return false;
                 if (!refilling) closeTickets();
                 var random = new SplittableRandom(origin.asLong() ^ storm.stormSeed);
                 double orbitRadius = stormRadius + radius + 8 + 24 * random.nextDouble();
@@ -438,9 +442,12 @@ final class StormGeodeAttack {
                 orbit = new StormGeodeMotion.Orbit(orbitRadius, inclination, node,
                         Math.atan2(projectedZ / Math.cos(inclination), projectedX),
                         Math.signum(AllayStormData.vortexOmega(stormRadius, storm.stormSeed)));
-                lifted = now;
+                motionStarted = now;
+                phase = CARRY;
+                send.accept(frame(identity, phase, center(), 0, false));
             }
-            return orbitReady || now - lifted <= 1200;
+            if (orbitReady) lastOrbitReadyTick = now;
+            return !orbitExpired(now, motionStarted, lastOrbitReadyTick);
         }
 
 
@@ -580,10 +587,10 @@ final class StormGeodeAttack {
             }
             Vec3 goal;
             Vec3 reference = Vec3.ZERO;
-            if (!orbiting) {
+            if (phase == LIFT) {
                 goal = new Vec3(shaft.x, Math.max(approach.y + at.y - body.bounds().minY + 3, liftOrigin.y + 3), shaft.z);
             } else {
-                double elapsed = (level.getGameTime() - lifted) / 20d;
+                double elapsed = (level.getGameTime() - motionStarted) / 20d;
                 Vec3 offset = orbit.offset(elapsed);
                 goal = stormCenter.add(offset);
                 goal = new Vec3(goal.x, Math.max(approach.y + radius + 3,
@@ -596,7 +603,7 @@ final class StormGeodeAttack {
                     reference = Vec3.ZERO;
                 }
             }
-            var desired = StormGeodeMotion.cap(goal.subtract(at).scale(1.4).add(reference), orbiting ? 13 : 7);
+            var desired = StormGeodeMotion.cap(goal.subtract(at).scale(1.4).add(reference), phase == CARRY ? 13 : 7);
             Vec3 correction = StormGeodeMotion.cap(desired.subtract(velocity).scale(3.25), 27);
             step.impulse(correction.subtract(step.gravity).scale(step.dt));
         }
@@ -646,9 +653,7 @@ final class StormGeodeAttack {
                 Vec3 next = from.add(shot.displacementAt(shot.steps() * segment / 12));
                 if (!loadedPath(previous, next, bounds.getXsize() * .5, bounds.getZsize() * .5)) return true;
                 for (Vec3 probe : probes)
-                    if (level.clip(new ClipContext(previous.add(probe), next.add(probe), ClipContext.Block.COLLIDER,
-                            ClipContext.Fluid.NONE, net.minecraft.world.phys.shapes.CollisionContext.empty())).getType()
-                            != HitResult.Type.MISS) return true;
+                    if (body.trajectoryBlocked(previous.add(probe), next.add(probe))) return true;
                 previous = next;
             }
             return false;
@@ -835,6 +840,7 @@ final class StormGeodeAttack {
             if (!refilling) closeTickets();
             releaseReservation();
             if (body != null && !body.removed()) {
+                body.ignoreStaticTerrain(false);
                 body.control = null;
                 body.armed = false;
                 body.impact = null;

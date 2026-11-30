@@ -67,6 +67,18 @@ python scripts/art/julia_verify.py
 
 GameTest只使用`build/gametest`独立目录，故障注入不读写`run/saves`。普通乘骑、Create、Sable／Simulated结构、库存／连接／离线乘客及各日志阶段的恢复检查保留；详见[裂口与传送](allay-storm-rift.md)。
 
+紫晶洞上升过滤随 CMI 发布，在 Windows x64 和官方 Sable 2.0.6 NeoForge 上默认启用。负责物理模拟的实例使用官方 Sable JAR 和 CMI JAR。仍装有旧补丁版的实例应先换回官方 Sable 2.0.6。Linux、其他 Sable 版本或指纹不匹配的构建使用正常地形碰撞。需要手动回退时，可加 JVM 参数 `-Dcmi.geode.sableExtension=false` 并重启。
+
+CMI 校验已加载的官方 Rapier DLL 后，在服务端线程借用当前场景。扩展首次启用时为该场景的静态地形设置独立碰撞组，在 `LIFT` 期间只切换目标紫晶洞的组。这依赖已验证的 Rust 内存布局，更新官方 Sable 二进制前须重新验证，不应只更新指纹。常规 Gradle 构建使用仓库中的预编译 DLL。重新构建扩展时，从 Windows x64 MSVC 开发者终端运行以下命令，需要 Git、Python 3.10+ 和 Rust `nightly-2026-01-29`。
+
+```powershell
+python scripts/allaystorm/sable-lift/build.py --test --install
+.\gradlew.bat -I scripts/allaystorm/gametest.init.gradle runGameTestServer '-PgeodeSable'
+.\gradlew.bat -I scripts/allaystorm/gametest.init.gradle runGameTestServer '-PgeodeLegacySable'
+```
+
+GameTest 覆盖解除已有的静态井口接触、保留其他 sublevel 的接触、出井及中止时恢复碰撞，以及发射后的触地爆破。可用 `-PgeodeDisableTerrainFilter` 验证手动回退，或传入另一个可启动的 2.0.6 构建来验证指纹检查，例如 `'-PgeodeUnverifiedSableJar=路径'`。
+
 圆环 GameTest 覆盖并发预留、穿人、方块截停、单次爆炸、保护规则及固定随机种子下与原版的破坏范围对照；`StormRingOrbitTest` 校验轨道半径、环心弦长间距、旋转方向、重叠容差和 8 层 4 格垂直间距。悬停 15/16 门槛及损失 1 名成员后的续行依赖 GPU 样本回读，只能在实机验证。压测在同一 tick 中分别执行 16 和 64 次威力 5 爆炸，输出 p95 毫秒数。实机可将 `stormManaRingChance` 设为 `1.0`，在露天生成风暴并等待集结，再检查构图、光束和洞口。测试多人并发时可切换三种模拟后端复测。
 
 Dome重建保留独立解码、弧长、连续运动／间距／闭合流线证书与无损源控制点，候选留在`build/`，不自动替换生产二进制。Helix生成也须显式指定候选输出。工具与依赖见[scripts/allaystorm](../scripts/allaystorm/README.md)。
