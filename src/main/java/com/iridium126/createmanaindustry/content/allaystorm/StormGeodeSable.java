@@ -9,6 +9,8 @@ import dev.ryanhcode.sable.platform.SableEventPlatform;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -136,6 +138,25 @@ public final class StormGeodeSable {
         Vec3 position() { return vec(sub.logicalPose().position()); }
         Vec3 rotationPoint() { return vec(sub.logicalPose().rotationPoint()); }
         BlockPos plotAnchor() { return sub.getPlot().getCenterBlock(); }
+        boolean owns(BlockPos pos) { return sub.getPlot().contains(new net.minecraft.world.level.ChunkPos(pos)); }
+        List<BlockPos> blocks() {
+            var blocks = new ArrayList<BlockPos>();
+            for (var holder : sub.getPlot().getLoadedChunks()) {
+                var chunk = holder.getChunk();
+                var sections = chunk.getSections();
+                int x0 = chunk.getPos().getMinBlockX(), z0 = chunk.getPos().getMinBlockZ();
+                for (int index = 0; index < sections.length; index++) {
+                    var section = sections[index];
+                    if (section.hasOnlyAir()) continue;
+                    int y0 = chunk.getSectionYFromSectionIndex(index) << 4;
+                    for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+                        var state = section.getBlockState(x, y, z);
+                        if (!state.isAir() && !state.liquid()) blocks.add(new BlockPos(x0 + x, y0 + y, z0 + z));
+                    }
+                }
+            }
+            return blocks;
+        }
         Vec3 velocity() {
             var system = SubLevelContainer.getContainer(level).physicsSystem();
             return vec(system.getPhysicsHandle(sub).getLinearVelocity(new Vector3d()));

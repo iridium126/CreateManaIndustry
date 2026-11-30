@@ -45,6 +45,23 @@ class StormRingPacketTest {
         }
     }
 
+    @Test void referenceAgeIsBoundedByTheServerLifetime() {
+        var frame = new Frame(0, 1, GATHER, false, 100, new Vec3(0, 255, 0), new Vec3(0, -1, 0),
+                new Vec3(1, 0, 0), Vec3.ZERO, new int[0], null);
+        var bytes = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY, ConnectionType.OTHER);
+        try {
+            ClientboundStormRingPacket.STREAM_CODEC.encode(bytes,
+                    new ClientboundStormRingPacket(IDENTITY, 100 + MAX_AGE, List.of(frame)));
+            assertEquals(1, ClientboundStormRingPacket.STREAM_CODEC.decode(bytes).frames().size());
+            bytes.clear();
+            ClientboundStormRingPacket.STREAM_CODEC.encode(bytes,
+                    new ClientboundStormRingPacket(IDENTITY, 100 + MAX_AGE + 1, List.of(frame)));
+            assertThrows(DecoderException.class, () -> ClientboundStormRingPacket.STREAM_CODEC.decode(bytes));
+        } finally {
+            bytes.release();
+        }
+    }
+
     @Test void readinessAcceptsOnlyHolding() {
         var bytes = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY, ConnectionType.OTHER);
         try {

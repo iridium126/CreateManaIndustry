@@ -9,6 +9,7 @@ import java.util.function.Consumer;
 import com.mojang.authlib.GameProfile;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket.Frame;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.Entity;
@@ -19,6 +20,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.BlockHitResult;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.event.level.ExplosionEvent;
@@ -178,19 +180,92 @@ public final class StormRingGameTests {
     }
 
     @GameTest(template="storm_combat_test", timeoutTicks=40)
-    public static void underwaterBlastRefillsWithItsSourceFluid(GameTestHelper helper) {
+    public static void ringBeamBlastOnlyRefillsWithWater(GameTestHelper helper) {
         var level = helper.getLevel();
         var point = helper.absolutePos(new BlockPos(3, 50, 4));
         for (var fluid : List.of(Blocks.WATER, Blocks.LAVA)) {
-            BlockPos terrain = fluid == Blocks.WATER ? point : point.east(6);
+            BlockPos terrain = fluid == Blocks.WATER ? point : point.east(20);
             level.setBlock(terrain, Blocks.WHITE_WOOL.defaultBlockState(), 2);
             level.setBlock(terrain.above(), fluid.defaultBlockState(), 2);
-            var removed = StormBlast.explode(level, Vec3.atCenterOf(terrain));
+            var removed = StormBlast.explodeBeam(level, hit(terrain));
             helper.assertTrue(removed.contains(terrain), "Fluid stopped the blast");
-            helper.assertTrue(level.getBlockState(terrain).is(fluid),
-                    "Cavity did not refill with " + fluid + ": " + level.getBlockState(terrain));
+            if (fluid == Blocks.WATER) helper.assertTrue(level.getFluidState(terrain).isSource(), "Missing water source");
+            else helper.assertTrue(level.isEmptyBlock(terrain), "The beam refilled its crater with lava");
         }
         helper.succeed();
+    }
+
+    @GameTest(template="storm_combat_test", timeoutTicks=40)
+    public static void beamBreaksOneDirectObsidianAndReachesTheBlockBehindIt(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var direct = helper.absolutePos(new BlockPos(3, 52, 4)).atY(224);
+        var other = direct.north();
+        var behind = direct.east();
+        level.setBlock(direct, Blocks.OBSIDIAN.defaultBlockState(), 2);
+        level.setBlock(other, Blocks.OBSIDIAN.defaultBlockState(), 2);
+        level.setBlock(behind, Blocks.WHITE_WOOL.defaultBlockState(), 2);
+        long now = level.getGameTime();
+        var beam = new StormRingBeam(level, Vec3.atCenterOf(direct.west(3)), EAST, now);
+        var removed = new ArrayList<BlockPos>();
+        beam.advance(level, now + 20, removed);
+        helper.assertTrue(removed.contains(direct) && level.isEmptyBlock(direct), "Direct obsidian survived");
+        helper.assertTrue(removed.contains(behind) && level.isEmptyBlock(behind), "Blast did not cross the direct hit");
+        helper.assertTrue(!removed.contains(other) && level.getBlockState(other).is(Blocks.OBSIDIAN),
+                "A neighboring obsidian block got the direct-hit exception");
+        helper.succeed();
+    }
+
+    @GameTest(template="storm_combat_test", timeoutTicks=40)
+    public static void directObsidianHonorsProtectionAndDoesNotBreakAReplacement(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var protectedPos = helper.absolutePos(new BlockPos(4, 54, 4)).atY(226);
+        var changed = protectedPos.east(3);
+        level.setBlock(protectedPos, Blocks.OBSIDIAN.defaultBlockState(), 2);
+        level.setBlock(changed, Blocks.OBSIDIAN.defaultBlockState(), 2);
+        var griefing = level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING);
+        boolean wasGriefing = griefing.get();
+        griefing.set(false, level.getServer());
+        try {
+            helper.assertTrue(StormBlast.explodeBeam(level, hit(protectedPos)).isEmpty()
+                    && level.getBlockState(protectedPos).is(Blocks.OBSIDIAN), "Direct obsidian bypassed mob griefing");
+        } finally {
+            griefing.set(wasGriefing, level.getServer());
+        }
+        Consumer<ExplosionEvent.Detonate> changeTerrain = event -> {
+            if (event.getLevel() != level) return;
+            event.getAffectedBlocks().remove(protectedPos);
+            if (event.getAffectedBlocks().contains(changed))
+                level.setBlock(changed, Blocks.WHITE_WOOL.defaultBlockState(), 2);
+        };
+        NeoForge.EVENT_BUS.addListener(changeTerrain);
+        try {
+            helper.assertTrue(StormBlast.explodeBeam(level, hit(protectedPos)).isEmpty()
+                    && level.getBlockState(protectedPos).is(Blocks.OBSIDIAN), "Explosion protection was bypassed");
+            helper.assertTrue(!StormBlast.explodeBeam(level, hit(changed)).contains(changed)
+                    && level.getBlockState(changed).is(Blocks.WHITE_WOOL), "Direct-hit exception broke a replacement");
+        } finally {
+            NeoForge.EVENT_BUS.unregister(changeTerrain);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template="storm_combat_test", timeoutTicks=40)
+    public static void directObsidianCannotBypassTheDrillMask(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var direct = helper.absolutePos(new BlockPos(3, 53, 4)).atY(228);
+        level.setBlock(direct, Blocks.OBSIDIAN.defaultBlockState(), 2);
+        var results = new ArrayList<StormBlast.Result>();
+        StormBlast.enqueueBeam(level, hit(direct), pos -> !pos.equals(direct), true, results::add);
+        helper.succeedWhen(() -> {
+            StormBlast.drain(level);
+            helper.assertTrue(results.size() == 1, "Drill blast did not finish");
+            helper.assertTrue(!results.getFirst().removed().contains(direct)
+                    && level.getBlockState(direct).is(Blocks.OBSIDIAN), "Direct obsidian bypassed the drill mask");
+        });
+    }
+
+    private static BlockHitResult hit(BlockPos block) {
+        return new BlockHitResult(Vec3.atCenterOf(block).add(-.5, 0, 0), Direction.WEST, block, false);
     }
 
     @GameTest(template="storm_combat_test", timeoutTicks=40)
@@ -352,10 +427,11 @@ public final class StormRingGameTests {
         level.setBlockAndUpdate(actual, Blocks.WHITE_WOOL.defaultBlockState());
         long now = level.getGameTime();
         var beam = new StormRingBeam(level, origin, new Vec3(0,-1,0), now, true);
-        var impacts = new ArrayList<Vec3>();
-        beam.advance(level, now + 20, (Consumer<Vec3>) impacts::add);
-        beam.advance(level, now + 21, (Consumer<Vec3>) impacts::add);
-        helper.assertTrue(impacts.size() == 1 && Math.abs(impacts.getFirst().y - actual.getY() - 1) < 1e-6,
+        var impacts = new ArrayList<BlockHitResult>();
+        beam.advance(level, now + 20, impacts::add);
+        beam.advance(level, now + 21, impacts::add);
+        helper.assertTrue(impacts.size() == 1 && impacts.getFirst().getBlockPos().equals(actual)
+                        && Math.abs(impacts.getFirst().getLocation().y - actual.getY() - 1) < 1e-6,
                 "The actual first collision must be used exactly once");
         level.setBlockAndUpdate(actual, Blocks.AIR.defaultBlockState());
         helper.succeed();

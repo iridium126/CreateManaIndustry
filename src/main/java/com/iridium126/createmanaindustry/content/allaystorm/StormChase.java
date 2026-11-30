@@ -18,7 +18,7 @@ import net.minecraft.world.phys.Vec3;
 /** Server-owned target and resumable, fixed-height route. */
 final class StormChase {
     private static final int CELL = StormTerrainHeight.TILE, HORIZON = 128;
-    private static final int SLICE = 128, LIMIT = 2048, REPLAN = 8;
+    private static final int SLICE = 128, LIMIT = 2048, REPLAN = 8, RETARGET = 200;
     static final int OPEN = 0, UNKNOWN = 1, BLOCKED = 2;
     private static final int[] DX = {1, 0, -1, 0, 1, -1, -1, 1};
     private static final int[] DZ = {0, 1, 0, -1, 1, 1, -1, -1};
@@ -48,7 +48,7 @@ final class StormChase {
             }
             target = id;
             player = selected;
-            nextTarget = now + 20;
+            nextTarget = now + RETARGET;
         }
         if (!eligible(player)) return center;
         Vec3 goal = new Vec3(player.getX(), center.y, player.getZ());
@@ -57,8 +57,8 @@ final class StormChase {
             route.clear();
             return center;
         }
-        double reach = radius * 1.15 + 1.4;
-        double floor = center.y - 1.6 - .5 * Math.clamp(.4 * radius, 3, 8);
+        double reach = radius * 1.15 + 1.5;
+        double floor = center.y - 8;
         var bounds = level.getWorldBorder();
         int minHeight = level.getMinBuildHeight();
         Clearance clearance = (x, z) -> {
@@ -80,7 +80,7 @@ final class StormChase {
         if (now >= nextPlan && (search == null || horizontalSquared(search.goal, goal) >= CELL * CELL)) {
             nextPlan = now + REPLAN;
             Vec3 look = approach(center, goal, HORIZON);
-            int direct = segment(clearance, center, look);
+            int direct = segment(clearance, center, look, CELL);
             if (direct == OPEN) {
                 search = null;
                 route.clear();
@@ -171,12 +171,17 @@ final class StormChase {
     }
 
     private static int segment(Clearance clearance, Vec3 from, Vec3 to) {
-        int steps = Math.max(1, Mth.ceil(Math.sqrt(horizontalSquared(from, to))));
+        return segment(clearance, from, to, 1);
+    }
+
+    /** Strided sweep: every caller only accepts OPEN, so the first non-OPEN sample is final. */
+    private static int segment(Clearance clearance, Vec3 from, Vec3 to, double stride) {
+        int steps = Math.max(1, Mth.ceil(Math.sqrt(horizontalSquared(from, to)) / stride));
         int result = OPEN;
         for (int i = 1; i <= steps; i++) {
             Vec3 point = from.lerp(to, i / (double) steps);
             result = Math.max(result, clearance.at(point.x, point.z));
-            if (result == BLOCKED) return result;
+            if (result != OPEN) return result;
         }
         return result;
     }

@@ -11,6 +11,8 @@ public final class StormRingGeometry {
     public static final float HOLD = .30f, FADE = .55f;
     public static final double SPIN = 2 * Math.PI / 12;
     public static final int GATHER = 1, APPROACH = 2, HOLDING = 3, FIRING = 4, END = 5;
+    /** Hard server lifetime; the wire reference check rejects anything older. */
+    public static final int MAX_AGE = 1800;
 
     private StormRingGeometry() {}
 
