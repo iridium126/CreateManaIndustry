@@ -78,6 +78,16 @@ class StormGeodeRulesTest {
         assertNotEquals(positive.offset(3).y, negative.offset(3).y);
     }
 
+    @Test void orbitTimeoutUsesTheLastReadyTickAfterAcquisition() {
+        long started = 20;
+        assertFalse(StormGeodeAttack.orbitExpired(1220, started, -1));
+        assertTrue(StormGeodeAttack.orbitExpired(1221, started, -1));
+        assertFalse(StormGeodeAttack.orbitExpired(2100, started, 2000));
+        assertTrue(StormGeodeAttack.orbitExpired(2101, started, 2000));
+        assertFalse(StormGeodeAttack.orbitExpired(2200, started, 2100));
+        assertTrue(StormGeodeAttack.orbitExpired(2201, started, 2100));
+    }
+
     @Test void retainedGeodesStillReserveSlotsAfterSavingAndLoading() {
         var saved = new StormGeodeData();
         var dimension = net.minecraft.resources.ResourceLocation.withDefaultNamespace("overworld");

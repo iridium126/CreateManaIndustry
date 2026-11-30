@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
+import com.iridium126.createmanaindustry.content.allaystorm.rift.sable.RiftSableFreeze;
+import com.mojang.authlib.GameProfile;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelSerializer;
@@ -8,10 +10,17 @@ import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.item.ItemStack;
@@ -20,10 +29,14 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.common.util.FakePlayer;
 
 @GameTestHolder("createmanaindustry")
 @PrefixGameTestTemplate(false)
 public final class StormGeodeSableGameTests {
+    private static final boolean REQUIRE_TERRAIN_FILTER = Boolean.getBoolean("cmi.geode.requireTerrainFilter");
+    private static final boolean EXPECT_TERRAIN_FALLBACK = Boolean.getBoolean("cmi.geode.expectTerrainFallback");
+
     @GameTest(template = "storm_combat_test", timeoutTicks = 40)
     public static void fixedSeedReplaysNaturalGeodeShell(GameTestHelper helper) {
         var level = helper.getLevel();
@@ -58,6 +71,193 @@ public final class StormGeodeSableGameTests {
             return;
         }
         runSable(helper);
+    }
+
+    @GameTest(template = "storm_combat_test", timeoutTicks = 420)
+    public static void geodeLaunchIgnoresItsOwnShellAndExplodesOnTerrain(GameTestHelper helper) {
+        if (!ModList.get().isLoaded("sable")) {
+            helper.assertTrue(!REQUIRE_TERRAIN_FILTER && !EXPECT_TERRAIN_FALLBACK, "The Sable runtime fixture was not loaded");
+            helper.succeed();
+            return;
+        }
+        var level = helper.getLevel();
+        // Keep physics close to the origin, where Rapier resolves substep motion accurately.
+        var origin = new BlockPos(328, 224, 408);
+        var originChunk = new ChunkPos(origin);
+        var forced = new ArrayList<ChunkPos>();
+        for (int x = originChunk.x - 3; x <= originChunk.x + 3; x++) {
+            for (int z = originChunk.z - 3; z <= originChunk.z + 3; z++) {
+                if (level.setChunkForced(x, z, true)) forced.add(new ChunkPos(x, z));
+                level.getChunk(x, z);
+            }
+        }
+        var roof = origin.above(2);
+        var roofBlocks = BlockPos.betweenClosed(roof.offset(-1, 0, -1), roof.offset(1, 0, 1));
+        if (REQUIRE_TERRAIN_FILTER)
+            for (BlockPos p : roofBlocks) level.setBlock(p, Blocks.AIR.defaultBlockState(), 3);
+        var landing = origin.offset(20, -18, 0);
+        for (BlockPos p : BlockPos.betweenClosed(landing.offset(-6, -1, -6), landing.offset(6, -1, 6))) {
+            level.setBlock(p, Blocks.STONE.defaultBlockState(), 3);
+        }
+        var shape = new Long2ByteOpenHashMap();
+        var baseline = new int[4];
+        for (BlockPos p : BlockPos.betweenClosed(origin.offset(-1, -1, -1), origin.offset(1, 1, 1))) {
+            if (p.equals(origin)) continue;
+            var state = switch (p.getY() - origin.getY()) {
+                case -1 -> Blocks.AMETHYST_BLOCK.defaultBlockState();
+                case 0 -> Blocks.CALCITE.defaultBlockState();
+                default -> Blocks.SMOOTH_BASALT.defaultBlockState();
+            };
+            level.setBlock(p, state, 3);
+            byte material = StormGeodeSeed.material(state);
+            shape.put(p.asLong(), material);
+            baseline[material]++;
+        }
+        var player = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "GeodeVictim"));
+        player.setGameMode(GameType.SURVIVAL);
+        player.setNoGravity(true);
+        var lockedTarget = Vec3.atBottomCenterOf(landing);
+        player.setPos(lockedTarget);
+        level.addNewPlayer(player);
+
+        var geodes = new StormGeodeAttack(level);
+        var rings = new StormRings();
+        var reserved = new BitSet();
+        var ids = new AtomicInteger();
+        var center = Vec3.atCenterOf(origin);
+        var storm = AllayStormData.create(origin, 1024, level.getGameTime(), 9);
+        var candidate = new StormGeodeSeed.Candidate(origin, center, shape, baseline, LongSet.of(origin.asLong()));
+        helper.assertTrue(geodes.admit(candidate, ids.incrementAndGet(), level.getGameTime()), "Site was not admitted");
+        var frames = new ArrayList<StormGeodePackets.Frame>();
+        double[] clearanceAtCarry = {Double.NaN};
+        var terrainEnabledAtCarry = new AtomicBoolean();
+        helper.succeedWhen(() -> {
+            geodes.tick(storm, center.add(0, 16, 0), List.of(player), false, reserved, (member, point, margin) -> {},
+                    rings, ids::incrementAndGet, frame -> {
+                        frames.add(frame);
+                        if (frame.phase() == StormGeodePackets.LIFT && REQUIRE_TERRAIN_FILTER) {
+                            for (BlockPos p : roofBlocks) level.setBlock(p, Blocks.OBSIDIAN.defaultBlockState(), 3);
+                        }
+                        if (frame.phase() == StormGeodePackets.CARRY) {
+                            var body = StormGeodeSable.find(level, frame.body());
+                            clearanceAtCarry[0] = body.bounds().minY - frame.entrance().y;
+                            terrainEnabledAtCarry.set(!body.ignoresStaticTerrain());
+                        }
+                    });
+            var phases = frames.stream().map(StormGeodePackets.Frame::phase).toList();
+            int impactIndex = phases.indexOf(StormGeodePackets.IMPACT);
+            helper.assertTrue(impactIndex >= 0, "No impact after phases " + phases);
+            helper.assertTrue(phases.subList(0, impactIndex + 1).equals(List.of(StormGeodePackets.GATHER, StormGeodePackets.LIFT,
+                    StormGeodePackets.CARRY, StormGeodePackets.LAUNCH, StormGeodePackets.IMPACT)),
+                    "Unexpected geode lifecycle " + phases);
+            helper.assertTrue(clearanceAtCarry[0] > .5, "CARRY started before the shell cleared its shaft");
+            helper.assertTrue(terrainEnabledAtCarry.get(), "CARRY still ignores terrain");
+            if (REQUIRE_TERRAIN_FILTER)
+                helper.assertTrue(level.getBlockState(roof).is(Blocks.OBSIDIAN), "Lifting did not preserve the static roof");
+            var impact = frames.get(impactIndex);
+            helper.assertTrue(StormGeodeSeed.horizontalDistanceSquared(impact.center(), lockedTarget) < 16,
+                    "Geode missed the locked player position: " + impact.center());
+            level.removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
+            for (ChunkPos chunk : forced) level.setChunkForced(chunk.x, chunk.z, false);
+        });
+    }
+
+    @GameTest(template = "storm_combat_test", timeoutTicks = 210)
+    public static void geodeTerrainFilterPreservesOtherSublevelContacts(GameTestHelper helper) {
+        if (!REQUIRE_TERRAIN_FILTER && !EXPECT_TERRAIN_FALLBACK) {
+            helper.succeed();
+            return;
+        }
+        helper.assertTrue(ModList.get().isLoaded("sable"), "The Sable runtime fixture was not loaded");
+        // Use a scene the other geode tests have not reclassified yet.
+        var level = java.util.Objects.requireNonNull(helper.getLevel().getServer().getLevel(Level.END));
+        var testPosition = helper.absolutePos(BlockPos.ZERO);
+        // Keep Rapier near the origin without reusing a previous failed run's saved bodies.
+        var origin = new BlockPos(1032 + 16 * Math.floorMod(testPosition.getX(), 64), 224,
+                1032 + 16 * Math.floorMod(testPosition.getZ(), 64));
+        var chunk = new ChunkPos(origin);
+        boolean forced = level.setChunkForced(chunk.x, chunk.z, true);
+        level.getChunk(chunk.x, chunk.z);
+        var roof = origin.above(2);
+        var plate = origin.above(6);
+        var restPosition = roof.offset(5, 1, 0);
+        var plateBlocks = new ArrayList<BlockPos>();
+        for (BlockPos p : BlockPos.betweenClosed(roof.offset(-2, 0, -2), roof.offset(2, 0, 2))) {
+            level.setBlock(p, Blocks.STONE.defaultBlockState(), 3);
+            var upper = p.above(4);
+            level.setBlock(upper, Blocks.IRON_BLOCK.defaultBlockState(), 3);
+            plateBlocks.add(upper);
+        }
+        level.setBlock(origin, Blocks.SMOOTH_BASALT.defaultBlockState(), 3);
+        level.setBlock(restPosition.below(), Blocks.STONE.defaultBlockState(), 3);
+        level.setBlock(restPosition, Blocks.SMOOTH_BASALT.defaultBlockState(), 3);
+        var lifting = StormGeodeSable.assemble(level, origin, List.of(origin));
+        var obstacle = StormGeodeSable.assemble(level, plate, plateBlocks);
+        var resting = StormGeodeSable.assemble(level, restPosition, List.of(restPosition));
+        lifting.retain(true);
+        obstacle.retain(true);
+        resting.retain(true);
+        setObstacleFrozen(level, obstacle.id(), true);
+        lifting.control = step -> {
+            var change = new Vec3(0, 6, 0).subtract(lifting.velocity()).scale(3.25);
+            step.impulse(change.subtract(step.gravity).scale(step.dt));
+        };
+        Runnable cleanup = () -> {
+            lifting.remove();
+            setObstacleFrozen(level, obstacle.id(), false);
+            obstacle.remove();
+            resting.remove();
+            if (forced) level.setChunkForced(chunk.x, chunk.z, false);
+        };
+        helper.runAtTickTime(55, () -> {
+            try {
+                var bounds = lifting.bounds();
+                helper.assertTrue(lifting.grounded && Math.abs(bounds.maxY - roof.getY()) < .15,
+                        "Expected a live collision against the static roof before enabling the filter " + bounds);
+                boolean enabled = lifting.ignoreStaticTerrain(true);
+                helper.assertTrue(enabled == REQUIRE_TERRAIN_FILTER,
+                        "Unexpected state of the CMI runtime terrain filter");
+                if (EXPECT_TERRAIN_FALLBACK) {
+                    cleanup.run();
+                    helper.succeed();
+                }
+            } catch (RuntimeException failure) {
+                cleanup.run();
+                throw failure;
+            }
+        });
+        if (EXPECT_TERRAIN_FALLBACK) return;
+        helper.runAtTickTime(110, () -> {
+            try {
+                var bounds = lifting.bounds();
+                helper.assertTrue(bounds.minY > roof.getY() + 1.1, "The lifting body was stopped by static terrain " + bounds);
+                helper.assertTrue(Math.abs(bounds.maxY - plate.getY()) < .15,
+                        "The lifting body did not stop against the underside of the other sublevel " + bounds);
+                helper.assertTrue(Math.abs(resting.bounds().minY - restPosition.getY()) < .15,
+                        "Reclassifying terrain changed its collision with an ordinary sublevel");
+                helper.assertTrue(lifting.ignoreStaticTerrain(false), "The native terrain filter could not be restored");
+                lifting.control = null;
+                lifting.grounded = false;
+            } catch (RuntimeException failure) {
+                cleanup.run();
+                throw failure;
+            }
+        });
+        helper.runAtTickTime(165, () -> {
+            try {
+                helper.assertTrue(lifting.grounded && Math.abs(lifting.bounds().minY - roof.getY() - 1) < .15,
+                        "The released body has not landed on the formerly ignored roof " + lifting.bounds());
+            } finally {
+                cleanup.run();
+            }
+            helper.succeed();
+        });
+    }
+
+    private static void setObstacleFrozen(ServerLevel level, UUID id, boolean frozen) {
+        var sub = (ServerSubLevel) SubLevelContainer.getContainer(level).getSubLevel(id);
+        if (frozen) RiftSableFreeze.lock(sub);
+        else RiftSableFreeze.unlock(sub, false);
     }
 
     @GameTest(template = "storm_combat_test", timeoutTicks = 360)
@@ -115,6 +315,8 @@ public final class StormGeodeSableGameTests {
             helper.assertTrue(prepared.get() && !bodyIds.isEmpty(), "The geode has not assembled");
             var body = StormGeodeSable.find(level, bodyIds.getFirst());
             helper.assertTrue(body != null && body.position().y > pos.getY() + 1.5, "The assembled shell has not lifted");
+            if (REQUIRE_TERRAIN_FILTER)
+                helper.assertTrue(body.ignoresStaticTerrain(), "LIFT did not activate the terrain filter");
             helper.assertTrue(level.getFluidState(cavity).isSource(), "Assembly did not refill the original interior air cell");
             helper.assertTrue(level.isEmptyBlock(cargo) && level.isEmptyBlock(mouth)
                             && level.getBlockState(crack).is(Blocks.COBBLESTONE)
@@ -127,6 +329,7 @@ public final class StormGeodeSableGameTests {
             storm.active = false;
             geodes.tick(storm, stormCenter, List.of(), false, slots, (m, point, margin) -> {},
                     rings, ids::incrementAndGet, frames);
+            helper.assertTrue(!body.ignoresStaticTerrain(), "Aborting LIFT left terrain contacts disabled");
             checkReloadedPlot(helper, body, body.plotAnchor().offset(mouth.subtract(pos)), chestPos);
         });
     }

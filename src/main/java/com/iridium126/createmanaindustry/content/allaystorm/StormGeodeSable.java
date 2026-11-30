@@ -1,14 +1,20 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
+import com.iridium126.createmanaindustry.CreateManaIndustry;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicketType;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.ryanhcode.sable.mixinterface.clip_overwrite.ClipContextExtension;
 import dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData;
 import dev.ryanhcode.sable.platform.SableEventPlatform;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import java.io.IOException;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.HashMap;
@@ -20,8 +26,12 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Unit;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.neoforged.fml.ModList;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
 
@@ -116,6 +126,13 @@ public final class StormGeodeSable {
         body.impact = vec(point);
     }
 
+    public static void restoreTerrainFilter(ServerSubLevel sub) {
+        var bodies = BY_LEVEL.get(sub.getLevel());
+        var body = bodies == null ? null : bodies.get(sub.getUniqueId());
+        if (body != null && body.sub == sub && body.ignoresStaticTerrain())
+            body.ignoringStaticTerrain = TerrainCollision.set(sub, true);
+    }
+
     static Vec3 vec(Vector3dc v) {
         return new Vec3(v.x(), v.y(), v.z());
     }
@@ -127,6 +144,7 @@ public final class StormGeodeSable {
         Vec3 impact;
         boolean grounded;
         boolean armed;
+        private boolean ignoringStaticTerrain;
 
         Body(ServerLevel level, ServerSubLevel sub) {
             this.level = level;
@@ -167,6 +185,23 @@ public final class StormGeodeSable {
         AABB bounds() {
             var bounds = sub.boundingBox();
             return new AABB(bounds.minX(), bounds.minY(), bounds.minZ(), bounds.maxX(), bounds.maxY(), bounds.maxZ());
+        }
+        boolean trajectoryBlocked(Vec3 from, Vec3 to) {
+            var clip = new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE,
+                    CollisionContext.empty());
+            ((ClipContextExtension) clip).sable$setIgnoredSubLevel(sub);
+            return level.clip(clip).getType() != HitResult.Type.MISS;
+        }
+        boolean ignoresStaticTerrain() { return ignoringStaticTerrain; }
+        boolean ignoreStaticTerrain(boolean ignore) {
+            if (ignoringStaticTerrain == ignore) return true;
+            if (sub.isRemoved()) {
+                ignoringStaticTerrain = false;
+                return !ignore;
+            }
+            if (!TerrainCollision.set(sub, ignore)) return false;
+            ignoringStaticTerrain = ignore;
+            return true;
         }
         boolean onTerrain() {
             if (grounded) return true;
@@ -235,6 +270,44 @@ public final class StormGeodeSable {
     private static final class Tickets {
         static final SubLevelLoadingTicketType<Unit> TYPE = SubLevelLoadingTicketType.create(
                 net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("createmanaindustry", "storm_geode"), Unit.CODEC);
+    }
+
+    /** Resolve once, after a Sable scene exists. Never retain a scene pointer between calls. */
+    private static final class TerrainCollision {
+        private static final MethodHandle SCENE_HANDLE = link();
+        private static boolean missingNative;
+
+        private static MethodHandle link() {
+            try {
+                var rapier = Class.forName("dev.ryanhcode.sable.physics.impl.rapier.Rapier3D", false,
+                        ServerSubLevel.class.getClassLoader());
+                var scene = MethodHandles.publicLookup().findStatic(rapier, "getSceneHandle",
+                        MethodType.methodType(long.class, ServerLevel.class));
+                var sable = ModList.get().getModContainerById("sable").orElseThrow();
+                StormGeodeNative.load(rapier, sable.getModInfo().getVersion().toString());
+                return scene;
+            } catch (IOException | ReflectiveOperationException | LinkageError | SecurityException unavailable) {
+                CreateManaIndustry.LOGGER.info("Using normal Sable geode terrain collision: {}", unavailable.getMessage());
+                return null;
+            }
+        }
+
+        static boolean set(ServerSubLevel body, boolean ignore) {
+            var level = body.getLevel();
+            if (!level.getServer().isSameThread() || SCENE_HANDLE == null || missingNative) return false;
+            try {
+                long scene = (long) SCENE_HANDLE.invokeExact(level);
+                return StormGeodeNative.setIgnoringStaticTerrain(scene, body.getRuntimeId(), ignore);
+            } catch (UnsatisfiedLinkError absent) {
+                missingNative = true;
+                CreateManaIndustry.LOGGER.warn("CMI geode terrain extension could not link", absent);
+                return false;
+            } catch (RuntimeException | Error failure) {
+                throw failure;
+            } catch (Throwable failure) {
+                throw new IllegalStateException("Unable to switch the Sable terrain collision group", failure);
+            }
+        }
     }
 }
 
