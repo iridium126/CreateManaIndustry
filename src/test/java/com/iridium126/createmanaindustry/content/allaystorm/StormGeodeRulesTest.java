@@ -2,10 +2,43 @@ package com.iridium126.createmanaindustry.content.allaystorm;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 class StormGeodeRulesTest {
+    @Test void aQuarterOfSeatsMustBeReadyRoundedUp() {
+        assertFalse(StormGeodeAttack.crewReady(0, 4));
+        assertTrue(StormGeodeAttack.crewReady(1, 4));
+        assertFalse(StormGeodeAttack.crewReady(1, 5));
+        assertTrue(StormGeodeAttack.crewReady(2, 5));
+    }
+
+    @Test void connectedBasaltNeighborsShareOneSeatAtTheAirBlockCenter() {
+        var east = BlockPos.ZERO.east();
+        var south = BlockPos.ZERO.south();
+        var blocks = List.of(east, south);
+        var seats = StormGeodeAttack.surface(blocks, blocks, BlockPos.ZERO);
+        assertEquals(10, seats.size());
+        assertEquals(1, seats.stream().filter(seat -> seat.local().equals(Vec3.atCenterOf(BlockPos.ZERO))).count());
+        var withCargo = StormGeodeAttack.surface(List.of(east, south, BlockPos.ZERO), blocks, BlockPos.ZERO);
+        assertEquals(9, withCargo.size());
+    }
+
+    @Test void enclosedAirDoesNotGetSeatsEvenWhenItsWallsIncludeBasalt() {
+        var north = BlockPos.ZERO.north();
+        var walls = new ArrayList<BlockPos>();
+        for (var direction : Direction.values()) walls.add(BlockPos.ZERO.relative(direction));
+        var enclosed = StormGeodeAttack.surface(walls, List.of(north), BlockPos.ZERO);
+        assertFalse(enclosed.stream().anyMatch(seat -> seat.local().equals(Vec3.atCenterOf(BlockPos.ZERO))));
+        walls.remove(BlockPos.ZERO.above());
+        var open = StormGeodeAttack.surface(walls, List.of(north), BlockPos.ZERO);
+        assertTrue(open.stream().anyMatch(seat -> seat.local().equals(Vec3.atCenterOf(BlockPos.ZERO))));
+    }
+
     @Test void searchRangeIsHorizontalAndIncludesItsBoundary() {
         Vec3 storm = new Vec3(4.5, 128, -40.5);
         assertTrue(StormGeodeSeed.inRange(storm.add(128, -190, 0), storm));

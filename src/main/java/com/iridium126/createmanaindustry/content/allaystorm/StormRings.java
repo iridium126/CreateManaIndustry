@@ -21,6 +21,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import static com.iridium126.createmanaindustry.content.allaystorm.StormRingGeometry.*;
 
@@ -197,7 +198,7 @@ final class StormRings {
             boolean searchAllowed = ring.search != null && attacksSearched < ATTACK_SEARCHES_PER_TICK;
             if (searchAllowed) attacksSearched++;
             boolean keep = !handoff && (ring.phase == FIRING
-                    ? ring.beam.advance(level, now, point -> blast(level, ring, point))
+                    ? ring.beam.advance(level, now, hit -> blast(level, ring, hit))
                     : targetValid && ring.alive() >= READY_MEMBERS
                         && advanceRing(level, terrain, ring, target, now, searchAllowed));
             if (!keep) {
@@ -241,11 +242,11 @@ final class StormRings {
         return false;
     }
 
-    private void blast(ServerLevel level, Ring ring, Vec3 point) {
+    private void blast(ServerLevel level, Ring ring, BlockHitResult hit) {
         ring.submitted = true;
         StormRingDrill drill = ring.drill;
-        StormBlast.enqueue(level, point, 5, drill == null ? unused -> true
-                : pos -> drill.valid().getAsBoolean() && drill.mask().test(pos), List.of(), drill != null, result -> {
+        StormBlast.enqueueBeam(level, hit, drill == null ? unused -> true
+                : pos -> drill.valid().getAsBoolean() && drill.mask().test(pos), drill != null, result -> {
             terrainEdited(result.removed());
             if (drill != null) {
                 ring.drillResult = result;
@@ -482,6 +483,7 @@ final class StormRings {
 
     private boolean advanceRing(ServerLevel level, StormRingNavigation.Terrain terrain, Ring ring,
                                 ServerPlayer player, long now, boolean searchAllowed) {
+        if (now - ring.start >= MAX_AGE) return false;
         if (ring.logical) {
             if (now >= ring.logicalFire) {
                 ring.center = ring.approach.stop();

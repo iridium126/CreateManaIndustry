@@ -70,7 +70,8 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  *   <li><b>Regen</b>: vanilla 2 HP/s over the sparse damaged-alive table
  *       (iterating only damaged members; a full-HP boss costs nothing).</li>
  *   <li><b>Chase</b>: the anchor is not static — the center pursues the
- *       player with the most usable media at {@link #CHASE_SPEED}, altitude
+ *       player with the most usable media (resampled every 10 s) at
+ *       {@link #CHASE_SPEED}, altitude
  *       pinned to {@code ServerConfig.stormChaseY} (a sky storm). The center
  *       integrates as DOUBLES in the per-level runtime (no block staircase);
  *       {@code data.anchor} stays in sync as its containing block for
@@ -287,7 +288,7 @@ public final class AllayStormManager {
             var p=level.getServer().getPlayerList().getPlayer(entry.getKey());
             if(p==null||p.serverLevel()!=level)continue;
             columnPlayers.add(p);
-            if(!p.isAlive()||p.isSpectator())continue;
+            if(!p.isAlive()||p.isSpectator()||p.isCreative())continue;
             var t=entry.getValue();
             if(level.getGameTime()-t.skyTick>=10){t.sky=level.canSeeSky(p.blockPosition());t.skyTick=level.getGameTime();}
             targetable.add(p);

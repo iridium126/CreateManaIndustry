@@ -44,10 +44,10 @@ final class StormRingBeam {
     }
 
     boolean advance(ServerLevel level, long now, List<BlockPos> removed) {
-        return advance(level, now, point -> removed.addAll(StormBlast.explode(level, point)));
+        return advance(level, now, hit -> removed.addAll(StormBlast.explodeBeam(level, hit)));
     }
 
-    boolean advance(ServerLevel level, long now, Consumer<Vec3> blast) {
+    boolean advance(ServerLevel level, long now, Consumer<BlockHitResult> blast) {
         double age = (now - shot.tick()) / 20.0;
         double next = Math.min(shot.distance(), age * BEAM_SPEED);
         if (next > head) {
@@ -58,14 +58,14 @@ final class StormRingBeam {
             impacted = true;
             if (block != null) {
                 if (drill) {
-                    blast.accept(block.getLocation());
+                    blast.accept(block);
                 } else {
                     var pos = block.getBlockPos();
                     var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
                     if (chunk != null) {
                         var shape = chunk.getBlockState(pos).getCollisionShape(level, pos);
                         var hit = shape.clip(origin, block.getLocation().add(axis.scale(.001)), pos);
-                        if (hit != null) blast.accept(hit.getLocation());
+                        if (hit != null) blast.accept(hit);
                     }
                 }
             }

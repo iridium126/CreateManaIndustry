@@ -77,7 +77,7 @@ public record ClientboundStormRingPacket(StormIdentity identity, long tick, List
             long start = in.readVarLong();
             Vec3 center = new Vec3(in.readDouble(), in.readDouble(), in.readDouble());
             Vec3 axis = vector(in), right = vector(in), velocity = vector(in);
-            if (start < 0 || start > tick + 4 || tick - start > 1800 || !finite(center, 32_000_000)
+            if (start < 0 || start > tick + 4 || tick - start > MAX_AGE || !finite(center, 32_000_000)
                     || !finite(axis, 1.01) || !finite(right, 1.01) || !finite(velocity, 6.01)
                     || Math.abs(axis.lengthSqr()-1) > .01 || Math.abs(right.lengthSqr()-1) > .01 || Math.abs(axis.dot(right)) > .01)
                 throw new DecoderException("Invalid storm ring reference");

@@ -2,6 +2,8 @@ package com.iridium126.createmanaindustry.content.allaystorm;
 
 import com.iridium126.createmanaindustry.mixin.allaystorm.StormGeodeFeaturesAccessor;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -124,6 +126,7 @@ final class StormGeodeSeed {
         }
         var noise = NormalNoise.create(new WorldgenRandom(new LegacyRandomSource(seed)), -4, 1);
         var shape = new Long2ByteOpenHashMap();
+        var interior = new LongOpenHashSet();
         int[] counts = new int[4];
         long cx = 0, cy = 0, cz = 0;
         int total = 0;
@@ -134,11 +137,15 @@ final class StormGeodeSeed {
             double n = noise.getValue(pos.getX(), pos.getY(), pos.getZ()) * config.noiseMultiplier;
             double density = 0;
             for (var source : sources) density += Mth.invSqrt(pos.distSqr(source.pos) + source.offset) + n;
-            if (density < outer || density >= innerAir) continue;
+            if (density < outer) continue;
             if (cracked) {
                 double crack = 0;
                 for (BlockPos point : fissures) crack += Mth.invSqrt(pos.distSqr(point) + cracks.crackPointOffset) + n;
                 if (crack >= crackLimit) continue;
+            }
+            if (density >= innerAir) {
+                interior.add(pos.asLong());
+                continue;
             }
             byte group = (byte) (density >= inner ? 3 : density >= middle ? 2 : 1);
             shape.put(pos.asLong(), group);
@@ -150,7 +157,7 @@ final class StormGeodeSeed {
         }
         if (total == 0 || !complete(counts, counts)) return null;
         return new Candidate(origin, new Vec3(.5 + (double) cx / total, .5 + (double) cy / total,
-                .5 + (double) cz / total), shape, counts);
+                .5 + (double) cz / total), shape, counts, interior);
     }
 
     static byte material(BlockState block) {
@@ -178,6 +185,6 @@ final class StormGeodeSeed {
 
     private record Point(BlockPos pos, int offset) {}
 
-    record Candidate(BlockPos origin, Vec3 center, Long2ByteOpenHashMap shape, int[] counts) {}
+    record Candidate(BlockPos origin, Vec3 center, Long2ByteOpenHashMap shape, int[] counts, LongSet interior) {}
 }
 
