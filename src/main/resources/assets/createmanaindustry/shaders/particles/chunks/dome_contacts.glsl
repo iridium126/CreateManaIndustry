@@ -27,6 +27,7 @@ uint cmiDomeFlowWord(uint at){return CMI_STATE(starStateRead,at);}
 #pragma cmi_include chunks/dome_navigation.glsl
 #pragma cmi_include chunks/storm_players.glsl
 #pragma cmi_include chunks/storm_collision.glsl
+#pragma cmi_include chunks/storm_terrain_footprint.glsl
 #pragma cmi_include chunks/dome_contact_velocity.glsl
 #pragma cmi_include chunks/dome_motion_budget.glsl
 #pragma cmi_include chunks/dome_gather.glsl

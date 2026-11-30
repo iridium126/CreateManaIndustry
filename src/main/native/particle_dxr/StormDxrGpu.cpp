@@ -21,7 +21,7 @@ constexpr size_t timingOffset = featherOffset + featherBytes;
 constexpr size_t headerOffset = timingOffset + timingMarks * sizeof(uint64_t);
 constexpr size_t readbackBytes = headerOffset + sizeof(StormDisplayHeader);
 constexpr size_t maxControls = CMI_RESOURCE_STORM_MAX_CONTROLS * sizeof(StormControl);
-constexpr size_t maxRows = (CMI_RESOURCE_STORM_TERRAIN_MAX_ROWS + CMI_RESOURCE_STORM_TERRAIN_MAX_SECTIONS) * sizeof(int4);
+constexpr size_t maxRows = stormMaxTerrainIndexBytes;
 constexpr size_t maxCells = CMI_RESOURCE_STORM_TERRAIN_MAX_PAGES * CMI_RESOURCE_STORM_TERRAIN_PAGE_BYTES;
 // HLSL's structured buffers have natural scalar alignment. External
 // buffers instead use the shared ABI offsets and are checked by fixtures.

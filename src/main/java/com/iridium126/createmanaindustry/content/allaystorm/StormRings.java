@@ -35,7 +35,6 @@ final class StormRings {
     private long blastRevision;
     private long terrainRevision, stationRevision;
     private double orbitAngle;
-    private final ArrayList<BlockPos> pendingEdits = new ArrayList<>();
     private final LinkedHashMap<Integer, DrillQueue> drills = new LinkedHashMap<>();
     private final it.unimi.dsi.fastutil.longs.Long2LongLinkedOpenHashMap edits = new it.unimi.dsi.fastutil.longs.Long2LongLinkedOpenHashMap();
     final StormAttackStats stats = new StormAttackStats();
@@ -112,7 +111,6 @@ final class StormRings {
         drills.clear();
         edits.clear();
         terrainRevision = stationRevision = 0;
-        pendingEdits.clear();
         blastRevision = 0;
         orbitAngle = 0;
     }
@@ -137,11 +135,6 @@ final class StormRings {
 
     void drill(StormRingDrill drill) {
         drills.computeIfAbsent(drill.shaft(), unused -> new DrillQueue()).pending.putIfAbsent(drill.block(), drill);
-    }
-
-    void terrainEdited(List<BlockPos> positions) {
-        pendingEdits.addAll(positions);
-        for (BlockPos pos : positions) navigationChanged(pos);
     }
 
     void navigationChanged(BlockPos pos) {
@@ -173,7 +166,7 @@ final class StormRings {
     void tick(ServerLevel level, AllayStormData data, Vec3 stormCenter, List<ServerPlayer> observers,
               List<ServerPlayer> due, BitSet reserved, StormMemberReturns.Release released,
               Supplier<StormNearbyRoster> nearby, IntSupplier ids,
-              Consumer<ClientboundStormRingPacket> send, Consumer<ClientboundStormBlastPacket> blast) {
+              Consumer<ClientboundStormRingPacket> send) {
         long now = level.getGameTime();
         var identity = StormIdentity.of(level, data);
         var changed = new Frame[CAPACITY];
@@ -222,8 +215,6 @@ final class StormRings {
         var frames = new ArrayList<Frame>();
         for (Frame frame : changed) if (frame != null) frames.add(frame);
         if (!frames.isEmpty()) send.accept(new ClientboundStormRingPacket(identity, now, List.copyOf(frames)));
-        sendBlasts(identity, pendingEdits, blast);
-        pendingEdits.clear();
     }
 
     private static Frame endFrame(Ring ring) {
@@ -247,7 +238,6 @@ final class StormRings {
         StormRingDrill drill = ring.drill;
         StormBlast.enqueueBeam(level, hit, drill == null ? unused -> true
                 : pos -> drill.valid().getAsBoolean() && drill.mask().test(pos), drill != null, result -> {
-            terrainEdited(result.removed());
             if (drill != null) {
                 ring.drillResult = result;
                 if (ring.ended) drill.completion().accept(result);
@@ -575,7 +565,8 @@ final class StormRings {
         ring.beam = new StormRingBeam(level, ring.center, ring.axis, now, ring.drill != null);
     }
 
-    private void sendBlasts(StormIdentity identity, List<BlockPos> removed, Consumer<ClientboundStormBlastPacket> send) {
+    void sendBlasts(StormIdentity identity, Iterable<BlockPos> removed, Consumer<ClientboundStormBlastPacket> send) {
+        for (BlockPos pos : removed) navigationChanged(pos);
         var batch = new ArrayList<ClientboundStormBlastPacket.CellGroup>();
         int count = 0;
         for (var group : ClientboundStormBlastPacket.group(removed)) {

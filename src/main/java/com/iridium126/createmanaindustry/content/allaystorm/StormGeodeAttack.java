@@ -369,7 +369,7 @@ final class StormGeodeAttack {
                     releaseCrew(reserved, release);
                     send.accept(frame(identity, LAUNCH, center(), 0, false));
                 }
-                if (body.impact != null && !finishing) impact(rings, identity, send);
+                if (body.impact != null && !finishing) impact(identity, send);
                 return !closed && (finishing || now - launched <= FLIGHT_TIMEOUT);
             }
             if (phase == 0) return excavate(storm, observed, now, identity, reserved, rings, send);
@@ -543,7 +543,7 @@ final class StormGeodeAttack {
             return true;
         }
 
-        private void impact(StormRings rings, StormIdentity identity, Consumer<Frame> send) {
+        private void impact(StormIdentity identity, Consumer<Frame> send) {
             finishing = true;
             body.armed = false;
             var landing = body.impact;
@@ -556,7 +556,6 @@ final class StormGeodeAttack {
             float power = StormGeodeSeed.power(solid);
             StormBlast.enqueue(level, landing, power,
                     pos -> !closed && (positions.contains(pos.asLong()) || !naturalBlock(pos)), blocks, true, result -> {
-                        rings.terrainEdited(result.removed());
                         if (closed) return;
                         if (body.removed() || result.accepted() && liveBlocks().isEmpty()) {
                             if (!body.removed()) body.remove();

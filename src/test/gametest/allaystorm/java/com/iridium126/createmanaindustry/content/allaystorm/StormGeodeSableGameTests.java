@@ -111,7 +111,7 @@ public final class StormGeodeSableGameTests {
             rings.tick(level, storm, stormCenter, List.of(), List.of(), slots, (m, point, margin) -> {},
                     StormNearbyRoster.lazy(storm, stormCenter, now + 4, slots), ids::incrementAndGet, packet -> {
                         helper.assertTrue(packet.frames().isEmpty(), "A logical ring created a visual frame");
-                    }, packet -> {});
+                    });
             helper.assertTrue(prepared.get() && !bodyIds.isEmpty(), "The geode has not assembled");
             var body = StormGeodeSable.find(level, bodyIds.getFirst());
             helper.assertTrue(body != null && body.position().y > pos.getY() + 1.5, "The assembled shell has not lifted");

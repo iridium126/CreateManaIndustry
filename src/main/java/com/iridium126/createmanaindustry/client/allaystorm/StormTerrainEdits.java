@@ -11,12 +11,12 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import net.minecraft.core.BlockPos;
+import java.util.function.BiPredicate;
 import org.lwjgl.opengl.*;
 import org.lwjgl.system.MemoryUtil;
 import static com.iridium126.createmanaindustry.client.allaystorm.StormCollisionPages.*;
 
-/** Sparse section masks over the published collision atlas. No replacement terrain pages are needed. */
+/** Sparse cell overrides between a world change and publication of its replacement terrain page. */
 public final class StormTerrainEdits implements AutoCloseable {
     private static final int TEXTURE_UNIT = 6;
     public record Snapshot(long revision, int[] words) {
@@ -24,57 +24,79 @@ public final class StormTerrainEdits implements AutoCloseable {
         public void write(ByteBuffer out) { for (int word : words) out.putInt(word); }
     }
     public static final Snapshot EMPTY = new Snapshot(0, new int[4]);
-    private final Map<Section, int[]> masks = new LinkedHashMap<>();
+    // The edit index stores a 128-word page offset and two flags. Clear-only rows keep the original layout.
+    private static final int SOLID_ONLY = 1 << 29, BOTH = 1 << 30;
+
+    private static final class Mask {
+        int[] clear, solid;
+
+        boolean set(int cell, boolean occupied) {
+            int word = cell >>> 5, bit = 1 << (cell & 31);
+            int[] selected = occupied ? solid : clear;
+            if (selected != null && (selected[word] & bit) != 0) return false;
+            if (selected == null) {
+                selected = new int[WORDS];
+                if (occupied) solid = selected;
+                else clear = selected;
+            }
+            selected[word] |= bit;
+            var opposite = occupied ? clear : solid;
+            if (opposite != null) opposite[word] &= ~bit;
+            return true;
+        }
+
+        boolean clears(int cell) { return clear != null && (clear[cell >>> 5] & (1 << (cell & 31))) != 0; }
+        boolean fills(int cell) { return solid != null && (solid[cell >>> 5] & (1 << (cell & 31))) != 0; }
+    }
+
+    private final Map<Section, Mask> masks = new LinkedHashMap<>();
     private long received, revision;
     private StormIdentity stream;
-    private Snapshot snapshot = EMPTY;
+    private Snapshot snapshot = EMPTY, uploadedSnapshot = EMPTY;
     private int texture, buffer, capacity;
-    private long uploaded = -1;
+    private ByteBuffer staging;
 
     void accept(ClientboundStormBlastPacket packet, StormCollisionCache cache) {
-        if(!packet.identity().equals(stream)){
-            stream=packet.identity();
-            received=0;
+        if (!packet.identity().equals(stream)) {
+            stream = packet.identity();
+            received = 0;
         }
         if (packet.revision() <= received) return;
         received = packet.revision();
         for (var group : packet.groups()) {
             var section = new Section(group.x(), group.y(), group.z());
-            if (!cache.retainForEdit(section)) continue;
-            int[] words = masks.computeIfAbsent(section, ignored -> new int[WORDS]);
-            for (short cell : group.cells()) words[cell >>> 5] |= 1 << (cell & 31);
-            revision++;
+            if (!cache.requested(section)) continue;
+            var mask = masks.computeIfAbsent(section, unused -> new Mask());
+            boolean changed = false;
+            for (short cell : group.cells()) changed |= mask.set(cell, false);
+            if (changed) revision++;
         }
     }
 
-    void restored(BlockPos pos) {
-        var key = new Section(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4);
-        var words = masks.get(key);
-        if (words == null) return;
-        int cell = ClientboundStormBlastPacket.pack(pos), bit = 1 << (cell & 31);
-        if ((words[cell >>> 5] & bit) == 0) return;
-        words[cell >>> 5] &= ~bit;
-        if (empty(words)) masks.remove(key);
-        revision++;
+    private void set(Section key, int cell, boolean solid) {
+        if (masks.computeIfAbsent(key, unused -> new Mask()).set(cell, solid)) revision++;
     }
 
-    boolean covers(BlockPos pos) {
-        var words = masks.get(new Section(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4));
-        if (words == null) return false;
-        int cell = ClientboundStormBlastPacket.pack(pos);
-        return (words[cell >>> 5] & (1 << (cell & 31))) != 0;
+    boolean observe(Section key, int cell, boolean solid, boolean baseSolid, boolean written) {
+        var mask = masks.get(key);
+        boolean pendingClear = mask != null && mask.clears(cell);
+        boolean pendingFill = mask != null && mask.fills(cell);
+        // A neighbour notification may still see the old client block after the server's clear.
+        if (pendingClear && solid && baseSolid && !written) return false;
+        boolean reversed = solid ? pendingClear : pendingFill;
+        if (solid != baseSolid || reversed) set(key, cell, solid);
+        return solid != baseSolid || reversed;
     }
-    boolean covers(Section section) { return masks.containsKey(section); }
 
     void forget(Section section) {
-        if(masks.remove(section)!=null)revision++;
+        if (masks.remove(section) != null) revision++;
     }
 
-    void forgetColumn(int x,int z) {
-        if(masks.keySet().removeIf(section->section.x()==x&&section.z()==z))revision++;
+    void forgetColumn(int x, int z) {
+        if (masks.keySet().removeIf(section -> section.x() == x && section.z() == z)) revision++;
     }
 
-    void retire(StormCollisionCache cache, boolean published) {
+    void retire(StormCollisionCache cache, BiPredicate<Section, Page> published) {
         for (var it = masks.entrySet().iterator(); it.hasNext();) {
             var entry = it.next();
             var section = entry.getKey();
@@ -83,72 +105,117 @@ public final class StormTerrainEdits implements AutoCloseable {
                 revision++;
                 continue;
             }
-            if (!published) continue;
-            Page page = cache.fresh(section);
-            if (page == null || page.kind() == UNKNOWN || page.kind() == SOLID) continue;
+            var page = cache.fresh(section);
+            if (page == null || !published.test(section, page)) continue;
             var mask = entry.getValue();
             boolean changed = false;
             for (int word = 0; word < WORDS; word++) {
-                int retained = page.kind() == AIR ? 0 : mask[word] & page.words()[word];
-                changed |= retained != mask[word];
-                mask[word] = retained;
+                if (mask.clear != null) {
+                    int retained = mask.clear[word] & page.word(word);
+                    changed |= retained != mask.clear[word];
+                    mask.clear[word] = retained;
+                }
+                if (mask.solid != null) {
+                    int retained = mask.solid[word] & ~page.word(word);
+                    changed |= retained != mask.solid[word];
+                    mask.solid[word] = retained;
+                }
             }
-            if (empty(mask)) it.remove();
+            if (empty(mask.clear)) mask.clear = null;
+            if (empty(mask.solid)) mask.solid = null;
+            if (mask.clear == null && mask.solid == null) it.remove();
             if (changed) revision++;
         }
     }
 
     private static boolean empty(int[] words) {
-        for (int word : words) if (word != 0) return false;
+        if (words != null) for (int word : words) if (word != 0) return false;
         return true;
     }
 
     public Snapshot snapshot() {
         if (snapshot.revision == revision) return snapshot;
-        return snapshot = pack(revision,masks);
+        return snapshot = packMasks(revision, masks);
     }
 
-    public static Snapshot pack(long revision,Map<Section,int[]> masks) {
-        if (masks.isEmpty()) return new Snapshot(revision, new int[]{0, 0, 0, (int) revision});
+    public static Snapshot pack(long revision, Map<Section, int[]> clears) {
+        var edits = new LinkedHashMap<Section, Mask>();
+        clears.forEach((key, words) -> {
+            var mask = new Mask();
+            mask.clear = words;
+            edits.put(key, mask);
+        });
+        return packMasks(revision, edits);
+    }
+
+    private static Snapshot packMasks(long revision, Map<Section, Mask> masks) {
         var sections = new LinkedHashMap<Section, Integer>();
-        for (var section : masks.keySet()) sections.put(section, sections.size());
+        int pages = 0;
+        for (var entry : masks.entrySet()) {
+            var mask = entry.getValue();
+            boolean clear = !empty(mask.clear), solid = !empty(mask.solid);
+            if (!clear && !solid) continue;
+            sections.put(entry.getKey(), pages | (solid ? (clear ? BOTH : SOLID_ONLY) : 0));
+            pages += clear && solid ? 2 : 1;
+        }
+        if (pages == 0) return new Snapshot(revision, new int[]{0, 0, 0, (int) revision});
         var index = table(sections);
         int base = 4 + index.words().length;
-        var words = new int[base + masks.size() * WORDS];
+        var words = new int[base + pages * WORDS];
         words[0] = index.primaryRows();
         words[1] = index.overflow();
-        words[2] = masks.size();
+        words[2] = pages;
         words[3] = (int) revision;
         System.arraycopy(index.words(), 0, words, 4, index.words().length);
-        masks.forEach((section, mask) -> System.arraycopy(mask, 0, words, base + sections.get(section) * WORDS, WORDS));
+        sections.forEach((key, slot) -> {
+            var mask = masks.get(key);
+            int at = base + (slot & ~(SOLID_ONLY | BOTH)) * WORDS;
+            var first = (slot & SOLID_ONLY) != 0 ? mask.solid : mask.clear;
+            System.arraycopy(first, 0, words, at, WORDS);
+            if ((slot & BOTH) != 0) System.arraycopy(mask.solid, 0, words, at + WORDS, WORDS);
+        });
         return new Snapshot(revision, words);
     }
 
     void prepare() {
-        if (masks.isEmpty()) return;
         var source = snapshot();
-        if (uploaded == source.revision()) return;
+        if (source.words()[0] == 0 || uploadedSnapshot == source) return;
         if (buffer == 0) {
             buffer = GL45.glCreateBuffers();
             texture = GL45.glCreateTextures(GL31.GL_TEXTURE_BUFFER);
         }
+        var previous = uploadedSnapshot.words();
         if (capacity < source.bytes()) {
             capacity = Math.max(4096, Integer.highestOneBit(source.bytes() - 1) << 1);
             GL45.glNamedBufferData(buffer, capacity, GL15.GL_DYNAMIC_COPY);
             GL45.glTextureBuffer(texture, GL30.GL_R32UI, buffer);
+            previous = new int[0];
         }
-        var staging = MemoryUtil.memAlloc(source.bytes()).order(ByteOrder.nativeOrder());
-        try {
-            source.write(staging);
-            GpuReplayCommands.namedBufferSubData(buffer, 0, staging.flip());
-        } finally {
-            MemoryUtil.memFree(staging);
+        int[] words = source.words();
+        if (staging == null) staging = MemoryUtil.memAlloc(capacity).order(ByteOrder.nativeOrder());
+        else if (staging.capacity() < capacity) staging = MemoryUtil.memRealloc(staging, capacity).order(ByteOrder.nativeOrder());
+        // Merge nearby writes and bound the number of driver calls for widely scattered edits.
+        int first = 0, ranges = 0;
+        while (first < words.length) {
+            if (first < previous.length && words[first] == previous[first]) {
+                first++;
+                continue;
+            }
+            int end = first + 1;
+            if (++ranges == 32 || first >= previous.length) end = words.length;
+            else for (int i = end; i < words.length && i <= end + 16; i++) {
+                if (i >= previous.length || words[i] != previous[i]) end = i + 1;
+            }
+            staging.clear();
+            for (int i = first; i < end; i++) staging.putInt(words[i]);
+            GpuReplayCommands.namedBufferSubData(buffer, (long) first * Integer.BYTES, staging.flip());
+            first = end;
         }
-        uploaded = source.revision();
+        uploadedSnapshot = source;
     }
 
     public void bind(int program,long baseRevision) {
-        boolean enabled = texture != 0 && !masks.isEmpty() && uploaded == revision;
+        boolean enabled = texture != 0 && uploadedSnapshot.revision() == revision && uploadedSnapshot.words()[0] != 0;
         GpuUniforms.setIntUniform(program, "uStormTerrainEdited", enabled ? 1 : 0);
         GpuUniforms.uniform1ui(program, GpuUniforms.loc(program,"uStormCollisionRevision"),
                 (int) baseRevision ^ (int) revision * 0x9e3779b9);
@@ -159,7 +226,9 @@ public final class StormTerrainEdits implements AutoCloseable {
         GpuObjectNames.deleteTexture(texture);
         GpuBufferNames.delete(buffer);
         buffer = texture = capacity = 0;
-        uploaded = -1;
+        uploadedSnapshot = EMPTY;
+        if (staging != null) MemoryUtil.memFree(staging);
+        staging = null;
         masks.clear();
     }
 }

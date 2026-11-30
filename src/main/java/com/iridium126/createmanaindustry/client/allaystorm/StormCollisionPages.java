@@ -8,7 +8,18 @@ public final class StormCollisionPages {
     public record Section(int x,int y,int z) {}
     public record Page(long revision,int kind,int[] words) {
         public Page {if(kind>=0&&(words==null||words.length!=WORDS))throw new IllegalArgumentException("Occupancy page");}
-        public boolean solid(int x,int y,int z){int i=(x&15)|((z&15)<<4)|((y&15)<<8);return kind==SOLID||kind>=0&&(words[i>>>5]&(1<<(i&31)))!=0;}
+        public boolean solid(int x,int y,int z){return solid((x&15)|((z&15)<<4)|((y&15)<<8));}
+        boolean solid(int cell){return (word(cell >>> 5) & (1 << (cell & 31))) != 0;}
+        int word(int index){return kind==SOLID ? -1 : kind>=0 ? words[index] : 0;}
+        int fingerprint() {
+            if (kind < 0) return kind == SOLID ? 0x3962f7e : 0;
+            int hash = 0;
+            for (int i = 0; i < WORDS; i++) {
+                int salt = i * 0x9e3779b9;
+                if (words[i] != 0) hash ^= mix(salt ^ words[i]) ^ mix(salt);
+            }
+            return hash;
+        }
     }
     public static Page page(long revision,int[] bits){
         boolean air=true,solid=true;for(int b:bits){air&=b==0;solid&=b==-1;}

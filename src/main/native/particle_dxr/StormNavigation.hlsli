@@ -85,7 +85,7 @@ void findStormRoute(inout StormCollision terrain,inout StormRoute path,float3 po
         }
     }
     path.origin=float4(origin,cellSize);
-    path.goal=float4(target,0.f);
+    path.goal=float4(target,asfloat(terrain.footprint(origin,cellSize)));
     path.count=path.next=0;
     path.revision=terrainRevision;
     path.searched=true;
@@ -116,28 +116,38 @@ NavigationResult navigateStorm(inout StormCollision terrain,inout StormRoute pat
         path.count=0;path.blockedSeconds=0.f;path.searched=path.noRoute=false;
         { NavigationResult result={desired,false,false,false}; return result; }
     }
-    if(path.revision!=terrainRevision||length(goal-path.goal.xyz)>2.f){
+    if(length(goal-path.goal.xyz)>2.f){
         path.count=0;path.searched=path.noRoute=false;
+    }else if(path.searched&&path.count==0u&&path.revision!=terrainRevision){
+        if(asuint(path.goal.w)!=terrain.footprint(path.origin.xyz,path.origin.w)){
+            path.searched=path.noRoute=false;
+            path.retryAt=0;
+        }
+        path.revision=terrainRevision;
     }
     if(direct==CorridorBlocked){
         path.blockedSeconds+=.05f;
         if(path.next>=path.count&&path.blockedSeconds>=.1f&&tick>=path.retryAt){
-            path.goal=float4(goal,0.f);
+            path.goal.xyz=goal;
             requestStormSearch(kind,member);
         }
     }else{
         path.blockedSeconds=0.f;
         path.searched=path.noRoute=false;
     }
+    bool reached=false;
     for(uint i=path.count;i>path.next;i--){
         float3 target=path.origin.xyz+routeCell(path.waypoints[i-1])*path.origin.w;
         float3 delta=target-pos;
         float distance=length(delta);
         if(pathSegment(terrain,pos,target)!=CorridorFree)continue;
-        if(distance<=.3f){path.next=i;break;}
+        if(distance<=.3f){path.next=i;reached=true;break;}
         path.next=i-1;
         float speed=min(cap,sqrt(36.f*max(0.f,distance-.15f)));
         { NavigationResult result={delta*(speed/distance),true,true,false}; return result; }
+    }
+    if(!reached&&path.next<path.count){
+        path.count=0;path.searched=path.noRoute=false;path.retryAt=0;
     }
     float speed=length(desired);
     if(speed<.00001f){ NavigationResult result={(float3)(0.f),true,direct==CorridorBlocked,direct==CorridorUnknown}; return result; }

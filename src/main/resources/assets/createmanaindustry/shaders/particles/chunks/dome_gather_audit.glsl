@@ -12,18 +12,25 @@ bool cmiDomeGatherAudit(uint assignment,uint member,vec3 pos,vec3 target,int ter
  float occupied=same?uintBitsToFloat(CMI_STATE(starStateRead,window+4u)):0.;
  float evidence=same?uintBitsToFloat(CMI_STATE(starStateRead,window+6u)):0.;
  bool clipped=(frame&1u)!=0u||cached>0;
+ uint status=CMI_STATE(state,record+1u)&15u;
+ if(status==CMI_DOME_PATH_NO_ROUTE&&CMI_STATE(state,record+5u)!=uStormCollisionRevision){
+  vec3 base=vec3(uintBitsToFloat(CMI_STATE(state,record+9u)),uintBitsToFloat(CMI_STATE(state,record+10u)),uintBitsToFloat(CMI_STATE(state,record+11u)));
+  if(CMI_STATE(state,record+4u)!=cmiStormTerrainFootprint(base,float(CMI_STATE(state,record+6u)))){
+   status=CMI_DOME_PATH_UNKNOWN;
+   CMI_STATE(state,record+1u)=(CMI_STATE(state,record+1u)&0xffff8000u)|status;
+  }else CMI_STATE(state,record+5u)=uStormCollisionRevision;
+ }
  occupied=known&&terrain==1&&!isinf(uintBitsToFloat(pause))?occupied+uDt:0.;bool retire=occupied>=.5;
  if(!valid||error<=.4){elapsed=0.;blocked=0.;evidence=0.;initialError=error;}
  else{
   if(clipped)evidence+=uDt;
   if(elapsed>0.||clipped){if(elapsed==0.)initialError=error;elapsed+=uDt;if(clipped)blocked+=uDt;}
-  uint status=CMI_STATE(state,record+1u)&15u;
-  bool searched=CMI_STATE(state,record)==id&&CMI_STATE(state,record+3u)==pause&&status==CMI_DOME_PATH_NO_ROUTE&&CMI_STATE(state,record+4u)==uStormCollisionRevision
+  bool searched=CMI_STATE(state,record)==id&&CMI_STATE(state,record+3u)==pause&&status==CMI_DOME_PATH_NO_ROUTE
    &&cmiDomeElapsed(cmiStarBase(cmiStarSlot(assignment)),uTimeSec)-uintBitsToFloat(CMI_STATE(state,record+8u))<=1.;
   retire=retire||(elapsed>=.5&&blocked>=.1&&initialError-error<.05&&searched);
   if(elapsed>=.5){elapsed=0.;blocked=0.;initialError=error;}
   float now=cmiDomeElapsed(cmiStarBase(cmiStarSlot(assignment)),uTimeSec);
-  bool staleResult=(status==CMI_DOME_PATH_NO_ROUTE||status==CMI_DOME_PATH_READY)&&now-uintBitsToFloat(CMI_STATE(state,record+8u))>1.||status==CMI_DOME_PATH_NO_ROUTE&&CMI_STATE(state,record+4u)!=uStormCollisionRevision;
+  bool staleResult=(status==CMI_DOME_PATH_NO_ROUTE||status==CMI_DOME_PATH_READY)&&now-uintBitsToFloat(CMI_STATE(state,record+8u))>1.;
   if(!retire&&clipped&&evidence>=.1&&status!=CMI_DOME_PATH_QUEUED&&status!=CMI_DOME_PATH_SEARCHING
    &&(status!=CMI_DOME_PATH_READY&&status!=CMI_DOME_PATH_NO_ROUTE||staleResult)&&now-uintBitsToFloat(CMI_STATE(state,record+2u))>=.5){
    CMI_STATE(state,record)=id;CMI_STATE(state,record+1u)=(member<<15u)|CMI_DOME_PATH_QUEUED;
