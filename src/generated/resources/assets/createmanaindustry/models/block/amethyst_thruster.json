@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:block/cube",
+  "textures": {
+    "down": "#particle",
+    "east": "#particle",
+    "north": "createmanaindustry:block/amethyst_thruster",
+    "particle": "minecraft:block/budding_amethyst",
+    "south": "#particle",
+    "up": "#particle",
+    "west": "#particle"
+  }
+}

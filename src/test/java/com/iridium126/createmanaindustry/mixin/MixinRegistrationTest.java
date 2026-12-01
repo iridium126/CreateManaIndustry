@@ -15,6 +15,10 @@ import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
+import net.neoforged.neoforgespi.language.IModFileInfo;
+import net.neoforged.neoforgespi.language.IModInfo;
+import org.apache.maven.artifact.versioning.DefaultArtifactVersion;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.tree.ClassNode;
@@ -74,25 +78,55 @@ class MixinRegistrationTest {
 
     @Test
     void startupGroupsRespectOptionalDependenciesAndPhysicalSides() {
-        var all = Set.of("create", "hexcasting", "iris", "irisveil", "sable");
         var server = new Settings(true, false, HexJitMode.PROFILE);
         var client = new Settings(false, true, HexJitMode.AUTO);
         var off = new Settings(false, false, HexJitMode.OFF);
-        assertTrue(MixinGroups.PACKAGE_SERVER.enabled(true, server, all::contains));
-        assertFalse(MixinGroups.PACKAGE_CLIENT.enabled(true, server, all::contains));
-        assertTrue(MixinGroups.PACKAGE_SABLE.enabled(true, client, all::contains));
-        assertFalse(MixinGroups.PACKAGE_SABLE.enabled(false, client, all::contains));
-        assertFalse(MixinGroups.PACKAGE_SABLE.enabled(true, client, Set.of("create")::contains));
-        assertTrue(MixinGroups.PACKAGE_SHARED.enabled(false, server, all::contains));
-        assertTrue(MixinGroups.PACKAGE_SHARED.enabled(true, client, all::contains));
-        assertFalse(MixinGroups.PACKAGE_SHARED.enabled(true, off, all::contains));
-        assertFalse(MixinGroups.HEX_JIT.enabled(true, off, all::contains));
-        assertTrue(MixinGroups.HEX_JIT.enabled(false, server, all::contains));
-        assertFalse(MixinGroups.HEX_JIT.enabled(false, server, Set.of("hexal")::contains));
-        assertTrue(MixinGroups.IRIS_HEX.enabled(true, off, all::contains));
-        assertFalse(MixinGroups.IRIS_HEX.enabled(true, off, Set.of("iris")::contains));
-        assertFalse(MixinGroups.IRIS_VEIL.enabled(true, off, Set.of("irisveil")::contains));
-        assertFalse(MixinGroups.JEI.enabled(true, off, all::contains));
+        var all = mods("99.0", "create", "hexcasting", "iris", "irisveil", "sable");
+        assertTrue(MixinGroups.PACKAGE_SERVER.enabled(true, server, all));
+        assertFalse(MixinGroups.PACKAGE_CLIENT.enabled(true, server, all));
+        assertTrue(MixinGroups.PACKAGE_SABLE.enabled(true, client, all));
+        assertFalse(MixinGroups.PACKAGE_SABLE.enabled(false, client, all));
+        assertFalse(MixinGroups.PACKAGE_SABLE.enabled(true, client, mods("99.0", "create")));
+        assertTrue(MixinGroups.PACKAGE_SHARED.enabled(false, server, all));
+        assertTrue(MixinGroups.PACKAGE_SHARED.enabled(true, client, all));
+        assertFalse(MixinGroups.PACKAGE_SHARED.enabled(true, off, all));
+        assertFalse(MixinGroups.HEX_JIT.enabled(true, off, all));
+        assertTrue(MixinGroups.HEX_JIT.enabled(false, server, all));
+        assertFalse(MixinGroups.HEX_JIT.enabled(false, server, mods("99.0", "hexal")));
+        assertTrue(MixinGroups.IRIS_HEX.enabled(true, off, all));
+        assertFalse(MixinGroups.IRIS_HEX.enabled(true, off, mods("99.0", "iris")));
+        assertFalse(MixinGroups.IRIS_VEIL.enabled(true, off, mods("99.0", "irisveil")));
+        assertFalse(MixinGroups.JEI.enabled(true, off, all));
+        var legacySable = mods("2.0.5", "create", "sable");
+        assertFalse(MixinGroups.SABLE.enabled(false, server, legacySable));
+        assertFalse(MixinGroups.PACKAGE_SABLE.enabled(true, client, legacySable));
+        assertTrue(MixinGroups.SABLE.enabled(false, server, mods("2.0.6", "sable")));
+    }
+
+    private static Function<String, IModFileInfo> mods(String version, String... ids) {
+        var present = Set.of(ids);
+        return id -> present.contains(id) ? modFile(id, version) : null;
+    }
+
+    private static IModFileInfo modFile(String modId, String version) {
+        var info = (IModInfo) java.lang.reflect.Proxy.newProxyInstance(IModInfo.class.getClassLoader(),
+                new Class<?>[]{IModInfo.class}, (proxy, method, args) -> switch (method.getName()) {
+                    case "getModId" -> modId;
+                    case "getVersion" -> new DefaultArtifactVersion(version);
+                    case "getDependencies", "getForgeFeatures" -> List.of();
+                    case "toString" -> modId + "@" + version;
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    case "equals" -> proxy == args[0];
+                    default -> null;
+                });
+        return (IModFileInfo) java.lang.reflect.Proxy.newProxyInstance(IModFileInfo.class.getClassLoader(),
+                new Class<?>[]{IModFileInfo.class}, (proxy, method, args) -> switch (method.getName()) {
+                    case "getMods" -> List.of(info);
+                    case "toString" -> "modFile:" + modId;
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    case "equals" -> proxy == args[0];
+                    default -> null;
+                });
     }
 
     private static void verifyTargetSide(String mixin, String side) throws IOException {

@@ -1,0 +1,55 @@
+#version 450 core
+#define PLUME_VERTEX
+#pragma cmi_include common.glsl
+
+out vec2 sparkUv;
+flat out vec3 sparkLight;
+
+vec3 sparkPosition(float travel, float angle, float spread, float phase) {
+    float width = (0.09 + 0.43 * pow(travel, 0.8)) * spread;
+    angle += travel * 2.4 + sin(travel * 4.1 + phase) * 0.31;
+    vec2 orbit = vec2(cos(angle), sin(angle)) * width;
+    return vec3(orbit, 0.065 + travel * (plumeLength - 0.065));
+}
+
+void main() {
+    int plumeIndex = gl_InstanceID / maxSparksPerPlume;
+    int particle = gl_InstanceID % maxSparksPerPlume;
+    Plume plume = plumes[plumeIndex];
+    if (particle >= int(plume.axisSparks.w)) {
+        gl_Position = vec4(2, 2, 0, 1);
+        sparkUv = vec2(0);
+        sparkLight = vec3(0);
+        return;
+    }
+    float id = float(particle) + plume.sideSeed.w * 89.0;
+    float period = mix(0.22, 0.39, hash11(id + 6.1));
+    float elapsed = uTime + hash11(id + 4.0) * period;
+    float clock = mod(elapsed, period) / period;
+    float generation = mod(floor(elapsed / period), 1024.0);
+    float seed = id + generation * 7.73;
+    float travel = pow(clock, 0.88);
+    float fading = smoothstep(0.04, 0.19, travel) * (1.0 - smoothstep(0.48, 0.94, travel));
+    float angle = hash11(seed + 2.1) * 6.2831853;
+    float spread = mix(0.48, 1.32, hash11(seed + 0.61));
+    float streak = mix(0.021, 0.081, hash11(seed + 15.0));
+    float tail = max(0, travel - streak);
+    mat3 basis = plumeBasis(plume);
+    vec3 headPoint = sparkPosition(travel, angle, spread, seed);
+    vec3 tailPoint = sparkPosition(tail, angle, spread, seed);
+    headPoint.xy += tailDrift(plume, basis, travel);
+    tailPoint.xy += tailDrift(plume, basis, tail);
+    vec3 head = plume.originSteps.xyz + basis * headPoint;
+    vec3 back = plume.originSteps.xyz + basis * tailPoint;
+    vec3 toEye = -(head + back) * 0.5;
+    vec3 lateral = cross(head - back, toEye);
+    float scale = length(lateral);
+    vec3 side = scale > 1e-6 ? lateral / scale : basis[0];
+    float width = mix(0.010, 0.028, hash11(seed + 7.5));
+    vec2 uv = vertexCorner();
+    vec3 p = mix(back, head, uv.x) + side * (uv.y * 2.0 - 1.0) * width;
+    gl_Position = uViewProjection * vec4(p, 1.0);
+    sparkUv = uv;
+    vec3 color = mix(vec3(0.20, 0.77, 1.0), vec3(0.68, 0.28, 1.0), travel);
+    sparkLight = color * fading * mix(0.12, 0.42, hash11(seed + 9.7));
+}

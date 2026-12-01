@@ -44,7 +44,7 @@ public final class StormGeodeSable {
     private StormGeodeSable() {}
 
     public static void installIfPresent() {
-        if (net.neoforged.fml.ModList.get().isLoaded("sable")) install();
+        if (CreateManaIndustry.SABLE_ACTIVE) install();
     }
 
     private static void install() {

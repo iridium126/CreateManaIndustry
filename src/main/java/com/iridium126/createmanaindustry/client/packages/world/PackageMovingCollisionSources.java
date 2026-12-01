@@ -3,6 +3,7 @@ package com.iridium126.createmanaindustry.client.packages.world;
 
 import java.util.*;
 import java.util.function.Consumer;
+import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.simibubi.create.content.contraptions.*;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -13,7 +14,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
-import net.neoforged.fml.ModList;
 
 /** Owner-thread capture. Optional APIs are isolated behind a lazily loaded bridge. */
 public final class PackageMovingCollisionSources {
@@ -33,7 +33,7 @@ public final class PackageMovingCollisionSources {
         OptionalBridge bridge = null;
         String failure = "";
         try {
-            bridge = optionalBridge(ModList.get().isLoaded("sable"), this);
+            bridge = optionalBridge(CreateManaIndustry.SABLE_ACTIVE, this);
         } catch (RuntimeException | LinkageError mismatch) {
             failure = describe(mismatch);
         }

@@ -68,6 +68,14 @@ public class CreateManaIndustry {
     public static boolean ARS_ACTIVE = false;
     public static boolean IRISVEIL_ACTIVE = false;
     public static boolean IRIS_ACTIVE = false;
+    public static boolean SABLE_ACTIVE = false;
+
+    /**
+     * Data generation must register optional content even when its runtime
+     * dependency is absent, otherwise runData rewrites the generated resource
+     * set without it and silently drops those files.
+     */
+    public static final boolean DATAGEN = net.neoforged.neoforge.data.loading.DatagenModLoader.isRunningDataGen();
 
     public static final CMIRegistrate REGISTRATE = CMIRegistrate.create(MODID);
 
@@ -94,6 +102,10 @@ public class CreateManaIndustry {
         ARS_ACTIVE = ModList.get().isLoaded("ars_nouveau");
         IRIS_ACTIVE = ModList.get().isLoaded("iris");
         IRISVEIL_ACTIVE = IRIS_ACTIVE && ModList.get().isLoaded("irisveil");
+        var minimumSable = new org.apache.maven.artifact.versioning.DefaultArtifactVersion("2.0.6");
+        SABLE_ACTIVE = ModList.get().getModContainerById("sable")
+                .map(sable -> sable.getModInfo().getVersion().compareTo(minimumSable) >= 0)
+                .orElse(false);
 
         REGISTRATE.registerEventListeners(modEventBus);
         com.iridium126.createmanaindustry.dimension.gen.markov.MarkovTreeFeature.register(modEventBus);
@@ -322,7 +334,7 @@ public class CreateManaIndustry {
      * not in the constructor where entries are still unbound.
      */
     private static void registerDefaultsAfterRegistration(FMLCommonSetupEvent event) {
-        if (ModList.get().isLoaded("sable"))
+        if (SABLE_ACTIVE)
             event.enqueueWork(com.iridium126.createmanaindustry.content.allaystorm.StormGeodeSable::installIfPresent);
         event.enqueueWork(() -> {
             // Allay Burner provides seething-equivalent boiler heat while ALLAYHEATED.
