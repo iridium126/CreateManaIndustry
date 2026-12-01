@@ -1,4 +1,5 @@
 // Dedicated section-bit atlas. Ordinary MODEL / sprite particles retain their eight-slice bake.
+#pragma cmi_include chunks/storm_moving_collision.glsl
 uniform bool uStormCollisionEnabled;
 uniform bool uStormCollisionOn;
 layout(binding=1) uniform usampler3D uStormCollisionAtlas;
@@ -76,11 +77,18 @@ bool cmiStormSolidInPage(ivec3 block,int page){
  uint bits=cmiStormEditedWord(cmiStormBaseWord(page,word),cmiStormEditPage(block>>4),word);
  return (bits&(1u<<(cell&31u)))!=0u;
 }
-bool cmiStormKnown(vec3 p){return cmiStormPage(ivec3(floor(p))>>4)!=-1;}
+bool cmiStormKnown(vec3 p){
+ if(cmiStormPage(ivec3(floor(p))>>4)==-1)return false;
+ return !uStormMovingOn||!cmiMovingQuery(p,p,vec3(0),1.,1.,true).unknown;
+}
 bool cmiStormSolid(vec3 p){
  ivec3 block=ivec3(floor(p+vec3(.0001)));int page=cmiStormPage(block>>4);
  if(page==-1)cmiStormMissing=true;
- return cmiStormSolidInPage(block,page);
+ if(cmiStormSolidInPage(block,page))return true;
+ if(!uStormMovingOn)return false;
+ CmiMovingResult moving=cmiMovingQuery(p,p,vec3(0),1.,1.,true);
+ cmiStormMissing=cmiStormMissing||moving.unknown;
+ return moving.hit;
 }
 // Keep occupancy independent of coverage: a solid corner cannot hide an
 // unknown neighbouring section. Feet are the origin of the vanilla Allay box.
@@ -88,12 +96,16 @@ struct CmiStormBody {bool occupied;bool complete;};
 // An immutable AIR page certifies the entire swept body, including every
 // axis-separated intermediate position. Border/mixed/unknown pages use the
 // full query below. Conservative bounds keep touching faces on that path.
-bool cmiStormAirSweep(vec3 start,vec3 end){
+bool cmiStormStaticAirSweep(vec3 start,vec3 end){
  ivec3 section=ivec3(floor(start/16.));if(cmiStormPage(section)!=-2||cmiStormEditPage(section)>=int(1u<<29u))return false;
  vec3 origin=vec3(section*16),lo=min(start,end)-origin+vec3(-.175,0.,-.175),hi=max(start,end)-origin+vec3(.175,.6,.175);
  return all(greaterThanEqual(lo,vec3(0)))&&all(lessThan(hi,vec3(16)));
 }
-CmiStormBody cmiStormBody(vec3 feet){
+bool cmiStormAirSweep(vec3 start,vec3 end){
+ return cmiStormStaticAirSweep(start,end)&&!cmiMovingBroad(cmiMovingMin(start,end)+vec3(-.175,0.,-.175),
+    cmiMovingMax(start,end)+vec3(.175,.6,.175));
+}
+CmiStormBody cmiStormStaticBody(vec3 feet){
  ivec3 lo=ivec3(floor(feet+vec3(-.17499,.00001,-.17499))),hi=ivec3(floor(feet+vec3(.17499,.59999,.17499)));
  bool same=all(equal(lo>>4,hi>>4));int sharedPage=same?cmiStormPage(lo>>4):-4;
  if(same&&sharedPage<0&&(sharedPage==-1||cmiStormEditPage(lo>>4)<0))return CmiStormBody(sharedPage==-3,sharedPage!=-1);
@@ -104,4 +116,58 @@ CmiStormBody cmiStormBody(vec3 feet){
   if(cmiStormSolidInPage(cell,page))occupied=true;
  }
  return CmiStormBody(occupied,complete);
+}
+CmiStormBody cmiStormBody(vec3 feet){
+ CmiStormBody result=cmiStormStaticBody(feet);
+ if(uStormMovingOn){
+  CmiMovingResult moving=cmiMovingBody(feet);
+  result.occupied=result.occupied||moving.hit;result.complete=result.complete&&!moving.unknown;
+ }
+ return result;
+}
+
+const uint CMI_STORM_SWEEP_UNKNOWN=1u,CMI_STORM_SWEEP_EMBEDDED=2u,CMI_STORM_SWEEP_BLOCKED=4u,CMI_STORM_SWEEP_DOWN=8u;
+uint cmiStormSweepStatic(inout vec3 position,inout vec3 velocity,float dt){
+ vec3 end=position+velocity*dt;
+ if(cmiStormStaticAirSweep(position,end)){position=end;return 0u;}
+ CmiStormBody before=cmiStormStaticBody(position);
+ uint flags=before.complete?0u:CMI_STORM_SWEEP_UNKNOWN;
+ if(before.occupied){velocity=vec3(0);return flags|CMI_STORM_SWEEP_BLOCKED|CMI_STORM_SWEEP_EMBEDDED;}
+ float travel=max(abs(velocity.x),max(abs(velocity.y),abs(velocity.z)))*dt;
+ int steps=1+int(clamp(travel/.5,0.,15.));float step=dt/float(steps);
+ for(int i=0;i<steps;i++)for(int axis=0;axis<3;axis++){
+  float move=velocity[axis]*step;if(move==0.)continue;
+  vec3 next=position;next[axis]+=move;
+  CmiStormBody probe=cmiStormStaticBody(next);
+  if(!probe.complete)flags|=CMI_STORM_SWEEP_UNKNOWN;
+  if(probe.occupied){
+   if(axis==1&&move<0.)flags|=CMI_STORM_SWEEP_DOWN;
+   velocity[axis]=0.;flags|=CMI_STORM_SWEEP_BLOCKED;
+  }else position=next;
+ }
+ return flags;
+}
+uint cmiStormSweepBody(inout vec3 position,inout vec3 velocity,float dt){
+ vec3 start=position;
+ uint flags=cmiStormSweepStatic(position,velocity,dt);
+ if(!uStormMovingOn||dt<=0.)return flags;
+ CmiMovingResult hit=cmiMovingQuery(start+cmiMovingFeet(),position+cmiMovingFeet(),cmiMovingExtent(),
+    uStormMovingAdvance?0.:1.,1.,false);
+ if(hit.unknown)flags|=CMI_STORM_SWEEP_UNKNOWN;
+ if(!hit.hit)return flags;
+ vec3 proposal=cmiMovingContact(start,position,hit),motion=(proposal-start)/dt;
+ position=start;
+ flags|=cmiStormSweepStatic(position,motion,dt)|CMI_STORM_SWEEP_BLOCKED;
+ float incoming=dot(velocity,hit.normal);
+ velocity-=hit.normal*min(0.,incoming);
+ if(hit.normal.y>.5&&incoming<0.)flags|=CMI_STORM_SWEEP_DOWN;
+ CmiMovingResult overlap=cmiMovingBody(position);
+ if(overlap.hit){
+  vec3 safe=position,correction=overlap.normal*((overlap.depth+.0001)/dt);
+  cmiStormSweepStatic(safe,correction,dt);
+  CmiStormBody end=cmiStormBody(safe);
+  if(end.complete&&!end.occupied)position=safe;
+  else{velocity=vec3(0);flags|=CMI_STORM_SWEEP_EMBEDDED;}
+ }
+ return flags;
 }

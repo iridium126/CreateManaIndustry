@@ -21,6 +21,21 @@ CMI_TERRAIN_FN inline uint32_t stormSectionHash(int x,int y,int z){
 #undef CMI_TERRAIN_FN
 
 #ifndef __CUDACC__
+template<class Upload> inline void visitStormMoving(const unsigned char* input,size_t bytes,Upload upload){
+    unsigned end=0;
+    while(bytes){
+        uint32_t row[2]{};
+        if(bytes<sizeof(row))throw std::runtime_error("Truncated Storm moving terrain patch");
+        std::memcpy(row,input,sizeof(row));input+=sizeof(row);bytes-=sizeof(row);
+        if(row[0]<end||row[0]>=CMI_RESOURCE_STORM_MOVING_WORDS||!row[1]
+            ||row[1]>CMI_RESOURCE_STORM_MOVING_WORDS-row[0]||row[1]>bytes/4)
+            throw std::runtime_error("Invalid Storm moving terrain patch range");
+        size_t size=size_t(row[1])*4;
+        upload(size_t(row[0])*4,input,size);
+        input+=size;bytes-=size;end=row[0]+row[1];
+    }
+}
+
 inline constexpr size_t stormMaxTerrainIndexBytes =
     (CMI_RESOURCE_STORM_TERRAIN_MAX_ROWS + CMI_RESOURCE_STORM_TERRAIN_MAX_SECTIONS) * 20u;
 

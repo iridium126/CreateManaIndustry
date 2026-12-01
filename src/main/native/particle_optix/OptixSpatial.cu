@@ -17,11 +17,12 @@ __device__ float4 motionHint(float4 position,float3 forward,float speed,float ca
   unsigned nx=0,ny=0,nz=0,at=__float_as_uint(reach),hit=0;
   float4 voxel=terrainHints?terrainHints[k]:make_float4(0,0,0,-1);
   bool edited=voxel.w>=0;
+  float terrainDistance=edited?voxel.w:voxel.w<-1.f?-voxel.w-2.f:reach;
   optixTrace((OptixTraversableHandle)params.traversable,origin,direction,0.f,reach,0.f,params.stormMembers&&!edited?3:1,
     OPTIX_RAY_FLAG_CULL_BACK_FACING_TRIANGLES|OPTIX_RAY_FLAG_DISABLE_ANYHIT,0,1,0,nx,ny,nz,at,hit);
   float d=__uint_as_float(at);
   auto normal=make_float3(__uint_as_float(nx),__uint_as_float(ny),__uint_as_float(nz));
-  if(edited&&voxel.w<d){hit=1;d=voxel.w;normal=make_float3(voxel.x,voxel.y,voxel.z);}
+  if(terrainDistance<d){hit=1;d=terrainDistance;normal=make_float3(voxel.x,voxel.y,voxel.z);}
   if(hit){float w=fmaxf(0.f,1.f-d/reach)/params.probes;hint=add(hint,scale(normal,w));clearance=fminf(clearance,d);}
  }
  return make_float4(hint.x,hint.y,hint.z,clearance);

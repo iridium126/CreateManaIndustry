@@ -4,6 +4,7 @@ import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.neoforged.api.distmarker.Dist;
@@ -18,6 +19,12 @@ import com.iridium126.createmanaindustry.client.particles.engine.FeatherSupportG
 import com.iridium126.createmanaindustry.client.particles.engine.spatial.RenderTerrain;
 import static com.iridium126.createmanaindustry.client.allaystorm.StormCollisionPages.*;
 import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
+import com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames;
+import com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms;
+import com.iridium126.createmanaindustry.client.gpu.state.GpuBindings;
+import com.iridium126.createmanaindustry.client.gpu.state.GpuObjectNames;
+import org.lwjgl.opengl.*;
+import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.*;
 
 /** Complete active geometry demand; independent capacity and compact GPU storage. */
 @EventBusSubscriber(modid="createmanaindustry",value=Dist.CLIENT)
@@ -29,6 +36,14 @@ public final class StormCollisionRuntime implements AutoCloseable {
     private final StormCollisionCache cache=new StormCollisionCache();
     private final StormCollisionGpu gpu=new StormCollisionGpu();
     private final StormTerrainEdits edits=new StormTerrainEdits();
+    private final StormMovingTerrain.Source sable;
+    private StormMovingTerrain.Snapshot moving=StormMovingTerrain.EMPTY, movingUploaded;
+    private AABB movingDemand;
+    private int movingBuffer, movingTexture;
+    private long glMovingTick=Long.MIN_VALUE;
+    private boolean glMovingAdvance;
+    private int movingRevision;
+    private boolean wasMoving;
     private record CellChanges(BitSet affected, BitSet written) {
         CellChanges() { this(new BitSet(4096), new BitSet(4096)); }
     }
@@ -44,7 +59,13 @@ public final class StormCollisionRuntime implements AutoCloseable {
     private long demandNanos;
     private String error="";
     private final BlockPos.MutableBlockPos position=new BlockPos.MutableBlockPos();
-    private StormCollisionRuntime(ClientLevel level){this.level=level;}
+    private StormCollisionRuntime(ClientLevel level){
+        this.level=level;
+        sable=optionalSable(level,net.neoforged.fml.ModList.get().isLoaded("sable"));
+    }
+    private static StormMovingTerrain.Source optionalSable(ClientLevel level,boolean loaded){
+        return loaded?new StormSableTerrain(level):null;
+    }
     public static void refresh(boolean active,Vec3 center,float radius,ClientboundStormWavePacket[] attacks){
         var level=Minecraft.getInstance().level;if(current!=null&&current.level!=level)reset();
         if(level==null)return;
@@ -111,6 +132,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
             }
         }
         int[] next={(int)Math.floor(minX/16),(int)Math.floor(minY/16),(int)Math.floor(minZ/16),(int)Math.floor(maxX/16),(int)Math.floor(maxY/16),(int)Math.floor(maxZ/16)};
+        if(sable!=null)movingDemand=active?new AABB(minX,minY,minZ,maxX,maxY,maxZ):null;
         if(!active)next=new int[]{0,0,0,-1,-1,-1};
         long tick=level.getGameTime();boolean changed=!Arrays.equals(bounds,next);
         if(!changed&&!leases.due(tick))return;
@@ -152,6 +174,42 @@ public final class StormCollisionRuntime implements AutoCloseable {
     public static Object spatialSource(){return current==null?null:current.cache;}
     public static StormCollisionCache spatialCache(){return current==null?null:current.cache;}
     public static StormTerrainEdits.Snapshot terrainEdits(){return current==null?StormTerrainEdits.EMPTY:current.edits.snapshot();}
+    public static StormMovingTerrain.Snapshot movingTerrain(){return current==null?StormMovingTerrain.EMPTY:current.moving;}
+    public static void movingBlockChanged(ClientLevel level,UUID id,BlockPos position){
+        if(current!=null&&current.level==level&&current.sable!=null)current.sable.changed(id,position);
+    }
+    private long captureMoving(){
+        if(sable==null)return 1_000_000;
+        long start=System.nanoTime();
+        moving=sable.sample(movingDemand,level.getGameTime(),400_000);
+        return Math.max(300_000,1_000_000-(System.nanoTime()-start));
+    }
+    private void prepareMoving(){
+        long tick=level.getGameTime();
+        glMovingAdvance=glMovingTick!=tick;
+        glMovingTick=tick;
+        if(wasMoving!=moving.active()){movingRevision++;wasMoving=moving.active();}
+        if(!moving.active()||moving==movingUploaded)return;
+        if(movingBuffer==0){
+            movingBuffer=GL45.glCreateBuffers();
+            GL45.glNamedBufferData(movingBuffer,4L*STORM_MOVING_WORDS,GL15.GL_DYNAMIC_DRAW);
+            movingTexture=GL45.glCreateTextures(GL31.GL_TEXTURE_BUFFER);
+            GL45.glTextureBuffer(movingTexture,GL30.GL_R32UI,movingBuffer);
+        }
+        var patches=moving.changesFrom(movingUploaded).patches();
+        if(!patches.isEmpty())movingRevision++;
+        for(var patch:patches)patch.upload(movingBuffer);
+        movingUploaded=moving;
+    }
+    private static void bindMoving(int program){
+        boolean enabled=current!=null&&current.error.isEmpty()&&current.moving.active()&&current.movingTexture!=0;
+        GpuUniforms.setIntUniform(program,"uStormMovingOn",enabled?1:0);
+        if(current!=null&&current.movingRevision!=0)GpuUniforms.uniform1ui(program,GpuUniforms.loc(program,"uStormCollisionRevision"),
+                (int)Math.max(0,current.gpu.revision())+current.movingRevision);
+        if(!enabled)return;
+        GpuUniforms.setIntUniform(program,"uStormMovingAdvance",current.glMovingAdvance?1:0);
+        GpuBindings.texture(SAMPLER_STORM_MOVING,GL31.GL_TEXTURE_BUFFER,current.movingTexture);
+    }
     public static void acceptBlast(ClientboundStormBlastPacket packet){
         if(current==null||!packet.identity().equals(AllayStormRuntime.INSTANCE.identity()))return;
         current.applyBlockChanges();
@@ -165,30 +223,35 @@ public final class StormCollisionRuntime implements AutoCloseable {
     public static void captureForNativeTick(){
         if(current!=null){
             current.applyBlockChanges();
-            current.cache.capture(current.source,1_000_000);
+            current.cache.capture(current.source,current.captureMoving());
             current.nativeCaptureTick=current.level.getGameTime();
         }
     }
     public static void prepare(int program){
         long surfaceBegin=StormSurfaceCapture.enabled()?System.nanoTime():0;surfaceUploadBudget=131072;
-        if(current==null){com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1i(program,com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.loc(program,"uStormCollisionEnabled"),0);StormSurfaceCapture.captureRemaining(1_000_000);return;}
+        if(current==null){GpuUniforms.setIntUniform(program,"uStormCollisionEnabled",0);bindMoving(program);StormSurfaceCapture.captureRemaining(1_000_000);return;}
         com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1i(program,com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.loc(program,"uStormCollisionEnabled"),1);
         if(!current.error.isEmpty()){
-            com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1i(program,com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.loc(program,"uStormCollisionOn"),0);StormSurfaceCapture.captureRemaining(1_000_000);return;
+            bindCurrent(program);
+            StormSurfaceCapture.captureRemaining(1_000_000);
+            return;
         }
         try{
             current.applyBlockChanges();
-            if(current.nativeCaptureTick!=current.level.getGameTime())current.cache.capture(current.source,1_000_000);
+            if(current.nativeCaptureTick!=current.level.getGameTime())current.cache.capture(current.source,current.captureMoving());
+            current.prepareMoving();
             if(current.gpuCursor==null)current.gpuCursor=current.cache.cursor();
             var changes=current.gpuCursor.poll();if(changes!=null)current.gpu.offer(changes);
             if(surfaceBegin!=0)StormSurfaceCapture.captureRemaining(Math.max(0,1_000_000-(System.nanoTime()-surfaceBegin)));
             long before=current.gpu.uploaded();current.gpu.pump(131072,500_000);surfaceUploadBudget=(int)Math.max(0,131072-(current.gpu.uploaded()-before));current.gpu.bind(program);
+            for(int part:com.iridium126.createmanaindustry.client.particles.engine.DomeBodyContacts.related(program))bindMoving(part);
             current.edits.retire(current.cache,current.gpu::published);
             current.edits.prepare();
             bindEdits(program);
         }catch(RuntimeException|LinkageError failure){
             if(current.error.isEmpty())com.iridium126.createmanaindustry.CreateManaIndustry.LOGGER.error(CMILog.STORM + "Storm collision resource unavailable",failure);
-            current.error=failure.toString();com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1i(program,com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.loc(program,"uStormCollisionOn"),0);
+            current.error=failure.toString();
+            bindCurrent(program);
         }
     }
     /** Reuse this frame's immutable publication without a second capture budget. */
@@ -200,7 +263,11 @@ public final class StormCollisionRuntime implements AutoCloseable {
         }
         // The GPU owner already fans the immutable publication out to all parts.
         if(available)current.gpu.bind(program);
-        for(int part:com.iridium126.createmanaindustry.client.particles.engine.DomeBodyContacts.related(program))bindEdits(part);
+        for(int part:com.iridium126.createmanaindustry.client.particles.engine.DomeBodyContacts.related(program)){
+            if(available)bindEdits(part);
+            else GpuUniforms.setIntUniform(part,"uStormTerrainEdited",0);
+            bindMoving(part);
+        }
     }
     /** Existing immutable publication, without capture, demand or transfer. */
     public static StormCollisionGpu publication(){return current!=null&&current.error.isEmpty()?current.gpu:null;}
@@ -275,5 +342,9 @@ public final class StormCollisionRuntime implements AutoCloseable {
     @SubscribeEvent public static void unloaded(ChunkEvent.Unload event){changed(event);}
     private static void changed(ChunkEvent event){if(event.getLevel() instanceof ClientLevel level){var p=event.getChunk().getPos();RenderTerrain.chunkChanged(level,p.x,p.z);StormSurfaceCapture.changed(level,p.x,p.z);FeatherSupportGpu.INSTANCE.chunkChanged(level,p.x,p.z);}if(current!=null&&event.getLevel()==current.level){var pos=event.getChunk().getPos();current.cache.dirtyColumn(pos.x,pos.z);current.edits.forgetColumn(pos.x,pos.z);current.blockChanges.keySet().removeIf(key->key.x()==pos.x&&key.z()==pos.z);}}
     public static void reset(){if(current!=null){current.close();current=null;}}
-    @Override public void close(){edits.close();gpu.close();}
+    @Override public void close(){
+        edits.close();gpu.close();
+        if(movingTexture!=0)GpuObjectNames.deleteTexture(movingTexture);
+        if(movingBuffer!=0)GpuBufferNames.delete(movingBuffer);
+    }
 }

@@ -19,7 +19,7 @@ struct StormTick {
     uint32_t playerCount, positionSnapshot, columnCaptureCount, featherImpacts;
     uint4 columnCaptures[CMI_RESOURCE_STORM_COLUMN_CAPTURE_LIMIT];
     uint64_t terrainBaseRevision, terrainRevision;
-    uint32_t terrainEditBytes, editReserved[3];
+    uint32_t terrainEditBytes, movingBytes, movingActive, editReserved;
 };
 struct StormControl {
     uint32_t op, member, span, flags;
@@ -46,13 +46,14 @@ struct StormTerrain {
     const uint32_t* cells;
     uint32_t mask, revision, overflow;
     const uint32_t* edits;
+    const uint32_t* moving;
 };
 
 constexpr unsigned domeSlots=CMI_RESOURCE_STORM_DOME_SLOTS;
 constexpr unsigned domeMembers=CMI_RESOURCE_STORM_DOME_MEMBERS;
 constexpr unsigned domeFlows=CMI_RESOURCE_STORM_DOME_FLOWS;
 constexpr unsigned domeBitmapWords=domeMembers/32;
-enum StormDomePhase : uint32_t { DomeUnassigned, DomeGather, DomeReleasePending, DomeAttack, DomeReturn, DomeHome };
+enum StormDomePhase : uint32_t { DomeUnassigned, DomeGather, DomeReleasePending, DomeAttack, DomeReturn, DomeHome, GeodeDescend };
 enum StormRegionalKind : uint32_t { RegionalDome=1, RegionalHelix=2, RegionalColumn=3, RegionalRing=4, RegionalGeode=5 };
 constexpr unsigned columnSlots=CMI_RESOURCE_STORM_COLUMN_SLOTS;
 constexpr unsigned columnMembers=CMI_RESOURCE_STORM_COLUMN_MEMBERS;

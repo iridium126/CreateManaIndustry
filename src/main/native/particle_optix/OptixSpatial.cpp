@@ -173,7 +173,7 @@ CUdeviceptr queryStormSpatial(StormSpatial& spatial,unsigned slot,CUfunction pre
     p.stormMembers=reinterpret_cast<const StormStepMember*>(members);
     p.stormHints=reinterpret_cast<float4*>(engine.stormHints);
     p.stormTerrain=voxels;
-    if(voxels.edits){
+    if(voxels.edits||voxels.moving){
         if(!engine.stormTerrainHints)
             engine.alloc(engine.stormTerrainHints,size_t(engine.capacity)*engine.probes*sizeof(float4));
         p.stormTerrainHints=reinterpret_cast<float4*>(engine.stormTerrainHints);

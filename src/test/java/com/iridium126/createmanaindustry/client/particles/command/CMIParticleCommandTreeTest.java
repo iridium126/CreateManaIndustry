@@ -38,6 +38,21 @@ class CMIParticleCommandTreeTest {
                 .anyMatch(suggestion -> suggestion.getText().equals("mana_beam")));
     }
 
+    @Test void stormGeodeImpactIsACompletableOneShotSource() {
+        var dispatcher = dispatcher();
+        accepts(dispatcher, "cmi particle emit storm_geode_impact");
+        accepts(dispatcher, "cmi particle emit storm_geode_impact 12");
+        accepts(dispatcher, "cmi particle emit storm_geode_impact 20");
+        rejects(dispatcher, "cmi particle emit storm_geode_impact 11.9");
+        rejects(dispatcher, "cmi particle emit storm_geode_impact 20.1");
+        rejects(dispatcher, "cmi particle emit storm_geode_impact 16 forever");
+        var completion = new CommandDispatcher<CommandSourceStack>();
+        completion.getRoot().addChild(dispatcher.getRoot().getChild("cmi").getChild("particle")
+                .getChild("emit").getChild("storm_geode_impact"));
+        assertTrue(completion.getCompletionSuggestions(completion.parse("storm_g", null)).join().getList().stream()
+                .anyMatch(suggestion -> suggestion.getText().equals("storm_geode_impact")));
+    }
+
     @Test void oldAndRemovedParticleCommandsAreAbsent() {
         var dispatcher = dispatcher();
         assertNull(dispatcher.getRoot().getChild("cmip"));

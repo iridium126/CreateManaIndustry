@@ -67,6 +67,16 @@ struct StormCollision {
         unsigned bits=editedWord(baseWord(id,word),editPage(section(p)),word);
         return (bits&(1u<<(cell&31u)))!=0u;
     }
+    __device__ bool occupiedAt(vec3 p,bool& complete){
+        auto cell=block(p);
+        int page=lookup(section(cell));
+        complete=page!=-1;
+        if(solid(cell,page))return true;
+        if(!terrain.moving)return false;
+        auto hit=cmiMovingQuery(terrain.moving,p,p,vec3(0.f),1.f,1.f,true);
+        complete=complete&&!hit.unknown;
+        return hit.hit;
+    }
     __device__ unsigned fingerprint(int3 key){
         int id=lookup(key);
         if(id==-1)return 0xa1b73955u;
@@ -85,7 +95,8 @@ struct StormCollision {
         unsigned hash=0x2c9277b5u;
         for(int x=lo.x;x<=hi.x;x++)for(int y=lo.y;y<=hi.y;y++)for(int z=lo.z;z<=hi.z;z++)
             hash=stormMix(hash^fingerprint(make_int3(x,y,z)));
-        return hash;
+        return hash^cmiMovingStamp(terrain.moving,origin-vec3(2.175f,2.f,2.175f),
+                origin+vec3(7.f*stride)+vec3(2.175f,2.6f,2.175f));
     }
     __device__ bool editedProbe(float3 start,float3 end) const {
         if(!terrain.edits)return false;
@@ -119,7 +130,7 @@ struct StormCollision {
         }
         return false;
     }
-    __device__ StormBody body(vec3 feet){
+    __device__ StormBody staticBody(vec3 feet){
         auto lo=block(feet+vec3(-.17499f,.00001f,-.17499f));
         auto hi=block(feet+vec3(.17499f,.59999f,.17499f));
         auto key=section(lo);
@@ -135,18 +146,23 @@ struct StormCollision {
         }
         return result;
     }
-    __device__ bool airSweep(vec3 start,vec3 end) {
+    __device__ StormBody body(vec3 feet){
+        auto result=staticBody(feet);
+        if(terrain.moving){auto mover=cmiMovingBody(terrain.moving,feet);result.occupied|=mover.hit;result.complete&=!mover.unknown;}
+        return result;
+    }
+    __device__ bool staticAirSweep(vec3 start,vec3 end) {
         auto key=section(block(start));
         if(lookup(key)!=-2||editPage(key)>=int(1u<<29u))return false;
         auto lo=section(block(vec3(fminf(start.x,end.x)-.175f,fminf(start.y,end.y),fminf(start.z,end.z)-.175f)));
         auto hi=section(block(vec3(fmaxf(start.x,end.x)+.175f,fmaxf(start.y,end.y)+.6f,fmaxf(start.z,end.z)+.175f)));
         return same(key,lo)&&same(key,hi);
     }
-    __device__ unsigned sweep(vec3& position,vec3& velocity,float dt){
+    __device__ unsigned staticSweep(vec3& position,vec3& velocity,float dt){
         hitDown=false;
         auto end=position+velocity*dt;
-        if(airSweep(position,end)){position=end;return 0;}
-        auto before=body(position);
+        if(staticAirSweep(position,end)){position=end;return 0;}
+        auto before=staticBody(position);
         unsigned result=before.complete?0u:StormCoverageUnknown;
         if(before.occupied){velocity=vec3(0.f);return result|StormTerrainClipped|StormEmbedded;}
         float travel=fmaxf(fabsf(velocity.x),fmaxf(fabsf(velocity.y),fabsf(velocity.z)))*dt;
@@ -158,7 +174,7 @@ struct StormCollision {
             if(move==0.f)continue;
             auto next=position;
             (axis==0?next.x:axis==1?next.y:next.z)+=move;
-            auto probe=body(next);
+            auto probe=staticBody(next);
             if(!probe.complete)result|=StormCoverageUnknown;
             if(probe.occupied){
                 if(axis==1&&move<0.f){hitDown=true;impactPoint=position;}
@@ -167,5 +183,36 @@ struct StormCollision {
             else position=next;
         }
         return result;
+    }
+    __device__ unsigned sweep(vec3& position,vec3& velocity,float dt){
+        auto start=position;
+        unsigned flags=staticSweep(position,velocity,dt);
+        if(!terrain.moving)return flags;
+        auto hit=cmiMovingQuery(terrain.moving,start+cmiMovingFeet(),position+cmiMovingFeet(),cmiMovingExtent(),0.f,1.f,false);
+        if(hit.unknown)flags|=StormCoverageUnknown;
+        if(hit.hit){
+            auto proposal=cmiMovingContact(start,position,hit);
+            auto motion=(proposal-start)*(1.f/dt);
+            position=start;
+            bool ground=hitDown;
+            auto impact=impactPoint;
+            flags|=staticSweep(position,motion,dt)|StormTerrainClipped;
+            float incoming=dot(velocity,hit.normal);
+            velocity=velocity-hit.normal*min(0.f,incoming);
+            if(ground){hitDown=true;impactPoint=impact;}
+            else if(hit.normal.y>.5f&&incoming<0.f){hitDown=true;impactPoint=position;}
+            auto overlap=cmiMovingBody(terrain.moving,position);
+            if(overlap.hit){
+                auto correction=overlap.normal*((overlap.depth+.0001f)/dt);
+                auto safe=position;
+                ground=hitDown;impact=impactPoint;
+                staticSweep(safe,correction,dt);
+                hitDown=ground;impactPoint=impact;
+                auto end=body(safe);
+                if(end.complete&&!end.occupied)position=safe;
+                else{velocity=vec3(0.f);flags|=StormEmbedded;}
+            }
+        }
+        return flags;
     }
 };

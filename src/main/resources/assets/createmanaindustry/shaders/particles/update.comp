@@ -355,6 +355,7 @@ void main() {
 
     bool cmiContactSweepValid=true,cmiTerrainClipped=false;
     vec3 cmiBeforeSweepVelocity=vel;
+    if(cmiCarryingGeode)matMotion.y=0.;
     if(cmiOuterFlight&&cmiStormVoxel){
         CmiStormBody before=cmiStormBody(pos),after=cmiStormBody(pos+vel*uDt);
         if(!before.complete||!after.complete){cmiStormVoxel=false;matMotion.y=0.;}

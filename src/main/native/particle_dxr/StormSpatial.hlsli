@@ -84,6 +84,10 @@ void queryMotion(uint index:SV_DispatchThreadID) {
         float distance=hit?query.CommittedRayT():reach;
         float3 normal=hit?faceNormal[query.CommittedPrimitiveIndex()%12u/2u]:0;
         if(edited&&editedProbeHit(ray,distance,normal))hit=true;
+        if(movingActive!=0u){
+            CmiMovingResult moving=cmiMovingQuery(ray.Origin,ray.Origin+ray.Direction*distance,vec3(0.f),1.f,1.f,false);
+            if(moving.hit){hit=true;distance*=moving.time;normal=moving.normal;}
+        }
         if(hit) {
             hint+=normal*(max(0.f,1.f-distance/reach)/simulationProbes);
             clearance=min(clearance,distance);

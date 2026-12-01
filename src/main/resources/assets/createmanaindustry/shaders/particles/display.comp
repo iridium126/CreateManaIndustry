@@ -159,6 +159,11 @@ void main(){
   vec3 seat,velocity;
   if(geode!=0u&&marker==(geode|0x80000000u)&&cmiGeodeSeat(member,seat,velocity)){
    p0.xyz=seat;p1.xyz=velocity;
+   // Carry pose: encode "clamped + outward yaw" into the free marker slot. The
+   // model/pose shaders decode values above 50 so both the GLSL and native
+   // simulations get identical arm and facing behaviour.
+   vec3 outward=seat-cmiGeodeCenterOf(member);
+   if(length(outward.xz)>.05)p1.w=100.+atan(-outward.x,outward.z);
   }
  }
  displayPool.rows[base]=p0;displayPool.rows[base+1u]=p1;displayPool.rows[base+2u]=p2;displayPool.rows[base+3u]=p3;

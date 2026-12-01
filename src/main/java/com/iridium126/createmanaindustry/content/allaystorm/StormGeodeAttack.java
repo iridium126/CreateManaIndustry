@@ -335,8 +335,8 @@ final class StormGeodeAttack {
         StormGeodeSable.Body body;
         StormGeodeMotion.Orbit orbit;
         UUID target;
-        Vec3 shaft, approach, liftOrigin, stormCenter;
-        double radius, shaftRadius, gatherHeight;
+        Vec3 shaft, approach, ringOffset = Vec3.ZERO, liftOrigin, stormCenter;
+        double radius, shaftRadius;
         float stormRadius;
         int[] members;
         List<CarrySeat> seats;
@@ -410,7 +410,9 @@ final class StormGeodeAttack {
                 if (waiting) return true;
                 if (!obstacles().isEmpty()) return false;
                 if (body == null) {
+                    Vec3 ringPoint = Vec3.atLowerCornerOf(origin).add(ringOffset);
                     body = StormGeodeSable.assemble(level, origin, latest.blocks());
+                    ringOffset = body.plotOffset(ringPoint);
                     data().add(body.id(), level.dimension().location(), origin);
                     saveBody(0);
                     releaseReservation();
@@ -684,7 +686,8 @@ final class StormGeodeAttack {
             if (!Double.isFinite(height)) return false;
             shaftRadius = extent + 1.3;
             radius = Math.hypot(extent + 1, Math.max(height - shaft.y, shaft.y - low) + 1);
-            gatherHeight = height + 1;
+            Vec3 ringPoint = new Vec3(shaft.x, height + 1.9, shaft.z);
+            ringOffset = body == null ? ringPoint.subtract(Vec3.atLowerCornerOf(origin)) : body.plotOffset(ringPoint);
             approach = new Vec3(shaft.x, height + 1.5, shaft.z);
             return true;
         }
@@ -821,7 +824,8 @@ final class StormGeodeAttack {
                 if (members[rank] >= 0) assignments.add(new Seat(members[rank], seat.local, seat.sector));
             }
             return new Frame(identity, id, phase, body == null ? null : body.id(), point,
-                    approach == null ? point : approach, (float) Math.min(96, radius), power, (float) gatherHeight,
+                    approach == null ? point : approach, Vec3.atLowerCornerOf(origin), ringOffset,
+                    (float) Math.min(96, radius), (float) shaftRadius, power,
                     List.copyOf(assignments));
         }
 

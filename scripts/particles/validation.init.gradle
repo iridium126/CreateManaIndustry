@@ -6,7 +6,7 @@ allprojects {
         // JavaExec defaults workingDir to the project directory; no per-task override needed.
         def gpuSupportDir = layout.buildDirectory.dir('gpu-validation-support/classes')
         def compileGpuSupport = tasks.register('compileGpuValidationSupport', JavaCompile) {
-            source = files('scripts/particles/GpuValidationSupport.java')
+            source = files('scripts/particles/GpuValidationSupport.java','scripts/particles/StormMovingTerrainFixture.java')
             classpath = configurations.compileClasspath
             destinationDirectory = gpuSupportDir
             options.encoding = 'UTF-8'
@@ -79,6 +79,7 @@ allprojects {
             if (project.hasProperty('stormDxr')) args '--dxr'
             if (project.hasProperty('stormRingOnly')) args '--ring-only'
             if (project.hasProperty('stormGeodeOnly')) args '--geode-only'
+            if (project.hasProperty('stormMovingOnly')) args '--moving-only'
             if (project.hasProperty('stormDxrBirth')) args '--dxr-birth'
             if (project.hasProperty('stormDxrAdapter')) args "--dxr-adapter=${project.property('stormDxrAdapter')}"
         }

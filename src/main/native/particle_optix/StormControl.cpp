@@ -67,6 +67,8 @@ struct TickSlot {
     void* terrainUpload{};
     void* editUpload{};
     size_t editBytes{};
+    void* movingUpload{};
+    size_t movingBytes{};
     void* controlUpload{};
     void* playerUpload{};
     StormDomeBatch* domeBatch{};
@@ -101,6 +103,8 @@ class StormControlSession {
     CUdeviceptr members{},deviceControls{},devicePlayers{};
     CUdeviceptr terrainRows{},terrainCells{};
     CUdeviceptr terrainEdits{};
+    CUdeviceptr movingTerrain{};
+    bool movingLive{};
     size_t terrainEditCapacity{};
     bool terrainEdited{};
     unsigned terrainMask{},terrainRevision{},terrainOverflow{};
@@ -289,10 +293,12 @@ class StormControlSession {
             ||input.playerCount>CMI_RESOURCE_STORM_PLAYER_LIMIT||input.positionSnapshot>1u
             ||input.columnCaptureCount>CMI_RESOURCE_STORM_COLUMN_CAPTURE_LIMIT
             ||input.featherImpacts>1u
-            ||input.terrainEditBytes>CMI_RESOURCE_STORM_TERRAIN_EDIT_MAX_BYTES||input.editReserved[0]||input.editReserved[1]||input.editReserved[2]
+            ||input.terrainEditBytes>CMI_RESOURCE_STORM_TERRAIN_EDIT_MAX_BYTES||input.editReserved
+            ||input.movingBytes>CMI_RESOURCE_STORM_MOVING_PATCH_BYTES||input.movingActive>1u
+            ||(!input.movingActive&&input.movingBytes)
             ||(input.positionSnapshot&&!input.playerCount)||(!(input.active&1u)&&(input.playerCount||input.columnCaptureCount))
             ||bytes!=sizeof(StormTick)+commandBytes(input.controls)+rowBytes(input.terrainRows)+cellBytes(input.terrainPages)
-                +playerBytes(input.playerCount)+input.terrainEditBytes)reject("layout or feedback counts");
+                +playerBytes(input.playerCount)+input.terrainEditBytes+input.movingBytes)reject("layout or feedback counts");
         if(input.active>7||(input.active&2u&&!domeStaged)||input.population>capacity||input.seed>0xffffffu||(!(input.active&1u)&&input.population)
             ||!std::isfinite(input.centerX)||std::abs(input.centerX)>31000000.f
             ||!std::isfinite(input.centerY)||std::abs(input.centerY)>31000000.f
@@ -433,6 +439,8 @@ class StormControlSession {
         }
         auto players=rows+rowBytes(input.terrainRows)+cellBytes(input.terrainPages);
         validateStormTerrainEdits(players+playerBytes(input.playerCount),input.terrainEditBytes);
+        visitStormMoving(players+playerBytes(input.playerCount)+input.terrainEditBytes,input.movingBytes,
+                [](size_t,const unsigned char*,size_t){});
         for(unsigned i=0;i<input.playerCount;i++){
             float4 row;std::memcpy(&row,players+playerBytes(i),sizeof(row));
             if(!targetPointValid(row)||!std::isfinite(row.w)||std::abs(row.w-row.y)>8.f)
@@ -585,6 +593,7 @@ public:
             if(s.receipt)cuMemFreeHost(s.receipt);
             if(s.terrainUpload)cuMemFreeHost(s.terrainUpload);
             if(s.editUpload)cuMemFreeHost(s.editUpload);
+            if(s.movingUpload)cuMemFreeHost(s.movingUpload);
             if(s.controlUpload)cuMemFreeHost(s.controlUpload);
             if(s.playerUpload)cuMemFreeHost(s.playerUpload);
             if(s.domeBatch)cuMemFreeHost(s.domeBatch);
@@ -594,6 +603,7 @@ public:
         }
         if(terrainRows)cuMemFree(terrainRows);
         if(terrainEdits)cuMemFree(terrainEdits);
+        if(movingTerrain)cuMemFree(movingTerrain);
         if(terrainCells)cuMemFree(terrainCells);
         if(deviceControls)cuMemFree(deviceControls);
         if(devicePlayers)cuMemFree(devicePlayers);
@@ -772,6 +782,24 @@ public:
                 terrainMask=terrainCache.primary-1;terrainOverflow=terrainCache.overflow;
             }
             if(input.playerCount)checked(cuMemcpyHtoDAsync(devicePlayers,s.playerUpload,playerBytes(input.playerCount),stream));
+            if(input.movingBytes||movingLive!=bool(input.movingActive))++terrainRevision;
+            movingLive=input.movingActive!=0;
+            if(input.movingBytes){
+                if(!movingTerrain)allocate(movingTerrain,size_t(CMI_RESOURCE_STORM_MOVING_WORDS)*4);
+                if(s.movingBytes<input.movingBytes){
+                    if(s.movingUpload)checked(cuMemFreeHost(s.movingUpload));
+                    s.movingUpload=nullptr;
+                    s.movingBytes=(size_t(input.movingBytes)+4095)&~size_t(4095);
+                    checked(cuMemAllocHost(&s.movingUpload,s.movingBytes));
+                }
+                auto source=commands+commandBytes(input.controls)+rowBytes(input.terrainRows)+cellBytes(input.terrainPages)
+                        +playerBytes(input.playerCount)+input.terrainEditBytes;
+                std::memcpy(s.movingUpload,source,input.movingBytes);
+                visitStormMoving(static_cast<const unsigned char*>(s.movingUpload),input.movingBytes,
+                        [&](size_t offset,const unsigned char* data,size_t bytes){
+                            checked(cuMemcpyHtoDAsync(movingTerrain+offset,data,bytes,stream));
+                        });
+            }
             if(input.terrainEditBytes){
                 auto source=commands+commandBytes(input.controls)+rowBytes(input.terrainRows)+cellBytes(input.terrainPages)
                         +playerBytes(input.playerCount);
@@ -823,7 +851,8 @@ public:
                 void* scheduleArgs[]={&domeSearches,&rotation};
                 checked(cuLaunchKernel(navigationSchedule,1,1,1,1,1,1,0,stream,scheduleArgs,nullptr));
                 StormTerrain terrain{reinterpret_cast<const int4*>(terrainRows),reinterpret_cast<const uint32_t*>(terrainCells),
-                        terrainMask,terrainRevision,terrainOverflow,terrainEdited?reinterpret_cast<const uint32_t*>(terrainEdits):nullptr};
+                        terrainMask,terrainRevision,terrainOverflow,terrainEdited?reinterpret_cast<const uint32_t*>(terrainEdits):nullptr,
+                        input.movingActive?reinterpret_cast<const uint32_t*>(movingTerrain):nullptr};
                 auto hints=queryStormSpatial(*spatial,unsigned((input.sequence-1)%slots),prepareSpatial,members,input,
                     s.geometry?s.geometry.get():workerGeometry.get(),terrain,timed?s.marks.data()+2:nullptr);
                 stage="Storm member advance";

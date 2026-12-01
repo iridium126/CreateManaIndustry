@@ -1,6 +1,6 @@
 {
   "constants": {
-    "ABI": 15,
+    "ABI": 16,
     "RT_SLOTS": 3,
     "PARTICLE_BYTES": 64,
     "SPATIAL_HEADER_BYTES": 128,
@@ -29,6 +29,9 @@
     "STORM_TERRAIN_PAGE_BYTES": 512,
     "STORM_TERRAIN_MAX_ROWS": 65536,
     "STORM_TERRAIN_MAX_PAGES": 16384,
+    "STORM_MOVING_POSE_WORDS": 16384,
+    "STORM_MOVING_WORDS": 2097152,
+    "STORM_MOVING_PATCH_BYTES": 9437184,
     "STORM_MEMBER_BYTES": 192,
     "STORM_SPATIAL_TERRAIN_LIMIT": 16384,
     "STORM_TICK_MAGIC": 1398033202,
@@ -131,6 +134,7 @@
     "SAMPLER_STORM_TABLE": 2,
     "SAMPLER_ANIMATION_READ": 3,
     "SAMPLER_STORM_GEODE": 7,
+    "SAMPLER_STORM_MOVING": 8,
     "SAMPLER_MERGED_GEOMETRY": 9,
     "SAMPLER_MERGED_PARTICLES": 10,
     "SAMPLER_MERGED_EMITTERS": 11,
@@ -189,6 +193,10 @@
     },
     "uStormGeodeData": {
       "unit": "SAMPLER_STORM_GEODE",
+      "type": 36312
+    },
+    "uStormMovingTerrain": {
+      "unit": "SAMPLER_STORM_MOVING",
       "type": 36312
     },
     "cmi_AllayAnimationRead": {

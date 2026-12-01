@@ -10,6 +10,39 @@ __device__ float length(vec3 v) { return sqrtf(v.x*v.x+v.y*v.y+v.z*v.z); }
 __device__ float fract(float v) { return v-floorf(v); }
 __device__ float sign(float v) { return float(v>0.f)-float(v<0.f); }
 __device__ float max(float a,float b) { return fmaxf(a,b); }
+__device__ float dot(vec3 a,vec3 b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
+__device__ vec3 cross(vec3 a,vec3 b) {
+    return vec3(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x);
+}
+#define CMI_MOVING_FN __device__
+#define CMI_MOVING_PARAMETER const uint* data,
+#define CMI_MOVING_ARGUMENT data,
+#define CMI_MOVING_OUT(T) T&
+#define CMI_MOVING_Q float4
+#define CMI_MOVING_QUAT(x,y,z,w) make_float4(x,y,z,w)
+#define CMI_MOVING_FLOAT(v) __uint_as_float(v)
+#define CMI_MOVING_ON (data!=nullptr)
+#define CMI_MOVING_WORD(at) data[at]
+#define min fminf
+#define max fmaxf
+#define abs fabsf
+#define sqrt sqrtf
+#define sin sinf
+#include "storm_moving_collision.glsl"
+#undef min
+#undef max
+#undef abs
+#undef sqrt
+#undef sin
+#undef CMI_MOVING_FN
+#undef CMI_MOVING_PARAMETER
+#undef CMI_MOVING_ARGUMENT
+#undef CMI_MOVING_OUT
+#undef CMI_MOVING_Q
+#undef CMI_MOVING_QUAT
+#undef CMI_MOVING_FLOAT
+#undef CMI_MOVING_ON
+#undef CMI_MOVING_WORD
 #include "StormCollision.cuh"
 
 // Explicit float overloads keep both implementations in FP32. The build
@@ -253,6 +286,8 @@ __device__ void applyStormControlRow(StormStepMember* members,StormTick tick,Sto
                     seat={};seat.identity=tick.identity;seat.id=id;seat.slot=slot;
                     seat.kind=RegionalGeode;seat.phase=DomeGather;seat.rank=command.flags;seat.joinOffset=command.a;
                     members[index].terrainState&=~(StormGeodeAttached|StormGeodeReleased);
+                    // Staging state: outerTarget.w is unused outside an outer flight.
+                    members[index].outerTarget.w=0.f;
                 }
                 dome.routes[index]={};
             }
@@ -567,11 +602,17 @@ extern "C" __global__ void prepareStormSpatial(SpatialParams params){
         auto end=vec3(position)+ray*reach;
         auto& result=params.stormTerrainHints[index*params.probes+k];
         result=make_float4(0,0,0,-1);
-        if(!terrain.editedProbe(origin,make_float3(end.x,end.y,end.z)))continue;
+        bool edited=terrain.editedProbe(origin,make_float3(end.x,end.y,end.z));
         float distance=reach;
         auto normal=make_float3(0,0,0);
-        terrain.editedProbeHit(origin,make_float3(ray.x,ray.y,ray.z),distance,normal);
-        result=make_float4(normal.x,normal.y,normal.z,distance);
+        if(edited)terrain.editedProbeHit(origin,make_float3(ray.x,ray.y,ray.z),distance,normal);
+        if(terrain.terrain.moving){
+            auto moving=cmiMovingQuery(terrain.terrain.moving,vec3(position),vec3(position)+ray*distance,
+                    vec3(0.f),1.f,1.f,false);
+            if(moving.hit){distance*=moving.time;normal=make_float3(moving.normal.x,moving.normal.y,moving.normal.z);}
+        }
+        // Negative hit distances keep the static triangles enabled when no voxel edit overrides them.
+        if(edited||distance<reach)result=make_float4(normal.x,normal.y,normal.z,edited?distance:-2.f-distance);
     }
 }
 
@@ -615,29 +656,54 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
             &&body.phase!=CMI_RESOURCE_STORM_GEODE_PAUSED&&member.state==StormAlive;
         if(deferGeode&&!geodePass)return; // Leave the remaining route search slots to the geode pass.
         if(deferGeode&&!outerFlight){
-            bool arrived;
-            auto target=cmiGeodeWaypoint(index,assignment->rank,body.phase,position,vec3(assignment->joinOffset),
-                body.centerRadius,vec3(body.entranceHeight),body.entranceHeight.w,vec3(body.anchor),body.rotation,arrived);
-            bool carrying=body.phase>=2u&&body.phase<=CMI_RESOURCE_STORM_GEODE_CARRY;
             auto offset=cmiGeodeOffset(vec3(assignment->joinOffset),body.rotation), seatPoint=vec3(body.anchor)+offset;
-            auto reference=carrying?vec3(body.velocity)+cross(vec3(body.angularVelocity),offset):vec3(0.f);
+            auto seatVelocity=vec3(body.velocity)+cross(vec3(body.angularVelocity),offset);
+            // Seat-first gather: an exposed seat is flown to directly, a buried one
+            // is staged on the concentric rings inside the carved shaft.
+            // outerTarget.w records when the seat opened (>0) or when to retry the probe (<0).
+            float staged=member.outerTarget.w;
+            bool gathering=body.phase==CMI_RESOURCE_STORM_GEODE_GATHER;
+            bool needsMouth=body.phase<=2u&&assignment->phase!=GeodeDescend;
+            bool seatOpen=staged>0.f;
+            if(!seatOpen&&(staged==0.f||tick.seconds>=-staged-1.f)){
+                bool open=seatPoint.y>=body.centerRadius.y-.5f;
+                if(!open)open=bodyTerrain(collision,seatPoint+vec3(0.f,.9f,0.f))==CorridorFree;
+                if(open){
+                    seatOpen=true;
+                    // A seat selected before the descent uses its own lane immediately.
+                    member.outerTarget.w=needsMouth?.5f:tick.seconds+1.f;
+                }else member.outerTarget.w=-(tick.seconds+.2f+1.f);
+            }
+            float sinceSeat=seatOpen&&member.outerTarget.w>=1.f?domeElapsed(tick,member.outerTarget.w-1.f):99.f;
+            bool arrived=false;
+            vec3 reference(0.f,0.f,0.f);
+            auto target=cmiGeodeGather(uint(assignment->joinOffset.w),position,seatPoint,seatVelocity,
+                vec3(body.entranceHeight),body.entranceHeight.w,vec3(body.anchor),body.rotation,
+                seatOpen,sinceSeat,tick.seconds,gathering?body.anchor.w-.8f:1e9f,reference,arrived);
+            bool entering=false;
+            if(needsMouth&&target.y<body.anchor.w){
+                vec3 entry(0.f,0.f,0.f);
+                entering=cmiGeodeEntry(vec3(body.centerRadius),body.entranceHeight.w,body.anchor.w,position,target,entry);
+                if(entering){target=entry;reference.y=0.f;arrived=false;}
+                else assignment->phase=GeodeDescend;
+            }
+            bool carrying=body.phase>=2u&&body.phase<=CMI_RESOURCE_STORM_GEODE_CARRY;
             bool attached=carrying&&((member.terrainState&StormGeodeAttached)!=0u
-                    ||(length(position-seatPoint)<=.4f&&bodyTerrain(collision,seatPoint)==CorridorFree));
+                    ||(length(position-seatPoint)<=.35f&&length(velocity-seatVelocity)<=1.2f
+                      &&bodyTerrain(collision,seatPoint)==CorridorFree));
             member.previous=member.position;
             auto& route=view.routes[index];
             if(attached){
                 if((member.terrainState&StormGeodeAttached)==0u)member.previous=seatPoint.row(0.f);
-                position=seatPoint;velocity=reference;member.terrainState=StormGeodeAttached;
+                position=seatPoint;velocity=seatVelocity;member.terrainState=StormGeodeAttached;
                 cancelStormSearch(view.pathSearches,CMI_NAV_GEODE,index);
                 cancelStormSearch(view.pathSearches,CMI_NAV_ESCAPE,index);
                 route={};
             }else{
-                float cap=13.f+length(reference);
-                auto desired=reference+(target-position)*4.f;
-                desired=desired*(cap/fmaxf(cap,length(desired)));
+                float cap;
+                auto desired=cmiGeodeDesired(position,target,reference,entering,cap);
                 desired=navigateStorm(collision,route,view.pathSearches,tick.tick,index,position,target,desired,cap,CMI_NAV_GEODE).desired;
-                velocity=velocity+(desired-velocity)*fminf(1.f,10.f*dt);
-                velocity=velocity*(cap/fmaxf(cap,length(velocity)));
+                velocity=cmiGeodeVelocity(velocity,desired,dt);
                 auto motion=velocity;
                 member.terrainState=liveSweep(collision,view.featherCells,position,velocity);
                 if(recoverStormMember(collision,member,view.pathSearches,index,tick.tick,position,velocity,motion))route={};
@@ -830,12 +896,11 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
     if(recoverStormMember(collision,member,view.pathSearches,index,tick.tick,position,velocity,motionBeforeSweep)&&route)*route={};
     if(releasing&&length(velocity)>tick.speed)member.terrainState|=StormGeodeReleased;
     if(assignment&&helix&&helix->count&&elapsed>=0.f&&assignment->phase==DomeGather){
-        auto feet=StormCollision::block(helixPoint.point+vec3(.0001f));
-        auto head=StormCollision::block(helixPoint.point+vec3(.0001f,.6001f,.0001f));
-        int feetPage=collision.lookup(StormCollision::section(feet));
-        int headPage=collision.lookup(StormCollision::section(head));
-        bool occupied=collision.solid(feet,feetPage)||collision.solid(head,headPage);
-        bool unknown=!helix->current.valid||!helix->terrainReady||feetPage==-1||headPage==-1
+        bool feetKnown,headKnown;
+        bool feet=collision.occupiedAt(helixPoint.point+vec3(.0001f),feetKnown);
+        bool head=collision.occupiedAt(helixPoint.point+vec3(.0001f,.6001f,.0001f),headKnown);
+        bool occupied=feet||head;
+        bool unknown=!helix->current.valid||!helix->terrainReady||!feetKnown||!headKnown
             ||(member.terrainState&StormCoverageUnknown)!=0u;
         auto delta=helixPoint.point-vec3(member.previous);
         auto forward=unit(delta,vec3(0.f));

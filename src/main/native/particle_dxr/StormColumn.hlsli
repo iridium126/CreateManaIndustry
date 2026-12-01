@@ -81,10 +81,10 @@ void initColumnCurve(inout StormColumnMember state,StormColumn column,uint rank,
     state.descentStart=begin;state.descentOrigin=float4(position,0.f);state.descentDirection=float4(direction,0.f);
 }
 bool columnFloor(inout StormCollision terrain,vec3 feet) {
-    int3 above=voxelBlock(feet+vec3(.0001f,.1001f,.0001f));
-    int3 below=voxelBlock(feet+vec3(.0001f,-.1999f,.0001f));
-    int upper=terrain.lookup(voxelSection(above)),lower=terrain.lookup(voxelSection(below));
-    return upper!=-1&&lower!=-1&&!terrain.solid(above,upper)&&terrain.solid(below,lower);
+    bool upper,lower;
+    bool above=terrain.occupiedAt(feet+vec3(.0001f,.1001f,.0001f),upper);
+    bool below=terrain.occupiedAt(feet+vec3(.0001f,-.1999f,.0001f),lower);
+    return upper&&lower&&!above&&below;
 }
 void startColumnBloom(inout StormColumnMember member,StormColumn column,vec3 position,float time) {
     vec3 relative=position-vec3(column.landingTop);

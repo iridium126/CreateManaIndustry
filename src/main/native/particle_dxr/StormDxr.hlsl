@@ -5,8 +5,8 @@ cbuffer StormDispatch : register(b0) {
     uint commandFirst, commandCount, commandMode, featherEnabled;
     uint publishDisplay, simulationProbes, terrainBoxes, hasRegional;
     uint2 unitBlas,terrainBlas;
-    uint terrainEdited;
-    uint3 editPad;
+    uint terrainEdited,movingActive;
+    uint2 editPad;
 };
 
 StructuredBuffer<StormTick> tickInput : register(t0);
@@ -19,6 +19,7 @@ StructuredBuffer<uint> domeKeys : register(t6);
 StructuredBuffer<uint> domeFlowsDevice : register(t7);
 RaytracingAccelerationStructure scene : register(t8);
 StructuredBuffer<uint> terrainEdits : register(t9);
+StructuredBuffer<uint> movingTerrain : register(t10);
 
 RWStructuredBuffer<StormStepMember> members : register(u0);
 RWStructuredBuffer<StormDomeMember> assignments : register(u1);
@@ -94,6 +95,25 @@ float3 stormVec3(float x,float y,float z) { return float3(x,y,z); }
 #undef CMI_STORM_FN
 #undef CMI_STORM_OUT
 
+#define CMI_MOVING_FN
+#define CMI_MOVING_PARAMETER
+#define CMI_MOVING_ARGUMENT
+#define CMI_MOVING_OUT(T) out T
+#define CMI_MOVING_Q float4
+#define CMI_MOVING_QUAT(x,y,z,w) float4(x,y,z,w)
+#define CMI_MOVING_FLOAT(v) asfloat(v)
+#define CMI_MOVING_ON (movingActive!=0u)
+#define CMI_MOVING_WORD(at) movingTerrain[at]
+#include "storm_moving_collision.glsl"
+#undef CMI_MOVING_FN
+#undef CMI_MOVING_PARAMETER
+#undef CMI_MOVING_ARGUMENT
+#undef CMI_MOVING_OUT
+#undef CMI_MOVING_Q
+#undef CMI_MOVING_QUAT
+#undef CMI_MOVING_FLOAT
+#undef CMI_MOVING_ON
+#undef CMI_MOVING_WORD
 
 #include "StormCollision.hlsli"
 #include "StormNavigation.hlsli"

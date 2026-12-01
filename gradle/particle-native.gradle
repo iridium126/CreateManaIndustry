@@ -12,6 +12,7 @@ def prepareParticleNativeResources = tasks.register('prepareParticleNativeResour
     inputs.files(fileTree(nativeRoot) { include 'particle_common/**', 'particle_optix/**', 'particle_dxr/**' })
     inputs.file(file('src/main/resources/assets/createmanaindustry/shaders/particles/chunks/storm_home.glsl'))
     inputs.file(file('src/main/resources/assets/createmanaindustry/shaders/particles/chunks/storm_geode_target.glsl'))
+    inputs.file(file('src/main/resources/assets/createmanaindustry/shaders/particles/chunks/storm_moving_collision.glsl'))
     inputs.file(resourceContract)
     inputs.dir(release)
     outputs.dir(generated)

@@ -12,7 +12,10 @@ class StormClientContractTest {
         assertEquals(256,StarfallGpuBuffers.DOME_PATH_TASK_COUNT);
         assertEquals(32,StarfallGpuBuffers.DEPEN_JOB_COUNT);
         assertEquals(12,StarfallGpuBuffers.DOME_PATH_RECORD_WORDS);
-        assertTrue(StarfallGpuBuffers.DOME_PATH_BYTES<=32*1024*1024);
+        // The navigation budget covers both banks. The staging words share each bank's texture buffer.
+        long stagingBytes=2L*StarfallGpuBuffers.ROSTER*StarfallGpuBuffers.GEODE_STAGE_WORDS*Integer.BYTES;
+        assertTrue(StarfallGpuBuffers.DOME_PATH_BYTES-stagingBytes<=32L*1024*1024);
+        assertTrue((long)StarfallGpuBuffers.STATE_WORDS*Integer.BYTES<=32L*1024*1024);
         assertEquals(131072,StarfallGpuBuffers.DOME_PATH_RECORDS);
         assertEquals(16,StarfallGpuBuffers.NAV_EXTRA_WORDS);
         try(var source=getClass().getResourceAsStream("/assets/createmanaindustry/shaders/particles/chunks/dome_path_state.glsl")){

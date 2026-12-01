@@ -14,7 +14,7 @@ using namespace stormInput;
 namespace {
 constexpr unsigned threadCount = 128;
 constexpr size_t featherBytes = sizeof(StormFeatherReceipt);
-constexpr unsigned descriptorSrvs = 10, descriptorUavs = 18;
+constexpr unsigned descriptorSrvs = 11, descriptorUavs = 18;
 constexpr size_t batchOffset = 32;
 constexpr size_t featherOffset = batchOffset + sizeof(StormDomeBatch);
 constexpr size_t timingOffset = featherOffset + featherBytes;
@@ -26,7 +26,7 @@ constexpr size_t maxCells = CMI_RESOURCE_STORM_TERRAIN_MAX_PAGES * CMI_RESOURCE_
 // HLSL's structured buffers have natural scalar alignment. External
 // buffers instead use the shared ABI offsets and are checked by fixtures.
 constexpr std::array<unsigned, descriptorUavs> strides{184,128,112,320,1408,368,432,152,0,32,0,4,0,0,0,16,4,sizeof(StormGeode)};
-constexpr std::array<unsigned, 10> inputStrides{sizeof(StormTick),sizeof(StormControl),16,16,4,4,4,4,0,4};
+constexpr std::array<unsigned, 11> inputStrides{sizeof(StormTick),sizeof(StormControl),16,16,4,4,4,4,0,4,4};
 
 unsigned groups(unsigned rows) { return (rows + threadCount - 1) / threadCount; }
 double nanos(std::chrono::steady_clock::duration duration) {
@@ -243,8 +243,9 @@ void Gpu::initializeBuffers(std::array<DisplayTransfer, slots>& displays) {
         CMI_NAV_STORAGE_WORDS*sizeof(uint32_t),0,32,sizeof(D3D12_RAYTRACING_INSTANCE_DESC)*(args.capacity+1),args.capacity*strides[15],domeSlots*domeFlows*4,
         CMI_RESOURCE_STORM_GEODE_SLOTS*strides[17]
     };
-    const std::array<size_t, 10> inputBytes{sizeof(StormTick),maxControls,playerBytes(CMI_RESOURCE_STORM_PLAYER_LIMIT),
+    const std::array<size_t, 11> inputBytes{sizeof(StormTick),maxControls,playerBytes(CMI_RESOURCE_STORM_PLAYER_LIMIT),
         maxRows,maxCells,4,4,4,0,16};
+    inputs[10]=buffer(4,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     for (unsigned index = 0; index < inputBytes.size(); ++index)
         if(inputBytes[index])inputs[index] = buffer(inputBytes[index], D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     for (unsigned index = 0; index < bytes.size(); ++index)
@@ -451,6 +452,14 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
     auto terrainBytes = changedTerrain ? terrain.index.size()*sizeof(int4) + cellBytes(unsigned(terrain.uploads.size())) : 0;
     auto capacity = sizeof(tick)+commandBytes(tick.controls)+playerBytes(tick.playerCount)+terrainBytes;
     const auto editData=players+playerBytes(tick.playerCount);
+    if(tick.movingBytes||args.movingActive!=tick.movingActive)++args.terrainRevision;
+    args.movingActive=tick.movingActive;
+    if(tick.movingActive&&inputs[10].size==4){
+        if(!tick.movingBytes)throw std::runtime_error("Missing initial Storm moving terrain");
+        inputs[10]=buffer(size_t(CMI_RESOURCE_STORM_MOVING_WORDS)*4,D3D12_HEAP_TYPE_DEFAULT,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    }
+    capacity+=tick.movingBytes;
     if(tick.terrainEditBytes){
         uint32_t primary{};std::memcpy(&primary,editData,sizeof(primary));
         args.terrainEdited=primary!=0;
@@ -485,6 +494,13 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
     uploadData(inputs[2],0,players,playerBytes(tick.playerCount),srvState);
     if (changedTerrain) uploadTerrain(tick, rows);
     if(tick.terrainEditBytes&&args.terrainEdited)uploadData(inputs[9],0,editData,tick.terrainEditBytes,srvState);
+    if(tick.movingBytes){
+        transition(inputs[10],D3D12_RESOURCE_STATE_COPY_DEST);
+        visitStormMoving(editData+tick.terrainEditBytes,tick.movingBytes,[&](size_t offset,const unsigned char* data,size_t bytes){
+            uploadData(inputs[10],offset,data,bytes,D3D12_RESOURCE_STATE_COPY_DEST);
+        });
+        transition(inputs[10],srvState);
+    }
     if (dome) {
         uploadData(inputs[5],0,dome->records.data(),dome->records.size()*4,srvState);
         uploadData(inputs[6],0,dome->keys.data(),dome->keys.size()*4,srvState);

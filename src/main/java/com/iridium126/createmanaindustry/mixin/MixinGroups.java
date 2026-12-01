@@ -22,6 +22,7 @@ enum MixinGroups {
     VOXY(true, "voxy"),
     JEI(true, "jei"),
     RIFT_SABLE(false, "sable"),
+    SABLE_COLLISION_CLIENT(true, "sable"),
     PACKAGE_SERVER(false, "create"),
     PACKAGE_SHARED(false, "create"),
     PACKAGE_CLIENT(true, "create"),
@@ -57,6 +58,7 @@ enum MixinGroups {
             Map.entry("voxy", VOXY));
 
     private static final Map<String, MixinGroups> EXCEPTIONS = Map.ofEntries(
+            Map.entry("packages.sable.PackageSableCollisionPlotMixin", SABLE_COLLISION_CLIENT),
             Map.entry("packages.ChainPackageIdentityMixin", PACKAGE_SHARED),
             Map.entry("packages.ChainIdentityLifecycleMixin", PACKAGE_SHARED),
             Map.entry("packages.ChainOwnershipContainersMixin", PACKAGE_SHARED),

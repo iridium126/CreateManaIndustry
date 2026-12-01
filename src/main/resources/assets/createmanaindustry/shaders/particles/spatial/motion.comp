@@ -27,6 +27,7 @@ void storeMotion(uint i,Row row){int at=int(i*4u);imageStore(motionWrite,at,floa
 #ifndef CMI_MOTION_PUBLICATION_ONLY
 bool clearSweep(vec3 a,vec3 b){
  if(!uStormCollisionEnabled||!uStormCollisionOn)return false;if(cmiStormAirSweep(a,b))return true;
+ if(uStormMovingOn){CmiMovingResult moving=cmiMovingQuery(a+cmiMovingFeet(),b+cmiMovingFeet(),cmiMovingExtent(),1.,1.,false);if(moving.hit||moving.unknown)return false;}
  ivec3 lo=ivec3(floor(min(a,b)+vec3(-.17499,.00001,-.17499))),hi=ivec3(floor(max(a,b)+vec3(.17499,.59999,.17499)));
  for(int x=lo.x;x<=hi.x;x++)for(int y=lo.y;y<=hi.y;y++)for(int z=lo.z;z<=hi.z;z++){ivec3 cell=ivec3(x,y,z);int page=cmiStormLookupPage(cell>>4);if(page==-1||page==-3||(page>=0&&cmiStormSolidInPage(cell,page)))return false;}return true;
 }

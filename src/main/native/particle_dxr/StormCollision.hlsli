@@ -81,6 +81,16 @@ struct StormCollision {
         uint bits=editedWord(baseWord(id,word),stormEditPage(voxelSection(p)),word);
         return (bits&(1u<<(cell&31u)))!=0u;
     }
+    bool occupiedAt(vec3 p,out bool complete){
+        int3 cell=voxelBlock(p);
+        int page=lookup(voxelSection(cell));
+        complete=page!=-1;
+        if(solid(cell,page))return true;
+        if(!movingActive)return false;
+        CmiMovingResult hit=cmiMovingQuery(p,p,vec3(0.f),1.f,1.f,true);
+        complete=complete&&!hit.unknown;
+        return hit.hit;
+    }
     uint fingerprint(int3 key){
         int id=lookup(key);
         if(id==-1)return 0xa1b73955u;
@@ -99,9 +109,9 @@ struct StormCollision {
         uint hash=0x2c9277b5u;
         for(int x=lo.x;x<=hi.x;x++)for(int y=lo.y;y<=hi.y;y++)for(int z=lo.z;z<=hi.z;z++)
             hash=stormMix(hash^fingerprint(int3(x,y,z)));
-        return hash;
+        return hash^cmiMovingStamp(origin-vec3(2.175f,2.f,2.175f),origin+7.f*stride+vec3(2.175f,2.6f,2.175f));
     }
-    StormBody body(float3 feet){
+    StormBody staticBody(float3 feet){
         int3 lo=voxelBlock(feet+float3(-.17499f,.00001f,-.17499f));
         int3 hi=voxelBlock(feet+float3(.17499f,.59999f,.17499f));
         int3 key=voxelSection(lo);
@@ -117,18 +127,23 @@ struct StormCollision {
         }
         return result;
     }
-    bool airSweep(float3 start,float3 end) {
+    StormBody body(float3 feet){
+        StormBody result=staticBody(feet);
+        if(movingActive!=0u){CmiMovingResult mover=cmiMovingBody(feet);result.occupied=result.occupied||mover.hit;result.complete=result.complete&&!mover.unknown;}
+        return result;
+    }
+    bool staticAirSweep(float3 start,float3 end) {
         int3 key=voxelSection(voxelBlock(start));
         if(lookup(key)!=-2||stormEditPage(key)>=int(1u<<29u))return false;
         int3 lo=voxelSection(voxelBlock(float3(min(start.x,end.x)-.175f,min(start.y,end.y),min(start.z,end.z)-.175f)));
         int3 hi=voxelSection(voxelBlock(float3(max(start.x,end.x)+.175f,max(start.y,end.y)+.6f,max(start.z,end.z)+.175f)));
         return sameSection(key,lo)&&sameSection(key,hi);
     }
-    uint sweep(inout float3 position,inout float3 velocity,float dt){
+    uint staticSweep(inout float3 position,inout float3 velocity,float dt){
         hitDown=false;
         float3 end=position+velocity*dt;
-        if(airSweep(position,end)){position=end;return 0;}
-        StormBody before=body(position);
+        if(staticAirSweep(position,end)){position=end;return 0;}
+        StormBody before=staticBody(position);
         uint result=before.complete?0u:StormCoverageUnknown;
         if(before.occupied){velocity=(float3)(0.f);return result|StormTerrainClipped|StormEmbedded;}
         float travel=max(abs(velocity.x),max(abs(velocity.y),abs(velocity.z)))*dt;
@@ -140,7 +155,7 @@ struct StormCollision {
             if(move==0.f)continue;
             float3 next=position;
             next[axis]+=move;
-            StormBody probe=body(next);
+            StormBody probe=staticBody(next);
             if(!probe.complete)result|=StormCoverageUnknown;
             if(probe.occupied){
                 if(axis==1&&move<0.f){hitDown=true;impactPoint=position;}
@@ -149,5 +164,39 @@ struct StormCollision {
             else position=next;
         }
         return result;
+    }
+    uint sweep(inout float3 position,inout float3 velocity,float dt){
+        vec3 start=position;
+        uint flags=staticSweep(position,velocity,dt);
+        if(movingActive==0u)return flags;
+        CmiMovingResult hit=cmiMovingQuery(start+cmiMovingFeet(),position+cmiMovingFeet(),cmiMovingExtent(),0.f,1.f,false);
+        if(hit.unknown)flags|=StormCoverageUnknown;
+        if(hit.hit){
+            vec3 proposal=cmiMovingContact(start,position,hit);
+            vec3 motion=(proposal-start)*(1.f/dt);
+            position=start;
+            bool ground=hitDown;
+            vec3 impact=impactPoint;
+            flags|=staticSweep(position,motion,dt)|StormTerrainClipped;
+            float incoming=dot(velocity,hit.normal);
+            velocity=velocity-hit.normal*min(0.f,incoming);
+            if(ground){hitDown=true;impactPoint=impact;}
+            else if(hit.normal.y>.5f&&incoming<0.f){hitDown=true;impactPoint=position;}
+        }
+        if(hit.hit){
+            CmiMovingResult overlap=cmiMovingBody(position);
+            if(overlap.hit){
+                vec3 clear=position+overlap.normal*(overlap.depth+.0001f);
+                vec3 correction=(clear-position)*(1.f/dt);
+                vec3 safe=position;
+                bool ground=hitDown;vec3 impact=impactPoint;
+                staticSweep(safe,correction,dt);
+                hitDown=ground;impactPoint=impact;
+                StormBody end=body(safe);
+                if(end.complete&&!end.occupied)position=safe;
+                else{velocity=vec3(0.f);flags|=StormEmbedded;}
+            }
+        }
+        return flags;
     }
 };

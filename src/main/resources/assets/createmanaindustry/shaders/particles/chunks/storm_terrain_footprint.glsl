@@ -20,6 +20,6 @@ uint cmiStormTerrainFootprint(vec3 origin,float stride){
  uint hash=0x2c9277b5u;
  for(int x=lo.x;x<=hi.x;x++)for(int y=lo.y;y<=hi.y;y++)for(int z=lo.z;z<=hi.z;z++)
   hash=cmiStormMix(hash^cmiStormSectionFingerprint(ivec3(x,y,z)));
- return hash;
+ return hash^cmiMovingStamp(origin-vec3(2.175,2.,2.175),origin+vec3(7.*stride)+vec3(2.175,2.6,2.175));
 }
 

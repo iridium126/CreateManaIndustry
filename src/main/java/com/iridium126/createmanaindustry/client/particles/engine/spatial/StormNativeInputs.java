@@ -2,6 +2,7 @@ package com.iridium126.createmanaindustry.client.particles.engine.spatial;
 
 import com.iridium126.createmanaindustry.client.allaystorm.StormCollisionRuntime;
 import com.iridium126.createmanaindustry.client.allaystorm.StormTerrainEdits;
+import com.iridium126.createmanaindustry.client.allaystorm.StormMovingTerrain;
 import com.iridium126.createmanaindustry.client.allaystorm.ColumnSnapshotClient;
 import com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers;
 import com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate;
@@ -49,6 +50,7 @@ public final class StormNativeInputs {
     private long lastPositionSnapshot=Long.MIN_VALUE;
     private Object terrainSource, previousTarget;
     private StormTerrainEdits.Snapshot lastEdits;
+    private StormMovingTerrain.Snapshot lastMoving;
     private Vec3 previousAim;
     private boolean active, needsDome;
     private String failure="";
@@ -129,13 +131,16 @@ public final class StormNativeInputs {
     }
     public boolean hasGeodes(){return geodeCount!=0;}
     public void geode(int slot,StormGeodePackets.Frame frame,List<StormGeodePackets.Seat> seats,int phase,
-                      Vec3 center,Vec3 anchor,Quaternionfc rotation,Vec3 velocity,Vec3 angularVelocity){
+                      Vec3 center,Vec3 anchor,Vec3 ring,Quaternionfc rotation,Vec3 velocity,Vec3 angularVelocity){
         if(!active)return;
         long scope=StormControlJournal.Command.geodeScope(frame.id(),slot);
         geodeStates.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_STATE,0,1,phase==0?STORM_GEODE_PAUSED:phase,scope,
-                vector(center,frame.radius()),vector(frame.entrance(),frame.gatherHeight())));
-        if(phase>STORM_GEODE_GATHER){
-            geodePoses.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_POSE,0,1,0,scope,vector(anchor,0),
+                vector(center,frame.radius()),vector(ring,frame.shaftRadius())));
+        // The anchor is also required during GATHER: seats and the ring staging
+        // origin are body-relative. Its spare component stores the shaft mouth height.
+        if(phase>=STORM_GEODE_GATHER){
+            geodePoses.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_POSE,0,1,0,scope,
+                    vector(anchor,(float)frame.entrance().y),
                     new StormControlJournal.Float4(rotation.x(),rotation.y(),rotation.z(),rotation.w())));
             geodeMotion.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_MOTION,0,1,0,scope,vector(velocity,0),
                     vector(angularVelocity,0)));
@@ -146,13 +151,15 @@ public final class StormNativeInputs {
         if(previous!=null&&previous.id()==frame.id()){
             for(var seat:previous.seats())previousSeats.put(seat.member(),seat);
         }
-        for(var seat:seats){
+        for(int index=0;index<seats.size();index++){
+            var seat=seats.get(index);
             if(seat.equals(previousSeats.remove(seat.member())))continue;
-            geodeSeats.addLast(StormControlJournal.Command.geodeSeat(scope,seat.member(),seat.sector(),vector(seat.local(),0)));
+            geodeSeats.addLast(StormControlJournal.Command.geodeSeat(scope,seat.member(),seat.sector(),
+                    vector(seat.local(),0),index));
         }
         var remaining=previousSeats.keySet().iterator();
         while(remaining.hasNext())geodeSeats.addLast(StormControlJournal.Command.geodeSeat(scope,remaining.nextInt(),
-                STORM_GEODE_RELEASE,StormControlJournal.Float4.ZERO));
+                STORM_GEODE_RELEASE,StormControlJournal.Float4.ZERO,0));
         previousSeats.clear();
         geodes[slot]=new GeodeRoster(frame.id(),seats);
     }
@@ -311,9 +318,11 @@ public final class StormNativeInputs {
         var captures=active?ColumnSnapshotClient.INSTANCE.reserveNativeCaptures():List.<ColumnSnapshotClient.NativeCapture>of();
         boolean featherImpacts=active&&com.iridium126.createmanaindustry.client.particles.engine.AllayFeatherGpu.INSTANCE.needsPlayers();
         var edits=active?StormCollisionRuntime.terrainEdits():StormTerrainEdits.EMPTY;
+        var moving=active?StormCollisionRuntime.movingTerrain():StormMovingTerrain.EMPTY;
         if(active)appendGeodes(population);
         journal.appendWorldSample(gameTime,p,pending,terrain,contact,projectedSequence,samples,positionSnapshot,geometry,captures,
-                featherImpacts,edits==lastEdits?null:edits);
+                featherImpacts,edits==lastEdits?null:edits,moving.active(),moving.changesFrom(lastMoving));
+        if(moving.active())lastMoving=moving;
         lastEdits=edits;
         if(positionSnapshot)lastPositionSnapshot=tick;
         pending.clear();
