@@ -25,7 +25,7 @@ public final class RiftMountPersistence {
     public static void write(ServerPlayer player,CompoundTag output) {
         if(!separate(player)||player.getVehicle()==null)return;
         Entity root=player.getRootVehicle(),vehicle=player.getVehicle();CompoundTag ride=new CompoundTag();ride.putUUID("Root",root.getUUID());ride.putUUID("Vehicle",vehicle.getUUID());ride.putInt("Order",vehicle.getPassengers().indexOf(player));ride.putString("Dimension",player.level().dimension().location().toString());ride.putInt("ChunkX",root.chunkPosition().x);ride.putInt("ChunkZ",root.chunkPosition().z);
-        if(net.neoforged.fml.ModList.get().isLoaded("sable"))Sable.structure(player,root,ride);
+        if(CreateManaIndustry.SABLE_ACTIVE)Sable.structure(player,root,ride);
         if(net.neoforged.fml.ModList.get().isLoaded("create"))Create.write(player,vehicle,ride);
         output.put(RIDE,ride);
     }

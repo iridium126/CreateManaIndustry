@@ -1,5 +1,6 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
+import com.iridium126.createmanaindustry.content.kinetics.amethystthruster.AmethystThrusterBlock;
 import com.iridium126.createmanaindustry.mixin.allaystorm.StormGeodeFeaturesAccessor;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -163,7 +164,8 @@ final class StormGeodeSeed {
     static byte material(BlockState block) {
         if (block.is(Blocks.SMOOTH_BASALT)) return 1;
         if (block.is(Blocks.CALCITE)) return 2;
-        if (block.is(Blocks.AMETHYST_BLOCK) || block.is(Blocks.BUDDING_AMETHYST)) return 3;
+        if (block.is(Blocks.AMETHYST_BLOCK) || block.is(Blocks.BUDDING_AMETHYST)
+                || block.getBlock() instanceof AmethystThrusterBlock) return 3;
         return 0;
     }
 

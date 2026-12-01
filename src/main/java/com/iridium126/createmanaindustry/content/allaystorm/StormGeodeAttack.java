@@ -2,6 +2,7 @@ package com.iridium126.createmanaindustry.content.allaystorm;
 
 import static com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.*;
 
+import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -22,7 +23,6 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.fml.ModList;
 
 /** Server-owned construction, rigid-body control, and attack lifecycle for one storm. */
 final class StormGeodeAttack {
@@ -117,7 +117,7 @@ final class StormGeodeAttack {
     private StormGeodeData data() { return StormGeodeData.get(level.getServer()); }
 
     boolean available() {
-        return ModList.get().isLoaded("sable") && ServerConfig.stormGeodeMaxSublevels > 0
+        return CreateManaIndustry.SABLE_ACTIVE && ServerConfig.stormGeodeMaxSublevels > 0
                 && StormBlast.permitsTerrain(level) && StormGeodeSable.ready(level);
     }
 
@@ -166,7 +166,7 @@ final class StormGeodeAttack {
             site.closeTickets();
             site.releaseReservation();
         }
-        if (ModList.get().isLoaded("sable")) StormGeodeSable.unload(level);
+        if (CreateManaIndustry.SABLE_ACTIVE) StormGeodeSable.unload(level);
         active.clear();
     }
 

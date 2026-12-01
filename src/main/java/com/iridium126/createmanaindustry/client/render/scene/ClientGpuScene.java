@@ -9,12 +9,14 @@ import com.iridium126.createmanaindustry.client.greattrick.sharedfate.SharedFate
 import com.iridium126.createmanaindustry.client.greattrick.partition.PartitionGpu;
 import com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime;
 import com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers;
+import com.iridium126.createmanaindustry.client.render.amethystthruster.AmethystThrusterPlumes;
 import com.iridium126.createmanaindustry.infrastructure.config.ClientConfig;
 
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import com.iridium126.createmanaindustry.client.particles.interaction.ModelInteractionRuntime;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms;
@@ -93,6 +95,7 @@ public final class ClientGpuScene {
     // ------------------------------------------------------------------
 
     private final ParticleFrameLatch levelFrame = new ParticleFrameLatch();
+    private final AmethystThrusterPlumes thrusterPlumes = new AmethystThrusterPlumes();
     private final com.iridium126.createmanaindustry.client.gpu.frame.GpuFrameCoordinator frameCoordinator =
             new com.iridium126.createmanaindustry.client.gpu.frame.GpuFrameCoordinator();
     private final GpuComputeState computeState = new GpuComputeState(false,true);
@@ -317,7 +320,14 @@ public final class ClientGpuScene {
     public com.iridium126.createmanaindustry.client.gpu.frame.GpuFrameCoordinator.Publication publication() {
         return currentFrameReady()?frameCoordinator.publication():null;
     }
+    public void drawThrusterPlumes(RenderLevelStageEvent event) {
+        var mc = Minecraft.getInstance();
+        if (event.getCamera() != mc.gameRenderer.getMainCamera()
+                || levelFrame.active() && (!levelFrame.primary() || frameLevel != mc.level)) return;
+        thrusterPlumes.render(event);
+    }
     public void requestProgramRebuild() {
+        thrusterPlumes.close();
         simulationClock.reset();lastSimulation=previousSimulation=null;modelDisplay.close();ParticleBuffers.INSTANCE.clearDisplayResources();
         com.iridium126.createmanaindustry.client.render.shaderpack.IrisWorldEffects.reload();
         frameCoordinator.abort();frameArmed=false;
@@ -330,6 +340,7 @@ public final class ClientGpuScene {
         particles.reloadPrograms();
     }
     public void onLevelChanged() {
+        thrusterPlumes.resetWorld();
         simulationClock.reset();lastSimulation=previousSimulation=null;modelDisplay.close();ParticleBuffers.INSTANCE.clearDisplayResources();
         if(CreateManaIndustry.IRISVEIL_ACTIVE)com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook.invalidatePrograms();
         com.iridium126.createmanaindustry.client.render.shaderpack.IrisWorldEffects.clear();
@@ -345,6 +356,7 @@ public final class ClientGpuScene {
         particles.resetWorld();
     }
     public void close() {
+        thrusterPlumes.close();
         simulationClock.reset();lastSimulation=previousSimulation=null;modelDisplay.close();ParticleBuffers.INSTANCE.clearDisplayResources();
         com.iridium126.createmanaindustry.client.render.shaderpack.IrisWorldEffects.clear();
         com.iridium126.createmanaindustry.client.allaystorm.visual.StormVisualFrame.clear();

@@ -1,5 +1,6 @@
 package com.iridium126.createmanaindustry.content.allaystorm.rift;
 
+import com.iridium126.createmanaindustry.CreateManaIndustry;
 import net.minecraft.world.entity.Entity;
 import net.neoforged.fml.ModList;
 
@@ -7,15 +8,15 @@ import net.neoforged.fml.ModList;
 public final class VehicleTransferAdapters {
     private VehicleTransferAdapters(){}
     public record Association(java.util.UUID root,java.util.UUID structure){}
-    public static Association association(Entity member){return new Association(member.getRootVehicle().getUUID(),ModList.get().isLoaded("sable")?SableBoundary.association(member):null);}
-    public static void maintenance(){if(ModList.get().isLoaded("sable"))SableBoundary.poll();}
-    public static void stopping(net.minecraft.server.MinecraftServer server){if(ModList.get().isLoaded("sable"))SableBoundary.stopping(server);}
-    public static void clear(){if(ModList.get().isLoaded("sable"))SableBoundary.clear();}
-    public static void freezeRecovery(net.minecraft.server.MinecraftServer server){if(ModList.get().isLoaded("sable"))SableBoundary.freezeRecovery(server);}
-    public static boolean plot(net.minecraft.server.level.ServerLevel level,net.minecraft.world.level.ChunkPos pos){return ModList.get().isLoaded("sable")&&SableBoundary.plot(level,pos);}
-    public static boolean occupied(net.minecraft.server.level.ServerLevel level,net.minecraft.world.phys.AABB box,java.util.Set<java.util.UUID> ignored){return ModList.get().isLoaded("sable")&&SableBoundary.occupied(level,box,ignored);}
+    public static Association association(Entity member){return new Association(member.getRootVehicle().getUUID(),CreateManaIndustry.SABLE_ACTIVE?SableBoundary.association(member):null);}
+    public static void maintenance(){if(CreateManaIndustry.SABLE_ACTIVE)SableBoundary.poll();}
+    public static void stopping(net.minecraft.server.MinecraftServer server){if(CreateManaIndustry.SABLE_ACTIVE)SableBoundary.stopping(server);}
+    public static void clear(){if(CreateManaIndustry.SABLE_ACTIVE)SableBoundary.clear();}
+    public static void freezeRecovery(net.minecraft.server.MinecraftServer server){if(CreateManaIndustry.SABLE_ACTIVE)SableBoundary.freezeRecovery(server);}
+    public static boolean plot(net.minecraft.server.level.ServerLevel level,net.minecraft.world.level.ChunkPos pos){return CreateManaIndustry.SABLE_ACTIVE&&SableBoundary.plot(level,pos);}
+    public static boolean occupied(net.minecraft.server.level.ServerLevel level,net.minecraft.world.phys.AABB box,java.util.Set<java.util.UUID> ignored){return CreateManaIndustry.SABLE_ACTIVE&&SableBoundary.occupied(level,box,ignored);}
     public static VehicleTransferAdapter select(Entity member) {
-        if(ModList.get().isLoaded("sable")) {
+        if(CreateManaIndustry.SABLE_ACTIVE) {
             VehicleTransferAdapter adapter=SableBoundary.select(member);if(adapter!=null)return adapter;
         }
         if(ModList.get().isLoaded("create"))return new CreateVehicleTransferAdapter();

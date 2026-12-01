@@ -100,7 +100,7 @@ final class AllvrSanctuaryGenerator {
         });
     }
 
-    private BlockState structureState(int symbol, int x, int y, int z) {
+    BlockState structureState(int symbol, int x, int y, int z) {
         if (symbol == SanctuaryNetwork.CLEAR) return AIR;
         long randomSeed=BlockStateVariants.coordinateSeed(seed, x, y, z);
         if(symbol==SanctuaryNetwork.ROPE) {

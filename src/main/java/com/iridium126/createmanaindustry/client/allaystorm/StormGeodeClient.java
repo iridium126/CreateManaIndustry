@@ -4,6 +4,7 @@ import static com.iridium126.createmanaindustry.content.allaystorm.StormGeodePac
 import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.SAMPLER_STORM_GEODE;
 import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.STORM_GEODE_SLOTS;
 
+import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames;
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuReadbackBuffer;
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands;
@@ -20,7 +21,6 @@ import java.util.List;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.joml.Quaternionf;
 import org.lwjgl.BufferUtils;
@@ -55,7 +55,7 @@ public final class StormGeodeClient {
 
     public void accept(Frame frame) {
         var level = Minecraft.getInstance().level;
-        if (level == null || !ModList.get().isLoaded("sable")
+        if (level == null || !CreateManaIndustry.SABLE_ACTIVE
                 || !level.dimension().location().equals(frame.identity().dimension())) return;
         if (frame.phase() == IMPACT || frame.phase() == LAUNCH) StormGeodeEffects.accept(frame);
         if (frame.phase() == IMPACT) return;
@@ -95,7 +95,7 @@ public final class StormGeodeClient {
     public boolean active() { return slots > 0; }
 
     static Vec3 bodyCenter(UUID body, float partial) {
-        if (!ModList.get().isLoaded("sable")) return null;
+        if (!CreateManaIndustry.SABLE_ACTIVE) return null;
         var pose = ClientSable.pose(Minecraft.getInstance(), body, partial);
         return pose == null ? null : pose.center;
     }

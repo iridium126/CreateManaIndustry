@@ -40,7 +40,7 @@ public final class PackageChainSpace {
     public static Frame stationary(BlockPos conveyor){var origin=Vec3.atCenterOf(conveyor);return new Frame(null,origin,origin,new Vec3(1,0,0),new Vec3(0,1,0),new Vec3(0,0,1));}
     /** Runtime presence gate is outside the typed optional class, including dedicated servers. */
     public static Bridge optionalBridge(boolean loaded){return loaded?new PackageSableChainSpace():null;}
-    private static final class Optional {static final Bridge BRIDGE=optionalBridge(net.neoforged.fml.ModList.get().isLoaded("sable"));}
+    private static final class Optional {static final Bridge BRIDGE=optionalBridge(com.iridium126.createmanaindustry.CreateManaIndustry.SABLE_ACTIVE);}
     public static Frame capture(Level level,BlockPos conveyor) {
         if(level==null)return null;
         return Optional.BRIDGE==null?stationary(conveyor):Optional.BRIDGE.capture(level,conveyor);

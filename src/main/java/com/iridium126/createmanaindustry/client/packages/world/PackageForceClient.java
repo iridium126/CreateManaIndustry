@@ -16,7 +16,6 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.scores.Team;
-import net.neoforged.fml.ModList;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -41,7 +40,7 @@ public final class PackageForceClient implements AutoCloseable {
     private static final Map<ClientLevel,Sources> worlds=new IdentityHashMap<>();
     interface OptionalBridge {PackageForceScene.Source entity(PackageForceScene.Source source,Entity entity);PackageForceScene.Source fan(PackageForceScene.Source source,AirCurrent fan);PackageForceScene.Source nozzle(PackageForceScene.Source source,NozzleBlockEntity nozzle);}
     static OptionalBridge optionalBridge(boolean loaded){return loaded?new PackageSableForceSources():null;}
-    private static OptionalBridge bridge(Sources sources){if(!sources.bridgeResolved){sources.bridge=optionalBridge(ModList.get().isLoaded("sable"));sources.bridgeResolved=true;}return sources.bridge;}
+    private static OptionalBridge bridge(Sources sources){if(!sources.bridgeResolved){sources.bridge=optionalBridge(CreateManaIndustry.SABLE_ACTIVE);sources.bridgeResolved=true;}return sources.bridge;}
     private final ClientLevel level;
     private final ExecutorService worker=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"CMI package force BVH");t.setDaemon(true);return t;});
     private final ArrayList<PackageForceScene.Source> captured=new ArrayList<>();

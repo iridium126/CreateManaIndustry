@@ -4,7 +4,10 @@ import com.iridium126.createmanaindustry.infrastructure.config.ExperimentalStart
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig.HexJitMode;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Predicate;
+import java.util.function.Function;
+import net.neoforged.neoforgespi.language.IModFileInfo;
+import org.apache.maven.artifact.versioning.ArtifactVersion;
+import org.apache.maven.artifact.versioning.DefaultArtifactVersion;
 
 /** Manifest packages own their default rule. Exact entries cover cross-feature hooks. */
 enum MixinGroups {
@@ -21,7 +24,7 @@ enum MixinGroups {
     FEATHER_SHADOWS(true, "iris", "sodium"),
     VOXY(true, "voxy"),
     JEI(true, "jei"),
-    RIFT_SABLE(false, "sable"),
+    SABLE(false, "sable"),
     SABLE_COLLISION_CLIENT(true, "sable"),
     PACKAGE_SERVER(false, "create"),
     PACKAGE_SHARED(false, "create"),
@@ -30,11 +33,14 @@ enum MixinGroups {
     PACKAGE_SABLE(true, "create", "sable");
 
     static final String ROOT = "com.iridium126.createmanaindustry.mixin.";
+    /** Mirrors each feature's runtime version gate; keep in sync with CreateManaIndustry.SABLE_ACTIVE. */
+    private static final Map<String, ArtifactVersion> MIN_VERSIONS = Map.of(
+            "sable", new DefaultArtifactVersion("2.0.6"));
     private static final Map<String, MixinGroups> PACKAGES = Map.ofEntries(
             Map.entry("", CORE),
             Map.entry("allaystorm", CORE),
             Map.entry("allaystorm.create", CORE),
-            Map.entry("allaystorm.sable", RIFT_SABLE),
+            Map.entry("allaystorm.sable", SABLE),
             Map.entry("allvr", CORE),
             Map.entry("basin", CORE),
             Map.entry("bnb", BITS_AND_BOBS),
@@ -109,8 +115,16 @@ enum MixinGroups {
         return EXCEPTIONS.keySet();
     }
 
-    boolean enabled(boolean client, Settings settings, Predicate<String> isLoaded) {
-        if ((clientOnly && !client) || !mods.stream().allMatch(isLoaded)) return false;
+    boolean enabled(boolean client, Settings settings, Function<String, IModFileInfo> modFile) {
+        if (clientOnly && !client) return false;
+        for (var mod : mods) {
+            var file = modFile.apply(mod);
+            if (file == null) return false;
+            var minVersion = MIN_VERSIONS.get(mod);
+            if (minVersion != null && file.getMods().stream()
+                    .filter(info -> info.getModId().equals(mod))
+                    .noneMatch(info -> info.getVersion().compareTo(minVersion) >= 0)) return false;
+        }
         return switch (this) {
             case HEX_JIT -> settings.hexJitMode() != HexJitMode.OFF;
             case PACKAGE_SERVER -> settings.serverPackages();
