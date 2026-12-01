@@ -15,6 +15,10 @@
     "createmanaindustry:andesite_encased_mana_cogwheel",
     "createmanaindustry:brass_encased_mana_cogwheel",
     {
+      "id": "createmanaindustry:amethyst_thruster",
+      "required": false
+    },
+    {
       "id": "createmanaindustry:kinetic_mana_generator",
       "required": false
     }

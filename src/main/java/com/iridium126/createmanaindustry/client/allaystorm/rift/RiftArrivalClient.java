@@ -44,7 +44,7 @@ public final class RiftArrivalClient {
         if(!available.keySet().containsAll(packet.trackedEntities()))return false;
         for(var edge:packet.mounts()) {var passenger=available.get(edge.passenger());var vehicle=available.get(edge.vehicle());if(passenger==null||vehicle==null||passenger.getVehicle()!=vehicle||vehicle.getPassengers().indexOf(passenger)!=edge.order())return false;}
         if(packet.trackedStructures().isEmpty())return true;
-        return net.neoforged.fml.ModList.get().isLoaded("sable")&&SableTracking.ready(packet.trackedStructures());
+        return CreateManaIndustry.SABLE_ACTIVE&&SableTracking.ready(packet.trackedStructures());
     }
     private static final class SableTracking {
         static boolean ready(List<UUID> expected) {

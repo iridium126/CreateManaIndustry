@@ -12,6 +12,7 @@ import com.iridium126.createmanaindustry.infrastructure.data.CMIRegistrateExtens
 import com.iridium126.createmanaindustry.content.fluids.condenser.CondenserBlock;
 import com.iridium126.createmanaindustry.content.fluids.condenser.WeatheringCondenserBlock;
 import com.iridium126.createmanaindustry.content.kinetics.depositionlid.DepositionLidBlock;
+import com.iridium126.createmanaindustry.content.kinetics.amethystthruster.AmethystThrusterBlock;
 import com.iridium126.createmanaindustry.content.kinetics.depositionlid.DepositionLidCTBehaviour;
 import com.iridium126.createmanaindustry.content.kinetics.kineticatomizer.KineticAtomizerBlock;
 import com.iridium126.createmanaindustry.content.kinetics.kineticmanagenerator.KineticManaGeneratorBlock;
@@ -28,6 +29,7 @@ import com.simibubi.create.foundation.data.ModelGen;
 import com.simibubi.create.foundation.data.SharedProperties;
 import com.simibubi.create.foundation.data.TagGen;
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
+import com.tterrag.registrate.builders.BlockBuilder;
 import com.tterrag.registrate.providers.RegistrateRecipeProvider;
 import com.tterrag.registrate.util.entry.BlockEntry;
 import com.tterrag.registrate.util.entry.ItemEntry;
@@ -47,6 +49,7 @@ import net.minecraft.data.recipes.ShapedRecipeBuilder;
 import net.minecraft.data.recipes.ShapelessRecipeBuilder;
 
 public final class CMIBlocks {
+    public static BlockEntry<AmethystThrusterBlock> AMETHYST_THRUSTER;
     public static BlockEntry<KineticManaGeneratorBlock> KINETIC_MANA_GENERATOR;
 
     public static final BlockEntry<AllayBurnerBlock> ALLAY_BURNER = REGISTRATE
@@ -222,15 +225,15 @@ public final class CMIBlocks {
 
     private static BlockEntry<RotatedPillarBlock> crystalLog(String name,
             Block vanillaProperties, String lang, String sideTexture, String endTexture) {
-        return REGISTRATE.block(name, RotatedPillarBlock::new)
+        var builder = REGISTRATE.block(name, RotatedPillarBlock::new)
                 .initialProperties(() -> vanillaProperties)
                 .tag(BlockTags.LOGS)
                 .tag(BlockTags.LOGS_THAT_BURN)
                 .transform(TagGen.axeOnly())
                 .blockstate((c, p) -> p.axisBlock(c.get(),
-                        p.modLoc(sideTexture), p.modLoc(endTexture)))
-                .loot((p, block) -> p.dropSelf(block))
-                .item()
+                        p.modLoc(sideTexture), p.modLoc(endTexture)));
+        conditionalHexcastingLoot(builder, name);
+        return builder.item()
                 .tag(ItemTags.LOGS)
                 .tag(ItemTags.LOGS_THAT_BURN)
                 .build()
@@ -241,15 +244,15 @@ public final class CMIBlocks {
     private static BlockEntry<RotatedPillarBlock> crystalWood(String name,
             Block vanillaProperties, BlockEntry<RotatedPillarBlock> source, String lang,
             String texture) {
-        return REGISTRATE.block(name, RotatedPillarBlock::new)
+        var builder = REGISTRATE.block(name, RotatedPillarBlock::new)
                 .initialProperties(() -> vanillaProperties)
                 .tag(BlockTags.LOGS)
                 .tag(BlockTags.LOGS_THAT_BURN)
                 .transform(TagGen.axeOnly())
                 .blockstate((c, p) -> p.axisBlock(c.get(),
-                        p.modLoc(texture), p.modLoc(texture)))
-                .loot((p, block) -> p.dropSelf(block))
-                .item()
+                        p.modLoc(texture), p.modLoc(texture)));
+        conditionalHexcastingLoot(builder, name);
+        return builder.item()
                 .tag(ItemTags.LOGS)
                 .tag(ItemTags.LOGS_THAT_BURN)
                 .build()
@@ -264,6 +267,18 @@ public final class CMIBlocks {
                         .save(p, CreateManaIndustry.modLoc(c.getName())))
                 .lang(lang)
                 .register();
+    }
+
+    /**
+     * The log family is only registered while Hexcasting is installed, so its
+     * generated loot tables carry the same mod-loaded condition. Regenerating
+     * them through this project-owned provider keeps the condition in place
+     * across runData instead of losing a hand-added one.
+     */
+    private static <T extends Block, P> void conditionalHexcastingLoot(BlockBuilder<T, P> builder, String name) {
+        CMIRegistrateExtensions.conditionalLoot(builder,
+                CMIRegistrateExtensions.blockSelfDropLoot(CreateManaIndustry.modLoc(name)),
+                CMIRegistrateExtensions.hexcastingCondition());
     }
 
     /**
@@ -335,6 +350,21 @@ public final class CMIBlocks {
     }
 
     public static void register() {
+        if (CreateManaIndustry.SABLE_ACTIVE || CreateManaIndustry.DATAGEN) {
+            AMETHYST_THRUSTER = REGISTRATE.block("amethyst_thruster", AmethystThrusterBlock::new)
+                    .initialProperties(() -> Blocks.BUDDING_AMETHYST)
+                    .properties(properties -> properties.noLootTable())
+                    .transform(builder -> CMIRegistrateExtensions.optionalBlockTags(builder,
+                            BlockTags.MINEABLE_WITH_PICKAXE, BlockTags.CRYSTAL_SOUND_BLOCKS))
+                    .blockstate(CMIRegistrateExtensions.northFrontCubeBlock(
+                            "block/amethyst_thruster", "block/budding_amethyst"))
+                    .lang("Amethyst Thruster")
+                    .item()
+                    .model((ctx, provider) -> provider.withExistingParent(ctx.getName(),
+                            provider.modLoc("block/" + ctx.getName())))
+                    .build()
+                    .register();
+        }
         if (CreateManaIndustry.HEX_ACTIVE) {
             registerHexcastingBlocks();
         }

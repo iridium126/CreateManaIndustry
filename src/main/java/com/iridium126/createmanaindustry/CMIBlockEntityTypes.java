@@ -5,6 +5,7 @@ import static com.iridium126.createmanaindustry.CreateManaIndustry.REGISTRATE;
 import com.iridium126.createmanaindustry.content.burner.AllayBurnerBlockEntity;
 import com.iridium126.createmanaindustry.content.burner.AllayBurnerRenderer;
 import com.iridium126.createmanaindustry.content.fluids.condenser.CondenserBlockEntity;
+import com.iridium126.createmanaindustry.content.kinetics.amethystthruster.AmethystThrusterBlockEntity;
 import com.iridium126.createmanaindustry.content.kinetics.depositionlid.DepositionLidBlockEntity;
 import com.iridium126.createmanaindustry.content.kinetics.kineticatomizer.KineticAtomizerBlockEntity;
 import com.iridium126.createmanaindustry.content.kinetics.kineticatomizer.KineticAtomizerRenderer;
@@ -18,6 +19,7 @@ import com.simibubi.create.content.kinetics.base.SingleAxisRotatingVisual;
 import com.tterrag.registrate.util.entry.BlockEntityEntry;
 
 public final class CMIBlockEntityTypes {
+    public static BlockEntityEntry<AmethystThrusterBlockEntity> AMETHYST_THRUSTER;
     public static BlockEntityEntry<KineticManaGeneratorBlockEntity> KINETIC_MANA_GENERATOR;
 
     public static final BlockEntityEntry<AllayBurnerBlockEntity> ALLAY_BURNER = REGISTRATE
@@ -62,6 +64,11 @@ public final class CMIBlockEntityTypes {
     private CMIBlockEntityTypes() {}
 
     public static void register() {
+        if (CreateManaIndustry.SABLE_ACTIVE) {
+            AMETHYST_THRUSTER = REGISTRATE.blockEntity("amethyst_thruster", AmethystThrusterBlockEntity::new)
+                    .validBlocks(CMIBlocks.AMETHYST_THRUSTER)
+                    .register();
+        }
         if (CreateManaIndustry.TRICKSTER_ACTIVE) {
             KINETIC_MANA_GENERATOR = REGISTRATE
                     .blockEntity("kinetic_mana_generator", KineticManaGeneratorBlockEntity::new)

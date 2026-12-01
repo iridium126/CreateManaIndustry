@@ -496,7 +496,7 @@ public final class PackageWorldRuntime {
     }
     private void openChains(long epoch,Function<String,String> sources) {
         int capacity=Math.min(131072,pool.capacity());
-        chainFrames=new PackageChainFrameScene(level,131072,ox,oy,oz,sources,net.neoforged.fml.ModList.get().isLoaded("sable"));
+        chainFrames=new PackageChainFrameScene(level,131072,ox,oy,oz,sources,com.iridium126.createmanaindustry.CreateManaIndustry.SABLE_ACTIVE);
         chainFrames.beginFrame(renderFrame);
         chainTracks=new PackageChainTrackGpu(capacity,131072,1_048_576,sources);
         chainChannel=new PackageChainEventChannel(chainTracks,epoch,1,PackageAuthorityClient.encoder(),new PackageChainEventChannel.Transport() {

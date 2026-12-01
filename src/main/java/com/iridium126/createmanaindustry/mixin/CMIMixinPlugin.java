@@ -34,7 +34,7 @@ public final class CMIMixinPlugin implements IMixinConfigPlugin {
 
     private static boolean enabled(MixinGroups group) {
         return group.enabled(FMLLoader.getDist() == Dist.CLIENT, ExperimentalStartup.settings(),
-                mod -> FMLLoader.getLoadingModList().getModFileById(mod) != null);
+                mod -> FMLLoader.getLoadingModList().getModFileById(mod));
     }
 
     @Override

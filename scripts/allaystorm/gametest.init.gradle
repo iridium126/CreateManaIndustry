@@ -23,7 +23,9 @@ gradle.projectsEvaluated {
         }
         p.tasks.named('runGameTestServer', JavaExec).configure {
             dependsOn(sable)
-            systemProperty(mode == 'runtime' ? 'cmi.geode.requireTerrainFilter' : 'cmi.geode.expectTerrainFallback', 'true')
+            // Legacy Sable is below the integration gate and must behave like an absent install.
+            if (mode == 'runtime') systemProperty 'cmi.geode.requireTerrainFilter', 'true'
+            else if (!legacy) systemProperty 'cmi.geode.expectTerrainFallback', 'true'
             if (disabled) systemProperty 'cmi.geode.sableExtension', 'false'
         }
     }
