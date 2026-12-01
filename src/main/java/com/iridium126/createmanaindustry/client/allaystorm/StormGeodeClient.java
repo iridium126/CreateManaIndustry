@@ -45,7 +45,10 @@ public final class StormGeodeClient {
     private static final class Site {
         Frame frame;
         List<Seat> seats;
-        Site(Frame frame) { this.frame = frame; seats = frame.seats(); }
+        Site(Frame frame) {
+            this.frame = frame;
+            seats = frame.seats();
+        }
     }
 
     private StormGeodeClient() {}
@@ -117,13 +120,15 @@ public final class StormGeodeClient {
             var pose = sampleBody(frame, game, 1);
             inputs.geode(slot, frame, site.seats, pose == null ? 0 : frame.phase(),
                     pose == null ? frame.center() : pose.center, pose == null ? frame.center() : pose.anchor,
-                    pose == null ? new Quaternionf() : pose.rotation, pose == null ? Vec3.ZERO : pose.velocity,
+                    frame.ringOffset(), pose == null ? new Quaternionf() : pose.rotation,
+                    pose == null ? Vec3.ZERO : pose.velocity,
                     pose == null ? Vec3.ZERO : pose.angularVelocity);
         }
     }
 
     private static Pose sampleBody(Frame frame, Minecraft game, float partial) {
-        if (frame.phase() == GATHER) return new Pose(frame.center(), frame.center(), new Quaternionf(), Vec3.ZERO, Vec3.ZERO);
+        if (frame.body() == null)
+            return new Pose(frame.center(), frame.naturalAnchor(), new Quaternionf(), Vec3.ZERO, Vec3.ZERO);
         return ClientSable.pose(game, frame.body(), partial);
     }
 
@@ -160,10 +165,14 @@ public final class StormGeodeClient {
         if (dirty) {
             for (int i = 0; i < MEMBER_BYTES; i += 16) memberUpload.putInt(i + 12, 0);
             for (int i = 0; i < SITES; i++) if (sites[i] != null) {
-                for (Seat seat : sites[i].seats) {
+                var seats = sites[i].seats;
+                for (int index = 0; index < seats.size(); index++) {
+                    Seat seat = seats.get(index);
                     int at = seat.member() * 16;
+                    // bits 0..7 site slot, 8..15 sector, 16..31 stable seat lane (ring staging)
                     memberUpload.putFloat(at, (float) seat.local().x).putFloat(at + 4, (float) seat.local().y)
-                            .putFloat(at + 8, (float) seat.local().z).putInt(at + 12, (i + 1) | (seat.sector() << 8));
+                            .putFloat(at + 8, (float) seat.local().z)
+                            .putInt(at + 12, (i + 1) | (seat.sector() << 8) | (index << 16));
                 }
             }
             GpuReplayCommands.namedBufferSubData(buffer, 0, memberUpload);
@@ -179,15 +188,18 @@ public final class StormGeodeClient {
             }
             Frame frame = site.frame;
             var pose = sampleBody(frame, game, partial);
-            gather |= frame.phase() == GATHER;
+            gather |= frame.phase() == GATHER && pose != null;
             vector(pose == null ? frame.center() : pose.center, frame.radius());
-            vector(frame.entrance(), pose == null ? 0 : frame.phase());
+            // at+4.xyz carries the body-relative ring origin; .w stays the phase.
+            vector(frame.ringOffset(), pose == null ? 0 : frame.phase());
             Vec3 anchor = pose == null ? frame.center() : pose.anchor;
             siteUpload.putFloat((float) anchor.x).putFloat((float) anchor.y).putFloat((float) anchor.z).putInt(frame.id());
             if (pose == null) siteUpload.putFloat(0).putFloat(0).putFloat(0).putFloat(1);
             else siteUpload.putFloat(pose.rotation.x).putFloat(pose.rotation.y).putFloat(pose.rotation.z).putFloat(pose.rotation.w);
-            vector(pose == null ? Vec3.ZERO : pose.velocity, frame.gatherHeight());
-            vector(pose == null ? Vec3.ZERO : pose.angularVelocity, 0);
+            // The velocity row's spare component stores the excavated shaft mouth height.
+            vector(pose == null ? Vec3.ZERO : pose.velocity, (float) frame.entrance().y);
+            // at+20.w carries the shaft radius: ring staging must stay inside the carved column.
+            vector(pose == null ? Vec3.ZERO : pose.angularVelocity, frame.shaftRadius());
         }
         GpuReplayCommands.namedBufferSubData(buffer, MEMBER_BYTES, siteUpload.flip());
         return gather;

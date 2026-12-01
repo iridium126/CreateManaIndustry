@@ -14,23 +14,11 @@
     float collideMode = matMotion.y;
     if(!swept&&cmiStormVoxel&&isModel&&collideMode>.5){
         swept=true;
-        if(cmiStormAirSweep(pos,pos+vel*uDt))pos+=vel*uDt;
-        else{
-        CmiStormBody body=cmiStormBody(pos);
-        cmiStormMissing=cmiStormMissing||!body.complete;
-        if(body.occupied){cmiStormEmbedded=true;cmiTerrainClipped=true;cmiContactSweepValid=false;vel=vec3(0);}
-        else{
-            float span=max(abs(vel.x),max(abs(vel.y),abs(vel.z)))*uDt;
-            int steps=1+int(clamp(span/.5,0.,15.));float step=uDt/float(steps);
-            for(int i=0;i<steps;i++)for(int axis=0;axis<3;axis++){
-                float movement=vel[axis]*step;if(movement==0.)continue;
-                vec3 next=pos;next[axis]+=movement;CmiStormBody probe=cmiStormBody(next);
-                cmiStormMissing=cmiStormMissing||!probe.complete;
-                if(probe.occupied){cmiTerrainClipped=true;vel[axis]=0.;if(axis==1&&movement<0.)landed=true;}
-                else pos=next;
-            }
-        }
-        }
+        uint flags=cmiStormSweepBody(pos,vel,uDt);
+        cmiStormMissing=cmiStormMissing||(flags&CMI_STORM_SWEEP_UNKNOWN)!=0u;
+        cmiTerrainClipped=cmiTerrainClipped||(flags&CMI_STORM_SWEEP_BLOCKED)!=0u;
+        landed=(flags&CMI_STORM_SWEEP_DOWN)!=0u;
+        if((flags&CMI_STORM_SWEEP_EMBEDDED)!=0u){cmiStormEmbedded=true;cmiContactSweepValid=false;}
     }else if (!swept&&(cmiStormVoxel||uCollisionOn == 1) && collideMode > 0.5) {
         // Slice selection is position-owned, not emitter-owned: the first baked
         // volume that CONTAINS the particle wins (presence gates unbuilt

@@ -1,6 +1,7 @@
 package com.iridium126.createmanaindustry.client.particles.command;
 
 import com.iridium126.createmanaindustry.CreateManaIndustry;
+import com.iridium126.createmanaindustry.client.allaystorm.StormGeodeEffects;
 import com.iridium126.createmanaindustry.client.particles.emitter.EmitterPresets;
 import com.iridium126.createmanaindustry.client.particles.emitter.EmitterSpec;
 import com.iridium126.createmanaindustry.client.particles.emitter.ManaBeamEmission;
@@ -46,6 +47,7 @@ import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
  * <pre>
  *   /cmi particle emit &lt;source&gt; &lt;amount&gt; [seconds|forever]
  *   /cmi particle emit mana_beam
+ *   /cmi particle emit storm_geode_impact [power]
  *   /cmi particle anim &lt;preset&gt; &lt;animation&gt;
  *   /cmi particle clear|packagepreview &lt;amount&gt;|status|budget &lt;ms&gt;
  *   /cmi particle profile [details|hardware status|frames|capture|on|off]
@@ -88,11 +90,21 @@ public final class CMIParticleCommand {
         event.getDispatcher().register(commandTree());
     }
 
+    /** {@code StormGeodeSeed.power} publishes 12..20 for a real impact; 16 is its midpoint. */
+    static final float GEODE_POWER_MIN = 12f, GEODE_POWER_MAX = 20f, GEODE_POWER_DEFAULT = 16f;
+    /** Fixed preview seed so repeated previews are identical; a real impact passes its site id. */
+    static final int GEODE_PREVIEW_SEED = 1;
+
     static LiteralArgumentBuilder<CommandSourceStack> commandTree() {
         return Commands.literal("cmi")
                         .then(Commands.literal("particle")
                         .then(Commands.literal("emit")
                                 .then(Commands.literal("mana_beam").executes(CMIParticleCommand::manaBeam))
+                                .then(Commands.literal("storm_geode_impact")
+                                        .executes(ctx -> geodeImpact(ctx, GEODE_POWER_DEFAULT))
+                                        .then(Commands.argument("power",
+                                                        FloatArgumentType.floatArg(GEODE_POWER_MIN, GEODE_POWER_MAX))
+                                                .executes(ctx -> geodeImpact(ctx, FloatArgumentType.getFloat(ctx, "power")))))
                                 .then(Commands.argument("source", StringArgumentType.word())
                                         .suggests(SOURCES)
                                         .then(Commands.argument("amount", IntegerArgumentType.integer(1, 4_000_000))
@@ -213,6 +225,30 @@ public final class CMIParticleCommand {
         CMIParticleEngine.INSTANCE.spawnManaBeam(level,
                 new ManaBeamEmission(origin, direction, distance, blocked ? hit.getDirection() : null));
         ok(ctx, "Mana beam queued.");
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int geodeImpact(CommandContext<CommandSourceStack> ctx, float power) {
+        // The impact burst owns its own world-effect program, so it needs no particle-engine pool.
+        Minecraft minecraft = Minecraft.getInstance();
+        var level = minecraft.level;
+        var player = minecraft.player;
+        if (level == null || player == null) {
+            fail(ctx, "A local player in a loaded level is required to preview a storm geode impact.");
+            return 0;
+        }
+        // Land like the real thing: the first block under the crosshair, else the source position.
+        Vec3 eye = player.getEyePosition();
+        Vec3 look = player.getLookAngle().normalize();
+        var hit = level.clip(new ClipContext(eye, eye.add(look.scale(16)), ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, player));
+        Vec3 point = hit.getType() == HitResult.Type.BLOCK ? hit.getLocation() : ctx.getSource().getPosition();
+        if (!StormGeodeEffects.impact(point, power, GEODE_PREVIEW_SEED)) {
+            fail(ctx, "Storm geode impact could not be queued.");
+            return 0;
+        }
+        ok(ctx, "Storm geode impact queued at " + String.format(java.util.Locale.ROOT, "%.2f %.2f %.2f",
+                point.x, point.y, point.z) + ", power " + power + ".");
         return Command.SINGLE_SUCCESS;
     }
 

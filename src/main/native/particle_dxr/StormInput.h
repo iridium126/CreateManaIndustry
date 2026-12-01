@@ -83,10 +83,12 @@ inline void validateHeader(const StormTick& input,size_t bytes,unsigned capacity
         ||input.playerCount>CMI_RESOURCE_STORM_PLAYER_LIMIT||input.positionSnapshot>1u
         ||input.columnCaptureCount>CMI_RESOURCE_STORM_COLUMN_CAPTURE_LIMIT
         ||input.featherImpacts>1u
-        ||input.terrainEditBytes>CMI_RESOURCE_STORM_TERRAIN_EDIT_MAX_BYTES||input.editReserved[0]||input.editReserved[1]||input.editReserved[2]
+        ||input.terrainEditBytes>CMI_RESOURCE_STORM_TERRAIN_EDIT_MAX_BYTES||input.editReserved
+        ||input.movingBytes>CMI_RESOURCE_STORM_MOVING_PATCH_BYTES||input.movingActive>1u
+        ||(!input.movingActive&&input.movingBytes)
         ||(input.positionSnapshot&&!input.playerCount)||(!(input.active&1u)&&(input.playerCount||input.columnCaptureCount))
         ||bytes!=sizeof(StormTick)+commandBytes(input.controls)+rowBytes(input.terrainRows)+cellBytes(input.terrainPages)
-            +playerBytes(input.playerCount)+input.terrainEditBytes)reject("layout or feedback counts");
+            +playerBytes(input.playerCount)+input.terrainEditBytes+input.movingBytes)reject("layout or feedback counts");
     if(input.active>7||(input.active&2u&&!domeStaged)||input.population>capacity||input.seed>0xffffffu||(!(input.active&1u)&&input.population)
         ||!std::isfinite(input.centerX)||std::abs(input.centerX)>31000000.f
         ||!std::isfinite(input.centerY)||std::abs(input.centerY)>31000000.f
@@ -227,6 +229,8 @@ inline void validatePayload(const StormTick& input,const unsigned char* commands
     }
     auto players=rows+rowBytes(input.terrainRows)+cellBytes(input.terrainPages);
     validateStormTerrainEdits(players+playerBytes(input.playerCount),input.terrainEditBytes);
+    visitStormMoving(players+playerBytes(input.playerCount)+input.terrainEditBytes,input.movingBytes,
+            [](size_t,const unsigned char*,size_t){});
     for(unsigned i=0;i<input.playerCount;i++){
         float4 row;std::memcpy(&row,players+playerBytes(i),sizeof(row));
         if(!targetPointValid(row)||!std::isfinite(row.w)||std::abs(row.w-row.y)>8.f)

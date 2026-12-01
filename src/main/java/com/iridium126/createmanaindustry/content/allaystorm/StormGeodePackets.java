@@ -22,8 +22,10 @@ public final class StormGeodePackets {
 
     public record Seat(int member, Vec3 local, int sector) {}
 
+    /** Seat and ring offsets use the natural anchor or, for a body, the Sable plot anchor. */
     public record Frame(StormIdentity identity, int id, int phase, UUID body, Vec3 center,
-                        Vec3 entrance, float radius, float power, float gatherHeight, List<Seat> seats)
+                        Vec3 entrance, Vec3 naturalAnchor, Vec3 ringOffset, float radius, float shaftRadius,
+                        float power, List<Seat> seats)
             implements CustomPacketPayload {
         public static final Type<Frame> TYPE = new Type<>(key("storm_geode"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Frame> CODEC =
@@ -58,9 +60,11 @@ public final class StormGeodePackets {
         if (packet.body != null) out.writeUUID(packet.body);
         vec(out, packet.center);
         vec(out, packet.entrance);
+        vec(out, packet.naturalAnchor);
+        vec(out, packet.ringOffset);
         out.writeFloat(packet.radius);
+        out.writeFloat(packet.shaftRadius);
         out.writeFloat(packet.power);
-        out.writeFloat(packet.gatherHeight);
         out.writeVarInt(packet.seats.size());
         for (Seat seat : packet.seats) {
             out.writeVarInt(seat.member);
@@ -75,12 +79,13 @@ public final class StormGeodePackets {
         var identity = identity(in);
         int id = in.readVarInt(), phase = in.readUnsignedByte();
         UUID body = in.readBoolean() ? in.readUUID() : null;
-        Vec3 center = vec(in), entrance = vec(in);
-        float radius = in.readFloat(), power = in.readFloat(), gatherHeight = in.readFloat();
+        Vec3 center = vec(in), entrance = vec(in), naturalAnchor = vec(in), ringOffset = vec(in);
+        float radius = in.readFloat(), shaftRadius = in.readFloat();
+        float power = in.readFloat();
         int size = in.readVarInt();
         if (!validId(id) || phase < GATHER || phase > IMPACT || size < 0 || size > MAX_SEATS
                 || !Float.isFinite(radius) || radius < 0 || radius > 96 || !Float.isFinite(power) || power < 0 || power > 20
-                || !Float.isFinite(gatherHeight) || Math.abs(gatherHeight) > 4096)
+                || !Float.isFinite(shaftRadius) || shaftRadius < 0 || shaftRadius > 128)
             throw new DecoderException("Invalid geode frame");
         var members = new BitSet();
         var seats = new ArrayList<Seat>(size);
@@ -93,7 +98,8 @@ public final class StormGeodePackets {
             members.set(member);
             seats.add(new Seat(member, local, sector));
         }
-        return new Frame(identity, id, phase, body, center, entrance, radius, power, gatherHeight, List.copyOf(seats));
+        return new Frame(identity, id, phase, body, center, entrance, naturalAnchor, ringOffset,
+                radius, shaftRadius, power, List.copyOf(seats));
     }
 
     private static void encodeReady(RegistryFriendlyByteBuf out, Ready packet) {

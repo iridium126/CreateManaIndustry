@@ -70,9 +70,19 @@ public final class StormGeodeEffects {
                     SoundSource.HOSTILE, 3f, .65f, true);
             return;
         }
-        Vec3 point = frame.center();
+        impact(frame.center(), frame.power(), frame.id());
+    }
+
+    /**
+     * The single impact-burst entry point: debris, fluid feedback and both sounds. A real IMPACT frame
+     * and {@code /cmi particle emit storm_geode_impact} call this, so a preview is the real effect.
+     */
+    public static boolean impact(Vec3 point, float power, int seed) {
+        syncWorld();
+        if (level == null) return false;
+        long tick = level.getGameTime();
         BlockPos water = waterAt(point);
-        limit(bursts, new Burst(point, frame.power(), frame.id(), tick, water != null));
+        limit(bursts, new Burst(point, power, seed, tick, water != null));
         level.playLocalSound(point.x, point.y, point.z, SoundEvents.AMETHYST_CLUSTER_BREAK, SoundSource.BLOCKS, 4, .58f, true);
         for (int i = 0; i < 30; i++) {
             double angle = i * 2.39996323;
@@ -91,6 +101,7 @@ public final class StormGeodeEffects {
                         surface + .1, water.getZ() + .5 + Math.sin(angle) * 2, 0, .6, 0);
             }
         }
+        return true;
     }
 
     private static BlockPos waterAt(Vec3 point) {

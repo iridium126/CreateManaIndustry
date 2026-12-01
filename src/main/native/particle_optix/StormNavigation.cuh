@@ -1,7 +1,3 @@
-__device__ float dot(vec3 a,vec3 b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
-__device__ vec3 cross(vec3 a,vec3 b) {
-    return vec3(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x);
-}
 __device__ vec3 unit(vec3 v,vec3 fallback) {
     float speed=length(v);
     return speed>.000001f?v*(1.f/speed):fallback;

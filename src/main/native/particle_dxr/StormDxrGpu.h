@@ -70,7 +70,7 @@ class Gpu {
         uint32_t controlFirst, controlCount, controlMode, feathers;
         uint32_t display, probes, terrainBoxes, regional;
         uint64_t unitBlas, terrainBlas;
-        uint32_t terrainEdited, editPad[3];
+        uint32_t terrainEdited, movingActive, editPad[2];
     } args{};
     static_assert(sizeof(Dispatch) == 80);
 
@@ -82,7 +82,7 @@ class Gpu {
     ComPtr<ID3D12QueryHeap> queries;
     UINT64 frequency{};
     UINT descriptorSize{};
-    Buffer inputs[10], storage[18];
+    Buffer inputs[11], storage[18];
     Buffer results, upload, tlas, terrainBlas, unitBlas, accelerationScratch, dummySnapshot;
     size_t uploadOffset{};
     std::vector<Buffer> retiredBuffers;

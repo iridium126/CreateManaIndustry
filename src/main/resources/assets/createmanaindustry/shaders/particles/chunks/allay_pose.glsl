@@ -145,6 +145,9 @@ mat4 cmiAllayPartTransform(float ageSec, float seed, vec3 vel, int anim, int pid
     float f3 = ticks * 9.0 * (CMI_PI / 180.0);
     float f4 = min(lsa / 0.3, 1.0);
     float f5 = 1.0 - f4;
+    // Descending crew pitch nose-down; a pure horizontal-speed basis leaves them
+    // upright while they drop into the shaft. Wings inherit the body transform.
+    float diveXR = anim == 3 ? 0.0 : clamp(-vel.y * 0.05, 0.0, 0.5);
     // Committed state supplies the symmetric five-tick carrying ramp.
     // The age/external ramps are retained for callers without a sidecar.
     float f6 = cmiAllayAnimationValid?cmiAnimationCarry:(anim == 2) ? clamp(ageSec / 0.25, 0.0, 1.0) : carryRamp;
@@ -182,7 +185,7 @@ mat4 cmiAllayPartTransform(float ageSec, float seed, vec3 vel, int anim, int pid
         headYRot = cmiAllayAnimationValid?cmiAnimationHeadYaw:0.;
     }
     float wingXR = 0.43633232 * (1.0 - f4);
-    float bodyXR = f4 * (CMI_PI / 4.0);
+    float bodyXR = f4 * (CMI_PI / 4.0) + diveXR;
     float f12 = f6 * mix(-CMI_PI / 3.0, -1.134464, f4); // Mth.lerp(f4, a, b)
     float f13 = f5 * (1.0 - f6);
     float f14 = 0.43633232 - cos(f3 + CMI_PI * 1.5) * CMI_PI * 0.075 * f13;
@@ -244,6 +247,10 @@ mat4 cmiAllayStarPartTransform(float age,float seed,vec3 velocity,int animation,
 mat4 cmiAllayAttackPartTransform(float age,float seed,float identity,vec3 position,vec3 velocity,int animation,int part,out float yaw,float carry,float marker,bool attack){
  mat4 cached;if(cmiCachedAllayPart(part,cached,yaw))return cached;
  if(cmiAllayAnimationValid){carry=cmiAnimationCarry;animation=animation==3?3:cmiAnimationDance>=0.?1:0;}
+ // Geode grip marker (>50, set by the display projection): raised arms and a
+ // body facing away from the shell, on the GLSL and native simulations alike.
+ bool grip=marker>50.;
+ if(grip){cmiAnimationCarry=1.;carry=1.;}
  int slot=attack&&uStarfallEnabled?cmiStarClaim(identity,uTimeSec):-1;
  bool helix=slot>=0&&(cmiHelix(cmiStarBase(uint(slot)))||cmiDome(cmiStarBase(uint(slot))));
  bool column=slot>=4&&cmiColumn(cmiStarBase(uint(slot)))&&marker<5.5;
@@ -264,5 +271,6 @@ mat4 cmiAllayAttackPartTransform(float age,float seed,float identity,vec3 positi
  if(helix&&!domePose&&!cmiAllayAnimationValid&&carry>0.){uint b=cmiStarBase(uint(slot));float time=cmiStarTime(b,uTimeSec);
   if(cmiHelix(b)&&(cmiHelixPhase(b,time)!=4.||length(velocity.xz)<.05)){float angle=cmiHelixHeading(b,time);yaw=atan(-cos(angle),sin(angle));}
   // Arm pose only; a whole-body tilt would invalidate the 1.4m body/wing clearance.
- }return transform;
+ }if(grip)yaw=marker-100.;
+ return transform;
 }

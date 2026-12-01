@@ -24,6 +24,8 @@ void applyStormControlRow(StormTick tick,StormControl command,uint rank) {
                     seat.kind=RegionalGeode;seat.phase=DomeGather;seat.rank=command.flags;seat.joinOffset=command.a;
                     assignments[index]=seat;
                     members[index].terrainState&=~(StormGeodeAttached|StormGeodeReleased);
+                    // Staging state: outerTarget.w is unused outside an outer flight.
+                    members[index].outerTarget.w=0.f;
                 }
                 routes[index]=(StormRoute)0;
             }

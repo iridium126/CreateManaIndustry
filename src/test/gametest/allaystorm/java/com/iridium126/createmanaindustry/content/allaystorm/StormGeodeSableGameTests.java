@@ -354,6 +354,75 @@ public final class StormGeodeSableGameTests {
         newBody.remove();
     }
 
+    @GameTest(template = "storm_combat_test", timeoutTicks = 340)
+    public static void recoveredGeodeKeepsGatherTargetsInItsWorldPose(GameTestHelper helper) {
+        if (!ModList.get().isLoaded("sable")) {
+            helper.succeed();
+            return;
+        }
+        var level = helper.getLevel();
+        var origin = helper.absolutePos(new BlockPos(3, 4, 3)).atY(247);
+        for (BlockPos p : BlockPos.betweenClosed(origin.offset(-6, -1, -6), origin.offset(6, -1, 6)))
+            level.setBlock(p, Blocks.OBSIDIAN.defaultBlockState(), 3);
+        level.setBlock(origin, Blocks.SMOOTH_BASALT.defaultBlockState(), 3);
+        level.setBlock(origin.east(), Blocks.CALCITE.defaultBlockState(), 3);
+        level.setBlock(origin.south(), Blocks.AMETHYST_BLOCK.defaultBlockState(), 3);
+        var body = StormGeodeSable.assemble(level, origin, List.of(origin, origin.east(), origin.south()));
+        body.retain(true);
+        var container = SubLevelContainer.getContainer(level);
+        var sub = (ServerSubLevel) container.getSubLevel(body.id());
+        var moved = body.position().add(2, 0, -2);
+        var turn = new org.joml.Quaterniond().rotationY(Math.PI / 2);
+        var point = new org.joml.Vector3d(moved.x, moved.y, moved.z);
+        container.physicsSystem().getPipeline().teleport(sub, point, turn);
+        sub.logicalPose().position().set(point);
+        sub.logicalPose().orientation().set(turn);
+        sub.updateLastPose();
+
+        var tag = new net.minecraft.nbt.CompoundTag();
+        tag.putLong("Origin", origin.asLong());
+        tag.putLongArray("Shape", new long[]{origin.asLong(), origin.east().asLong(), origin.south().asLong()});
+        tag.putByteArray("Groups", new byte[]{1, 2, 3});
+        tag.putIntArray("Baseline", new int[]{0, 1, 1, 1});
+        body.persist(tag);
+
+        var storm = AllayStormData.create(origin, 1024, level.getGameTime(), 19);
+        var geodes = new StormGeodeAttack(level);
+        var rings = new StormRings();
+        var reserved = new BitSet();
+        var ids = new AtomicInteger();
+        var gathered = new java.util.concurrent.atomic.AtomicReference<StormGeodePackets.Frame>();
+        helper.succeedWhen(() -> {
+            geodes.tick(storm, moved.add(0, 10, 0), List.of(), true, reserved, (member, at, margin) -> {},
+                    rings, ids::incrementAndGet, frame -> {
+                        if (frame.phase() == StormGeodePackets.GATHER && body.id().equals(frame.body())) gathered.set(frame);
+                    });
+            var sent = gathered.get();
+            helper.assertTrue(sent != null, "The existing geode did not enter GATHER");
+            var wire = new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), level.registryAccess());
+            StormGeodePackets.Frame frame;
+            try {
+                StormGeodePackets.Frame.CODEC.encode(wire, sent);
+                frame = StormGeodePackets.Frame.CODEC.decode(wire);
+            } finally {
+                wire.release();
+            }
+            var plotAnchor = Vec3.atLowerCornerOf(body.plotAnchor());
+            helper.assertTrue(frame.body().equals(body.id()) && plotAnchor.distanceTo(frame.naturalAnchor()) > 100,
+                    "The restored frame confused the plot anchor and the natural anchor");
+            Vec3 ring = body.transform(plotAnchor.add(frame.ringOffset()));
+            double top = body.blocks().stream().mapToDouble(p -> body.transform(Vec3.atCenterOf(p)).y).max().orElseThrow();
+            helper.assertTrue(Math.hypot(ring.x - frame.entrance().x, ring.z - frame.entrance().z) < .1
+                            && Math.abs(ring.y - top - 1.9) < .1,
+                    "The ring must stay above the moved shell and on the world shaft axis");
+            helper.assertTrue(frame.seats().stream().allMatch(seat -> body.transform(plotAnchor.add(seat.local()))
+                            .distanceTo(frame.center()) < frame.radius() + 1),
+                    "A restored seat escaped the body's world bounds");
+            geodes.unload();
+            body.remove();
+        });
+    }
+
     @GameTest(template = "storm_combat_test", timeoutTicks = 160)
     public static void editedSeatsRequireFreshQuarterCrewReadiness(GameTestHelper helper) {
         if (!ModList.get().isLoaded("sable")) {

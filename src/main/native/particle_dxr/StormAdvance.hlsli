@@ -196,12 +196,11 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     requestStormRecovery(member,index,velocity,motionBeforeSweep);
     if(releasing&&length(velocity)>tick.speed)member.terrainState|=StormGeodeReleased;
     if(assigned&&hasHelix&&helixData.count&&elapsed>=0.f&&assignment.phase==DomeGather){
-        int3 feet=voxelBlock(helixPoint.position+vec3(.0001f));
-        int3 head=voxelBlock(helixPoint.position+vec3(.0001f,.6001f,.0001f));
-        int feetPage=collision.lookup(voxelSection(feet));
-        int headPage=collision.lookup(voxelSection(head));
-        bool occupied=collision.solid(feet,feetPage)||collision.solid(head,headPage);
-        bool unknown=!helixData.current.valid||!helixData.terrainReady||feetPage==-1||headPage==-1
+        bool feetKnown,headKnown;
+        bool feet=collision.occupiedAt(helixPoint.position+vec3(.0001f),feetKnown);
+        bool head=collision.occupiedAt(helixPoint.position+vec3(.0001f,.6001f,.0001f),headKnown);
+        bool occupied=feet||head;
+        bool unknown=!helixData.current.valid||!helixData.terrainReady||!feetKnown||!headKnown
             ||(member.terrainState&StormCoverageUnknown)!=0u;
         vec3 delta=helixPoint.position-vec3(member.previous);
         vec3 forward=unit(delta,vec3(0.f));
@@ -281,31 +280,56 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
 }
 
 
-void stepGeode(uint index,StormTick tick,StormGeode body,StormDomeMember seat,
+void stepGeode(uint index,StormTick tick,StormGeode body,inout StormDomeMember seat,
         inout StormStepMember member,inout StormRoute route) {
     vec3 position=member.position.xyz,velocity=member.velocity.xyz;
-    bool arrived;
-    vec3 target=cmiGeodeWaypoint(index,seat.rank,body.phase,position,seat.joinOffset.xyz,
-        body.centerRadius,body.entranceHeight.xyz,body.entranceHeight.w,body.anchor.xyz,body.rotation,arrived);
     StormCollision collision=(StormCollision)0;
-    bool carrying=body.phase>=2u&&body.phase<=CMI_RESOURCE_STORM_GEODE_CARRY;
     vec3 offset=cmiGeodeOffset(seat.joinOffset.xyz,body.rotation), seatPoint=body.anchor.xyz+offset;
-    vec3 reference=carrying?body.velocity.xyz+cross(body.angularVelocity.xyz,offset):vec3(0.f);
+    vec3 seatVelocity=body.velocity.xyz+cross(body.angularVelocity.xyz,offset);
+    // Seat-first gather: an exposed seat is flown to directly, a buried one is
+    // staged on the concentric rings inside the carved shaft.
+    // outerTarget.w records when the seat opened (>0) or when to retry the probe (<0).
+    float staged=member.outerTarget.w;
+    bool gathering=body.phase==CMI_RESOURCE_STORM_GEODE_GATHER;
+    bool needsMouth=body.phase<=2u&&seat.phase!=GeodeDescend;
+    bool seatOpen=staged>0.f;
+    if(!seatOpen&&(staged==0.f||tick.seconds>=-staged-1.f)){
+        bool open=seatPoint.y>=body.centerRadius.y-.5f;
+        if(!open)open=bodyTerrain(collision,seatPoint+vec3(0.f,.9f,0.f))==CorridorFree;
+        if(open){
+            seatOpen=true;
+            // A seat selected before the descent uses its own lane immediately.
+            member.outerTarget.w=needsMouth?.5f:tick.seconds+1.f;
+        }else member.outerTarget.w=-(tick.seconds+.2f+1.f);
+    }
+    float sinceSeat=seatOpen&&member.outerTarget.w>=1.f?domeElapsed(tick,member.outerTarget.w-1.f):99.f;
+    bool arrived=false;
+    vec3 reference;
+    vec3 target=cmiGeodeGather(uint(seat.joinOffset.w),position,seatPoint,seatVelocity,
+        body.entranceHeight.xyz,body.entranceHeight.w,body.anchor.xyz,body.rotation,
+        seatOpen,sinceSeat,tick.seconds,gathering?body.anchor.w-.8f:1e9f,reference,arrived);
+    bool entering=false;
+    if(needsMouth&&target.y<body.anchor.w){
+        vec3 entry;
+        entering=cmiGeodeEntry(body.centerRadius.xyz,body.entranceHeight.w,body.anchor.w,position,target,entry);
+        if(entering){target=entry;reference.y=0.f;arrived=false;}
+        else seat.phase=GeodeDescend;
+    }
+    bool carrying=body.phase>=2u&&body.phase<=CMI_RESOURCE_STORM_GEODE_CARRY;
     bool attached=carrying&&((member.terrainState&StormGeodeAttached)!=0u
-            ||(length(position-seatPoint)<=.4f&&bodyTerrain(collision,seatPoint)==CorridorFree));
+            ||(length(position-seatPoint)<=.35f&&length(velocity-seatVelocity)<=1.2f
+              &&bodyTerrain(collision,seatPoint)==CorridorFree));
     member.previous=member.position;
     if(attached){
         if((member.terrainState&StormGeodeAttached)==0u)member.previous=float4(seatPoint,0.f);
-        position=seatPoint;velocity=reference;member.terrainState=StormGeodeAttached;
+        position=seatPoint;velocity=seatVelocity;member.terrainState=StormGeodeAttached;
         cancelStormSearch(CMI_NAV_GEODE,index);cancelStormSearch(CMI_NAV_ESCAPE,index);
         route=(StormRoute)0;
     }else{
-        float cap=13.f+length(reference);
-        vec3 desired=reference+(target-position)*4.f;
-        desired=desired*(cap/max(cap,length(desired)));
+        float cap;
+        vec3 desired=cmiGeodeDesired(position,target,reference,entering,cap);
         desired=navigateStorm(collision,route,tick.tick,index,position,target,desired,cap,CMI_NAV_GEODE).desired;
-        velocity=lerp(velocity,desired,min(1.f,10.f*dt));
-        velocity=velocity*(cap/max(cap,length(velocity)));
+        velocity=cmiGeodeVelocity(velocity,desired,dt);
         vec3 motion=velocity;
         member.terrainState=liveSweep(collision,position,velocity);
         requestStormRecovery(member,index,velocity,motion);
@@ -363,7 +387,8 @@ void advanceGeodes(uint index:SV_DispatchThreadID) {
     stepGeode(index,tick,geodes[assignment.slot],assignment,member,route);
     members[index]=member;
     routes[index]=route;
-    assignments[index].tracked=false;
+    assignment.tracked=false;
+    assignments[index]=assignment;
 }
 
 [numthreads(32,1,1)]

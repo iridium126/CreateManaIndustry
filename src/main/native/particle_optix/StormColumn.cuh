@@ -80,10 +80,10 @@ __device__ void initColumnCurve(StormColumnMember& state,const StormColumn& colu
     state.descentStart=begin;state.descentOrigin=position.row(0.f);state.descentDirection=direction.row(0.f);
 }
 __device__ bool columnFloor(StormCollision& terrain,vec3 feet) {
-    auto above=StormCollision::block(feet+vec3(.0001f,.1001f,.0001f));
-    auto below=StormCollision::block(feet+vec3(.0001f,-.1999f,.0001f));
-    int upper=terrain.lookup(StormCollision::section(above)),lower=terrain.lookup(StormCollision::section(below));
-    return upper!=-1&&lower!=-1&&!terrain.solid(above,upper)&&terrain.solid(below,lower);
+    bool upper,lower;
+    bool above=terrain.occupiedAt(feet+vec3(.0001f,.1001f,.0001f),upper);
+    bool below=terrain.occupiedAt(feet+vec3(.0001f,-.1999f,.0001f),lower);
+    return upper&&lower&&!above&&below;
 }
 __device__ void startColumnBloom(StormColumnMember& member,const StormColumn& column,vec3 position,float time) {
     auto relative=position-vec3(column.landingTop);

@@ -18,6 +18,7 @@ foreach(KERNEL IN LISTS SHADERS)
             -Fo "${BYTECODE}" "${CMAKE_CURRENT_SOURCE_DIR}/StormDxr.hlsl"
         DEPENDS StormDxr.hlsl ${SHADER_INCLUDES} ../particle_common/ResourceLayout.h ../particle_common/StormNavigationQueue.h
             "${STORM_MATH_DIR}/storm_home.glsl" "${STORM_MATH_DIR}/storm_geode_target.glsl"
+            "${STORM_MATH_DIR}/storm_moving_collision.glsl"
         VERBATIM)
     list(APPEND DXIL_OUTPUTS "${BYTECODE}")
     string(APPEND DXIL_RESOURCES "${RESOURCE_ID} RCDATA \"${BYTECODE}\"\n")
