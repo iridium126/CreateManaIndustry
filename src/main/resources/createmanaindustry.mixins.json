@@ -31,6 +31,8 @@
     "allaystorm.create.RiftContraptionSnapshotMixin",
     "allaystorm.create.RiftOrientedDismountMixin",
     "allaystorm.create.RiftContraptionWriteFreezeMixin",
+    "allaystorm.sable.BuddingAmethystGrowthMixin",
+    "allaystorm.sable.GeodeFeatureMixin",
     "allaystorm.sable.RiftPlotSnapshotMixin",
     "allaystorm.sable.StormGeodeContactMixin",
     "allaystorm.sable.StormGeodeRemovalMixin",

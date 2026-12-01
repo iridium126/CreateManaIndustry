@@ -1,0 +1,28 @@
+gradle.projectsEvaluated {
+    def p = gradle.rootProject
+    p.apply from: p.file('scripts/testing/common.gradle')
+    def minimumSable = p.hasProperty('thrusterMinimumSable')
+    // Below the runtime Sable gate the integration stays off, so only -PthrusterSable expects thrusters.
+    def expectSable = p.hasProperty('thrusterSable')
+    def withSable = minimumSable || expectSable
+    def mode = minimumSable ? 'sable-minimum' : withSable ? 'sable' : 'absent'
+    def runDir = p.file("build/gametest/amethyst-thruster-${mode}")
+    p.configureCmiGameTests(name: 'amethyst-thruster', sources: 'src/test/gametest/amethyst-thruster/java',
+            structure: 'amethyst_thruster_test', runDir: runDir, trickster: false)
+    if (withSable) {
+        def dependency = minimumSable
+                ? p.configurations.detachedConfiguration(p.dependencies.create(
+                        "dev.ryanhcode.sable:sable-neoforge-${p.minecraft_version}:2.0.5"))
+                : p.configurations.sableDistribution
+        if (minimumSable) dependency.transitive = false
+        def sable = p.tasks.register('copyAmethystThrusterGameTestSable', Copy) {
+            from dependency
+            into new File(runDir, 'mods')
+        }
+        p.tasks.named('runGameTestServer', JavaExec).configure { dependsOn(sable) }
+    }
+    p.neoForge.runs.gameTestServer.logLevel = org.slf4j.event.Level.INFO
+    p.tasks.named('runGameTestServer', JavaExec).configure {
+        systemProperty 'cmi.amethystThruster.expectSable', expectSable.toString()
+    }
+}

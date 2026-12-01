@@ -1,18 +1,22 @@
 package com.iridium126.createmanaindustry.dimension.gen;
 
+import com.iridium126.createmanaindustry.content.kinetics.amethystthruster.GeodeThrusterPlacement;
 import java.util.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.data.worldgen.features.CaveFeatures;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.WorldGenLevel;
+import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.*;
 import net.minecraft.world.level.chunk.status.ChunkPyramid;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.chunk.status.ChunkType;
 import net.minecraft.world.level.material.FluidState;
 
 /** Executes the registered vanilla configured feature once in an isolated, deterministic workspace.
@@ -69,10 +73,24 @@ final class SanctuaryGeodes {
                 if(!support.isCollisionShapeFullBlock(net.minecraft.world.level.EmptyBlockGetter.INSTANCE,parent)) state=net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
             }
             chunk.setBlockState(pos,state,false);
+            if (state.getBlock() instanceof EntityBlock entityBlock) {
+                if (chunk.getPersistedStatus().getChunkType() == ChunkType.LEVELCHUNK) {
+                    var blockEntity = entityBlock.newBlockEntity(pos, state);
+                    if (blockEntity != null) chunk.setBlockEntity(blockEntity);
+                } else {
+                    // LevelChunk will promote this placeholder using the replayed block state.
+                    var nbt = new CompoundTag();
+                    nbt.putString("id", "DUMMY");
+                    nbt.putInt("x", pos.getX());
+                    nbt.putInt("y", pos.getY());
+                    nbt.putInt("z", pos.getZ());
+                    chunk.setBlockEntityNbt(nbt);
+                }
+            }
         });
     }
 
-    private final class Workspace extends WorldGenRegion {
+    private final class Workspace extends WorldGenRegion implements GeodeThrusterPlacement.FinalTerrain {
         final Map<BlockPos,BlockState> writes=new HashMap<>();
         final long seed;
         final BlockPos origin;
@@ -88,6 +106,10 @@ final class SanctuaryGeodes {
             return state!=null?state:owner.naturalState(owner.field.column(pos.getX(),pos.getZ()),pos.getY());
         }
         @Override public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
+        @Override public BlockState geodeOverlay(BlockPos pos) {
+            int x = pos.getX(), y = pos.getY(), z = pos.getZ();
+            return owner.structureState(owner.network.get(x, y, z), x, y, z);
+        }
         @Override public boolean ensureCanWrite(BlockPos pos) { return Math.abs(pos.getX()-origin.getX())<=20
             && Math.abs(pos.getY()-origin.getY())<=20 && Math.abs(pos.getZ()-origin.getZ())<=20; }
         @Override public boolean setBlock(BlockPos pos,BlockState state,int flags,int recursion) {

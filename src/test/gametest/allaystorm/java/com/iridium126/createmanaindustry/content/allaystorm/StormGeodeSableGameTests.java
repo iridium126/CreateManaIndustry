@@ -1,5 +1,6 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
+import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.content.allaystorm.rift.sable.RiftSableFreeze;
 import com.mojang.authlib.GameProfile;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -26,7 +27,6 @@ import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.common.util.FakePlayer;
@@ -64,7 +64,7 @@ public final class StormGeodeSableGameTests {
 
     @GameTest(template = "storm_combat_test", timeoutTicks = 120)
     public static void geodeSableImpulseReachesLockedTargetAndReportsWorldContact(GameTestHelper helper) {
-        if (!ModList.get().isLoaded("sable")) {
+        if (!CreateManaIndustry.SABLE_ACTIVE) {
             helper.assertFalse(new StormGeodeAttack(helper.getLevel()).available(),
                     "The geode attack must be unavailable without Sable");
             helper.succeed();
@@ -75,7 +75,7 @@ public final class StormGeodeSableGameTests {
 
     @GameTest(template = "storm_combat_test", timeoutTicks = 420)
     public static void geodeLaunchIgnoresItsOwnShellAndExplodesOnTerrain(GameTestHelper helper) {
-        if (!ModList.get().isLoaded("sable")) {
+        if (!CreateManaIndustry.SABLE_ACTIVE) {
             helper.assertTrue(!REQUIRE_TERRAIN_FILTER && !EXPECT_TERRAIN_FALLBACK, "The Sable runtime fixture was not loaded");
             helper.succeed();
             return;
@@ -168,7 +168,7 @@ public final class StormGeodeSableGameTests {
             helper.succeed();
             return;
         }
-        helper.assertTrue(ModList.get().isLoaded("sable"), "The Sable runtime fixture was not loaded");
+        helper.assertTrue(CreateManaIndustry.SABLE_ACTIVE, "The Sable runtime fixture was not loaded");
         // Use a scene the other geode tests have not reclassified yet.
         var level = java.util.Objects.requireNonNull(helper.getLevel().getServer().getLevel(Level.END));
         var testPosition = helper.absolutePos(BlockPos.ZERO);
@@ -262,7 +262,7 @@ public final class StormGeodeSableGameTests {
 
     @GameTest(template = "storm_combat_test", timeoutTicks = 360)
     public static void unobservedDrillingAndLiftPreserveTheNaturalShell(GameTestHelper helper) {
-        if (!ModList.get().isLoaded("sable")) {
+        if (!CreateManaIndustry.SABLE_ACTIVE) {
             helper.succeed();
             return;
         }
@@ -356,7 +356,7 @@ public final class StormGeodeSableGameTests {
 
     @GameTest(template = "storm_combat_test", timeoutTicks = 160)
     public static void editedSeatsRequireFreshQuarterCrewReadiness(GameTestHelper helper) {
-        if (!ModList.get().isLoaded("sable")) {
+        if (!CreateManaIndustry.SABLE_ACTIVE) {
             helper.succeed();
             return;
         }

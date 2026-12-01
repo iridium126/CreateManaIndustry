@@ -160,3 +160,9 @@ requiredMods=["hexcasting"]
     versionRange="[5.13.0,)"
     ordering="AFTER"
     side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="sable"
+    type="optional"
+    ordering="AFTER"
+    side="BOTH"
