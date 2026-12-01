@@ -23,7 +23,11 @@ public final class AmethystThrusterBlockEntity extends BlockEntity
 
     @Override
     public void sable$tick(ServerSubLevel subLevel) {
-        nozzleOpen = level != null && level.getBlockState(worldPosition.relative(getBlockDirection())).isAir();
+        nozzleOpen = isNozzleClear();
+    }
+
+    public boolean isNozzleClear() {
+        return level != null && level.getBlockState(worldPosition.relative(getBlockDirection())).isAir();
     }
 
     @Override

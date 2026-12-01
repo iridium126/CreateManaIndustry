@@ -183,9 +183,10 @@ public class CreateManaIndustryClient {
             com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.beginFrame(event.getCamera(),
                     event.getModelViewMatrix(), event.getProjectionMatrix(), event.getPartialTick());
         } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
-            com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.endFrame(event.getCamera(),
-                    event.getModelViewMatrix(), event.getProjectionMatrix());
+            var scene = com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE;
+            scene.endFrame(event.getCamera(), event.getModelViewMatrix(), event.getProjectionMatrix());
             if(CreateManaIndustry.HEX_ACTIVE)com.iridium126.createmanaindustry.client.hex.pattern.HexPatternService.drawWorld();
+            scene.drawThrusterPlumes(event);
         }
     }
 
