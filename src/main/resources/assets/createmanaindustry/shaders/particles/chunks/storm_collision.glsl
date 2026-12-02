@@ -79,14 +79,13 @@ bool cmiStormSolidInPage(ivec3 block,int page){
 }
 bool cmiStormKnown(vec3 p){
  if(cmiStormPage(ivec3(floor(p))>>4)==-1)return false;
- return !uStormMovingOn||!cmiMovingQuery(p,p,vec3(0),1.,1.,true).unknown;
+ return !cmiMovingPoint(p,p,true).unknown;
 }
 bool cmiStormSolid(vec3 p){
  ivec3 block=ivec3(floor(p+vec3(.0001)));int page=cmiStormPage(block>>4);
  if(page==-1)cmiStormMissing=true;
  if(cmiStormSolidInPage(block,page))return true;
- if(!uStormMovingOn)return false;
- CmiMovingResult moving=cmiMovingQuery(p,p,vec3(0),1.,1.,true);
+ CmiMovingPoint moving=cmiMovingPoint(p,p,true);
  cmiStormMissing=cmiStormMissing||moving.unknown;
  return moving.hit;
 }
@@ -149,25 +148,44 @@ uint cmiStormSweepStatic(inout vec3 position,inout vec3 velocity,float dt){
 }
 uint cmiStormSweepBody(inout vec3 position,inout vec3 velocity,float dt){
  vec3 start=position;
- uint flags=cmiStormSweepStatic(position,velocity,dt);
- if(!uStormMovingOn||dt<=0.)return flags;
- CmiMovingResult hit=cmiMovingQuery(start+cmiMovingFeet(),position+cmiMovingFeet(),cmiMovingExtent(),
-    uStormMovingAdvance?0.:1.,1.,false);
- if(hit.unknown)flags|=CMI_STORM_SWEEP_UNKNOWN;
- if(!hit.hit)return flags;
- vec3 proposal=cmiMovingContact(start,position,hit),motion=(proposal-start)/dt;
- position=start;
- flags|=cmiStormSweepStatic(position,motion,dt)|CMI_STORM_SWEEP_BLOCKED;
- float incoming=dot(velocity,hit.normal);
- velocity-=hit.normal*min(0.,incoming);
- if(hit.normal.y>.5&&incoming<0.)flags|=CMI_STORM_SWEEP_DOWN;
- CmiMovingResult overlap=cmiMovingBody(position);
- if(overlap.hit){
-  vec3 safe=position,correction=overlap.normal*((overlap.depth+.0001)/dt);
-  cmiStormSweepStatic(safe,correction,dt);
-  CmiStormBody end=cmiStormBody(safe);
-  if(end.complete&&!end.occupied)position=safe;
-  else{velocity=vec3(0);flags|=CMI_STORM_SWEEP_EMBEDDED;}
+ vec3 probePosition=position,probeVelocity=velocity;
+ uint flags=0u;
+ // The initial, contact and depenetration sweeps share one call site. Some
+ // drivers inline the traversals in full at each call site.
+ for(int stage=0;;stage++){
+  uint swept=cmiStormSweepStatic(probePosition,probeVelocity,dt);
+  bool initial=stage==0;
+  if(initial&&(!uStormMovingOn||dt<=0.)){
+   position=probePosition;velocity=probeVelocity;
+   return swept;
+  }
+  if(stage==2){
+   CmiStormBody end=cmiStormStaticBody(probePosition);
+   if(!end.complete||end.occupied)break;
+  }
+  vec3 center=probePosition+cmiMovingFeet();
+  CmiMovingResult hit=cmiMovingQuery(initial?start+cmiMovingFeet():center,center,cmiMovingExtent(),
+      initial&&uStormMovingAdvance?0.:1.,1.,!initial);
+  if(initial){
+   position=probePosition;velocity=probeVelocity;flags=swept;
+   if(hit.unknown)flags|=CMI_STORM_SWEEP_UNKNOWN;
+   if(!hit.hit)return flags;
+   vec3 proposal=cmiMovingContact(start,position,hit);
+   probePosition=start;probeVelocity=(proposal-start)/dt;
+   float incoming=dot(velocity,hit.normal);
+   velocity-=hit.normal*min(0.,incoming);
+   if(hit.normal.y>.5&&incoming<0.)flags|=CMI_STORM_SWEEP_DOWN;
+  }else if(stage==1){
+   position=probePosition;
+   flags|=swept|CMI_STORM_SWEEP_BLOCKED;
+   if(!hit.hit)return flags;
+   probeVelocity=hit.normal*((hit.depth+.0001)/dt);
+  }else{
+   if(hit.hit||hit.unknown)break;
+   position=probePosition;
+   return flags;
+  }
  }
- return flags;
+ velocity=vec3(0);
+ return flags|CMI_STORM_SWEEP_EMBEDDED;
 }

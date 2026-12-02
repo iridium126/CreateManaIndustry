@@ -181,8 +181,8 @@ public class CreateManaIndustry {
         registrar.optional().playToClient(ClientboundStormBlastImpulsePacket.TYPE,
                 ClientboundStormBlastImpulsePacket.STREAM_CODEC, ClientboundStormBlastImpulsePacket::handle);
         registrar.playToServer(ServerboundStormRingReadyPacket.TYPE,ServerboundStormRingReadyPacket.STREAM_CODEC,ServerboundStormRingReadyPacket::handle);
-        registrar.versioned("32").playToClient(StormGeodePackets.Frame.TYPE, StormGeodePackets.Frame.CODEC, StormGeodePackets.Frame::handle);
-        registrar.playToServer(StormGeodePackets.Ready.TYPE, StormGeodePackets.Ready.CODEC, StormGeodePackets.Ready::handle);
+        registrar.versioned("33").playToClient(StormGeodePackets.Frame.TYPE, StormGeodePackets.Frame.CODEC, StormGeodePackets.Frame::handle);
+        registrar.versioned("33").playToServer(StormGeodePackets.Ready.TYPE, StormGeodePackets.Ready.CODEC, StormGeodePackets.Ready::handle);
         registrar.playToClient(com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPacket.TYPE,com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPacket.STREAM_CODEC,com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPacket::handle);
         registrar.playToServer(com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPreferencePacket.TYPE,com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPreferencePacket.STREAM_CODEC,com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPreferencePacket::handle);
         registrar.playToClient(com.iridium126.createmanaindustry.content.allaystorm.rift.AllaySkyPacket.TYPE,com.iridium126.createmanaindustry.content.allaystorm.rift.AllaySkyPacket.STREAM_CODEC,com.iridium126.createmanaindustry.content.allaystorm.rift.AllaySkyPacket::handle);

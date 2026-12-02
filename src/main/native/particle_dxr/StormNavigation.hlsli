@@ -127,9 +127,10 @@ NavigationResult navigateStorm(inout StormCollision terrain,inout StormRoute pat
         path.count=0;path.blockedSeconds=0.f;path.searched=path.noRoute=false;
         { NavigationResult result={desired,false,false,false}; return result; }
     }
+    // Moving geode poses must not reset the route-search cooldown.
     if(length(goal-path.goal.xyz)>2.f){
         path.count=0;path.searched=path.noRoute=false;
-    }else if(path.searched&&path.count==0u&&path.revision!=terrainRevision){
+    }else if(kind!=CMI_NAV_GEODE&&path.searched&&path.count==0u&&path.revision!=terrainRevision){
         if(asuint(path.goal.w)!=terrain.footprint(path.origin.xyz,path.origin.w)){
             path.searched=path.noRoute=false;
             path.retryAt=0;
@@ -158,18 +159,21 @@ NavigationResult navigateStorm(inout StormCollision terrain,inout StormRoute pat
         { NavigationResult result={delta*(speed/distance),true,true,false}; return result; }
     }
     if(!reached&&path.next<path.count){
-        path.count=0;path.searched=path.noRoute=false;path.retryAt=0;
+        path.count=0;path.searched=path.noRoute=false;
+        if(kind!=CMI_NAV_GEODE)path.retryAt=0;
     }
     float speed=length(desired);
     if(speed<.00001f){ NavigationResult result={(float3)(0.f),true,direct==CorridorBlocked,direct==CorridorUnknown}; return result; }
     float3 velocityDir=desired*(1.f/speed);
     float reach=min(2.f,max(.25f,speed*speed/36.f+.1f));
+    // Match the staggered geode avoidance in the OptiX kernel.
+    uint first=kind==CMI_NAV_GEODE&&((uint(tick)^(member>>5u))&1u)!=0u?7u:0u;
     float3 side=unit(cross(velocityDir,abs(velocityDir.y)<.9f?float3(0,1,0):float3(1,0,0)),float3(1,0,0));
     float3 up=unit(cross(side,velocityDir),float3(0,1,0));
     float3 options[]={velocityDir,velocityDir+up,velocityDir-up,velocityDir+side,velocityDir-side,side,side*(-1.f),path.heading.xyz};
     float3 best=0;
     float bestClear=0.f,bestScore=-100.f;
-    for(uint i=0;i<8;i++){
+    for(uint i=first;i<8;i++){
         float3 candidate=unit(options[i],(float3)(0.f));
         if(length(candidate)<.5f)continue;
         float clear=pathClearance(terrain,pos,candidate,reach);
@@ -178,7 +182,7 @@ NavigationResult navigateStorm(inout StormCollision terrain,inout StormRoute pat
         float score=.65f*clear/reach+.25f*dot(candidate,forward)+.1f*dot(candidate,path.heading.xyz)+tie;
         if(score>bestScore+.025f){best=candidate;bestClear=clear;bestScore=score;}
     }
-    path.heading=float4(best,0.f);
+    if(first==0u)path.heading=float4(best,0.f);
     float allowed=min(min(speed,cap),sqrt(36.f*max(0.f,bestClear-.1f)));
     { NavigationResult result={best*allowed,true,direct==CorridorBlocked,direct==CorridorUnknown}; return result; }
 }

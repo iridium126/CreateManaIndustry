@@ -13,14 +13,9 @@ CMI_GEODE_FN vec3 cmiGeodeOffset(vec3 local,vec4 rotation) {
 // display positions are feet, even when the geode rotates under the upright body.
 CMI_GEODE_FN vec3 cmiGeodeFeet(vec3 center) { return center-vec3(0.f,.3f,0.f); }
 
-CMI_GEODE_FN bool cmiGeodeSeatOpens(uint phase,bool upper,float centerY,float lowerSeatOpenY) {
-    return phase==uint(CMI_RESOURCE_STORM_GEODE_CARRY)
-        ||(phase==uint(CMI_RESOURCE_STORM_GEODE_LIFT)&&(upper||centerY>=lowerSeatOpenY));
-}
-
 CMI_GEODE_FN bool cmiGeodeCanAttach(vec3 position,vec3 velocity,vec3 seat,vec3 reference) {
     vec3 gap=position-seat,relative=velocity-reference;
-    return dot(gap,gap)<=.45f*.45f&&dot(relative,relative)<=1.8f*1.8f;
+    return dot(gap,gap)<=.08f*.08f&&dot(relative,relative)<=1.f;
 }
 
 // Ring-staged members blocked by the raised shell pass around its exterior
@@ -39,77 +34,24 @@ CMI_GEODE_FN bool cmiGeodeDockWaypoint(uint lane,uint stage,vec3 position,vec3 s
     return stage==1u?dot(horizontal,horizontal)>.8f*.8f:abs(position.y-seat.y)>.65f;
 }
 
-// Each lane crosses the mouth at its destination's horizontal coordinates.
-// A member outside the shaft and below the rim first clears the wall vertically.
-CMI_GEODE_FN bool cmiGeodeEntry(vec3 center,float shaftRadius,float mouthY,vec3 position,vec3 destination,
-        CMI_GEODE_OUT(vec3) target) {
-    vec3 radial=vec3(position.x-center.x,0.f,position.z-center.z);
+// Clear the wall vertically before crossing the mandatory, seat-aligned mouth point.
+CMI_GEODE_FN vec3 cmiGeodeMouthTarget(vec3 position,vec3 seat,vec3 mouth,float shaftRadius) {
+    vec3 radial=vec3(position.x-mouth.x,0.f,position.z-mouth.z);
     float innerRadius=max(.5f,shaftRadius-.85f);
-    if(position.y<mouthY-.4f&&dot(radial,radial)>innerRadius*innerRadius){
-        target=vec3(position.x,mouthY,position.z);
-        return true;
-    }
-    target=vec3(destination.x,mouthY,destination.z);
-    vec3 delta=target-position;
-    // Continue toward the seat or ring as soon as the member reaches its lane.
-    return abs(delta.y)>.45f||delta.x*delta.x+delta.z*delta.z>.45f*.45f;
+    if(position.y<mouth.y-.4f&&dot(radial,radial)>innerRadius*innerRadius)
+        return vec3(position.x,mouth.y,position.z);
+    return vec3(seat.x,mouth.y,seat.z);
 }
 
-// Shared gather math for the GLSL simulation, the OptiX kernel and the DXR
-// kernel. No uniforms are read here: the caller supplies its own clock.
-//
-// Until its seat opens, the crew waits on concentric rings inside the carved shaft.
-// Ring = stable seat ordinal;
-// the ring/plane split is fixed so a member never migrates while it waits.
-// base is the ring origin in world space (anchor + rotated body-relative offset),
-// so the whole pattern follows the body once it starts to lift.
-CMI_GEODE_FN vec3 cmiGeodeRing(uint lane,vec3 base,float shaftRadius,float ceiling,float time,vec3 position,
-        CMI_GEODE_OUT(vec3) reference,CMI_GEODE_OUT(bool) arrived) {
-    uint plane = lane / 144u;
-    if (plane > 31u) plane = 31u;
-    uint within = lane % 144u;
-    uint ring = within < 9u ? 0u : within < 24u ? 1u : within < 45u ? 2u : within < 72u ? 3u : within < 105u ? 4u : 5u;
-    uint ringBase = ring == 0u ? 0u : ring == 1u ? 9u : ring == 2u ? 24u : ring == 3u ? 45u : ring == 4u ? 72u : 105u;
-    uint capacity = ring == 0u ? 9u : ring == 1u ? 15u : ring == 2u ? 21u : ring == 3u ? 27u : ring == 4u ? 33u : 39u;
-    uint slot = within - ringBase;
-    float omega = .16f + .012f * float(ring);
-    float angle = (float(slot) + .5f) * 6.28318530718f / float(capacity)
-            + time * omega + float(plane) * .31f;
-    // Radii stay inside the carved column and shrink with a narrow shaft.
-    float scale = clamp(shaftRadius / 6.4f, .5f, 1.3f);
-    float radius = min((1.15f + .92f * float(ring)) * scale, max(1.f, shaftRadius - .75f));
-    vec3 radial = vec3(cos(angle), 0.f, sin(angle));
-    vec3 target = base + vec3(0.f, float(plane) * 1.05f, 0.f) + radial * radius;
-    target.y = min(target.y, ceiling);
-    reference = vec3(-radial.z, 0.f, radial.x) * (omega * radius);
-    arrived = length(position - target) < 1.1f;
-    return target;
+// Static route knots are cell centers relative to the block containing the shaft mouth.
+CMI_GEODE_FN vec3 cmiGeodeRoutePoint(uint knot,vec3 mouth) {
+    int x=int(knot&1023u),y=int((knot>>10u)&1023u),z=int((knot>>20u)&1023u);
+    return vec3(floor(mouth.x),floor(mouth.y),floor(mouth.z))+vec3(float((x^512)-512)+.5f,float((y^512)-512)+.2f,float((z^512)-512)+.5f);
 }
 
-// Seat or ring target. seatVelocity is the seat's rigid-body velocity; sinceSeat
-// is the seconds elapsed since the seat became reachable (large = settled), used
-// for the soft ring->seat hand-off.
-CMI_GEODE_FN vec3 cmiGeodeGather(uint lane,vec3 position,vec3 seat,vec3 seatVelocity,
-        vec3 ringOffset,float shaftRadius,vec3 anchor,vec4 rotation,bool seatOpen,float sinceSeat,float time,float ceiling,
-        CMI_GEODE_OUT(vec3) reference,CMI_GEODE_OUT(bool) arrived) {
-    if (!seatOpen) {
-        vec3 base = anchor + cmiGeodeOffset(ringOffset, rotation);
-        return cmiGeodeRing(lane, base, shaftRadius, ceiling, time, position, reference, arrived);
-    }
-    reference = seatVelocity;
-    arrived = length(position - seat) < .55f;
-    if (sinceSeat < .35f) {
-        vec3 base = anchor + cmiGeodeOffset(ringOffset, rotation);
-        vec3 ringReference = vec3(0.f,0.f,0.f);
-        bool ringArrived = false;
-        vec3 ringTarget = cmiGeodeRing(lane, base, shaftRadius, ceiling, time, position, ringReference, ringArrived);
-        float u = clamp(sinceSeat / .35f, 0.f, 1.f);
-        u = u*u*(3.f-2.f*u);
-        arrived = arrived && u > .9f;
-        reference = ringReference + (seatVelocity - ringReference) * u;
-        return ringTarget + (seat - ringTarget) * u;
-    }
-    return seat;
+CMI_GEODE_FN bool cmiGeodeAtWaypoint(vec3 position,vec3 waypoint) {
+    vec3 gap=waypoint-position;
+    return dot(gap,gap)<=.16f*.16f;
 }
 
 CMI_GEODE_FN vec3 cmiGeodeDesired(vec3 position,vec3 target,vec3 reference,bool entering,
@@ -117,8 +59,8 @@ CMI_GEODE_FN vec3 cmiGeodeDesired(vec3 position,vec3 target,vec3 reference,bool 
     vec3 delta=target-position;
     float remaining=length(delta);
     // Leave speed in reserve for the turn at the mouth. Only the final target brakes to a hover.
-    float passSpeed=entering?3.f:0.f;
-    float approach=min(13.f,sqrt(passSpeed*passSpeed+36.f*max(0.f,remaining-.15f)));
+    float passSpeed=entering?1.5f:0.f;
+    float approach=min(13.f,sqrt(passSpeed*passSpeed+36.f*max(0.f,remaining-.01f)));
     cap=approach+length(reference);
     float speed=min(approach,max(3.2f*remaining,passSpeed));
     return reference+delta*(speed/max(remaining,.000001f));

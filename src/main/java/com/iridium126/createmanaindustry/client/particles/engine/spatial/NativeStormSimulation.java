@@ -69,8 +69,8 @@ public final class NativeStormSimulation {
             com.iridium126.createmanaindustry.client.particles.engine.AllayFeatherGpu.INSTANCE.acceptNativeImpacts(storm.identity(),batch.rows());
     }
     private void acceptGeodes(NativeStormControl.GeodeFeedback batch){
-        if(batch.identity()==inputs.generation()&&storm.ringAuthority())
-            StormGeodeClient.INSTANCE.reportReady(batch.ids(),java.nio.IntBuffer.wrap(batch.counts()));
+        if(batch.identity()==inputs.generation())
+            StormGeodeClient.INSTANCE.reportReady(batch.ids(),batch.revisions(),java.nio.IntBuffer.wrap(batch.seated()));
     }
     private void acceptSnapshot(NativeStormControl.SnapshotFeedback batch){
         if(batch.identity()==inputs.generation())

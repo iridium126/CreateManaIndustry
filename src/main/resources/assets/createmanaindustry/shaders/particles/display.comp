@@ -157,13 +157,20 @@ void main(){
   uint marker=CMI_STATE(currentStormDisplay,navigation+7u);
   uint geode=cmiGeodeIdentity(member);
   vec3 seat,velocity;
-  if(geode!=0u&&marker==(geode|0x80000000u)&&cmiGeodeSeat(member,seat,velocity)){
-   p0.xyz=seat;p1.xyz=velocity;
-   // Carry pose: encode "clamped + outward yaw" into the free marker slot. The
-   // model/pose shaders decode values above 50 so both the GLSL and native
-   // simulations get identical arm and facing behaviour.
-   vec3 outward=seat-cmiGeodeCenterOf(member);
-   if(length(outward.xz)>.05)p1.w=100.+atan(-outward.x,outward.z);
+  bool attached=geode!=0u&&marker==(geode|0x80000000u);
+  bool initial=geode!=0u&&(cmiGeodeAssignment(member)&0x2000u)!=0u;
+  if((attached||initial)&&cmiGeodeSeat(member,seat,velocity)){
+   float carry=initial?1.:clamp(p1.w,0.,1.);
+   p0.xyz=mix(p0.xyz,seat,min(1.,carry*4.));p1.xyz=velocity;
+   vec3 inward=cmiGeodeCenterOf(member)-seat;
+   uint yawAt=CMI_GEODE_STAGE_BASE+member*4u+2u;
+   float yaw=length(inward.xz)>.05?atan(-inward.x,inward.z):
+      yawAt<uint(currentStormDisplay.words.length())?uintBitsToFloat(CMI_STATE(currentStormDisplay,yawAt)):0.;
+   // Eight-unit buckets carry the 8-bit arm blend and up to 2pi radians of yaw.
+   p1.w=100.+round(carry*255.)*8.+yaw+3.14159265;
+  }else if(initial&&!attached){
+   // First publication waits for the rigid transform, so a joining client never sees a flight from the spawn ring.
+   p0.xyz=vec3(0.,1.e7,0.);
   }
  }
  displayPool.rows[base]=p0;displayPool.rows[base+1u]=p1;displayPool.rows[base+2u]=p2;displayPool.rows[base+3u]=p3;

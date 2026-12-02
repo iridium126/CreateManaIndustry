@@ -17,7 +17,10 @@ import com.iridium126.createmanaindustry.content.allaystorm.StormIdentity;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.TreeMap;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
@@ -30,24 +33,40 @@ import org.lwjgl.opengl.*;
 public final class StormGeodeClient {
     public static final StormGeodeClient INSTANCE = new StormGeodeClient();
     private static final int MEMBERS = 131072, SITES = STORM_GEODE_SLOTS, STRIDE = 112;
-    private static final int MEMBER_BYTES = MEMBERS * 16, SITE_BYTES = SITES * STRIDE;
-    private static final int READ_BYTES = SITES * 4;
+    private static final int MEMBER_STRIDE = 80, MEMBER_BYTES = MEMBERS * MEMBER_STRIDE, SITE_BYTES = SITES * STRIDE;
+    private static final int READ_BYTES = MEMBERS / 8;
+    private static final int INITIAL_SEAT = 1 << 13;
 
     private final Site[] sites = new Site[SITES];
     private ByteBuffer memberUpload, siteUpload, clear, counts;
     private GpuReadbackBuffer readback;
     private StormIdentity identity;
     private int slots, buffer, texture, reportBuffer;
-    private final int[] captured = new int[SITES];
+    private final int[] captured = new int[SITES], capturedRevisions = new int[SITES];
+    private final MemberSeat[] uploaded = new MemberSeat[MEMBERS], wanted = new MemberSeat[MEMBERS];
+    private final BitSet uploadedMembers = new BitSet(MEMBERS);
+    private final HashMap<Integer, FrameParts> fragments = new HashMap<>();
+    private record MemberSeat(int slot, Seat seat, boolean initial) {}
+
+    private static final class FrameParts {
+        final int revision;
+        final List<Seat> seats = new ArrayList<>();
+        int next;
+        FrameParts(int revision) { this.revision = revision; }
+    }
     private long fence, lastCapture = Long.MIN_VALUE;
     private boolean dirty, capturing;
 
     private static final class Site {
         Frame frame;
         List<Seat> seats;
+        Frame initialFrame;
+        int sentRevision;
+        BitSet sentArrivals;
         Site(Frame frame) {
             this.frame = frame;
             seats = frame.seats();
+            if (frame.initial()) initialFrame = frame;
         }
     }
 
@@ -64,6 +83,15 @@ public final class StormGeodeClient {
             reset();
             identity = frame.identity();
         }
+        if (frame.parts() > 1) {
+            if (frame.part() == 0) fragments.put(frame.id(), new FrameParts(frame.revision()));
+            var parts = fragments.get(frame.id());
+            if (parts == null || parts.revision != frame.revision() || parts.next != frame.part()) return;
+            parts.seats.addAll(frame.seats());
+            if (++parts.next < frame.parts()) return;
+            fragments.remove(frame.id());
+            frame = frame.withSeats(frame.delta(), 0, 1, List.copyOf(parts.seats));
+        } else fragments.remove(frame.id());
         int empty = -1;
         for (int i = 0; i < SITES; i++) {
             Site site = sites[i];
@@ -72,24 +100,36 @@ public final class StormGeodeClient {
                 continue;
             }
             if (site.frame.id() != frame.id()) continue;
+            if (frame.revision() < site.frame.revision()) return;
             if (frame.phase() == END || frame.phase() == LAUNCH) {
                 sites[i] = null;
                 slots--;
                 dirty = true;
             } else {
-                site.frame = frame;
-                if (!frame.seats().isEmpty()) {
-                    site.seats = frame.seats();
+                var seats = frame.delta() ? applyDelta(site.seats, frame.seats()) : frame.seats();
+                if (!seats.equals(site.seats)) {
+                    site.seats = seats;
                     dirty = true;
                 }
+                site.frame = frame.withSeats(false, 0, 1, site.seats);
             }
             return;
         }
-        if (empty >= 0 && !frame.seats().isEmpty() && frame.phase() <= CARRY) {
+        if (empty >= 0 && !frame.delta() && frame.phase() <= CARRY) {
             sites[empty] = new Site(frame);
             slots++;
             dirty = true;
         }
+    }
+
+    private static List<Seat> applyDelta(List<Seat> previous, List<Seat> delta) {
+        var lanes = new TreeMap<Integer, Seat>();
+        for (var seat : previous) lanes.put(seat.lane(), seat);
+        for (var seat : delta) {
+            if (seat.state() == RELEASED) lanes.remove(seat.lane());
+            else lanes.put(seat.lane(), seat);
+        }
+        return List.copyOf(lanes.values());
     }
 
     public boolean active() { return slots > 0; }
@@ -120,7 +160,8 @@ public final class StormGeodeClient {
             var pose = sampleBody(frame, game, 1);
             inputs.geode(slot, frame, site.seats, pose == null ? 0 : frame.phase(),
                     pose == null ? frame.center() : pose.center, pose == null ? frame.center() : pose.anchor,
-                    frame.ringOffset(), pose == null ? new Quaternionf() : pose.rotation,
+                    site.initialFrame == null ? List.of() : site.initialFrame.seats(),
+                    pose == null ? new Quaternionf() : pose.rotation,
                     pose == null ? Vec3.ZERO : pose.velocity,
                     pose == null ? Vec3.ZERO : pose.angularVelocity);
         }
@@ -132,12 +173,12 @@ public final class StormGeodeClient {
         return ClientSable.pose(game, frame.body(), partial);
     }
 
-    public void prepare(long tick, boolean authority) {
-        poll(authority);
+    public void prepare(long tick) {
+        poll();
         capturing = false;
         if (!active()) return;
         boolean gather = upload(1);
-        if (authority && gather && fence == 0 && tick >= lastCapture + 2) {
+        if (gather && fence == 0 && tick >= lastCapture + 2) {
             reportBuffer = StormRingClient.INSTANCE.ensureBuffer();
             GpuReplayCommands.namedBufferSubData(reportBuffer, StormRingClient.GEODE_REPORT_OFFSET, clear);
             capturing = true;
@@ -154,6 +195,7 @@ public final class StormGeodeClient {
         if (buffer == 0) {
             buffer = GL45.glCreateBuffers();
             GL45.glNamedBufferData(buffer, MEMBER_BYTES + SITE_BYTES, GL15.GL_DYNAMIC_COPY);
+            GL45.glClearNamedBufferData(buffer, GL30.GL_R32UI, GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT, (java.nio.IntBuffer) null);
             texture = GL45.glCreateTextures(GL31.GL_TEXTURE_BUFFER);
             GL45.glTextureBuffer(texture, GL30.GL_R32UI, buffer);
             memberUpload = BufferUtils.createByteBuffer(MEMBER_BYTES);
@@ -162,20 +204,7 @@ public final class StormGeodeClient {
             counts = BufferUtils.createByteBuffer(READ_BYTES);
             dirty = true;
         }
-        if (dirty) {
-            for (int i = 0; i < MEMBER_BYTES; i += 16) memberUpload.putInt(i + 12, 0);
-            for (int i = 0; i < SITES; i++) if (sites[i] != null) {
-                for (Seat seat : sites[i].seats) {
-                    int at = seat.member() * 16;
-                    // bits 0..7 site slot, 8..15 sector, 16..31 stable seat lane (ring staging)
-                    memberUpload.putFloat(at, (float) seat.local().x).putFloat(at + 4, (float) seat.local().y)
-                            .putFloat(at + 8, (float) seat.local().z)
-                            .putInt(at + 12, (i + 1) | (seat.sector() << 8) | (seat.lane() << 16));
-                }
-            }
-            GpuReplayCommands.namedBufferSubData(buffer, 0, memberUpload);
-            dirty = false;
-        }
+        if (dirty) uploadSeats();
         var game = Minecraft.getInstance();
         boolean gather = false;
         siteUpload.clear();
@@ -186,22 +215,73 @@ public final class StormGeodeClient {
             }
             Frame frame = site.frame;
             var pose = sampleBody(frame, game, partial);
-            gather |= frame.phase() == GATHER && pose != null;
+            gather |= (frame.phase() == GATHER || frame.phase() == CARRY) && pose != null && !site.seats.isEmpty();
             vector(pose == null ? frame.center() : pose.center, frame.radius());
-            // at+4.xyz carries the body-relative ring origin; .w stays the phase.
-            vector(frame.ringOffset(), pose == null ? 0 : frame.phase());
+            vector(frame.entrance(), pose == null ? 0 : frame.phase());
             Vec3 anchor = pose == null ? frame.center() : pose.anchor;
             siteUpload.putFloat((float) anchor.x).putFloat((float) anchor.y).putFloat((float) anchor.z).putInt(frame.id());
             if (pose == null) siteUpload.putFloat(0).putFloat(0).putFloat(0).putFloat(1);
             else siteUpload.putFloat(pose.rotation.x).putFloat(pose.rotation.y).putFloat(pose.rotation.z).putFloat(pose.rotation.w);
             // The velocity row's spare component stores the excavated shaft mouth height.
             vector(pose == null ? Vec3.ZERO : pose.velocity, (float) frame.entrance().y);
-            // at+20.w carries the shaft radius: ring staging must stay inside the carved column.
+            // at+20.w carries the excavated shaft radius.
             vector(pose == null ? Vec3.ZERO : pose.angularVelocity, frame.shaftRadius());
-            vector(Vec3.ZERO, frame.lowerSeatOpenY());
+            vector(Vec3.ZERO, 0);
         }
         GpuReplayCommands.namedBufferSubData(buffer, MEMBER_BYTES, siteUpload.flip());
         return gather;
+    }
+
+    private void uploadSeats() {
+        var changed = (BitSet) uploadedMembers.clone();
+        for (int slot = 0; slot < SITES; slot++) {
+            var site = sites[slot];
+            if (site == null) continue;
+            var initial = new BitSet(MEMBERS);
+            if (site.initialFrame != null)
+                for (var seat : site.initialFrame.seats()) if (seat.state() == OCCUPIED) initial.set(seat.member());
+            for (var seat : site.seats) {
+                int member = seat.member();
+                var prior = uploaded[member];
+                boolean seed = seat.state() == OCCUPIED && initial.get(member)
+                        && (prior == null || prior.slot() == slot && prior.seat().generation() == seat.generation());
+                wanted[member] = new MemberSeat(slot, seat, seed);
+                changed.set(member);
+            }
+        }
+        for (int member = changed.nextSetBit(0); member >= 0; member = changed.nextSetBit(member + 1)) {
+            var next = wanted[member];
+            wanted[member] = null;
+            if (java.util.Objects.equals(next, uploaded[member])) {
+                changed.clear(member);
+                continue;
+            }
+            uploaded[member] = next;
+            uploadedMembers.set(member, next != null);
+            int at = member * MEMBER_STRIDE;
+            if (next == null) {
+                memberUpload.putInt(at + 12, 0);
+                continue;
+            }
+            var seat = next.seat();
+            int header = (next.slot() + 1) | (seat.sector() << 8) | (seat.state() << 11) | (seat.lane() << 16);
+            memberUpload.putFloat(at, (float) seat.local().x).putFloat(at + 4, (float) seat.local().y)
+                    .putFloat(at + 8, (float) seat.local().z).putInt(at + 12, header | (next.initial() ? INITIAL_SEAT : 0))
+                    .putInt(at + 16, seat.generation()).putInt(at + 20, seat.route().size());
+            for (int i = 0; i < seat.route().size(); i++) memberUpload.putInt(at + 32 + i * 4, seat.route().get(i));
+        }
+        if (changed.cardinality() > 1024) {
+            GpuReplayCommands.namedBufferSubData(buffer, 0, memberUpload);
+        } else {
+            for (int first = changed.nextSetBit(0); first >= 0;) {
+                int end = first + 1, next;
+                while ((next = changed.nextSetBit(end)) >= 0 && next - end <= 8) end = next + 1;
+                var data = memberUpload.slice(first * MEMBER_STRIDE, (end - first) * MEMBER_STRIDE);
+                GpuReplayCommands.namedBufferSubData(buffer, (long) first * MEMBER_STRIDE, data);
+                first = next;
+            }
+        }
+        dirty = false;
     }
 
     private void vector(Vec3 vector, float w) {
@@ -222,43 +302,56 @@ public final class StormGeodeClient {
         capturing = false;
         lastCapture = tick;
         if (readback == null) readback = new GpuReadbackBuffer(READ_BYTES);
-        for (int i = 0; i < SITES; i++) captured[i] = sites[i] == null ? 0 : sites[i].frame.id();
+        for (int i = 0; i < SITES; i++) {
+            var site = sites[i];
+            captured[i] = site == null ? 0 : site.frame.id();
+            capturedRevisions[i] = site == null ? 0 : site.frame.revision();
+        }
         GpuReplayCommands.memoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
-        GpuReplayCommands.copyNamedBufferSubData(reportBuffer, readback.id(), StormRingClient.GEODE_REPORT_OFFSET, 0, READ_BYTES);
+        GpuReplayCommands.copyNamedBufferSubData(reportBuffer, readback.id(), StormRingClient.GEODE_REPORT_OFFSET + SITES * 4, 0, READ_BYTES);
         GpuReplayCommands.memoryBarrier(GL44.GL_CLIENT_MAPPED_BUFFER_BARRIER_BIT);
         fence = GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     }
 
-    private void poll(boolean authority) {
+    private void poll() {
         if (fence == 0) return;
         int result = GL32.glClientWaitSync(fence, 0, 0);
         if (result == GL32.GL_TIMEOUT_EXPIRED) return;
         GL32.glDeleteSync(fence);
         fence = 0;
-        if (!authority || result == GL32.GL_WAIT_FAILED || identity == null) return;
+        if (result == GL32.GL_WAIT_FAILED || identity == null) return;
         counts.clear();
         readback.readCompleted(0, READ_BYTES, counts);
-        reportReady(captured, counts.flip().asIntBuffer());
+        reportReady(captured, capturedRevisions, counts.flip().asIntBuffer());
     }
 
-    public void reportReady(int[] captureIds, java.nio.IntBuffer readyCounts) {
-        if (identity == null || !AllayStormRuntime.INSTANCE.ringAuthority()) return;
-        int[] ids = new int[SITES], ready = new int[SITES];
-        int length = 0;
+    public void reportReady(int[] captureIds, int[] revisions, java.nio.IntBuffer members) {
+        if (identity == null) return;
+        var arrivals = new ArrayList<Arrival>();
         for (int i = 0; i < SITES; i++) {
             var site = sites[i];
-            int value = readyCounts.get(i);
-            if (site == null || site.frame.phase() != GATHER || site.frame.id() != captureIds[i] || value <= 0) continue;
-            ids[length] = captureIds[i];
-            ready[length++] = Math.min(value, site.seats.size());
+            if (site == null || site.frame.id() != captureIds[i] || site.frame.revision() != revisions[i]
+                    || site.frame.phase() != GATHER && site.frame.phase() != CARRY) continue;
+            var seated = new BitSet();
+            for (var seat : site.seats) {
+                if ((site.frame.phase() == GATHER || seat.state() == CHASE)
+                        && (members.get(seat.member() / 32) & (1 << (seat.member() & 31))) != 0)
+                    seated.set(seat.lane());
+            }
+            if (site.sentRevision != revisions[i] || !seated.equals(site.sentArrivals)) {
+                site.sentRevision = revisions[i];
+                site.sentArrivals = seated;
+                arrivals.add(new Arrival(captureIds[i], revisions[i], seated.toLongArray()));
+            }
         }
-        if (length != 0) PacketDistributor.sendToServer(new StormGeodePackets.Ready(identity,
-                Arrays.copyOf(ids, length), Arrays.copyOf(ready, length)));
+        for (int i = 0; i < arrivals.size(); i += 4)
+            PacketDistributor.sendToServer(new Ready(identity, List.copyOf(arrivals.subList(i, Math.min(i + 4, arrivals.size())))));
     }
 
     public void reset() {
         identity = null;
         Arrays.fill(sites, null);
+        fragments.clear();
         slots = 0;
         dirty = true;
         capturing = false;

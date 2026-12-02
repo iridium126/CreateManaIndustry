@@ -43,7 +43,10 @@ public final class StormNativeInputs {
     private final ArrayList<StormControlJournal.Command> geodeStates=new ArrayList<>(STORM_GEODE_SLOTS);
     private final ArrayList<StormControlJournal.Command> geodePoses=new ArrayList<>(STORM_GEODE_SLOTS);
     private final ArrayList<StormControlJournal.Command> geodeMotion=new ArrayList<>(STORM_GEODE_SLOTS);
+    private final ArrayDeque<StormControlJournal.Command> geodeReleases=new ArrayDeque<>();
     private final ArrayDeque<StormControlJournal.Command> geodeSeats=new ArrayDeque<>();
+    private final ArrayDeque<StormControlJournal.Command> geodeFirstKnots=new ArrayDeque<>();
+    private final ArrayDeque<StormControlJournal.Command> geodeLastKnots=new ArrayDeque<>();
     private int geodeCount;
     private int outerCount;
     private long generation=1, terrainVersion=Long.MIN_VALUE, projectedSequence;
@@ -84,7 +87,10 @@ public final class StormNativeInputs {
         geodeStates.clear();
         geodePoses.clear();
         geodeMotion.clear();
+        geodeReleases.clear();
         geodeSeats.clear();
+        geodeFirstKnots.clear();
+        geodeLastKnots.clear();
         add(StormControlJournal.Command.lifecycle(active));
     }
     public void invalidateTargetEdge(){previousTarget=null;previousAim=null;}
@@ -131,34 +137,56 @@ public final class StormNativeInputs {
     }
     public boolean hasGeodes(){return geodeCount!=0;}
     public void geode(int slot,StormGeodePackets.Frame frame,List<StormGeodePackets.Seat> seats,int phase,
-                      Vec3 center,Vec3 anchor,Vec3 ring,Quaternionfc rotation,Vec3 velocity,Vec3 angularVelocity){
+                      Vec3 center,Vec3 anchor,List<StormGeodePackets.Seat> initialSeats,Quaternionfc rotation,Vec3 velocity,Vec3 angularVelocity){
         if(!active)return;
         long scope=StormControlJournal.Command.geodeScope(frame.id(),slot);
         geodeStates.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_STATE,0,1,phase==0?STORM_GEODE_PAUSED:phase,scope,
-                vector(center,frame.radius()),vector(ring,frame.shaftRadius())));
-        // The anchor is also required during GATHER: seats and the ring staging
-        // origin are body-relative. Its spare component stores the shaft mouth height.
+                vector(center,frame.radius()),vector(frame.entrance(),frame.shaftRadius())));
+        // The natural anchor also supplies a stationary transform during GATHER.
         if(phase>=STORM_GEODE_GATHER){
             geodePoses.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_POSE,0,1,0,scope,
                     vector(anchor,(float)frame.entrance().y),
                     new StormControlJournal.Float4(rotation.x(),rotation.y(),rotation.z(),rotation.w())));
-            geodeMotion.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_MOTION,0,1,0,scope,vector(velocity,frame.lowerSeatOpenY()),
+            geodeMotion.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_MOTION,0,1,0,scope,vector(velocity,frame.revision()),
                     vector(angularVelocity,0)));
         }
         var previous=geodes[slot];
         if(previous==null)geodeCount++;
         else if(previous.id()==frame.id()&&previous.seats()==seats)return;
-        if(previous!=null&&previous.id()==frame.id()){
-            for(var seat:previous.seats())previousSeats.put(seat.member(),seat);
+        if(previous!=null&&previous.id()==frame.id())
+            for(var seat:previous.seats()) previousSeats.put(seat.member(),seat);
+        var retained = new java.util.BitSet();
+        var changed = new java.util.BitSet();
+        for (var seat : seats) {
+            retained.set(seat.member());
+            if (!seat.equals(previousSeats.get(seat.member()))) changed.set(seat.member());
         }
+        for (int member : previousSeats.keySet()) if (!retained.get(member)) {
+            changed.set(member);
+            geodeReleases.addLast(StormControlJournal.Command.geodeSeat(scope,member,STORM_GEODE_RELEASE,
+                    StormControlJournal.Float4.ZERO,0));
+        }
+        geodeSeats.removeIf(command->command.scope()==scope&&changed.get(command.member()));
+        geodeFirstKnots.removeIf(command->command.scope()==scope&&changed.get(command.member()));
+        geodeLastKnots.removeIf(command->command.scope()==scope&&changed.get(command.member()));
+        var bootstrap = new java.util.BitSet();
+        if (previous == null || previous.id() != frame.id())
+            for (var seat : initialSeats) if (seat.state() == StormGeodePackets.OCCUPIED) bootstrap.set(seat.member());
         for(var seat:seats){
-            if(seat.equals(previousSeats.remove(seat.member())))continue;
-            geodeSeats.addLast(StormControlJournal.Command.geodeSeat(scope,seat.member(),seat.sector(),
-                    vector(seat.local(),0),seat.lane()));
+            var old=previousSeats.get(seat.member());
+            if(seat.equals(old))continue;
+            int flags=seat.sector()|(seat.state()<<4)|(bootstrap.get(seat.member())?64:0);
+            geodeSeats.addLast(new StormControlJournal.Command(STORM_CONTROL_GEODE_SEAT,seat.member(),1,flags,scope,
+                    vector(seat.local(),seat.lane()),new StormControlJournal.Float4(seat.generation(),seat.route().size(),0,0)));
+            for(int start=0;start<seat.route().size();start+=8){
+                float[] knots=new float[8];
+                for(int i=0;i<8&&start+i<seat.route().size();i++)knots[i]=Float.intBitsToFloat(seat.route().get(start+i));
+                var queue=start==0?geodeFirstKnots:geodeLastKnots;
+                queue.addLast(new StormControlJournal.Command(STORM_CONTROL_GEODE_SEAT,seat.member(),1,128+start/8,scope,
+                        new StormControlJournal.Float4(knots[0],knots[1],knots[2],knots[3]),
+                        new StormControlJournal.Float4(knots[4],knots[5],knots[6],knots[7])));
+            }
         }
-        var remaining=previousSeats.keySet().iterator();
-        while(remaining.hasNext())geodeSeats.addLast(StormControlJournal.Command.geodeSeat(scope,remaining.nextInt(),
-                STORM_GEODE_RELEASE,StormControlJournal.Float4.ZERO,0));
         previousSeats.clear();
         geodes[slot]=new GeodeRoster(frame.id(),seats);
     }
@@ -174,19 +202,34 @@ public final class StormNativeInputs {
     private void appendGeodes(int population){
         for(var command:geodeStates)add(command);
         for(var command:geodePoses)add(command);
-        for(var command:geodeMotion)add(command);
+        boolean complete = geodeReleases.size()+geodeSeats.size()+geodeFirstKnots.size()+geodeLastKnots.size()
+                +pending.size()+geodeMotion.size()<=STORM_MAX_CONTROLS;
+        for(var command:geodeMotion){
+            if(complete)add(command);
+            else add(new StormControlJournal.Command(command.operation(),command.member(),command.span(),command.flags(),
+                    command.scope(),new StormControlJournal.Float4(command.a().x(),command.a().y(),command.a().z(),0),command.b()));
+        }
         geodeStates.clear();
         geodePoses.clear();
         geodeMotion.clear();
-        while(!geodeSeats.isEmpty()&&pending.size()<STORM_MAX_CONTROLS){
-            var command=geodeSeats.getFirst();
+        appendGeodeCommands(geodeReleases,population);
+        if(!geodeReleases.isEmpty())return;
+        appendGeodeCommands(geodeSeats,population);
+        if(!geodeSeats.isEmpty())return;
+        appendGeodeCommands(geodeFirstKnots,population);
+        if(!geodeFirstKnots.isEmpty())return;
+        appendGeodeCommands(geodeLastKnots,population);
+    }
+    private void appendGeodeCommands(ArrayDeque<StormControlJournal.Command> queue,int population){
+        while(!queue.isEmpty()&&pending.size()<STORM_MAX_CONTROLS){
+            var command=queue.getFirst();
             var roster=geodes[(int)(command.scope()>>>32)];
             if(roster==null||roster.id()!=(int)command.scope()){
-                geodeSeats.removeFirst();
+                queue.removeFirst();
                 continue;
             }
             if(command.member()>=population)break; // The population update may arrive after its assignment.
-            add(geodeSeats.removeFirst());
+            add(queue.removeFirst());
         }
     }
     boolean outerExpected(int member,int cycle){

@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import io.netty.buffer.Unpooled;
 import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
@@ -11,28 +14,83 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.connection.ConnectionType;
 import org.junit.jupiter.api.Test;
 
 class StormGeodeRulesTest {
-    @Test void threeQuartersOfSeatsMustBeReadyRoundedUp() {
-        assertFalse(StormGeodeAttack.crewReady(2, 4));
-        assertTrue(StormGeodeAttack.crewReady(3, 4));
-        assertFalse(StormGeodeAttack.crewReady(3, 5));
-        assertTrue(StormGeodeAttack.crewReady(4, 5));
+    @Test void ninetyPercentOfReachableSeatsMustBeReadyRoundedUp() {
+        assertTrue(StormGeodeAttack.crewReady(0, 0));
+        assertFalse(StormGeodeAttack.crewReady(8, 10));
+        assertTrue(StormGeodeAttack.crewReady(9, 10));
+        assertFalse(StormGeodeAttack.crewReady(9, 11));
+        assertTrue(StormGeodeAttack.crewReady(10, 11));
+        assertFalse(StormGeodeAttack.clearOfMouth(81, 80));
+        assertTrue(StormGeodeAttack.clearOfMouth(81.000001, 80));
     }
 
-    @Test void midLiftSnapshotKeepsTheOriginalHeightAndSparseSeatLanes() {
+    @Test void observerAgreementIsTheIntersectionOfSeatIdentities() {
+        var first = new UUID(0, 1);
+        var second = new UUID(0, 2);
+        var a = BitSet.valueOf(new long[]{0b1111});
+        var b = BitSet.valueOf(new long[]{0b0110});
+        assertEquals(b, StormGeodeAttack.commonArrivals(Set.of(first, second), Map.of(first, a, second, b)));
+        assertEquals(a, StormGeodeAttack.commonArrivals(Set.of(first), Map.of(first, a, second, b)));
+        assertTrue(StormGeodeAttack.commonArrivals(Set.of(first, second), Map.of(first, a)).isEmpty());
+    }
+
+    @Test void thousandsOfCandidatesAcrossSitesShareOneChaseBudget() {
+        var budget = new StormGeodeAttack.ChaseBudget();
+        var sites = new Object[]{new Object(), new Object(), new Object(), new Object()};
+        int[] grants = new int[sites.length];
+        for (int tick = 0; tick < 8; tick++) {
+            for (int site = 0; site < sites.length; site++) {
+                grants[site] += budget.claim(sites[site], 1024 - grants[site]);
+                assertTrue(budget.occupied() <= 256);
+            }
+        }
+        assertEquals(256, java.util.Arrays.stream(grants).sum());
+        for (int grant : grants) assertTrue(grant >= 48 && grant <= 80);
+        for (var site : sites) assertEquals(0, budget.claim(site, 1024));
+        budget.release();
+        assertEquals(0, budget.claim(sites[2], 1));
+        assertEquals(1, budget.claim(sites[3], 1));
+        assertEquals(256, budget.occupied());
+    }
+
+    @Test void staticShaftRoutesUseTheSeatColumnOrDetourAroundTheShell() {
+        var center = new Vec3(.5, 4, .5);
+        var bounds = new AABB(-3, 0, -3, 3, 5, 3);
+        var seat = new Vec3(.5, .5, .5);
+        var straight = new StormGeodeApproach(box -> true, bounds, center, 3, 4, BlockPos.ZERO);
+        assertEquals(List.of(), straight.route(seat));
+        var shell = new AABB(0, 2, 0, 1, 3, 1);
+        var around = new StormGeodeApproach(box -> !box.intersects(shell), bounds, center, 3, 4, BlockPos.ZERO);
+        assertFalse(around.route(seat).isEmpty());
+        var barrier = new AABB(-4, 2, -4, 4, 3, 4);
+        var blocked = new StormGeodeApproach(box -> !box.intersects(barrier), bounds, center, 3, 4, BlockPos.ZERO);
+        assertNull(blocked.route(seat));
+    }
+
+    @Test void snapshotKeepsTheAssignmentGenerationAndSparseSeatLanes() {
         var identity = new StormIdentity(ResourceLocation.withDefaultNamespace("overworld"), 1);
-        var frame = new StormGeodePackets.Frame(identity, 7, StormGeodePackets.LIFT, new UUID(0, 1),
-                new Vec3(8, 49, 12), new Vec3(8, 63, 12), Vec3.ZERO, Vec3.ZERO,
-                4, 5, 51, 0, List.of(new StormGeodePackets.Seat(3, new Vec3(.5, -.5, .5), 1, 2),
+        var frame = new StormGeodePackets.Frame(identity, 7, StormGeodePackets.GATHER, null,
+                new Vec3(8, 49, 12), new Vec3(8, 63, 12), Vec3.ZERO, 4, 5, 0, 12, true,
+                List.of(new StormGeodePackets.Seat(3, new Vec3(.5, -.5, .5), 1, 2, 3,
+                                StormGeodePackets.APPROACH, List.of(17, 23)),
                         new StormGeodePackets.Seat(1, new Vec3(-.5, .5, -.5), 5, StormGeodePackets.MAX_SEATS - 1)));
         var bytes = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY, ConnectionType.OTHER);
         try {
             StormGeodePackets.Frame.CODEC.encode(bytes, frame);
             assertEquals(frame, StormGeodePackets.Frame.CODEC.decode(bytes));
+            var ready = new StormGeodePackets.Ready(identity,
+                    List.of(new StormGeodePackets.Arrival(7, 12, new long[]{2, 1})));
+            StormGeodePackets.Ready.CODEC.encode(bytes, ready);
+            var decoded = StormGeodePackets.Ready.CODEC.decode(bytes);
+            assertEquals(identity, decoded.identity());
+            assertEquals(12, decoded.arrivals().getFirst().revision());
+            assertArrayEquals(new long[]{2, 1}, decoded.arrivals().getFirst().seats());
             assertEquals(0, bytes.readableBytes());
         } finally {
             bytes.release();

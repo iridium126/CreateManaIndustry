@@ -79,6 +79,7 @@ allprojects {
             if (project.hasProperty('stormDxr')) args '--dxr'
             if (project.hasProperty('stormRingOnly')) args '--ring-only'
             if (project.hasProperty('stormGeodeOnly')) args '--geode-only'
+            if (project.hasProperty('stormGeodePressure')) args '--geode-pressure'
             if (project.hasProperty('stormMovingOnly')) args '--moving-only'
             if (project.hasProperty('stormDxrBirth')) args '--dxr-birth'
             if (project.hasProperty('stormDxrAdapter')) args "--dxr-adapter=${project.property('stormDxrAdapter')}"
@@ -184,9 +185,16 @@ allprojects {
             mainClass = 'scripts/particles/ParticleProgramLifecycleGpuValidation.java'
             if (project.hasProperty('xessTerrain')) systemProperty 'cmi.xess.history', 'true'
         }
+        def shaderStartupHarness = tasks.register('compileParticleShaderStartupHarness', JavaCompile) {
+            dependsOn tasks.named('classes')
+            source = files('scripts/particles/ModelPopulationGpuValidation.java',
+                    'scripts/particles/ParticleShaderStartupGpuValidation.java')
+            classpath = validationClasspath
+            destinationDirectory = layout.buildDirectory.dir('particle-shader-startup-harness')
+        }
         tasks.register('validateParticleStartupGpu', JavaExec) {
-            dependsOn 'compileStarfallHarness'
-            classpath = files(layout.buildDirectory.dir('starfall-harness')) + validationClasspath
+            dependsOn shaderStartupHarness
+            classpath = files(shaderStartupHarness.flatMap { it.destinationDirectory }) + validationClasspath
             mainClass = 'ParticleShaderStartupGpuValidation'
             if(project.hasProperty('particleStartupProbe')) args '--probe'
             if(project.hasProperty('particleStartupCold')) args '--cold'
@@ -280,7 +288,6 @@ allprojects {
             source 'scripts/particles/AllayAnimationGpuValidation.java'
             source 'scripts/particles/ModelAnimationStorageGpuValidation.java'
             source 'scripts/particles/ModelAnimationStorageBenchmark.java'
-            source 'scripts/particles/ParticleShaderStartupGpuValidation.java'
             source 'scripts/particles/ShaderColdCompileValidation.java'
             source 'scripts/particles/ShaderFirstExecutionValidation.java'
             source 'scripts/particles/StormDepenetrationGpuValidation.java'
@@ -423,10 +430,18 @@ allprojects {
             classpath = files(layout.buildDirectory.dir('starfall-harness')) + validationClasspath
             mainClass = 'StormBenchmark'
         }
+        tasks.register('compileStarfallColumnHarness', JavaCompile) {
+            dependsOn tasks.named('classes')
+            source = files('scripts/particles/ModelPopulationGpuValidation.java', 'scripts/particles/StarfallColumnGpuValidation.java')
+            classpath = validationClasspath
+            destinationDirectory = layout.buildDirectory.dir('starfall-column-harness')
+            options.release = 21
+        }
         tasks.register('validateStarfallColumnGpu', JavaExec) {
-            dependsOn 'compileStarfallHarness'
-            classpath = files(layout.buildDirectory.dir('starfall-harness')) + validationClasspath
+            dependsOn 'compileStarfallColumnHarness'
+            classpath = files(layout.buildDirectory.dir('starfall-column-harness')) + validationClasspath
             mainClass = 'StarfallColumnGpuValidation'
+            systemProperty 'cmi.benchmark.output', file(project.findProperty('benchmarkOutput') ?: 'build/benchmarks/current').absolutePath
         }
         [30, 60, 144, 240].each { rate ->
             tasks.register("validateDome${rate}Hz", JavaExec) {

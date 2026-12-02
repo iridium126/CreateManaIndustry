@@ -20,7 +20,8 @@ inline void validateGeodeCommand(StormControl op) {
             if(!op.member&&!op.flags)return;
             break;
         case CMI_RESOURCE_STORM_CONTROL_GEODE_SEAT:
-            if(op.flags<=CMI_RESOURCE_STORM_GEODE_RELEASE)return;
+            if(op.flags==CMI_RESOURCE_STORM_GEODE_RELEASE||op.flags==128u||op.flags==129u)return;
+            if((op.flags&~119u)==0u&&((op.flags>>4)&3u)<=2u&&op.b.x>=1.f&&op.b.y>=0.f&&op.b.y<=12.f)return;
             break;
     }
     throw std::runtime_error("Invalid Storm geode control");

@@ -11,6 +11,12 @@ vec3 cmiNavigationAvoid(uint member,vec3 pos,vec3 desired,float cap){
  vec3 toGoal=cmiNavigationReference-pos,progress=length(toGoal)>.00001?normalize(toGoal):forward;
  vec3 previous=vec3(uintBitsToFloat(CMI_STATE(starStateWrite,extra+4u)),uintBitsToFloat(CMI_STATE(starStateWrite,extra+5u)),uintBitsToFloat(CMI_STATE(starStateWrite,extra+6u)));
  float now=cmiNavigationTime(member),next=uintBitsToFloat(CMI_STATE(starStateWrite,extra+7u));vec3 best=vec3(0);float bestClear=0.,bestScore=-100.;
+ // A whole geode crew can lose direct sight together as the shell moves.
+ // Split its first detour scan across groups; every reused heading is checked below.
+ if(next==0.&&CMI_STATE(starStateWrite,extra)==3u){
+  next=now+.025*float((member>>5u)&3u);
+  CMI_STATE(starStateWrite,extra+7u)=floatBitsToUint(next);
+ }
  if(length(previous)>.5){float distance=cmiDomeCorridor(pos,normalize(previous),reach);if(distance>=.25){best=normalize(previous);bestClear=distance;bestScore=.65*distance/reach+.25*dot(best,progress)+.1;}}
  if(cmiStormElapsed(now,next)>=0.){
   vec3 side=cross(forward,abs(forward.y)<.9?vec3(0,1,0):vec3(1,0,0));side=normalize(side);vec3 up=normalize(cross(side,forward));

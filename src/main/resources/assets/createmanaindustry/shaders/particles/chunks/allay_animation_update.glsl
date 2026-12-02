@@ -1,7 +1,15 @@
 // Run after physical movement at the shared animation tick; no renderer or CPU member updates.
 bool cmiAllayLookVisible(vec3 eye,vec3 target){
- if(cmiStormVoxel&&uStormMovingOn&&cmiMovingQuery(eye,target,vec3(0),1.,1.,false).hit)return false;
- if(cmiStormVoxel){vec3 d=target-eye;float distance=length(d);int steps=min(32,max(1,int(ceil(distance*4.))));for(int i=1;i<steps;i++){vec3 point=eye+d*(float(i)/float(steps));if(cmiStormKnown(point)&&cmiStormSolid(point))return false;}}
+ if(cmiStormVoxel){
+  if(cmiMovingPoint(eye,target,false).hit)return false;
+  vec3 delta=target-eye;
+  int steps=min(32,max(1,int(ceil(length(delta)*4.))));
+  for(int i=1;i<steps;i++){
+   // The ray already tested moving geometry. Only sample static voxels here.
+   ivec3 cell=ivec3(floor(eye+delta*(float(i)/float(steps))+vec3(.0001)));
+   if(cmiStormSolidInPage(cell,cmiStormPage(cell>>4)))return false;
+  }
+ }
  else if(uCollisionOn==1){vec3 delta=target-eye;int steps=min(32,max(1,int(ceil(length(delta)*4.))));for(int i=1;i<steps;i++){vec3 point=eye+delta*(float(i)/float(steps));if(solidAt(point,point+vec3(64,0,0),0))return false;}}
  return true;
 }

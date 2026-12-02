@@ -247,17 +247,23 @@ mat4 cmiAllayStarPartTransform(float age,float seed,vec3 velocity,int animation,
 mat4 cmiAllayAttackPartTransform(float age,float seed,float identity,vec3 position,vec3 velocity,int animation,int part,out float yaw,float carry,float marker,bool attack){
  mat4 cached;if(cmiCachedAllayPart(part,cached,yaw))return cached;
  if(cmiAllayAnimationValid){carry=cmiAnimationCarry;animation=animation==3?3:cmiAnimationDance>=0.?1:0;}
- // Geode grip marker (>50, set by the display projection): raised arms and a
- // body facing away from the shell, on the GLSL and native simulations alike.
- bool grip=marker>50.;
- if(grip){cmiAnimationCarry=1.;carry=1.;}
+ // The display marker carries inward yaw plus a 0.25s arm blend.
+ bool grip=marker>=100.;
+ float gripYaw=0.;
+ if(grip){
+  float encoded=marker-100.;
+  carry=floor(encoded/8.)/255.;
+  gripYaw=mod(encoded,8.)-3.14159265;
+  cmiAnimationCarry=carry;cmiAnimationPitch=0.;cmiAnimationAmount=0.;
+  cmiAnimationHeadYaw*=1.-carry;animation=0;
+ }
  int slot=attack&&uStarfallEnabled?cmiStarClaim(identity,uTimeSec):-1;
  bool helix=slot>=0&&(cmiHelix(cmiStarBase(uint(slot)))||cmiDome(cmiStarBase(uint(slot))));
  bool column=slot>=4&&cmiColumn(cmiStarBase(uint(slot)))&&marker<5.5;
  if(column&&cmiAllayAnimationValid)cmiAnimationAmount=1.;
  if(helix||column)animation=0;
  // Column flight has one stable pose. Do not switch to idle yaw/head/wing inputs at tiny velocities.
- vec3 poseVelocity=column?vec3(1.5,0,0):velocity;
+ vec3 poseVelocity=grip?vec3(0):column?vec3(1.5,0,0):velocity;
  vec3 domeDirection;float domeCarry,domeSpeed,domeYaw;bool domePose=!cmiAllayAnimationValid&&attack&&animation!=3&&cmiDomeCommittedPose(identity,domeDirection,domeCarry,domeSpeed,domeYaw);
  if(domePose){poseVelocity=domeDirection*domeSpeed;carry=domeCarry;animation=0;}
  // Helix raises carrying arms without tilting the whole body: keep the checked body/wing envelope.
@@ -271,6 +277,7 @@ mat4 cmiAllayAttackPartTransform(float age,float seed,float identity,vec3 positi
  if(helix&&!domePose&&!cmiAllayAnimationValid&&carry>0.){uint b=cmiStarBase(uint(slot));float time=cmiStarTime(b,uTimeSec);
   if(cmiHelix(b)&&(cmiHelixPhase(b,time)!=4.||length(velocity.xz)<.05)){float angle=cmiHelixHeading(b,time);yaw=atan(-cos(angle),sin(angle));}
   // Arm pose only; a whole-body tilt would invalidate the 1.4m body/wing clearance.
- }if(grip)yaw=marker-100.;
+ }
+ if(grip)yaw=cmiAllayAnimationValid?yaw+atan(sin(gripYaw-yaw),cos(gripYaw-yaw))*carry:gripYaw;
  return transform;
 }

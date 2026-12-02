@@ -14,20 +14,36 @@ void applyStormControlRow(StormTick tick,StormControl command,uint rank) {
                 geodes[slot].velocity=command.a;
                 geodes[slot].angularVelocity=command.b;
             }else{
+                StormDomeMember seat=assignments[index];
+                bool current=seat.identity==tick.identity&&seat.kind==RegionalGeode&&seat.id==id&&seat.slot==slot;
                 if(command.flags==CMI_RESOURCE_STORM_GEODE_RELEASE){
-                    StormDomeMember seat=assignments[index];
-                    if(seat.identity!=tick.identity||seat.kind!=RegionalGeode||seat.id!=id||seat.slot!=slot)return;
-                    assignments[index].phase=DomeHome;
+                    if(!current)return;
+                    seat.phase=DomeHome;
+                    cancelStormSearch(CMI_NAV_GEODE,index);
+                    routes[index]=(StormRoute)0;
+                }else if(command.flags>=128u){
+                    if(!current)return;
+                    // Regional geode assignments reuse the Helix-only triplets for packed route knots.
+                    if(command.flags==128u){seat.joinVelocity=command.a;seat.helixLocal=command.b;}
+                    else seat.helixBlocked=command.a;
+                    seat.entered=command.flags==129u||seat.streak<=8u;
                 }else{
-                    StormDomeMember seat=(StormDomeMember)0;
-                    seat.identity=tick.identity;seat.id=id;seat.slot=slot;
-                    seat.kind=RegionalGeode;seat.phase=DomeGather;seat.rank=command.flags;seat.joinOffset=command.a;
-                    assignments[index]=seat;
-                    members[index].terrainState&=~(StormGeodeAttached|StormGeodeReleased);
-                    // Staging state: outerTarget.w is unused outside an outer flight.
-                    members[index].outerTarget.w=0.f;
+                    bool preserve=current&&seat.phase!=DomeHome&&seat.joinTime==command.b.x&&seat.joinOffset.w==command.a.w;
+                    if(!preserve){
+                        seat=(StormDomeMember)0;
+                        seat.identity=tick.identity;seat.id=id;seat.slot=slot;
+                        seat.kind=RegionalGeode;seat.phase=DomeGather;
+                        seat.joinTime=command.b.x;seat.streak=uint(command.b.y);
+                        seat.entered=seat.streak==0u;seat.inside=(command.flags&64u)!=0u;
+                        members[index].terrainState&=~(StormGeodeAttached|StormGeodeReleased);
+                        cancelStormSearch(CMI_NAV_GEODE,index);
+                        routes[index]=(StormRoute)0;
+                    }
+                    seat.joinOffset=command.a;
+                    seat.rank=command.flags&7u;
+                    seat.pauseSeen=float((command.flags>>4u)&3u);
                 }
-                routes[index]=(StormRoute)0;
+                assignments[index]=seat;
             }
         }
         return;

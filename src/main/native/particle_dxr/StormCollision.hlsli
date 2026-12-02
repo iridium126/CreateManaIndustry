@@ -87,7 +87,7 @@ struct StormCollision {
         complete=page!=-1;
         if(solid(cell,page))return true;
         if(!movingActive)return false;
-        CmiMovingResult hit=cmiMovingQuery(p,p,vec3(0.f),1.f,1.f,true);
+        CmiMovingPoint hit=cmiMovingPoint(p,p,true);
         complete=complete&&!hit.unknown;
         return hit.hit;
     }
