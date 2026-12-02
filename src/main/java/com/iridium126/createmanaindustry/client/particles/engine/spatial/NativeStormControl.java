@@ -33,7 +33,7 @@ final class NativeStormControl {
     record OuterFeedback(long identity,int[] rows) {}
     record PositionFeedback(long identity,long tick,float[] rows) {}
     record FeatherFeedback(long identity,float[] rows) {}
-    record GeodeFeedback(long identity,int[] ids,int[] counts) {}
+    record GeodeFeedback(long identity,int[] ids,int[] revisions,int[] seated) {}
     record SnapshotFeedback(long identity,long tick,float seconds,ClientboundStormColumnSnapshotRequest request,float[] values) {}
     private record Batches(List<RegionalFeedback> regional,List<ColumnFeedback> columns,OuterFeedback outer,
                            PositionFeedback positions,List<SnapshotFeedback> snapshots,GeodeFeedback geodes) {
@@ -243,12 +243,16 @@ final class NativeStormControl {
         if(tick.geodeWork()){
             for(int slot=0;slot<STORM_GEODE_SLOTS;slot++){
                 int offset=STORM_GEODE_BATCH_OFFSET+slot*2*Integer.BYTES;
-                int count=domeResult.getInt(offset+Integer.BYTES);
-                if(count==0)continue;
-                if(geodes==null)geodes=new GeodeFeedback(tick.parameters().identity(),
-                        new int[STORM_GEODE_SLOTS],new int[STORM_GEODE_SLOTS]);
-                geodes.ids()[slot]=domeResult.getInt(offset);
-                geodes.counts()[slot]=count;
+                int id=domeResult.getInt(offset), revision=domeResult.getInt(offset+Integer.BYTES);
+                if(id==0||revision==0)continue;
+                if(geodes==null){
+                    var seated=new int[com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers.MAX_MEMBERS/Integer.SIZE];
+                    for(int i=0;i<seated.length;i++)seated[i]=domeResult.getInt(STORM_GEODE_SEATED_OFFSET+i*Integer.BYTES);
+                    geodes=new GeodeFeedback(tick.parameters().identity(),new int[STORM_GEODE_SLOTS],
+                            new int[STORM_GEODE_SLOTS],seated);
+                }
+                geodes.ids()[slot]=id;
+                geodes.revisions()[slot]=revision;
             }
         }
         return new Batches(result,columns,outer,positions,snapshots,geodes);

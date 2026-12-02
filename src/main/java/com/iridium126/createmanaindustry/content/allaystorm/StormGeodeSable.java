@@ -187,10 +187,6 @@ public final class StormGeodeSable {
         Vec3 transform(Vec3 point) {
             return vec(sub.logicalPose().transformPosition(new Vector3d(point.x, point.y, point.z)));
         }
-        Vec3 plotOffset(Vec3 point) {
-            var local = sub.logicalPose().transformPositionInverse(new Vector3d(point.x, point.y, point.z));
-            return vec(local).subtract(Vec3.atLowerCornerOf(plotAnchor()));
-        }
         AABB bounds() {
             var bounds = sub.boundingBox();
             return new AABB(bounds.minX(), bounds.minY(), bounds.minZ(), bounds.maxX(), bounds.maxY(), bounds.maxZ());

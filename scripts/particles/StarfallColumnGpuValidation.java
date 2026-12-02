@@ -12,7 +12,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 /** Independent columns through real production update/contact/carrier/ring kernels. No game client. */
-public class StarfallColumnGpuValidation extends StarfallGpuValidation {
+public class StarfallColumnGpuValidation extends ModelPopulationGpuValidation {
  static ClientboundStormColumnPacket column(int index){
   float x=1500+(index%8)*8-28,z=-2300+(index/8)*8-28;
   return new ClientboundStormColumnPacket(Level.OVERWORLD.location(),37,100+index,false,123,0,4,24,31.28f,70,x,64.02f,z,120,1500,-2300,64,IntStream.range(index*64,index*64+64).toArray());
@@ -48,6 +48,7 @@ public class StarfallColumnGpuValidation extends StarfallGpuValidation {
  }
  static void production()throws Exception{
   int n=4096,update=compile("update.comp"),contact=compile("wavecontact.comp"),snapshot=compile("column_snapshot.comp"),restore=compile("column_restore.comp");
+  Path benchmarkOutput=Files.createDirectories(Path.of(System.getProperty("cmi.benchmark.output","build/benchmarks/current")));
   try(var q=new Fixture(n,n,n);var gpu=new StarfallGpuBuffers();var collision=new StormCollisionGpu()){
    int output=buffer(bytes(n*64)),grid=buffer(bytes((ParticleBuffers.GRID_TABLE+n)*4)),damage=buffer(bytes(16)),players=buffer(bytes(16)),correction=buffer(bytes(n*32)),map=buffer(bytes(n*4));
    int meta=buffer(bytes(8*16)),hits=buffer(bytes(4+16384*24)),stamps=buffer(bytes(n*16));
@@ -62,7 +63,7 @@ public class StarfallColumnGpuValidation extends StarfallGpuValidation {
    try{
     var data=bytes(n*64);for(int i=0;i<n;i++){
      var c=column(i/64);var foot=StarfallColumnRules.bloom(new Vec3(c.x(),c.y(),c.z()),i%64,c.seed(),0);
-     particle(data,i,2,(float)foot.x,(float)foot.z,20);data.putFloat(i*64+4,(float)foot.y).putFloat(i*64+12,i+1).putFloat(i*64+56,AllayStormWaves.memberSeed(1,i));
+     particle(data,i,2,(float)foot.x,(float)foot.z,20);data.putFloat(i*64+4,(float)foot.y).putFloat(i*64+12,i+1).putFloat(i*64+56,StormMemberHash.memberSeed(1,i));
     }
     q.build(data,n);var h=headers();int hb=2*ParticleBuffers.VEC4_PER_EMITTER*16;
     h.putFloat(hb+18*16+4,64).putFloat(hb+18*16+12,6).putFloat(hb+19*16,1500).putFloat(hb+19*16+4,128).putFloat(hb+19*16+8,-2300).putFloat(hb+7*16+4,1);put(q.emit,h);put(q.previous,bytes(16).putInt(0,n));
@@ -111,11 +112,11 @@ public class StarfallColumnGpuValidation extends StarfallGpuValidation {
      }rows.add("64,4096,"+run+","+p(times,.5)+","+p(times,.95)+","+p(cpu,.5)+","+p(cpu,.95)+","+gpu.bytes());}
     check(read(q.counter,16).getInt(0)==n,"benchmark did not process all 4096 members");
     // Isolate one-time arc construction from the steady bloom kernel above.
-    var initial=bytes(n*64);for(int i=0;i<n;i++){var coldColumn=column(i/64);var top=StarfallColumnRules.gather(new Vec3(coldColumn.x(),coldColumn.gatherY(),coldColumn.z()),i%64,coldColumn.seed());particle(initial,i,2,(float)top.x,(float)top.z,20);initial.putFloat(i*64+4,(float)top.y).putFloat(i*64+12,i+1).putFloat(i*64+16,6).putFloat(i*64+56,AllayStormWaves.memberSeed(1,i));}
+    var initial=bytes(n*64);for(int i=0;i<n;i++){var coldColumn=column(i/64);var top=StarfallColumnRules.gather(new Vec3(coldColumn.x(),coldColumn.gatherY(),coldColumn.z()),i%64,coldColumn.seed());particle(initial,i,2,(float)top.x,(float)top.z,20);initial.putFloat(i*64+4,(float)top.y).putFloat(i*64+12,i+1).putFloat(i*64+16,6).putFloat(i*64+56,StormMemberHash.memberSeed(1,i));}
     put(q.pool,initial);put(GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,27),bytes(StarfallGpuBuffers.DOME_JOIN*4));double[] coldTimes=new double[120];
     for(int sample=-40;sample<120;sample++){put(q.counter,bytes(16));GL15.glBeginQuery(GL33.GL_TIME_ELAPSED,query);dispatch(update,64);GL15.glEndQuery(GL33.GL_TIME_ELAPSED);double elapsed=GL33.glGetQueryObjectui64(query,GL15.GL_QUERY_RESULT)/1e6;if(sample>=0)coldTimes[sample]=elapsed;}
     var initialization=List.of("columns,members,arc_init_gpu_p50_ms,arc_init_gpu_p95_ms","64,4096,"+p(coldTimes,.5)+","+p(coldTimes,.95));
-    Files.write(Path.of(System.getProperty("cmi.benchmark.output","build/benchmarks/current"),"starfall-arc-initialization.csv"),initialization);initialization.forEach(System.out::println);
+    Files.write(benchmarkOutput.resolve("starfall-arc-initialization.csv"),initialization);initialization.forEach(System.out::println);
     // Follow a complete column through actual gathering, landing, bloom and return using both state banks.
     Map<StormCollisionPages.Section,StormCollisionPages.Page> terrain=new LinkedHashMap<>();
     for(int sy=3;sy<=9;sy++)for(int sz=-147;sz<=-141;sz++)for(int sx=90;sx<=97;sx++){
@@ -129,7 +130,7 @@ public class StarfallColumnGpuValidation extends StarfallGpuValidation {
     var lifePackets=new ClientboundStormWavePacket[68];lifePackets[4]=life.snapshot();gpu.rebuild(lifePackets);gpu.columnReady(4,true);
     var moving=bytes(64*64);for(int member=0;member<64;member++){
         var point=StarfallColumnRules.gather(new Vec3(1500,80,-2300),member,1).add(5,3,-2);
-        particle(moving,member,2,(float)point.x,(float)point.z,20);moving.putFloat(member*64+4,(float)point.y).putFloat(member*64+12,member+1).putFloat(member*64+16,.5f).putFloat(member*64+24,.5f).putFloat(member*64+56,AllayStormWaves.memberSeed(1,member));
+        particle(moving,member,2,(float)point.x,(float)point.z,20);moving.putFloat(member*64+4,(float)point.y).putFloat(member*64+12,member+1).putFloat(member*64+16,.5f).putFloat(member*64+24,.5f).putFloat(member*64+56,StormMemberHash.memberSeed(1,member));
     }
     var restoredPhases=new BitSet();var bloomed=new BitSet();var completed=new BitSet();var released=new BitSet();double[] firstTouch=new double[64];Arrays.fill(firstTouch,-1);put(q.previous,bytes(16).putInt(0,64));
     double descentMin=Double.POSITIVE_INFINITY,descentMax=0;boolean crossedGather=false;
@@ -175,7 +176,7 @@ public class StarfallColumnGpuValidation extends StarfallGpuValidation {
     if(frameMode==5){for(int phase:new int[]{0,2,4,5})check(restoredPhases.get(phase),"snapshot did not exercise phase "+phase);check(crossedGather,"Delayed snapshot did not cross gathering completion");}
     System.out.println("Column full lifecycle frame mode="+frameMode+" landed="+bloomed.cardinality()+" completed="+completed.cardinality()+" free_descent_speed="+descentMin+".."+descentMax);
     }
-    GL15.glDeleteQueries(query);Files.write(Path.of(System.getProperty("cmi.benchmark.output","build/benchmarks/current"),"starfall-64-columns.csv"),rows);rows.forEach(System.out::println);
+    GL15.glDeleteQueries(query);Files.write(benchmarkOutput.resolve("starfall-64-columns.csv"),rows);rows.forEach(System.out::println);
    }finally{for(int b:new int[]{output,grid,damage,players,correction,map,meta,hits,stamps})GL15.glDeleteBuffers(b);com.iridium126.createmanaindustry.client.gpu.state.GpuObjectNames.deleteTexture(texture);}
   }finally{retire(update,contact,snapshot,restore);}
  }
@@ -198,7 +199,10 @@ public class StarfallColumnGpuValidation extends StarfallGpuValidation {
     GL20.glUseProgram(update);GL43.glDispatchCompute(1,1,1);GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
     observer.abort();observer.prepare(1);
     int stamp=StarfallGpuBuffers.COLUMN_ARC+ColumnGpuLayout.RECOVER_GENERATION;
-    check(DomePathGpuValidation.range(observer.candidateStateBuffer(),stamp,1).getInt(0)==0,"Aborted recovery leaked into a reused frame generation");
+    var generation=bytes(Integer.BYTES);
+    GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,observer.candidateStateBuffer());
+    GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER,(long)stamp*Integer.BYTES,generation);
+    check(generation.getInt(0)==0,"Aborted recovery leaked into a reused frame generation");
     observer.bind(update,true);
    }
    dispatch(update,1);

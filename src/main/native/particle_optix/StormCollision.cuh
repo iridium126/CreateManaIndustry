@@ -73,7 +73,7 @@ struct StormCollision {
         complete=page!=-1;
         if(solid(cell,page))return true;
         if(!terrain.moving)return false;
-        auto hit=cmiMovingQuery(terrain.moving,p,p,vec3(0.f),1.f,1.f,true);
+        auto hit=cmiMovingPoint(terrain.moving,p,p,true);
         complete=complete&&!hit.unknown;
         return hit.hit;
     }

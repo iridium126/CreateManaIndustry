@@ -16,10 +16,15 @@ void prepareFeedback(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
         }
     }
     if(!hasRegional)return;
-    if(slot==0&&lane<CMI_RESOURCE_STORM_GEODE_SLOTS&&(tick.activity&CMI_RESOURCE_STORM_GEODE_WORK)!=0) {
-        StormGeode body=geodes[lane];
-        batches.Store2(geodeBatchOffset(lane),uint2(
-            body.identity==tick.identity&&body.phase==CMI_RESOURCE_STORM_GEODE_GATHER?body.id:0u,0u));
+    if((tick.activity&CMI_RESOURCE_STORM_GEODE_WORK)!=0) {
+        if(slot==0&&lane<CMI_RESOURCE_STORM_GEODE_SLOTS){
+            StormGeode body=geodes[lane];
+            bool reporting=body.identity==tick.identity&&(body.phase==CMI_RESOURCE_STORM_GEODE_GATHER
+                    ||body.phase==CMI_RESOURCE_STORM_GEODE_CARRY);
+            batches.Store2(geodeBatchOffset(lane),uint2(reporting?body.id:0u,reporting?uint(body.velocity.w):0u));
+        }
+        for(uint word=slot*128u+lane;word<4096u;word+=domeSlots*128u)
+            batches.Store(CMI_RESOURCE_STORM_GEODE_SEATED_OFFSET+word*4u,0u);
     }
     if(slot==0&&lane<columnSlots) {
         uint offset=columnBatchOffset(lane);

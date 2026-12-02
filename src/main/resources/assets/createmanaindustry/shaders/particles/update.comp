@@ -596,7 +596,7 @@ void main() {
     writeBuf.data[wb + 0u] = vec4(pos, waveContactLatched
             ? p0.w + float(MEMBER_LATCH_BIT)
             : p0.w);
-    writeBuf.data[wb + 1u] = vec4(vel, roll);
+    writeBuf.data[wb + 1u] = vec4(vel, cmiCarryingGeode?cmiGeodeCarryBlend:roll);
     writeBuf.data[wb + 2u] = vec4(p2.rgb, hurt);
     writeBuf.data[wb + 3u] = vec4(age, hp, p3.z, p3.w);
     cmiType_update(uint(emitters.u[hb].x), hb, writeBuf.data[wb], writeBuf.data[wb+1u],

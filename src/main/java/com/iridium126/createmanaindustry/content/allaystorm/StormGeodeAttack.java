@@ -22,6 +22,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /** Server-owned construction, rigid-body control, and attack lifecycle for one storm. */
@@ -29,7 +30,8 @@ final class StormGeodeAttack {
     private static final int MAX_TICKETS = 32, CACHE_SIZE = 4096;
     private static final long GATHER_TIMEOUT = 3600, FLIGHT_TIMEOUT = 300;
     private static final long LIFT_TIMEOUT = 1200, ORBIT_ACQUISITION_TIMEOUT = 1200, ORBIT_RECOVERY_GRACE = 100;
-    private static final double LOWER_SEAT_LIFT_RISE = 5;
+    static final int CHASE_LIMIT = 256;
+    private static final long CHASE_TIMEOUT = 600;
     private static final TicketType<UUID> TICKET = TicketType.create("cmi_storm_geode", UUID::compareTo);
     private static final Map<MinecraftServer, Work> SERVER_WORK = new IdentityHashMap<>();
     private static final ExecutorService WORKERS = Executors.newFixedThreadPool(2, Thread.ofPlatform()
@@ -49,11 +51,46 @@ final class StormGeodeAttack {
     private CompletableFuture<Map<Long, StormGeodeSeed.Candidate>> scan;
     final StormAttackStats stats = new StormAttackStats();
 
-    private static final class Work { int tickets, reserved; }
+    static final class ChaseBudget {
+        private final SequencedSet<Object> waiting = new LinkedHashSet<>();
+        private int occupied;
+
+        int claim(Object site, int requested) {
+            if (requested == 0) { waiting.remove(site); return 0; }
+            waiting.add(site);
+            if (waiting.getFirst() != site || occupied == CHASE_LIMIT) return 0;
+            waiting.removeFirst();
+            waiting.add(site);
+            int count = Math.min(requested, Math.min(16, CHASE_LIMIT - occupied));
+            occupied += count;
+            return count;
+        }
+
+        void release() { occupied--; }
+        void leave(Object site) { waiting.remove(site); }
+        int occupied() { return occupied; }
+    }
+
+    private static final class Work {
+        int tickets, reserved;
+        final ChaseBudget chase = new ChaseBudget();
+    }
     record CarrySeat(Vec3 local, int sector) {}
     private record CrewLayout(List<BlockPos> blocks, List<BlockPos> basalt) {}
 
-    static boolean crewReady(int ready, int seats) { return ready * 4 >= seats * 3; }
+    static boolean crewReady(int ready, int seats) { return ready * 10 >= seats * 9; }
+    static boolean clearOfMouth(double bottom, double mouth) { return bottom > mouth + 1; }
+
+    static BitSet commonArrivals(Set<UUID> observers, Map<UUID, BitSet> reports) {
+        BitSet common = null;
+        for (UUID observer : observers) {
+            var report = reports.get(observer);
+            if (report == null || report.isEmpty()) return new BitSet();
+            if (common == null) common = (BitSet) report.clone();
+            else common.and(report);
+        }
+        return common == null ? new BitSet() : common;
+    }
 
     static boolean orbitExpired(long now, long orbitStarted, long lastReadyTick) {
         return lastReadyTick < 0 ? now - orbitStarted > ORBIT_ACQUISITION_TIMEOUT
@@ -122,7 +159,7 @@ final class StormGeodeAttack {
                 && StormBlast.permitsTerrain(level) && StormGeodeSable.ready(level);
     }
 
-    void tick(AllayStormData storm, Vec3 center, List<ServerPlayer> due, boolean observed, BitSet reserved,
+    void tick(AllayStormData storm, Vec3 center, List<ServerPlayer> due, Set<UUID> observers, BitSet reserved,
               StormMemberReturns.Release release, StormRings rings, IntSupplier ids, Consumer<Frame> send) {
         long now = level.getGameTime();
         terrain.begin(now);
@@ -141,7 +178,7 @@ final class StormGeodeAttack {
             Site site = sites.get((first + offset) % sites.size());
             boolean allowed = enabled && (storm.active || site.phase == LAUNCH)
                     && (site.phase > GATHER || site.excavated || StormGeodeSeed.inRange(site.center(), center));
-            if (!allowed || !site.advance(storm, center, observed, now, identity, reserved, release, rings, ids, send)) {
+            if (!allowed || !site.advance(storm, center, observers, now, identity, reserved, release, rings, ids, send)) {
                 site.end(identity, reserved, release, send);
                 active.remove(site);
             }
@@ -159,6 +196,8 @@ final class StormGeodeAttack {
         if (ownTerrain) terrain.clear();
         for (Site site : active) {
             if (site.surfaceTask != null) site.surfaceTask.cancel(false);
+            if (site.routeTask != null) site.routeTask.cancel(false);
+            site.closeChases();
             if (site.body != null) {
                 site.body.ignoreStaticTerrain(false);
                 site.body.control = null;
@@ -173,10 +212,12 @@ final class StormGeodeAttack {
 
     void terrainChanged(BlockPos pos) {
         for (Site site : active) {
-            if (site.phase == GATHER && !site.crewDirty
-                    && (site.body == null ? site.footprint.contains(pos.asLong()) : site.body.owns(pos))) {
-                site.crewDirty = true;
-            }
+            boolean shellChanged = site.phase == GATHER
+                    && (site.body == null ? site.footprint.contains(pos.asLong()) : site.body.owns(pos));
+            if (shellChanged) site.crewDirty = true;
+            if (shellChanged || site.phase <= GATHER && site.routeBounds != null
+                    && site.routeBounds.contains(pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5))
+                site.routeRevision++;
             if (site.phase > GATHER || site.shaft == null || pos.getY() < Mth.floor(site.shaft.y)
                     || !site.horizontal(pos.getX() + .5, pos.getZ() + .5)) continue;
             site.dirtyColumns.add(BlockPos.asLong(pos.getX(), 0, pos.getZ()));
@@ -185,11 +226,18 @@ final class StormGeodeAttack {
 
     static void stop(MinecraftServer server) { SERVER_WORK.remove(server); }
 
-    void ready(int[] ids, int[] counts) {
-        for (int i = 0; i < ids.length; i++) for (Site site : active) {
-            if (site.id != ids[i] || site.phase != GATHER || site.members == null) continue;
-            site.ready = Math.min(counts[i], site.members.length);
-            site.readyTick = level.getGameTime();
+    void ready(UUID observer, List<Arrival> arrivals) {
+        for (Arrival arrival : arrivals) for (Site site : active) {
+            if (site.id != arrival.id() || site.revision != arrival.revision() || site.members == null
+                    || site.phase != GATHER && site.phase != CARRY) continue;
+            var bits = BitSet.valueOf(arrival.seats());
+            if (bits.length() <= site.members.length) {
+                if (site.phase == CARRY) bits.and(site.chasing);
+                else for (int rank = bits.nextSetBit(0); rank >= 0; rank = bits.nextSetBit(rank + 1)) {
+                    if (site.members[rank] < 0) bits.clear(rank);
+                }
+                site.reports.put(observer, bits);
+            }
             break;
         }
     }
@@ -197,9 +245,7 @@ final class StormGeodeAttack {
     void dead(int member, BitSet reserved) {
         for (Site site : active) if (site.members != null) for (int rank = 0; rank < site.members.length; rank++) {
             if (site.members[rank] != member) continue;
-            site.members[rank] = -1;
-            if (site.phase == GATHER) site.ready = Math.max(0, site.ready - 1);
-            reserved.clear(member);
+            site.vacate(rank, reserved);
             return;
         }
     }
@@ -339,17 +385,27 @@ final class StormGeodeAttack {
         StormGeodeSable.Body body;
         StormGeodeMotion.Orbit orbit;
         UUID target;
-        Vec3 shaft, approach, ringOffset = Vec3.ZERO, liftOrigin, stormCenter;
+        Vec3 shaft, approach, stormCenter;
         double radius, shaftRadius;
         float stormRadius;
-        int[] members;
+        int[] members, generations, removedMembers;
+        long[] chaseUntil;
+        final BitSet occupied = new BitSet(), reachable = new BitSet(), chasing = new BitSet();
+        final BitSet changedRanks = new BitSet();
+        final ArrayDeque<Integer> vacancies = new ArrayDeque<>();
+        final Map<UUID, BitSet> reports = new HashMap<>();
         List<CarrySeat> seats;
         CrewLayout crew;
         CompletableFuture<List<CarrySeat>> surfaceTask;
-        long nextCheck, readyTick, motionStarted, lowSince, launched, excavatedAt, gatherStarted;
+        CompletableFuture<List<List<Integer>>> routeTask;
+        List<List<Integer>> routes;
+        AABB routeBounds;
+        int routeRevision, calculatedRevision, revision = 1;
+        long nextCheck, motionStarted, launched, excavatedAt, gatherStarted;
         long lastOrbitReadyTick = -1;
-        int phase, ready, stormCount;
-        boolean reservation, verified, excavated, closed, lowerSeatHeightReached, orbitReady, fired, finishing, crewDirty, refilling;
+        int phase, publishedPhase, stormCount;
+        boolean reservation, verified, excavated, closed, orbitReady, fired, finishing, crewDirty, refilling, rosterDirty;
+        boolean waitingForCrew;
         boolean impactBodyHandled;
 
         Site(int id, BlockPos origin, Vec3 naturalCenter, Long2ByteOpenHashMap shape, int[] baseline, LongSet footprint) {
@@ -363,7 +419,7 @@ final class StormGeodeAttack {
 
         Vec3 center() { return body == null ? naturalCenter : body.position(); }
 
-        boolean advance(AllayStormData storm, Vec3 stormCenter, boolean observed, long now, StormIdentity identity,
+        boolean advance(AllayStormData storm, Vec3 stormCenter, Set<UUID> observers, long now, StormIdentity identity,
                         BitSet reserved, StormMemberReturns.Release release, StormRings rings, IntSupplier ids,
                         Consumer<Frame> send) {
             if (closed) return false;
@@ -385,13 +441,19 @@ final class StormGeodeAttack {
                 return finishing || now - launched <= FLIGHT_TIMEOUT;
             }
             if (phase == 0) return excavate(storm, now, identity, reserved, rings, send);
-            if (!maintainCrew(storm, now, identity, reserved, send)) return false;
+            reports.keySet().retainAll(observers);
             if (phase == GATHER) {
                 if (now - gatherStarted > GATHER_TIMEOUT) return false;
-                boolean waiting = observed && (!crewReady(ready, members.length) || now - readyTick > 20);
-                if (waiting && !crewDirty && surfaceTask == null) return true;
+                if (waitingForCrew) {
+                    int available = StormAttackMembers.available(storm.count, storm.dead, reserved);
+                    if (observers.isEmpty() ? available < seats.size() : !crewReady(available, reachable.cardinality()))
+                        return true;
+                    if (!loadShaft(true)) return true;
+                    routeRevision++;
+                    waitingForCrew = false;
+                }
                 if (surfaceTask != null && !surfaceTask.isDone()) return true;
-                var latest = crewLayout();
+                var latest = crewDirty ? crewLayout() : crew;
                 if (latest.blocks().isEmpty()) return false;
                 crewDirty = false;
                 if (!latest.equals(crew)) {
@@ -407,19 +469,36 @@ final class StormGeodeAttack {
                         releaseCrew(reserved, release);
                         id = ids.getAsInt();
                         seats = updated;
-                        ready = 0;
-                        readyTick = lowSince = 0;
                         excavatedAt = now;
                         phase = 0;
                         return true;
                     }
                 }
-                if (waiting) return true;
                 if (!obstacles().isEmpty()) return false;
+                if (observers.isEmpty()) {
+                    fillUnobserved(storm, reserved);
+                    if (occupied.cardinality() != seats.size()) return true;
+                } else {
+                    if (!prepareRoutes(reserved)) return true;
+                    if (rosterDirty && Arrays.stream(members).noneMatch(member -> member >= 0)
+                            && !crewReady(StormAttackMembers.available(storm.count, storm.dead, reserved), reachable.cardinality())) {
+                        closeTickets();
+                        waitingForCrew = true;
+                        return true;
+                    }
+                    fillGather(storm, reserved, now);
+                    publishRoster(identity, send);
+                    var reported = commonArrivals(observers, reports);
+                    reported.and(reachable);
+                    if (!crewReady(reported.cardinality(), reachable.cardinality())) return true;
+                    for (int rank = 0; rank < members.length; rank++) {
+                        if (members[rank] < 0) continue;
+                        if (reported.get(rank)) occupied.set(rank);
+                        else vacate(rank, reserved);
+                    }
+                }
                 if (body == null) {
-                    Vec3 ringPoint = Vec3.atLowerCornerOf(origin).add(ringOffset);
                     body = StormGeodeSable.assemble(level, origin, latest.blocks());
-                    ringOffset = body.plotOffset(ringPoint);
                     data().add(body.id(), level.dimension().location(), origin);
                     saveBody(0);
                     releaseReservation();
@@ -429,19 +508,18 @@ final class StormGeodeAttack {
                     });
                 }
                 body.retain(true);
-                liftOrigin = body.position();
                 motionStarted = now;
                 phase = LIFT;
                 body.ignoreStaticTerrain(true);
                 body.control = this::physics;
-                send.accept(frame(identity, phase, center(), 0, false));
+                rosterDirty = true;
+                publishRoster(identity, send);
                 return true;
             }
+            if (phase == LIFT && observers.isEmpty()) fillUnobserved(storm, reserved);
+            publishRoster(identity, send);
             if (phase == LIFT) {
-                boolean aboveLowerSeatHeight = body.position().y >= lowerSeatOpenY();
-                if (!lowerSeatHeightReached || !aboveLowerSeatHeight || body.bounds().minY <= approach.y + .5) {
-                    // Even a shallow shaft gets a LIFT update at the lower-seat threshold.
-                    lowerSeatHeightReached |= aboveLowerSeatHeight;
+                if (!clearOfMouth(body.bounds().minY, approach.y)) {
                     return now - motionStarted <= LIFT_TIMEOUT;
                 }
                 if (!body.ignoreStaticTerrain(false)) return false;
@@ -458,8 +536,13 @@ final class StormGeodeAttack {
                         Math.signum(AllayStormData.vortexOmega(stormRadius, storm.stormSeed)));
                 motionStarted = now;
                 phase = CARRY;
-                send.accept(frame(identity, phase, center(), 0, false));
+                for (int rank = 0; rank < members.length; rank++) if (members[rank] < 0) vacancies.addLast(rank);
+                rosterDirty = true;
+                publishRoster(identity, send);
             }
+            if (observers.isEmpty()) fillUnobserved(storm, reserved);
+            else fillCarry(storm, reserved, observers, now, identity, send);
+            publishRoster(identity, send);
             if (orbitReady) lastOrbitReadyTick = now;
             return !orbitExpired(now, motionStarted, lastOrbitReadyTick);
         }
@@ -472,10 +555,6 @@ final class StormGeodeAttack {
             nextCheck = now + 4;
             if (shaft == null && !defineShaft()) return false;
             int available = StormAttackMembers.available(storm.count, storm.dead, reserved);
-            if (seats != null && available < seats.size()) {
-                closeTickets();
-                return true;
-            }
             // A completed shaft can reload for its carrying crew without allocating a drill ring.
             if (!loadShaft(seats != null || rings.drillCapacity() > 0 && available >= StormRingGeometry.MEMBERS)) return true;
             if (!verified) {
@@ -525,20 +604,20 @@ final class StormGeodeAttack {
                 surfaceTask = null;
             }
             if (seats.isEmpty() || seats.size() > MAX_SEATS) return false;
-            if (available < seats.size()) {
-                closeTickets();
-                return true;
-            }
-            members = StormAttackMembers.selectExact(storm.count, storm.dead, reserved, seats.size(), id ^ storm.stormSeed);
-            if (members.length != seats.size()) {
-                members = null;
-                closeTickets();
-                return true;
-            }
-            StormAttackMembers.reserve(reserved, members);
+            members = new int[seats.size()];
+            Arrays.fill(members, -1);
+            generations = new int[seats.size()];
+            removedMembers = new int[seats.size()];
+            Arrays.fill(removedMembers, -1);
+            chaseUntil = new long[seats.size()];
+            occupied.clear();
+            reachable.clear();
+            changedRanks.clear();
+            routes = null;
             phase = GATHER;
             gatherStarted = now;
-            send.accept(frame(identity, phase, center(), 0, true));
+            rosterDirty = true;
+            publishRoster(identity, send);
             return true;
         }
 
@@ -555,28 +634,187 @@ final class StormGeodeAttack {
             surfaceTask = CompletableFuture.supplyAsync(() -> surface(layout.blocks(), layout.basalt(), anchor), WORKERS);
         }
 
-        private boolean maintainCrew(AllayStormData storm, long now, StormIdentity identity, BitSet reserved,
-                                     Consumer<Frame> send) {
-            int survivors = 0;
-            for (int member : members) if (member >= 0) survivors++;
-            if (phase == GATHER) ready = Math.min(ready, survivors);
-            if (survivors * 2 < members.length) {
-                if (lowSince == 0) lowSince = now;
-                if (now - lowSince >= 40) return false;
-            } else lowSince = 0;
-            if (survivors != members.length && now % 20 == 0) {
-                int available = StormAttackMembers.available(storm.count, storm.dead, reserved);
-                int[] replacements = StormAttackMembers.selectExact(storm.count, storm.dead, reserved,
-                        Math.min(available, members.length - survivors), id ^ (int) now);
-                if (replacements.length > 0) {
-                    int index = 0;
-                    for (int rank = 0; rank < members.length && index < replacements.length; rank++)
-                        if (members[rank] < 0) members[rank] = replacements[index++];
-                    StormAttackMembers.reserve(reserved, replacements);
-                    send.accept(frame(identity, phase, center(), 0, true));
+        private boolean prepareRoutes(BitSet reserved) {
+            if (routes != null && calculatedRevision == routeRevision) return true;
+            if (routeTask != null) {
+                if (!routeTask.isDone()) return false;
+                if (calculatedRevision == routeRevision && !routeTask.isCompletedExceptionally()) {
+                    var previous = routes;
+                    routes = routeTask.join();
+                    routeTask = null;
+                    reachable.clear();
+                    for (int rank = 0; rank < routes.size(); rank++) {
+                        if (routes.get(rank) != null) {
+                            reachable.set(rank);
+                            if (members[rank] >= 0 && (previous == null || !Objects.equals(previous.get(rank), routes.get(rank)))) {
+                                generations[rank]++;
+                                for (var report : reports.values()) report.clear(rank);
+                                rosterDirty = true;
+                            }
+                        } else if (members[rank] >= 0) vacate(rank, reserved);
+                    }
+                    if (previous == null) rosterDirty = true;
+                    return true;
+                }
+                routeTask = null;
+            }
+            if (shaftChunks.stream().anyMatch(chunk -> level.getChunkSource().getChunkNow(chunk.x, chunk.z) == null))
+                return false;
+            var worldSeats = seats.stream().map(seat -> {
+                Vec3 local = Vec3.atLowerCornerOf(anchor()).add(seat.local);
+                return body == null ? local : body.transform(local);
+            }).toList();
+            double lowest = worldSeats.stream().mapToDouble(point -> point.y).min().orElse(approach.y);
+            double highest = worldSeats.stream().mapToDouble(point -> point.y).max().orElse(approach.y);
+            var bounds = new AABB(shaft.x - shaftRadius, Math.min(lowest, approach.y) - 1, shaft.z - shaftRadius,
+                    shaft.x + shaftRadius, Math.max(highest, approach.y) + 1, shaft.z + shaftRadius);
+            routeBounds = bounds.inflate(1);
+            var snapshot = new StormRingNavigation.Terrain(level, routeBounds);
+            List<AABB> shell = body == null ? List.of() : crew.blocks().stream().map(this::worldBlockBounds).toList();
+            Vec3 center = shaft;
+            double radius = shaftRadius, mouth = approach.y;
+            BlockPos routeAnchor = BlockPos.containing(approach);
+            calculatedRevision = routeRevision;
+            routeTask = CompletableFuture.supplyAsync(() -> {
+                var navigation = new StormGeodeApproach(box -> snapshot.clearVoxels(box)
+                        && shell.stream().noneMatch(box::intersects), bounds, center, radius, mouth, routeAnchor);
+                return worldSeats.stream().map(navigation::route).toList();
+            }, WORKERS);
+            return false;
+        }
+
+        private AABB worldBlockBounds(BlockPos block) {
+            Vec3 min = new Vec3(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY);
+            Vec3 max = new Vec3(Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY);
+            for (int corner = 0; corner < 8; corner++) {
+                Vec3 p = body.transform(new Vec3(block.getX() + (corner & 1), block.getY() + (corner >> 1 & 1),
+                        block.getZ() + (corner >> 2)));
+                min = new Vec3(Math.min(min.x, p.x), Math.min(min.y, p.y), Math.min(min.z, p.z));
+                max = new Vec3(Math.max(max.x, p.x), Math.max(max.y, p.y), Math.max(max.z, p.z));
+            }
+            return new AABB(min, max);
+        }
+
+        private void fillGather(AllayStormData storm, BitSet reserved, long now) {
+            if (now % 20 != 0 && !rosterDirty) return;
+            int missing = 0;
+            for (int rank = reachable.nextSetBit(0); rank >= 0; rank = reachable.nextSetBit(rank + 1))
+                if (members[rank] < 0) missing++;
+            if (missing == 0) return;
+            var fresh = StormAttackMembers.selectExact(storm.count, storm.dead, reserved, missing, id ^ (int) now);
+            int index = 0;
+            for (int rank = reachable.nextSetBit(0); rank >= 0 && index < fresh.length;
+                 rank = reachable.nextSetBit(rank + 1)) {
+                if (members[rank] < 0) assign(rank, fresh[index++], reserved);
+            }
+        }
+
+        private void fillUnobserved(AllayStormData storm, BitSet reserved) {
+            closeChases();
+            int missing = 0;
+            for (int rank = 0; rank < members.length; rank++) {
+                if (members[rank] < 0) missing++;
+                else if (!occupied.get(rank)) {
+                    occupied.set(rank);
+                    changedRanks.set(rank);
+                    rosterDirty = true;
                 }
             }
-            return true;
+            if (missing == 0) return;
+            int available = StormAttackMembers.available(storm.count, storm.dead, reserved);
+            if (available == 0 || phase == GATHER && available < missing) return;
+            var fresh = StormAttackMembers.selectExact(storm.count, storm.dead, reserved, missing, id ^ storm.stormSeed);
+            int index = 0;
+            for (int rank = 0; rank < members.length && index < fresh.length; rank++) {
+                if (members[rank] >= 0) continue;
+                assign(rank, fresh[index++], reserved);
+                occupied.set(rank);
+            }
+            vacancies.removeIf(rank -> members[rank] >= 0);
+        }
+
+        private void fillCarry(AllayStormData storm, BitSet reserved, Set<UUID> observers,
+                               long now, StormIdentity identity, Consumer<Frame> send) {
+            var confirmed = commonArrivals(observers, reports);
+            for (int rank = chasing.nextSetBit(0); rank >= 0; rank = chasing.nextSetBit(rank + 1)) {
+                if (confirmed.get(rank)) {
+                    finishChase(rank);
+                    occupied.set(rank);
+                    changedRanks.set(rank);
+                    rosterDirty = true;
+                } else if (now >= chaseUntil[rank]) {
+                    vacate(rank, reserved);
+                }
+            }
+            publishRoster(identity, send);
+            if (vacancies.isEmpty()) { work().chase.leave(this); return; }
+            if (work().chase.occupied() == CHASE_LIMIT) {
+                work().chase.claim(this, vacancies.size());
+                return;
+            }
+            int available = StormAttackMembers.available(storm.count, storm.dead, reserved);
+            int count = work().chase.claim(this, Math.min(vacancies.size(), available));
+            if (count == 0) return;
+            int[] fresh = StormAttackMembers.selectExact(storm.count, storm.dead, reserved, count, id ^ (int) now);
+            for (int member : fresh) {
+                int rank = vacancies.removeFirst();
+                assign(rank, member, reserved);
+                chaseUntil[rank] = now + CHASE_TIMEOUT;
+                chasing.set(rank);
+            }
+            for (int unused = fresh.length; unused < count; unused++) work().chase.release();
+            if (vacancies.isEmpty()) work().chase.leave(this);
+        }
+
+        private void assign(int rank, int member, BitSet reserved) {
+            members[rank] = member;
+            reserved.set(member);
+            generations[rank]++;
+            changedRanks.set(rank);
+            for (var report : reports.values()) report.clear(rank);
+            rosterDirty = true;
+        }
+
+        private void finishChase(int rank) {
+            if (chasing.get(rank)) {
+                chasing.clear(rank);
+                chaseUntil[rank] = 0;
+                work().chase.release();
+            }
+        }
+
+        private void vacate(int rank, BitSet reserved) {
+            finishChase(rank);
+            if (members[rank] >= 0) {
+                reserved.clear(members[rank]);
+                removedMembers[rank] = members[rank];
+                changedRanks.set(rank);
+            }
+            members[rank] = -1;
+            occupied.clear(rank);
+            for (var report : reports.values()) report.clear(rank);
+            if (phase == CARRY) vacancies.addLast(rank);
+            rosterDirty = true;
+        }
+
+        private void closeChases() {
+            if (!chasing.isEmpty()) {
+                for (int rank = chasing.nextSetBit(0); rank >= 0; rank = chasing.nextSetBit(rank + 1))
+                    finishChase(rank);
+            }
+            work().chase.leave(this);
+        }
+
+        private void publishRoster(StormIdentity identity, Consumer<Frame> send) {
+            if (!rosterDirty) return;
+            rosterDirty = false;
+            revision++;
+            boolean delta = phase == CARRY && publishedPhase == CARRY;
+            send.accept(frame(identity, phase, center(), 0, false, delta));
+            for (int rank = changedRanks.nextSetBit(0); rank >= 0; rank = changedRanks.nextSetBit(rank + 1))
+                removedMembers[rank] = -1;
+            changedRanks.clear();
+            publishedPhase = phase;
         }
 
         private void impact(StormIdentity identity, Consumer<Frame> send) {
@@ -630,7 +868,7 @@ final class StormGeodeAttack {
             Vec3 goal;
             Vec3 reference = Vec3.ZERO;
             if (phase == LIFT) {
-                goal = new Vec3(shaft.x, Math.max(approach.y + at.y - body.bounds().minY + 3, lowerSeatOpenY() + 1), shaft.z);
+                goal = new Vec3(shaft.x, approach.y + at.y - body.bounds().minY + 3, shaft.z);
             } else {
                 double elapsed = (level.getGameTime() - motionStarted) / 20d;
                 Vec3 offset = orbit.offset(elapsed);
@@ -726,8 +964,6 @@ final class StormGeodeAttack {
             if (!Double.isFinite(height)) return false;
             shaftRadius = extent + 1.3;
             radius = Math.hypot(extent + 1, Math.max(height - shaft.y, shaft.y - low) + 1);
-            Vec3 ringPoint = new Vec3(shaft.x, height + 1.9, shaft.z);
-            ringOffset = body == null ? ringPoint.subtract(Vec3.atLowerCornerOf(origin)) : body.plotOffset(ringPoint);
             approach = new Vec3(shaft.x, height + 1.5, shaft.z);
             return true;
         }
@@ -861,32 +1097,48 @@ final class StormGeodeAttack {
             body.persist(tag);
         }
 
-        private double lowerSeatOpenY() { return liftOrigin.y + LOWER_SEAT_LIFT_RISE; }
+        Frame frame(StormIdentity identity, int phase, Vec3 point, float power, boolean initial) {
+            return frame(identity, phase, point, power, initial, false);
+        }
 
-        Frame frame(StormIdentity identity, int phase, Vec3 point, float power, boolean roster) {
+        private Frame frame(StormIdentity identity, int phase, Vec3 point, float power, boolean initial, boolean delta) {
             var assignments = new ArrayList<Seat>();
-            if (roster && members != null) for (int rank = 0; rank < members.length; rank++) {
+            if (phase <= CARRY && members != null) for (int rank = delta ? changedRanks.nextSetBit(0) : 0;
+                    rank >= 0 && rank < members.length; rank = delta ? changedRanks.nextSetBit(rank + 1) : rank + 1) {
                 var seat = seats.get(rank);
-                if (members[rank] >= 0) assignments.add(new Seat(members[rank], seat.local, seat.sector, rank));
+                if (members[rank] >= 0) {
+                    int state = occupied.get(rank) ? OCCUPIED : phase == CARRY ? CHASE : APPROACH;
+                    var route = phase == GATHER && routes != null ? routes.get(rank) : null;
+                    assignments.add(new Seat(members[rank], seat.local, seat.sector, rank, generations[rank],
+                            state, route == null ? List.of() : route));
+                } else if (delta && removedMembers[rank] >= 0) {
+                    assignments.add(new Seat(removedMembers[rank], seat.local, seat.sector, rank,
+                            generations[rank], RELEASED, List.of()));
+                }
             }
             return new Frame(identity, id, phase, body == null ? null : body.id(), point,
-                    approach == null ? point : approach, Vec3.atLowerCornerOf(origin), ringOffset,
-                    (float) Math.min(96, radius), (float) shaftRadius, phase == LIFT ? (float) lowerSeatOpenY() : 0, power,
+                    approach == null ? point : approach, Vec3.atLowerCornerOf(origin),
+                    (float) Math.min(96, radius), (float) shaftRadius, power, revision, initial, delta, 0, 1,
                     List.copyOf(assignments));
         }
 
         private void releaseCrew(BitSet reserved, StormMemberReturns.Release release) {
+            closeChases();
             if (members == null) return;
             for (int member : members) if (member >= 0) {
                 reserved.clear(member);
                 release.accept(member, center(), 2);
             }
             members = null;
+            reports.clear();
+            vacancies.clear();
+            occupied.clear();
         }
 
         private void end(StormIdentity identity, BitSet reserved, StormMemberReturns.Release release, Consumer<Frame> send) {
             closed = true;
             if (surfaceTask != null) surfaceTask.cancel(false);
+            if (routeTask != null) routeTask.cancel(false);
             if (!refilling) closeTickets();
             releaseReservation();
             if (!impactBodyHandled && body != null && !body.removed()) settleBody();

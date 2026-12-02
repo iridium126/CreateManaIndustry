@@ -49,10 +49,13 @@ void main(){
                 animation=0;carry=0.;
                 if(ringPhase>=2u&&length(axis.xz)>.0001){overrideBody=true;bodyYaw=atan(-axis.x,axis.z);}
             }
-            // Crew clamped onto the geode shell: face away from the body, arms raised.
-            if(member<131072u&&CMI_STATE(starStateWrite,CMI_GEODE_STAGE_BASE+member*4u+3u)!=0u){
+            // Carrying crew face the shell. Turn along the shortest arc from the flight heading.
+            if(uDomePoseStorageEnabled&&member<131072u&&(CMI_STATE(starStateWrite,CMI_GEODE_STAGE_BASE+member*4u+3u)&0x80000000u)!=0u){
                 animation=0;carry=1.;overrideBody=true;
-                bodyYaw=uintBitsToFloat(CMI_STATE(starStateWrite,CMI_GEODE_STAGE_BASE+member*4u+2u));
+                float inward=uintBitsToFloat(CMI_STATE(starStateWrite,CMI_GEODE_STAGE_BASE+member*4u+2u));
+                float old=cmiAnimationAngles(cmiAnimationReadRow(animationSlot*4u).y).x;
+                float ticks=max(1.,float(uAllayAnimationTick-cmiAnimationReadRow(animationSlot*4u+2u).w));
+                bodyYaw=cmiAnimationTurn(old,inward,.62831853*ticks);
             }
         }
         cmiUpdateAllayAnimation(animationSlot,animationSlot,p0,p1,p3,pos,vel,age,storm,corpse,corpse?3:animation,corpse?0.:carry,overrideBody,bodyYaw);

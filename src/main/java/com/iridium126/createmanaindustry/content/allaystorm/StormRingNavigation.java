@@ -131,11 +131,20 @@ final class StormRingNavigation {
         @Override public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
 
         boolean clear(AABB box) {
+            return clear(box, false);
+        }
+
+        boolean clearVoxels(AABB box) {
+            return clear(box, true);
+        }
+
+        private boolean clear(AABB box, boolean voxels) {
             if (box.minX < minX || box.maxX > maxX || box.minZ < minZ || box.maxZ > maxZ || box.minY < minY)
                 return false;
             int bx = Mth.floor(box.minX), ex = Mth.ceil(box.maxX) - 1;
             int bz = Mth.floor(box.minZ), ez = Mth.ceil(box.maxZ) - 1;
-            int by = Math.max(minY, Mth.floor(box.minY) - 1), ey = Math.min(getMaxBuildHeight() - 1, Mth.ceil(box.maxY) - 1);
+            int by = Math.max(minY, Mth.floor(box.minY) - (voxels ? 0 : 1));
+            int ey = Math.min(getMaxBuildHeight() - 1, Mth.ceil(box.maxY) - 1);
             var pos = new BlockPos.MutableBlockPos();
             for (int cx = bx >> 4; cx <= ex >> 4; cx++) for (int cz = bz >> 4; cz <= ez >> 4; cz++) {
                 long key = ChunkPos.asLong(cx, cz);
@@ -154,6 +163,7 @@ final class StormRingNavigation {
                                 if (state.isAir()) continue;
                                 var shape = state.getCollisionShape(this, pos.set(x, y, z), COLLISION);
                                 if (shape.isEmpty()) continue;
+                                if (voxels) return false;
                                 for (AABB part : shape.toAabbs()) if (part.move(x, y, z).intersects(box)) return false;
                             }
                 }

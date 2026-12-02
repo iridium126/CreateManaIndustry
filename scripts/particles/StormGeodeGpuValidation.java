@@ -64,12 +64,23 @@ public final class StormGeodeGpuValidation {
     }
     private static void movingTerrain(String prelude) {
         int p=program("moving terrain",shader(GL43.GL_COMPUTE_SHADER,"moving terrain",
-                prelude+source("chunks/storm_collision.glsl")+"""
+                prelude+source("chunks/storm_collision.glsl")+source("chunks/storm_geode_target.glsl")+"""
                 layout(local_size_x=64) in;
                 layout(std430,binding=0) buffer Result { uint result[]; };
-                uniform uint scenario;
+                uniform uint scenario, pursuitLimit;
                 void main(){
                     uint i=gl_GlobalInvocationID.x;
+                    if(scenario==11u){
+                        if(i>=pursuitLimit){result[i]=0u;return;}
+                        float offset=float((i>>10u)&3u)*.08;
+                        vec3 pos=vec3(-3.,0.,-.5+offset),target=vec3(5.,0.,offset);
+                        float cap;
+                        vec3 motion=cmiGeodeDesired(pos,target,vec3(.4,0,0),false,cap);
+                        CmiMovingResult corridor=cmiMovingCorridor(pos,pos+normalize(motion)*5.);
+                        uint flags=cmiStormSweepBody(pos,motion,.05);
+                        result[i]=1u|((corridor.hit?1u:0u)<<1u)|(flags<<2u);
+                        return;
+                    }
                     vec3 feet=scenario==4u?vec3(64,0,64):vec3(0,0,-2);
                     if(scenario==0u||scenario==6u)feet=vec3(0);
                     CmiMovingResult hit=cmiMovingQuery(feet+cmiMovingFeet(),feet+cmiMovingFeet(),cmiMovingExtent(),0.,1.,false);
@@ -87,6 +98,17 @@ public final class StormGeodeGpuValidation {
                         vec3 vel=vec3(0);
                         uint flags=cmiStormSweepBody(feet,vel,.05);
                         valid=hit.hit&&(flags&CMI_STORM_SWEEP_BLOCKED)!=0u&&feet.x<1.83&&feet.x>0.;
+                    }
+                    if(scenario==9u){
+                        CmiMovingPoint occupied=cmiMovingPoint(vec3(-2.5,0,0),vec3(-2.5,0,0),true);
+                        CmiMovingPoint oldPose=cmiMovingPoint(vec3(2.5,0,0),vec3(2.5,0,0),true);
+                        CmiMovingPoint ray=cmiMovingPoint(vec3(-2.5,0,-2),vec3(-2.5,0,2),false);
+                        valid=occupied.hit&&!occupied.unknown&&!oldPose.hit&&!oldPose.unknown&&ray.hit;
+                    }
+                    if(scenario==10u){
+                        CmiMovingPoint unknown=cmiMovingPoint(vec3(-2.5,0,0),vec3(-2.5,0,0),true);
+                        CmiMovingPoint outside=cmiMovingPoint(vec3(2.5,0,0),vec3(2.5,0,0),true);
+                        valid=unknown.unknown&&!unknown.hit&&!outside.unknown&&!outside.hit;
                     }
                     if(scenario==7u||scenario==8u){
                         vec3 start=vec3(0.,0.,.4+float(i&15u)*.0001),end=start+vec3(2.,0.,0.);
@@ -167,6 +189,18 @@ public final class StormGeodeGpuValidation {
                 System.out.println("Moving terrain GL 65536 corridors samples="+(scenario==7?8:1)+" p50Ms="+times[3]/1e6);
             }
             GL15.glDeleteQueries(timer);
+            geodePressure(p,buffer,result);
+            GL45.glNamedBufferSubData(buffer,0,
+                    StormMovingTerrainFixture.scene(STORM_MOVING_POSE_WORDS,0,0,0,0,(float)Math.PI,11));
+            for(int scenario=9;scenario<=10;scenario++){
+                GL45.glNamedBufferSubData(buffer,4L*STORM_MOVING_POSE_WORDS,
+                        StormMovingTerrainFixture.box(2,-1,-.4f,3,1,.4f,scenario-9));
+                GL41.glProgramUniform1ui(p,GL20.glGetUniformLocation(p,"scenario"),scenario);
+                dispatch(p);
+                var actual=words(1);
+                GL45.glGetNamedBufferSubData(result,0,actual);
+                if(actual.getInt(0)!=1)throw new AssertionError("Current-pose point query scenario "+scenario);
+            }
             int[] wall=new int[128];
             for(int y=0;y<16;y++)for(int z=0;z<16;z++){
                 int cell=(y*16+z)*16+2;wall[cell>>>5]|=1<<(cell&31);
@@ -187,6 +221,39 @@ public final class StormGeodeGpuValidation {
         }finally{
             GL20.glDeleteProgram(p);GL11.glDeleteTextures(texture);GL15.glDeleteBuffers(buffer);GL15.glDeleteBuffers(result);
         }
+    }
+
+    private static void geodePressure(int program,int terrain,int result) {
+        int timer=GL15.glGenQueries();
+        GL20.glUseProgram(program);
+        GL41.glProgramUniform1ui(program,GL20.glGetUniformLocation(program,"scenario"),11);
+        GL45.glNamedBufferSubData(terrain,4L*STORM_MOVING_POSE_WORDS,
+                StormMovingTerrainFixture.box(-1,-2,-2,1,2,2,0));
+        try {
+            for(int limit:new int[]{4096,256}){
+                GL41.glProgramUniform1ui(program,GL20.glGetUniformLocation(program,"pursuitLimit"),limit);
+                long[] samples=new long[100];
+                for(int i=0;i<samples.length+10;i++){
+                    float sway=(float)Math.sin(i*.15)*.7f;
+                    GL45.glNamedBufferSubData(terrain,0,
+                            StormMovingTerrainFixture.pair(STORM_MOVING_POSE_WORDS,sway,0,0,.07f,i+1));
+                    GL15.glBeginQuery(GL33.GL_TIME_ELAPSED,timer);
+                    GL43.glDispatchCompute(64,1,1);
+                    GL15.glEndQuery(GL33.GL_TIME_ELAPSED);
+                    long ns=GL33.glGetQueryObjectui64(timer,GL15.GL_QUERY_RESULT);
+                    if(i>=10)samples[i-10]=ns;
+                }
+                GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT|GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+                var results=words(4096);
+                GL45.glGetNamedBufferSubData(result,0,results);
+                int pursuing=0;
+                for(int i=0;i<4096;i++)pursuing+=results.getInt(i*4)&1;
+                if(pursuing!=limit)throw new AssertionError("Incorrect OpenGL pursuit count "+pursuing);
+                java.util.Arrays.sort(samples);
+                System.out.printf(java.util.Locale.ROOT,"OpenGL geode collision candidates=4096 pursuitPeak=%d p95Ms=%.3f p99Ms=%.3f%n",
+                        pursuing,samples[94]/1e6,samples[98]/1e6);
+            }
+        }finally{GL15.glDeleteQueries(timer);}
     }
     private static void returnScheduling(int program) {
         int count=384, limit=StarfallGpuBuffers.DOME_PATH_TASK_COUNT;
@@ -284,55 +351,53 @@ public final class StormGeodeGpuValidation {
         GLFW.glfwMakeContextCurrent(window);
         GL.createCapabilities();
         try {
-            int v=shader(GL20.GL_VERTEX_SHADER,"geode debris vertex",source("storm_geode_debris.vsh"));
-            int f=shader(GL20.GL_FRAGMENT_SHADER,"geode debris fragment",source("storm_geode_debris.fsh"));
-            program("fragment draw",v,f);
-            int tf=GL20.glCreateProgram();
-            v=shader(GL20.GL_VERTEX_SHADER,"pack capture vertex",source("storm_geode_debris.vsh"));
-            GL20.glAttachShader(tf,v);
-            GL30.glTransformFeedbackVaryings(tf,new CharSequence[]{"vRelative","vNormal","vAtlasUv"},GL30.GL_INTERLEAVED_ATTRIBS);
-            GL20.glLinkProgram(tf);
-            if(GL20.glGetProgrami(tf,GL20.GL_LINK_STATUS)==0)throw new AssertionError(GL20.glGetProgramInfoLog(tf));
-            System.out.println("PASS Iris material transform feedback");
             String prelude="#version 450 core\n"+ParticlePrograms.commonPrelude();
             movingTerrain(prelude);
             String test="#define CMI_RING_REPORT\nuniform float uTimeSec;\n"
                     +source("chunks/storm_ring.glsl")+source("chunks/storm_geode.glsl")+"""
                 layout(local_size_x=1) in;
-                bool lane(uint member,vec3 point,bool open,inout bool passed,out vec3 target,out bool arrived,out bool entering){
-                    vec3 center,seatVelocity,reference;
-                    bool known=cmiGeodeSeatCenterOf(member,center,seatVelocity);
-                    return cmiGeodeTarget(member,point,known,cmiGeodeFeet(center),seatVelocity,open,1.,passed,target,reference,arrived,entering);
+                bool catchMovingSeat(float seatSpeed,float worldCap){
+                    const float dt=.05;
+                    vec3 position=vec3(-6.,0.,0.),velocity=vec3(6.,0.,0.);
+                    vec3 seat=vec3(0.),reference=vec3(seatSpeed,0.,0.);
+                    for(int step=0;step<120;step++){
+                        if(cmiGeodeCanAttach(position,velocity,seat,reference))return true;
+                        float cap;
+                        vec3 desired=cmiGeodeDesired(position,seat,reference,false,cap);
+                        float speed=length(desired);
+                        if(speed>worldCap)desired*=worldCap/speed;
+                        velocity=cmiGeodeVelocity(velocity,desired,dt);
+                        position+=velocity*dt;
+                        seat+=reference*dt;
+                    }
+                    return false;
                 }
                 void main(){
-                    vec3 target,reference,seat=vec3(2.2,-43.2,0.);
-                    bool arrived,entering,passed=true;
-                    if(lane(3u,seat,true,passed,target,arrived,entering)&&arrived){
+                    vec3 target,reference,seat;
+                    uint at=cmiGeodeSiteAt(1u),progress=0u;
+                    bool entering=false;
+                    if(cmiGeodeSeat(3u,seat,reference)&&cmiGeodeCanAttach(seat,reference,seat,reference)){
                         cmiGeodeReport(3u);
                         cmiGeodeReport(3u);
                     }
                     uint navigation=0u;
-                    passed=false;
-                    if(lane(3u,vec3(8.,20.,0.),true,passed,target,arrived,entering)&&entering
-                            &&distance(target,vec3(8.,36.,0.))<.01) navigation|=1u;
-                    if(lane(3u,vec3(8.,39.,0.),true,passed,target,arrived,entering)&&entering
-                            &&distance(target,vec3(2.2,36.,0.))<.01) navigation|=2u;
-                    if(lane(7u,vec3(8.,39.,0.),true,passed,target,arrived,entering)&&entering
-                            &&distance(target,vec3(-2.,36.,1.))<.01) navigation|=4u;
+                    target=cmiGeodeStaticTarget(3u,at,vec3(8.,20.,0.),seat,progress,entering);
+                    if(entering&&distance(target,vec3(8.,36.,0.))<.01)navigation|=1u;
+                    target=cmiGeodeStaticTarget(3u,at,vec3(8.,39.,0.),seat,progress,entering);
+                    if(entering&&distance(target,vec3(2.2,36.,0.))<.01)navigation|=2u;
                     vec3 mouth=vec3(2.2,36.,0.);
-                    if(lane(3u,mouth,true,passed,target,arrived,entering)&&passed&&!entering&&!arrived
-                            &&distance(target,seat)<.01){
+                    target=cmiGeodeStaticTarget(3u,at,mouth,seat,progress,entering);
+                    if(progress==1u&&!entering&&distance(target,seat)<.01){
                         float cap;
                         vec3 desired=cmiGeodeDesired(mouth,target,vec3(0.),false,cap);
                         vec3 velocity=cmiGeodeVelocity(vec3(-3.,0.,0.),desired,.05);
-                        if(velocity.y<-.5&&length(velocity)>2.) navigation|=8u;
+                        if(velocity.y<-.5&&length(velocity)>2.)navigation|=4u;
                     }
-                    passed=true;
-                    lane(3u,mouth,false,passed,target,arrived,entering);
-                    vec3 ring=target;
-                    passed=false;
-                    if(lane(3u,vec3(8.,39.,0.),false,passed,target,arrived,entering)&&entering
-                            &&abs(target.y-36.)<.01&&length(target.xz-ring.xz)<.01) navigation|=16u;
+                    progress=0u;cmiGeodeSeat(7u,seat,reference);
+                    target=cmiGeodeStaticTarget(7u,at,vec3(-2.,36.,1.),seat,progress,entering);
+                    if(entering&&progress==1u&&distance(target,vec3(.5,34.2,1.5))<.01)navigation|=8u;
+                    target=cmiGeodeStaticTarget(7u,at,target,seat,progress,entering);
+                    if(!entering&&progress==2u&&distance(target,seat)<.01)navigation|=16u;
                     imageStore(cmiStormRing, int(CMI_GEODE_READY_OFFSET+1u), uvec4(navigation));
                     bool seated=cmiGeodeSeat(20u,target,reference)&&cmiGeodeIdentity(20u)==0x01000001u
                         &&distance(target,vec3(4,2.7,0))<.0001&&distance(reference,vec3(-3,2,3))<.0001;
@@ -344,15 +409,8 @@ public final class StormGeodeGpuValidation {
                     vec3 outside=waypoint;
                     dock=dock&&cmiGeodeDockWaypoint(0u,2u,outside,underside,vec3(0.),3.,waypoint)&&abs(waypoint.y-underside.y)<.0001;
                     imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+3u),uvec4(dock?1u:0u));
-                    uint atStart=cmiGeodeSiteAt(3u), below=cmiGeodeSiteAt(4u), atFive=cmiGeodeSiteAt(5u);
-                    uint gather=uint(CMI_RESOURCE_STORM_GEODE_GATHER), lift=uint(CMI_RESOURCE_STORM_GEODE_LIFT);
-                    bool timing=!cmiGeodeSeatEligible(atStart,gather,48.,true)
-                        &&cmiGeodeSeatEligible(atStart,lift,46.1,true)
-                        &&!cmiGeodeSeatEligible(atStart,lift,46.,true)
-                        &&!cmiGeodeSeatEligible(below,lift,49.,true)
-                        &&!cmiGeodeSeatEligible(below,lift,52.,false)
-                        &&cmiGeodeSeatEligible(atFive,lift,49.,false);
-                    imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+4u),uvec4(timing?1u:0u));
+                    bool pursuit=catchMovingSeat(13.,16.)&&catchMovingSeat(18.,1e9)&&!catchMovingSeat(18.,16.);
+                    imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+5u),uvec4(pursuit?1u:0u));
                     vec3 axis;
                     uint phase=0u;
                     uint assignment=cmiRingSample(4u,target,reference,axis,phase);
@@ -371,23 +429,20 @@ public final class StormGeodeGpuValidation {
             GL20.glUniform1i(GL20.glGetUniformLocation(p,"uStormRingReport"),1);
             GL20.glUniform1f(GL20.glGetUniformLocation(p,"uStormRingSeconds"),4);
             GL20.glUniform1f(GL20.glGetUniformLocation(p,"uTimeSec"),4);
-            int base=131072*16, ready=131072*4+192*64+192*4;
+            int memberStride=80, base=131072*memberStride, ready=131072*4+192*64+192*4;
             int stride=112;
             var bytes=ByteBuffer.allocateDirect(base+64*stride).order(ByteOrder.nativeOrder());
-            bytes.putFloat(3*16,2.2f).putFloat(3*16+4,1.1f).putInt(3*16+12,1)
-                    .putFloat(base+4,-44).putFloat(base+12,4).putFloat(base+20,3).putFloat(base+28,1)
+            bytes.putFloat(3*memberStride,2.2f).putFloat(3*memberStride+4,1.1f).putInt(3*memberStride+12,1)
+                    .putFloat(base+4,-44).putFloat(base+12,4).putFloat(base+20,36).putFloat(base+28,1)
                     .putFloat(base+36,-44).putFloat(base+60,1).putFloat(base+76,36).putFloat(base+92,4);
-            bytes.putFloat(7*16,-2).putFloat(7*16+4,1).putFloat(7*16+8,1).putInt(7*16+12,1);
+            bytes.putFloat(7*memberStride,-2).putFloat(7*memberStride+4,1).putFloat(7*memberStride+8,1)
+                    .putInt(7*memberStride+12,1).putInt(7*memberStride+20,1).putInt(7*memberStride+32,(1022<<10)|(1<<20));
             int carried=base+stride;
             float halfTurn=(float)Math.sqrt(.5);
-            bytes.putFloat(20*16,2).putInt(20*16+12,2).putFloat(carried+28,3)
+            bytes.putFloat(20*memberStride,2).putInt(20*memberStride+12,2).putFloat(carried+28,3)
                     .putFloat(carried+32,4).putFloat(carried+36,3).putFloat(carried+40,2).putInt(carried+44,0x01000001)
                     .putFloat(carried+52,halfTurn).putFloat(carried+60,halfTurn)
                     .putFloat(carried+64,1).putFloat(carried+68,2).putFloat(carried+72,3).putFloat(carried+84,2);
-            for(int i=2;i<5;i++){
-                int lifting=base+i*stride;
-                bytes.putFloat(lifting+4,i==2?46:i==3?50.99f:51).putFloat(lifting+108,51);
-            }
             int buf=GL45.glCreateBuffers();
             GL45.glNamedBufferData(buf,bytes,GL15.GL_DYNAMIC_COPY);
             int inputTex=GL45.glCreateTextures(GL31.GL_TEXTURE_BUFFER);
@@ -406,19 +461,20 @@ public final class StormGeodeGpuValidation {
             GL43.glDispatchCompute(1,1,1);
             GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT|GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
             var read=ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder());
-            GL45.glGetNamedBufferSubData(report,ready,read);
-            if(read.getInt(0)!=1)throw new AssertionError("one GPU-ready crew member counted more or fewer than once: "+read.getInt(0));
+            GL45.glGetNamedBufferSubData(report,ready+64*4,read);
+            if(read.getInt(0)!=(1<<3))throw new AssertionError("duplicate docking changed the member bitmap: "+read.getInt(0));
             GL45.glGetNamedBufferSubData(report,ready+4,read);
-            if(read.getInt(0)!=31)throw new AssertionError("Expected separate mouth lanes and continuous descent to seats and rings: "+read.getInt(0));
+            if(read.getInt(0)!=31)throw new AssertionError("Expected seat-aligned mouth waypoints, direct descent and static detour: "+read.getInt(0));
             GL45.glGetNamedBufferSubData(report,ready+8,read);
             if(read.getInt(0)!=1)throw new AssertionError("Local seat transform or angular release velocity");
             GL45.glGetNamedBufferSubData(report,ready+12,read);
             if(read.getInt(0)!=1)throw new AssertionError("Underbody docking lanes and rigid-body approach velocity");
-            GL45.glGetNamedBufferSubData(report,ready+16,read);
-            if(read.getInt(0)!=1)throw new AssertionError("Seat opening must follow LIFT and its five-block threshold");
+            GL45.glGetNamedBufferSubData(report,ready+20,read);
+            if(read.getInt(0)!=1)throw new AssertionError("Moving seat pursuit must account for seat velocity above a fixed world-space cap");
             System.out.println("PASS geode readiness aggregation");
             System.out.println("PASS descent switches at the aligned shaft mouth");
-            System.out.println("PASS upper seats open at LIFT start and lower seats at five blocks");
+            System.out.println("PASS pre-lift routes and packed 3D detour knots");
+            System.out.println("PASS 18 blocks/s seat pursuit with feed-forward; fixed 16 blocks/s cap cannot catch it");
             GL45.glGetNamedBufferSubData(report, ready - 4, read);
             if (read.getInt(0) != 0x7fff) throw new AssertionError("Ring slot 192 did not report exactly 15 ready members");
             GL45.glNamedBufferSubData(report,lastRing+44,ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).putFloat(0,2));
@@ -428,7 +484,7 @@ public final class StormGeodeGpuValidation {
             GL45.glGetNamedBufferSubData(report,ready-4,read);
             if (read.getInt(0) != 0) throw new AssertionError("Ring slot 192 reported ready before holding");
             System.out.println("PASS ring slot 192 and holding-only firing readiness");
-            for(String name:new String[]{"dome_path.comp","update_storm_gl.comp","display.comp","storm_projection.comp"}) {
+            for(String name:new String[]{"dome_path.comp","update_storm_gl.comp","display.comp","storm_projection.comp","allay_animate.comp","pose_cache.comp"}) {
                 String text=source(name);
                 String clock="#extension GL_ARB_shader_clock : require\n";
                 boolean clocked=text.contains(clock);

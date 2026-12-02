@@ -127,9 +127,11 @@ __device__ NavigationResult navigateStorm(StormCollision& terrain,StormRoute& pa
         path.count=0;path.blockedSeconds=0.f;path.searched=path.noRoute=false;
         return {desired,false,false,false};
     }
+    // A moving shell changes the footprint every tick. Geode searches keep
+    // their cooldown, while the direct corridor and saved route are still checked live.
     if(length(goal-vec3(path.goal))>2.f){
         path.count=0;path.searched=path.noRoute=false;
-    }else if(path.searched&&path.count==0u&&path.revision!=terrain.terrain.revision){
+    }else if(kind!=CMI_NAV_GEODE&&path.searched&&path.count==0u&&path.revision!=terrain.terrain.revision){
         if(__float_as_uint(path.goal.w)!=terrain.footprint(vec3(path.origin),path.origin.w)){
             path.searched=path.noRoute=false;
             path.retryAt=0;
@@ -160,18 +162,22 @@ __device__ NavigationResult navigateStorm(StormCollision& terrain,StormRoute& pa
         return {delta*(speed/distance),true,true,false};
     }
     if(!reached&&path.next<path.count){
-        path.count=0;path.searched=path.noRoute=false;path.retryAt=0;
+        path.count=0;path.searched=path.noRoute=false;
+        if(kind!=CMI_NAV_GEODE)path.retryAt=0;
     }
     float speed=length(desired);
     if(speed<.00001f)return {vec3(0.f),true,direct==CorridorBlocked,direct==CorridorUnknown};
     auto velocityDir=desired*(1.f/speed);
     float reach=fminf(2.f,fmaxf(.25f,speed*speed/36.f+.1f));
+    // A moving geode can block an entire crew at once. Alternate groups of
+    // lanes, rechecking their previous heading on the intervening tick.
+    unsigned first=kind==CMI_NAV_GEODE&&((uint(tick)^(member>>5u))&1u)!=0u?7u:0u;
     auto side=unit(cross(velocityDir,fabsf(velocityDir.y)<.9f?vec3(0,1,0):vec3(1,0,0)),vec3(1,0,0));
     auto up=unit(cross(side,velocityDir),vec3(0,1,0));
     vec3 options[]={velocityDir,velocityDir+up,velocityDir-up,velocityDir+side,velocityDir-side,side,side*(-1.f),vec3(path.heading)};
     vec3 best(0.f);
     float bestClear=0.f,bestScore=-100.f;
-    for(unsigned i=0;i<8;i++){
+    for(unsigned i=first;i<8;i++){
         auto candidate=unit(options[i],vec3(0.f));
         if(length(candidate)<.5f)continue;
         float clear=pathClearance(terrain,pos,candidate,reach);
@@ -180,7 +186,7 @@ __device__ NavigationResult navigateStorm(StormCollision& terrain,StormRoute& pa
         float score=.65f*clear/reach+.25f*dot(candidate,forward)+.1f*dot(candidate,vec3(path.heading))+tie;
         if(score>bestScore+.025f){best=candidate;bestClear=clear;bestScore=score;}
     }
-    path.heading=best.row(0.f);
+    if(first==0u)path.heading=best.row(0.f);
     float allowed=fminf(fminf(speed,cap),sqrtf(36.f*fmaxf(0.f,bestClear-.1f)));
     return {best*allowed,true,direct==CorridorBlocked,direct==CorridorUnknown};
 }

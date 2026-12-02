@@ -163,6 +163,7 @@ struct StormDomeBatch {
     StormColumnBatch columns[columnSlots];
     StormOuterBatch outer;
     uint32_t geodes[CMI_RESOURCE_STORM_GEODE_SLOTS][2];
+    uint32_t geodeSeated[4096];
     StormPositionBatch positions;
     float columnCaptures[CMI_RESOURCE_STORM_COLUMN_CAPTURE_LIMIT][columnMembers][CMI_RESOURCE_STORM_COLUMN_CAPTURE_FLOATS];
 };
@@ -233,6 +234,7 @@ static_assert(sizeof(StormHelixReference) == CMI_RESOURCE_STORM_HELIX_REFERENCE_
 static_assert(offsetof(StormDomeBatch,columns) == CMI_RESOURCE_STORM_COLUMN_BATCH_OFFSET);
 static_assert(offsetof(StormDomeBatch,outer) == CMI_RESOURCE_STORM_OUTER_BATCH_OFFSET);
 static_assert(offsetof(StormDomeBatch,geodes) == CMI_RESOURCE_STORM_GEODE_BATCH_OFFSET);
+static_assert(offsetof(StormDomeBatch,geodeSeated) == CMI_RESOURCE_STORM_GEODE_SEATED_OFFSET);
 static_assert(offsetof(StormDomeBatch,positions) == CMI_RESOURCE_STORM_POSITION_BATCH_OFFSET);
 static_assert(offsetof(StormDomeBatch,columnCaptures) == CMI_RESOURCE_STORM_COLUMN_CAPTURE_OFFSET);
 static_assert(sizeof(StormPositionRow) == CMI_RESOURCE_STORM_POSITION_ROW_BYTES);

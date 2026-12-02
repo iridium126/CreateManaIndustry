@@ -13,7 +13,7 @@ import java.util.function.Function;
 import java.nio.file.*;
 import java.lang.reflect.*;
 
-public final class ParticleShaderStartupGpuValidation extends StarfallGpuValidation {
+public final class ParticleShaderStartupGpuValidation extends ModelPopulationGpuValidation {
  static final String COLD_VARIANT=Long.toUnsignedString(System.nanoTime());
  static Set<Integer> programs(ParticlePrograms owner)throws Exception{
   var result=new HashSet<Integer>();for(var field:ParticlePrograms.class.getDeclaredFields())if(field.getType()==int.class&&!Modifier.isStatic(field.getModifiers())){field.setAccessible(true);int value=field.getInt(owner);check(value!=0&&GL20.glIsProgram(value),"Missing active program "+field.getName());result.add(value);}return result;
@@ -22,7 +22,7 @@ public final class ParticleShaderStartupGpuValidation extends StarfallGpuValidat
   var method=ParticlePrograms.class.getDeclaredMethod("rebuildWithSources",Function.class);method.setAccessible(true);return (boolean)method.invoke(owner,loader);
  }
  static Function<String,String> loader(String mode,boolean cold){
-  return path->{String name=path.substring("shaders/particles/".length()),body=source(name);if(cold&&name.equals("update.comp"))body="#define CMI_STARTUP_ASYNC_VALIDATION_"+COLD_VARIANT+"\n"+body;if(name.equals("reset.comp")){if(mode.equals("invalid"))body+="\ninvalid shader syntax\n";else body+="\n#define CMI_STARTUP_REVISION_"+mode+"\n";}return body;};
+  return path->{String name=path.substring("shaders/particles/".length()),body=source(name);if(cold)body="#define CMI_STARTUP_ASYNC_VALIDATION_"+COLD_VARIANT+"\n"+body;if(name.equals("reset.comp")){if(mode.equals("invalid"))body+="\ninvalid shader syntax\n";else body+="\n#define CMI_STARTUP_REVISION_"+mode+"\n";}return body;};
  }
  static int finish(ParticlePrograms owner,Function<String,String> loader,Set<Integer> active,String label,List<String> rows)throws Exception{
   long begin=System.nanoTime(),logged=begin;double maximum=0;int frames=0,swaps=0;
@@ -50,7 +50,7 @@ public final class ParticleShaderStartupGpuValidation extends StarfallGpuValidat
   check(rejected,"Invalid shader was accepted");if(program!=0)check(!GL20.glIsProgram(program),"Failed compilation leaked its program");for(int shader:shaders)if(shader!=0)check(!GL20.glIsShader(shader),"Failed compilation leaked its shader");
  }
  static void lifecycle(boolean cold)throws Exception{
-  if(cold)System.out.println("Cold update source variant="+COLD_VARIANT);
+  if(cold)System.out.println("Cold particle source variant="+COLD_VARIANT);
   var rows=new ArrayList<String>();rows.add("case,frame,advanceMilliseconds");int previous=GL11.glGetInteger(ARBParallelShaderCompile.GL_MAX_SHADER_COMPILER_THREADS_ARB);
   var owner=new ParticlePrograms();try{
    check(finish(owner,loader("invalid",cold),Set.of(),"failedInitial",rows)==0&&!owner.ready(),"Failed initial compilation was published");owner.requestRebuild();
@@ -149,6 +149,6 @@ public final class ParticleShaderStartupGpuValidation extends StarfallGpuValidat
   check(actual[0] == expected, "Unexpected SSBO content read back: " + actual[0]);
  }
  public static void main(String[] args)throws Exception{
-  long window=GpuValidationSupport.open("Shader startup probe");try{System.out.println(GL11.glGetString(GL11.GL_RENDERER));boolean parallel=GL.getCapabilities().GL_ARB_parallel_shader_compile;System.out.println("parallel="+parallel);int slots=GL11.glGetInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS);System.out.println("SSBO bindings="+slots);if(Arrays.asList(args).contains("--probe")){check(parallel,"Parallel shader compile unavailable");ARBParallelShaderCompile.glMaxShaderCompilerThreadsARB(2);for(String name:new String[]{"update.comp","dome_contacts.comp","dome_path.comp"})probe(name);}else if(slots>=16&&slots<32)compactStorage();else{check(parallel,"Parallel shader compile unavailable");lifecycle(Arrays.asList(args).contains("--cold"));}System.out.println("Particle startup GPU: "+checks+" assertions passed");}finally{GpuValidationSupport.close(window);}
+  long window=GpuValidationSupport.open("Shader startup probe");try{System.out.println(GL11.glGetString(GL11.GL_RENDERER));boolean parallel=GL.getCapabilities().GL_ARB_parallel_shader_compile;System.out.println("parallel="+parallel);int slots=GL11.glGetInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS);System.out.println("SSBO bindings="+slots);if(Arrays.asList(args).contains("--probe")){check(parallel,"Parallel shader compile unavailable");ARBParallelShaderCompile.glMaxShaderCompilerThreadsARB(2);for(String name:List.of("column_restore.comp","allay_animate.comp","update_storm_gl.comp","dome_contacts.comp","dome_path.comp"))probe(name);}else if(slots>=16&&slots<32)compactStorage();else{check(parallel,"Parallel shader compile unavailable");lifecycle(Arrays.asList(args).contains("--cold"));}System.out.println("Particle startup GPU: "+checks+" assertions passed");}finally{GpuValidationSupport.close(window);}
  }
 }

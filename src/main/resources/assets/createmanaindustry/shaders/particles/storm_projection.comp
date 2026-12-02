@@ -106,8 +106,13 @@ void publishPose(uint member,NativeMember record,bool stable){
     nextPose.words[base]=record.key.y;
     nextPose.words[base+1u]=actual|((record.key.w&uint(CMI_RESOURCE_STORM_DISPLAY_TERRAIN_CLIPPED))!=0u?0x80000000u:0u);
     uint marker=CMI_NAV_EXTRA_BASE+member*16u+7u;
-    if(marker<uint(nextPose.words.length()))nextPose.words[marker]=
-        (record.key.w&uint(CMI_RESOURCE_STORM_DISPLAY_GEODE_ATTACHED))!=0u?record.key.y|0x80000000u:0u;
+    bool geodeAttached=(record.key.w&uint(CMI_RESOURCE_STORM_DISPLAY_GEODE_ATTACHED))!=0u;
+    if(marker<uint(nextPose.words.length()))nextPose.words[marker]=geodeAttached?record.key.y|0x80000000u:0u;
+    uint geodeStage=CMI_GEODE_STAGE_BASE+member*4u;
+    if(geodeStage+3u<uint(nextPose.words.length())){
+        nextPose.words[geodeStage+2u]=floatBitsToUint(record.position.w);
+        nextPose.words[geodeStage+3u]=geodeAttached?0x80000000u:0u;
+    }
     if(kind==3u)publishColumn(record);
     uint at=CMI_DOME_POSE+base;
     if(at+1u>=uint(nextPose.words.length()))return;
