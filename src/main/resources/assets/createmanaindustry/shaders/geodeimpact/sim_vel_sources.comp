@@ -1,0 +1,65 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+// Radial blast impulse, buoyancy, drag to the ambient wind, solid no-penetration and burn expansion.
+uniform int uSteam;
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=3) uniform sampler3D uVelIn;
+layout(binding=12) uniform sampler3D uGasNow;
+layout(binding=0,rgba16f) uniform image3D uVelOut;
+
+void main(){
+    ivec3 c=ivec3(gl_GlobalInvocationID);
+    if(any(greaterThanEqual(c,uVelGrid)))return;
+    vec3 uvw=(vec3(c)+vec3(.5))/vec3(uVelGrid);
+    if(cmiSolidCell(c)){
+        imageStore(uVelOut,c,vec4(0.));
+        return;
+    }
+    vec3 w=cmiWorldOf(c,uVelGrid);
+    vec3 u=texture(uVelIn,uvw).xyz;
+    vec4 gs=texture(uGasNow,uvw);
+    float dt=uDt;
+
+    vec3 off=w-uBlast;
+    float height=off.y+1.;
+    if(uTime<1.05&&uDissipate==0.){
+        float d=length(off);
+        vec3 dir=off/max(d,.001);
+        float rise=smoothstep(.05,uPeak,uTime);
+        float blastR=uShape.x*mix(.55,1.55,rise);
+        float pressure=(1.-smoothstep(blastR*.22,blastR,d))
+            * (1.-smoothstep(.12,.72,uTime));
+        float vertical=uSteam==1?uShape.z:uShape.y;
+        float column=(1.-smoothstep(uShape.x*.24,uShape.x*.87,length(off.xz)))
+            * (1.-smoothstep(vertical*.55,vertical,height))
+            * smoothstep(0.,uPeak*.48,uTime)*(1.-smoothstep(uPeak,1.05,uTime));
+        u.xz+=dir.xz*pressure*uShape.x*(uSteam==1?2.4:4.5)*dt;
+        u.y+=((max(dir.y,0.)+.36)*pressure*uShape.x*(uSteam==1?2.5:4.)
+            +column*vertical*(uSteam==1?1.65:2.65))*dt;
+    }
+
+    float buoyancy=uSteam==1?2.7*gs.x+.15*gs.y:3.2*gs.x-.35*gs.y;
+    u.y+=buoyancy*dt*(1.-smoothstep(uShape.z*.76,uShape.z,height));
+    u.y-=max(u.y,0.)*smoothstep(uShape.z*.83,uShape.z+1.5,height)*2.8*dt;
+    vec3 wind=vec3(.32,0.,.14);
+    u=mix(wind,u,exp(-.7*dt));
+
+    float vmax=(uBox.x/float(uVelGrid.x))*.5*6./dt;
+    float speed=max(length(u),.001);
+    u*=min(speed,vmax)/speed;
+
+    float burn=0.;
+    if(uSteam==0)burn=min(gs.w/max(dt,.0001),2.2*smoothstep(.1,.28,gs.x));
+
+    float edge=min(min(uvw.x,1.-uvw.x),min(uvw.z,1.-uvw.z));
+    u=mix(wind,u,smoothstep(0.,.08,min(edge,1.-uvw.y))*.85+.15);
+    // Interior terrain and the bottom are walls. The sides and top are open.
+    ivec3 top=uVelGrid-1;
+    if(c.x<top.x&&u.x>0.&&cmiSolidCell(c+ivec3(1,0,0)))u.x=0.;
+    if(c.x>0&&u.x<0.&&cmiSolidCell(c-ivec3(1,0,0)))u.x=0.;
+    if(c.y<top.y&&u.y>0.&&cmiSolidCell(c+ivec3(0,1,0)))u.y=0.;
+    if(u.y<0.&&cmiSolidCell(c-ivec3(0,1,0)))u.y=0.;
+    if(c.z<top.z&&u.z>0.&&cmiSolidCell(c+ivec3(0,0,1)))u.z=0.;
+    if(c.z>0&&u.z<0.&&cmiSolidCell(c-ivec3(0,0,1)))u.z=0.;
+    imageStore(uVelOut,c,vec4(u,burn*1.5));
+}

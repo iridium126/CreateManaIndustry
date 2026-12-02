@@ -1,0 +1,48 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+// uPass 0: MacCormack forward (source -> tmp). uPass 1: error-corrected result (source,tmp -> dst).
+uniform int uPass;
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=3) uniform sampler3D uVel;
+layout(binding=12) uniform sampler3D uGasSrc;
+layout(binding=13) uniform sampler3D uGasTmp;
+layout(binding=0,rgba16f) uniform image3D uGasDst;
+
+vec3 backtrace(vec3 uvw){
+    vec3 scale=uDt/uBox;
+    vec3 v1=texture(uVel,uvw).xyz;
+    vec3 v2=texture(uVel,uvw-v1*scale*.5).xyz;
+    vec3 bt=uvw-v2*scale;
+    vec3 w=uvw*uBox;
+    vec3 fine=cmiFlow(w,4.5,vec3(uTime*.09))+cmiFlow(w.zxy,2.3,vec3(uTime*-.13))*.7;
+    float amp=(length(v1)*.06+.15)*8.;
+    return bt-fine*amp*scale;
+}
+
+void main(){
+    ivec3 c=ivec3(gl_GlobalInvocationID);
+    if(any(greaterThanEqual(c,uGrid)))return;
+    vec3 uvw=(vec3(c)+vec3(.5))/vec3(uGrid);
+    if(cmiSolidCell(ivec3(uvw*vec3(uVelGrid)))){
+        imageStore(uGasDst,c,vec4(0.));
+        return;
+    }
+    vec3 from=backtrace(uvw);
+    if(uPass==0){
+        imageStore(uGasDst,c,texture(uGasSrc,from));
+        return;
+    }
+    vec4 hat=texture(uGasTmp,uvw);
+    vec4 bar=texture(uGasTmp,uvw*2.-from);
+    vec4 src=texture(uGasSrc,uvw);
+    vec4 fixedv=hat+(src-bar)*.5;
+    ivec3 base=ivec3(floor(from*vec3(uGrid)-.5));
+    ivec3 top=cmiGridTop(uGrid);
+    vec4 lo=vec4(1e6),hi=vec4(0.);
+    for(int k=0;k<8;k++){
+        ivec3 o=ivec3(k&1,(k>>1)&1,(k>>2)&1);
+        vec4 v=texelFetch(uGasSrc,clamp(base+o,ivec3(0),top),0);
+        lo=min(lo,v);hi=max(hi,v);
+    }
+    imageStore(uGasDst,c,clamp(fixedv,lo,hi));
+}

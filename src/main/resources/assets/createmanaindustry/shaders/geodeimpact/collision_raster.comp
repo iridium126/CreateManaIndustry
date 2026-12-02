@@ -1,0 +1,12 @@
+#pragma cmi_include sim_common.glsl
+// One-time occupancy raster of the shared storm collision publication (geode rigid body excluded).
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=0,r8ui) uniform uimage3D uMaskOut;
+
+void main(){
+    ivec3 c=ivec3(gl_GlobalInvocationID);
+    if(any(greaterThanEqual(c,uVelGrid)))return;
+    vec3 world=cmiWorldOf(c,uVelGrid);
+    bool solid=cmiStormSolid(world);
+    imageStore(uMaskOut,c,uvec4(solid?255u:0u,0u,0u,0u));
+}

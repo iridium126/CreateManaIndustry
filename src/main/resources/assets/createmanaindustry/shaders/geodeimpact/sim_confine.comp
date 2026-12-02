@@ -1,0 +1,42 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+// Vorticity confinement plus divergence-free turbulence and viscosity.
+uniform float uConfine;
+uniform float uTurbulence;
+uniform float uViscosity;
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=3) uniform sampler3D uVelSrc;
+layout(binding=12) uniform sampler3D uGasNow;
+layout(binding=1,rgba16f) uniform image3D uCurl;
+layout(binding=0,rgba16f) uniform image3D uVelDst;
+
+void main(){
+    ivec3 c=ivec3(gl_GlobalInvocationID);
+    if(any(greaterThanEqual(c,uVelGrid)))return;
+    ivec3 top=uVelGrid-ivec3(1);
+    vec3 uvw=(vec3(c)+vec3(.5))/vec3(uVelGrid);
+    vec4 wv=imageLoad(uCurl,c);
+    vec4 cx0=imageLoad(uCurl,clamp(c-ivec3(1,0,0),ivec3(0),top)),cx1=imageLoad(uCurl,clamp(c+ivec3(1,0,0),ivec3(0),top));
+    vec4 cy0=imageLoad(uCurl,clamp(c-ivec3(0,1,0),ivec3(0),top)),cy1=imageLoad(uCurl,clamp(c+ivec3(0,1,0),ivec3(0),top));
+    vec4 cz0=imageLoad(uCurl,clamp(c-ivec3(0,0,1),ivec3(0),top)),cz1=imageLoad(uCurl,clamp(c+ivec3(0,0,1),ivec3(0),top));
+    vec3 grad=vec3(cx1.w-cx0.w,cy1.w-cy0.w,cz1.w-cz0.w);
+    vec3 n=grad/max(length(grad),.0001);
+    float h=uBox.x/float(uVelGrid.x);
+    vec3 force=cross(n,wv.xyz)*uConfine*h;
+
+    vec4 gs=texture(uGasNow,uvw);
+    vec3 v=texture(uVelSrc,uvw).xyz;
+    vec3 world=uvw*uBox;
+    float stir=gs.x+gs.y*.3+length(v)*.04;
+    vec3 eddies=cmiFlow(world,16.,vec3(0.,uTime*-.05,uTime*.03))+cmiFlow(world.yzx,9.,vec3(uTime*.07,0.,uTime*-.04))*.7;
+    vec3 shred=eddies*stir*uTurbulence;
+
+    vec3 uc=1./vec3(uVelGrid);
+    vec3 avg=(texture(uVelSrc,uvw+vec3(uc.x,0,0)).xyz+texture(uVelSrc,uvw-vec3(uc.x,0,0)).xyz
+        +texture(uVelSrc,uvw+vec3(0,uc.y,0)).xyz+texture(uVelSrc,uvw-vec3(0,uc.y,0)).xyz
+        +texture(uVelSrc,uvw+vec3(0,0,uc.z)).xyz+texture(uVelSrc,uvw-vec3(0,0,uc.z)).xyz)/6.;
+    float nu=uViscosity*(gs.x*2.+1.);
+    float blend=clamp(nu*uDt*6./(h*h),0.,.8);
+    vec3 outv=mix(v,avg,blend)+(force+shred)*uDt;
+    imageStore(uVelDst,c,vec4(outv,texture(uVelSrc,uvw).w));
+}

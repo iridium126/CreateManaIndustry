@@ -1,0 +1,27 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+// Divergence plus solid flag; the pressure solve reads both.
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=3) uniform sampler3D uVelSrc;
+layout(binding=0,rgba32f) readonly uniform image3D uPressurePrev;
+layout(binding=1,rgba32f) writeonly uniform image3D uPressure;
+
+void main(){
+    ivec3 c=ivec3(gl_GlobalInvocationID);
+    if(any(greaterThanEqual(c,uVelGrid)))return;
+    vec3 uvw=(vec3(c)+vec3(.5))/vec3(uVelGrid);
+    vec3 uc=1./vec3(uVelGrid);
+    float h=uBox.x/float(uVelGrid.x);
+    bool solid=cmiSolidCell(c);
+    ivec3 top=uVelGrid-1;
+    float fx1=c.x<top.x&&cmiSolidCell(c+ivec3(1,0,0))?0.:texture(uVelSrc,uvw+vec3(uc.x,0,0)).x;
+    float fx0=c.x>0&&cmiSolidCell(c-ivec3(1,0,0))?0.:texture(uVelSrc,uvw-vec3(uc.x,0,0)).x;
+    float fy1=c.y<top.y&&cmiSolidCell(c+ivec3(0,1,0))?0.:texture(uVelSrc,uvw+vec3(0,uc.y,0)).y;
+    float fy0=cmiSolidCell(c-ivec3(0,1,0))?0.:texture(uVelSrc,uvw-vec3(0,uc.y,0)).y;
+    float fz1=c.z<top.z&&cmiSolidCell(c+ivec3(0,0,1))?0.:texture(uVelSrc,uvw+vec3(0,0,uc.z)).z;
+    float fz0=c.z>0&&cmiSolidCell(c-ivec3(0,0,1))?0.:texture(uVelSrc,uvw-vec3(0,0,uc.z)).z;
+    vec4 me=texture(uVelSrc,uvw);
+    float div=(fx1-fx0+fy1-fy0+fz1-fz0)/(2.*h)-me.w;
+    float guess=solid?0.:imageLoad(uPressurePrev,c).x*.96;
+    imageStore(uPressure,c,vec4(guess,div,solid?1.:0.,0.));
+}
