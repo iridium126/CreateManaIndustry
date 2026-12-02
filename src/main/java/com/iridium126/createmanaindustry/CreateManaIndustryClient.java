@@ -1,6 +1,8 @@
 package com.iridium126.createmanaindustry;
 
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket;
+import com.iridium126.createmanaindustry.client.particles.engine.AllayFeatherGpu;
+import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormBlastImpulsePacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormBlastPacket;
 import com.iridium126.createmanaindustry.client.allaystorm.StormCollisionRuntime;
 
@@ -88,6 +90,7 @@ public class CreateManaIndustryClient {
         com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket.installClientHandler(com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE::outer);
         ClientboundStormRingPacket.installClientHandler(com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE::applyRings);
         ClientboundStormBlastPacket.installClientHandler(StormCollisionRuntime::acceptBlast);
+        ClientboundStormBlastImpulsePacket.installClientHandler(AllayFeatherGpu.INSTANCE::acceptBlast);
         com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.install(
                 com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.INSTANCE::accept);
         com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket.installClientHandler(com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE::completeAttack);

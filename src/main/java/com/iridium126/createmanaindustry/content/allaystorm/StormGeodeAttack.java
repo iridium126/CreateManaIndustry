@@ -254,6 +254,8 @@ final class StormGeodeAttack {
             if (tag.isEmpty()) continue;
             long expires = tag.getLong("FlightUntil");
             if (expires > now) {
+                // A loaded flight or its queued impact already has a controller.
+                if (body.armed || body.impact != null) continue;
                 var site = recovered(entry.getValue().origin(), body, tag, ids, now);
                 site.phase = LAUNCH;
                 site.launched = expires - FLIGHT_TIMEOUT;
@@ -348,6 +350,7 @@ final class StormGeodeAttack {
         long lastOrbitReadyTick = -1;
         int phase, ready, stormCount;
         boolean reservation, verified, excavated, closed, lowerSeatHeightReached, orbitReady, fired, finishing, crewDirty, refilling;
+        boolean impactBodyHandled;
 
         Site(int id, BlockPos origin, Vec3 naturalCenter, Long2ByteOpenHashMap shape, int[] baseline, LongSet footprint) {
             this.id = id;
@@ -363,6 +366,7 @@ final class StormGeodeAttack {
         boolean advance(AllayStormData storm, Vec3 stormCenter, boolean observed, long now, StormIdentity identity,
                         BitSet reserved, StormMemberReturns.Release release, StormRings rings, IntSupplier ids,
                         Consumer<Frame> send) {
+            if (closed) return false;
             this.stormCenter = stormCenter;
             stormCount = storm.count;
             stormRadius = AllayStormData.vortexRadius(storm.count);
@@ -378,7 +382,7 @@ final class StormGeodeAttack {
                     send.accept(frame(identity, LAUNCH, center(), 0, false));
                 }
                 if (body.impact != null && !finishing) impact(identity, send);
-                return !closed && (finishing || now - launched <= FLIGHT_TIMEOUT);
+                return finishing || now - launched <= FLIGHT_TIMEOUT;
             }
             if (phase == 0) return excavate(storm, now, identity, reserved, rings, send);
             if (!maintainCrew(storm, now, identity, reserved, send)) return false;
@@ -580,24 +584,37 @@ final class StormGeodeAttack {
             body.armed = false;
             var landing = body.impact;
             var blocks = liveBlocks();
-            var positions = new LongOpenHashSet();
             int solid = 0;
-            for (BlockPos block : blocks) positions.add(block.asLong());
             for (long key : shape.keySet())
                 if (StormGeodeSeed.material(level.getBlockState(plotPos(BlockPos.of(key)))) != 0) solid++;
             float power = StormGeodeSeed.power(solid);
-            StormBlast.enqueue(level, landing, power,
-                    pos -> !closed && (positions.contains(pos.asLong()) || !naturalBlock(pos)), blocks, true, result -> {
-                        if (closed) return;
-                        if (body.removed() || result.accepted() && liveBlocks().isEmpty()) {
-                            if (!body.removed()) body.remove();
-                            body.forget();
-                            data().remove(body.id());
-                        }
-                        if (result.accepted()) send.accept(frame(identity, IMPACT, landing, power, false));
-                        finishing = false;
-                        closed = true;
-                    });
+            var impact = new StormBlast.GeodeImpact(blocks, () -> !closed, this::finishImpactBody, () -> {
+                send.accept(frame(identity, IMPACT, landing, power, false));
+                finishing = false;
+                closed = true;
+            });
+            StormBlast.enqueueGeodeImpact(level, landing, power,
+                    pos -> !StormGeodeSable.inPlot(level, pos) && !naturalBlock(pos), impact, result -> {
+                if (closed) return;
+                if (body.removed()) forgetImpactBody();
+                finishing = false;
+                closed = true;
+            });
+        }
+
+        private void finishImpactBody() {
+            if (body.removed() || liveBlocks().isEmpty()) {
+                forgetImpactBody();
+            } else {
+                settleBody();
+            }
+            impactBodyHandled = true;
+        }
+
+        private void forgetImpactBody() {
+            if (!body.removed()) body.remove();
+            else body.forget();
+            data().remove(body.id());
         }
 
         private void physics(StormGeodeSable.Step step) {
@@ -872,18 +889,20 @@ final class StormGeodeAttack {
             if (surfaceTask != null) surfaceTask.cancel(false);
             if (!refilling) closeTickets();
             releaseReservation();
-            if (body != null && !body.removed()) {
-                body.ignoreStaticTerrain(false);
-                body.control = null;
-                body.armed = false;
-                body.impact = null;
-                body.retain(false);
-                saveBody(0);
-                settled.put(body.id(), level.getGameTime());
-            }
+            if (!impactBodyHandled && body != null && !body.removed()) settleBody();
             if (phase > 0) send.accept(frame(identity, END, center(), 0, false));
             releaseCrew(reserved, release);
             cooldown.put(origin.asLong(), level.getGameTime() + 200);
+        }
+
+        private void settleBody() {
+            body.ignoreStaticTerrain(false);
+            body.control = null;
+            body.armed = false;
+            body.impact = null;
+            body.retain(false);
+            saveBody(0);
+            settled.put(body.id(), level.getGameTime());
         }
 
         private void closeTickets() {

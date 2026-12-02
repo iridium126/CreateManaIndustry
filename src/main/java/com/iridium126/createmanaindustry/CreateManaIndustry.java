@@ -2,6 +2,7 @@ package com.iridium126.createmanaindustry;
 
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets;
+import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormBlastImpulsePacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormBlastPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormRingReadyPacket;
 
@@ -177,6 +178,8 @@ public class CreateManaIndustry {
         PayloadRegistrar registrar = event.registrar(MODID).versioned("29");
         registrar.playToClient(ClientboundStormRingPacket.TYPE,ClientboundStormRingPacket.STREAM_CODEC,ClientboundStormRingPacket::handle);
         registrar.playToClient(ClientboundStormBlastPacket.TYPE,ClientboundStormBlastPacket.STREAM_CODEC,ClientboundStormBlastPacket::handle);
+        registrar.optional().playToClient(ClientboundStormBlastImpulsePacket.TYPE,
+                ClientboundStormBlastImpulsePacket.STREAM_CODEC, ClientboundStormBlastImpulsePacket::handle);
         registrar.playToServer(ServerboundStormRingReadyPacket.TYPE,ServerboundStormRingReadyPacket.STREAM_CODEC,ServerboundStormRingReadyPacket::handle);
         registrar.versioned("32").playToClient(StormGeodePackets.Frame.TYPE, StormGeodePackets.Frame.CODEC, StormGeodePackets.Frame::handle);
         registrar.playToServer(StormGeodePackets.Ready.TYPE, StormGeodePackets.Ready.CODEC, StormGeodePackets.Ready::handle);
