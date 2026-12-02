@@ -25,6 +25,10 @@ public final class IrisWorldEffects {
     private static long lastLog;
     private IrisWorldEffects(){}
     public static void register(WorldEffectPass pass){passes.putIfAbsent(pass.id(),new Entry(pass));}
+    public static boolean drawn(String id,long frame){
+        Entry entry=passes.get(id);
+        return entry!=null&&entry.drawn==frame;
+    }
     public static boolean shaderPackActive(){
         return CreateManaIndustry.IRIS_ACTIVE&&Iris.getCurrentPack().isPresent()
                 &&Iris.getPipelineManager().getPipelineNullable() instanceof net.irisshaders.iris.pipeline.IrisRenderingPipeline;

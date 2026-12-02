@@ -1,0 +1,23 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+// Long-range irradiance; open faces dim instead of reflecting light back into the box.
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=13) uniform sampler3D uLightNear;
+layout(binding=0,rgba16f) uniform image3D uFarSrc;
+layout(binding=1,rgba16f) uniform image3D uFarDst;
+
+void main(){
+    ivec3 c=ivec3(gl_GlobalInvocationID);
+    if(any(greaterThanEqual(c,uFarGrid)))return;
+    ivec3 top=uFarGrid-ivec3(1);
+    vec3 me=imageLoad(uFarSrc,c).xyz;
+    vec3 nx1=c.x==top.x?me*.6:imageLoad(uFarSrc,clamp(c+ivec3(1,0,0),ivec3(0),top)).xyz;
+    vec3 nx0=c.x==0?me*.6:imageLoad(uFarSrc,clamp(c-ivec3(1,0,0),ivec3(0),top)).xyz;
+    vec3 ny1=c.y==top.y?me*.6:imageLoad(uFarSrc,clamp(c+ivec3(0,1,0),ivec3(0),top)).xyz;
+    vec3 ny0=imageLoad(uFarSrc,clamp(c-ivec3(0,1,0),ivec3(0),top)).xyz;
+    vec3 nz1=c.z==top.z?me*.6:imageLoad(uFarSrc,clamp(c+ivec3(0,0,1),ivec3(0),top)).xyz;
+    vec3 nz0=c.z==0?me*.6:imageLoad(uFarSrc,clamp(c-ivec3(0,0,1),ivec3(0),top)).xyz;
+    vec3 avg=(nx1+nx0+ny1+ny0+nz1+nz0)/6.;
+    vec3 uvw=(vec3(c)+vec3(.5))/vec3(uFarGrid);
+    imageStore(uFarDst,c,vec4(texture(uLightNear,uvw).xyz*.02+avg*.995,1.));
+}

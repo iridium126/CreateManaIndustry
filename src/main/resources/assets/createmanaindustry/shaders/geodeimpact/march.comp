@@ -1,0 +1,107 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+// Half-resolution raymarch of the gas, into premultiplied HDR radiance and transmittance.
+uniform ivec2 uMarchSize;
+uniform int uSteps;
+uniform uint uFrame;
+uniform mat4 uInvViewProj;
+uniform float uVisibility;
+uniform float uFireGain;
+uniform int uSteam;
+uniform float uFlashEnd;
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=3) uniform sampler2D uDepth;
+layout(binding=12) uniform sampler3D uGas;
+layout(binding=13) uniform sampler3D uLightNear;
+layout(binding=14) uniform sampler3D uLightFar;
+layout(binding=15) uniform sampler3D uKeyT;
+layout(binding=0,rgba16f) uniform image2D uOut;
+
+float smokeOf(vec4 s){
+    return uSteam==1?s.y*2.4+s.z*.9:s.y*1.9+s.z*.7;
+}
+
+float densityOf(vec4 s){
+    float smoke=smokeOf(s);
+    float flame=uSteam==1?0.:smoothstep(.12,.34,s.x)*s.x*4.2;
+    return smoke*smoke/(smoke+.35)*.75+flame;
+}
+
+void main(){
+    ivec2 px=ivec2(gl_GlobalInvocationID.xy);
+    if(px.x>=uMarchSize.x||px.y>=uMarchSize.y)return;
+    ivec2 depthSize=textureSize(uDepth,0);
+    vec2 uv=(vec2(px)+vec2(.5))/vec2(uMarchSize);
+    vec4 farP=uInvViewProj*vec4(uv*2.-1.,1.,1.);
+    vec3 rd=normalize(farP.xyz);
+    vec3 lo=uOrigin,hi=uOrigin+uBox;
+    vec3 inv=1./(rd+vec3(1e-6));
+    vec3 t0=lo*inv,t1=hi*inv;
+    vec3 ta=min(t0,t1),tb=max(t0,t1);
+    float tNear=max(max(max(ta.x,ta.y),ta.z),0.);
+    float tFar=min(min(tb.x,tb.y),tb.z);
+    float depth=texelFetch(uDepth,min(ivec2(uv*vec2(depthSize)),depthSize-1),0).r;
+    if(depth<1.){
+        vec4 wp=uInvViewProj*vec4(uv*2.-1.,depth*2.-1.,1.);
+        tFar=min(tFar,length(wp.xyz/wp.w));
+    }
+    if(tFar<=tNear){
+        imageStore(uOut,px,vec4(0.,0.,0.,1.));
+        return;
+    }
+    float dl=(tFar-tNear)/float(uSteps);
+    float ign=fract(dot(vec2(px),vec2(.06711056,.00583715))*52.9829189+float(uFrame)*.61803);
+    float t=tNear+dl*ign;
+    float white=1.-smoothstep(.018,uFlashEnd,uTime);
+    vec3 color=vec3(0.);
+    float trans=1.;
+    for(int i=0;i<uSteps;i++){
+        vec3 pos=rd*t;
+        vec3 uvw=(pos-uOrigin)/uBox;
+        vec4 s=texture(uGas,uvw);
+        float sigma=densityOf(s);
+        if(sigma>.01){
+            vec3 close=texture(uLightNear,uvw).xyz;
+            close=close/(close.r*1.6+1.);
+            vec3 farv=texture(uLightFar,uvw).xyz;
+            float key=texture(uKeyT,uvw).x;
+            float e=max(.008,1./float(uGrid.x));
+            float rX=densityOf(texture(uGas,uvw+vec3(e,0,0)));
+            float rY=densityOf(texture(uGas,uvw+vec3(0,e,0)));
+            float rZ=densityOf(texture(uGas,uvw+vec3(0,0,e)));
+            vec3 slope=sigma-vec3(rX,rY,rZ);
+            vec3 nrm=slope*inversesqrt(max(dot(slope,slope),1e-5));
+            vec3 toBlast=uBlast-pos;
+            float facing=dot(nrm,toBlast*inversesqrt(max(dot(toBlast,toBlast),1e-6)))*.5+.5;
+            float view=max(dot(nrm,-rd),0.);
+            float keyFacing=dot(nrm,CMI_KEY_DIR)*.5+.5;
+            float lightFold=mix(1.,view*.35+keyFacing*.65,.74);
+            float fireFold=mix(1.,view*.35+facing*.65,.7);
+            vec3 lit,emit=vec3(0.);
+            if(uSteam==1){
+                // Steam stays a soft scattering medium with no heat emission or terrain spill.
+                lit=mix(CMI_STEAM_SHADE,CMI_STEAM_WHITE,key*lightFold)*(.25+.42*key*lightFold)
+                    +(close*.36+farv*.22)*lightFold;
+            }
+            else {
+                float sootFraction=s.y*1.9/max(smokeOf(s),1e-4);
+                vec3 soot=mix(CMI_SOOT_SHADE,CMI_SOOT_LIGHT,key*lightFold);
+                vec3 material=mix(CMI_DUST,soot,sootFraction);
+                float nearShare=1.-smoothstep(.18,.9,s.x);
+                vec3 scatter=(close*2.3+farv*1.6)*fireFold*nearShare*uFireGain;
+                lit=material*(.26+.45*lightFold*key)+scatter*.45;
+                emit=cmiFireColor(s.x,white)*8.2*uStrength*uFireGain*mix(.58,1.,fireFold);
+                if(uTime<uFlashEnd){
+                    float flash=white*(1.-smoothstep(uShape.x*.16,uShape.x*.64,length(toBlast)));
+                    emit+=flash*mix(CMI_WARM_WHITE,CMI_ROSE,smoothstep(.01,uFlashEnd,uTime))*8.5*uStrength;
+                }
+            }
+            float seg=exp(-sigma*dl);
+            color+=(lit+emit)*(1.-seg)*trans;
+            trans*=seg;
+        }
+        if(trans<.01)break;
+        t+=dl;
+    }
+    imageStore(uOut,px,vec4(cmiHoldHue(color)*uVisibility,mix(1.,trans,uVisibility)));
+}

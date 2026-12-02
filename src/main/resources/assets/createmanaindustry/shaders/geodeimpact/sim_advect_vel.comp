@@ -1,0 +1,17 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+// Semi-Lagrangian velocity advection: smooth flow, no grid-aligned plateaus.
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=3) uniform sampler3D uVelSrc;
+layout(binding=0,rgba16f) uniform image3D uVelDst;
+
+void main(){
+    ivec3 c=ivec3(gl_GlobalInvocationID);
+    if(any(greaterThanEqual(c,uVelGrid)))return;
+    vec3 uvw=(vec3(c)+vec3(.5))/vec3(uVelGrid);
+    vec3 scale=uDt/uBox;
+    vec3 v1=texture(uVelSrc,uvw).xyz;
+    vec3 v2=texture(uVelSrc,uvw-v1*scale*.5).xyz;
+    vec4 v=texture(uVelSrc,uvw-v2*scale);
+    imageStore(uVelDst,c,vec4(v.xyz,0.));
+}

@@ -1,0 +1,34 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=3) uniform sampler3D uVelSrc;
+layout(binding=0,rgba32f) uniform image3D uPressure;
+layout(binding=1,rgba16f) uniform image3D uVelDst;
+
+void main(){
+    ivec3 c=ivec3(gl_GlobalInvocationID);
+    if(any(greaterThanEqual(c,uVelGrid)))return;
+    ivec3 top=uVelGrid-ivec3(1);
+    vec4 me=imageLoad(uPressure,c);
+    float h=uBox.x/float(uVelGrid.x);
+    vec4 px0=imageLoad(uPressure,clamp(c-ivec3(1,0,0),ivec3(0),top));
+    vec4 px1=imageLoad(uPressure,clamp(c+ivec3(1,0,0),ivec3(0),top));
+    vec4 py0=imageLoad(uPressure,clamp(c-ivec3(0,1,0),ivec3(0),top));
+    vec4 py1=imageLoad(uPressure,clamp(c+ivec3(0,1,0),ivec3(0),top));
+    vec4 pz0=imageLoad(uPressure,clamp(c-ivec3(0,0,1),ivec3(0),top));
+    vec4 pz1=imageLoad(uPressure,clamp(c+ivec3(0,0,1),ivec3(0),top));
+    float pa_x1=px1.z>.5?me.x:px1.x,pb_x0=px0.z>.5?me.x:px0.x;
+    float pa_y1=py1.z>.5?me.x:py1.x,pb_y0=py0.z>.5?me.x:py0.x;
+    float pa_z1=pz1.z>.5?me.x:pz1.x,pb_z0=pz0.z>.5?me.x:pz0.x;
+    vec3 grad=vec3(pa_x1-pb_x0,pa_y1-pb_y0,pa_z1-pb_z0)/(2.*h);
+    vec3 v=texture(uVelSrc,(vec3(c)+vec3(.5))/vec3(uVelGrid)).xyz;
+    vec3 outv=v-grad;
+    outv*=1.-me.z;
+    if(c.x<top.x&&px1.z>.5&&outv.x>0.)outv.x=0.;
+    if(c.x>0&&px0.z>.5&&outv.x<0.)outv.x=0.;
+    if(c.y<top.y&&py1.z>.5&&outv.y>0.)outv.y=0.;
+    if((c.y==0||py0.z>.5)&&outv.y<0.)outv.y=0.;
+    if(c.z<top.z&&pz1.z>.5&&outv.z>0.)outv.z=0.;
+    if(c.z>0&&pz0.z>.5&&outv.z<0.)outv.z=0.;
+    imageStore(uVelDst,c,vec4(outv,0.));
+}

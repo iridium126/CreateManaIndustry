@@ -1,0 +1,21 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+// Transmittance toward a cool key light, gives smoke its billow shading.
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=12) uniform sampler3D uGas;
+layout(binding=0,rgba16f) uniform image3D uKeyT;
+
+void main(){
+    ivec3 c=ivec3(gl_GlobalInvocationID);
+    if(any(greaterThanEqual(c,uVelGrid)))return;
+    vec3 world=cmiWorldOf(c,uVelGrid);
+    float step=1.3;
+    float tau=0.;
+    for(int i=0;i<14;i++){
+        vec3 at=world+CMI_KEY_DIR*(float(i)+.7)*step;
+        vec3 uvw=cmiUvw(at);
+        if(any(lessThan(uvw,vec3(0.)))||any(greaterThan(uvw,vec3(1.))))break;
+        tau+=cmiExtinction(texture(uGas,uvw));
+    }
+    imageStore(uKeyT,c,vec4(exp(-tau*step*1.7),0.,0.,1.));
+}

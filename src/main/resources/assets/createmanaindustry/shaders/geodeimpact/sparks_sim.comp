@@ -1,0 +1,58 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+// Spark streaks ride the gas velocity, fall and bounce on the collision mask.
+uniform int uSparkCount;
+uniform float uEmitEnd;
+uniform float uSparkEnd;
+layout(local_size_x=64) in;
+layout(std430,binding=0) buffer Sparks { vec4 sparkData[]; };
+layout(binding=3) uniform sampler3D uVel;
+
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    if(int(i)>=uSparkCount)return;
+    uint a=i*2u;
+    vec4 pl=sparkData[a];
+    vec4 vs=sparkData[a+1u];
+    if(pl.w<0.)return;
+    if(pl.w==0.){
+        if(uTime>uEmitEnd||uDissipate>0.)return;
+        uint seed=uSeed^i*0x9e3779b9u;
+        float roll=cmiRand(seed);
+        float birth=.025+(i%5u==0u?.18:uEmitEnd-.042)*pow(roll,.75);
+        if(uTime>=birth){
+            vec3 r=cmiRand3(seed^0x27d4eb2du);
+            vec3 dir=normalize(r-.5+vec3(0.,.35,0.));
+            float radius=uShape.x*mix(.18,.72,cmiRand(seed^0xd2b74407u));
+            vec3 pos=uBlast+dir*radius;
+            if(cmiSolidWorld(pos))pos.y+=.65;
+            if(cmiSolidWorld(pos)){
+                sparkData[a].w=-1.;
+                return;
+            }
+            vec3 gas=texture(uVel,cmiUvw(pos)).xyz;
+            float heat=.55+cmiRand(seed^0x85ebca6bu)*.45;
+            float life=min(.55+heat*1.03,uSparkEnd-uTime);
+            sparkData[a]=vec4(pos,life);
+            sparkData[a+1u]=vec4(dir*(4.+uShape.x*.72+4.*heat)+gas*.42,heat);
+        }
+        return;
+    }
+    vec3 prev=pl.xyz;
+    vec3 gas=texture(uVel,cmiUvw(prev)).xyz;
+    vec3 v=mix(vs.xyz,gas,min(1.,uDt*1.6))+vec3(0.,-7.,0.)*uDt;
+    vec3 next=prev+v*uDt;
+    vec3 uvw=cmiUvw(next);
+    if(uvw.x<0.||uvw.x>=1.||uvw.z<0.||uvw.z>=1.||uvw.y>=1.){
+        sparkData[a].w=-1.;
+        return;
+    }
+    if(cmiSolidWorld(next)){
+        next=prev;
+        v*=-.32;
+        v.y=abs(v.y)*.35;
+    }
+    float life=pl.w-uDt;
+    sparkData[a]=vec4(next,life>0.?life:-1.);
+    sparkData[a+1u]=vec4(v,vs.w);
+}

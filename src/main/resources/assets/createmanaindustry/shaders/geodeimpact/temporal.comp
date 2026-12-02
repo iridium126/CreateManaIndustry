@@ -1,0 +1,27 @@
+#version 450 core
+// History clamped to the new frame's 3x3 neighbourhood removes march noise without ghosts.
+uniform int uReset;
+uniform ivec2 uSize;
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0,rgba16f) uniform image2D uRaw;
+layout(binding=1,rgba16f) uniform image2D uHist;
+layout(binding=2,rgba16f) uniform image2D uOut;
+
+void main(){
+    ivec2 c=ivec2(gl_GlobalInvocationID.xy);
+    if(c.x>=uSize.x||c.y>=uSize.y)return;
+    ivec2 top=uSize-ivec2(1);
+    vec4 cur=imageLoad(uRaw,c);
+    if(uReset==1){
+        imageStore(uOut,c,cur);
+        return;
+    }
+    vec4 lo=cur,hi=cur;
+    for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+        if(x==0&&y==0)continue;
+        vec4 n=imageLoad(uRaw,clamp(c+ivec2(x,y),ivec2(0),top));
+        lo=min(lo,n);hi=max(hi,n);
+    }
+    vec4 hist=imageLoad(uHist,c);
+    imageStore(uOut,c,mix(cur,clamp(hist,lo,hi),.55));
+}
