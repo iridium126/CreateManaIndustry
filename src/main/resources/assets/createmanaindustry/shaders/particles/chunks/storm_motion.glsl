@@ -284,62 +284,52 @@
             vec3 geodeTarget, geodeReference;
             bool entering,geodeArrived;
             uint geodeExtra=cmiNavigationExtra(geodeMember);
-            // 0 next test time and mouth flag, 1 seat-open time, 2 outward yaw, 3 attached flag.
+            // 0 mouth flag, 1 seat-open time (-1 while waiting for the lower group), 2 approach stage or attached yaw, 3 attached flag.
             uint stage=CMI_GEODE_STAGE_BASE+min(geodeMember,131071u)*4u;
-            const uint mouthFlag=0x80000000u;
-            bool geodeSeatKnown=cmiGeodeSeatOf(geodeMember,cmiCarryingSeat,cmiCarryingVelocity);
+            vec3 seatCenter;
+            bool geodeSeatKnown=cmiGeodeSeatCenterOf(geodeMember,seatCenter,cmiCarryingVelocity);
+            if(geodeSeatKnown)cmiCarryingSeat=cmiGeodeFeet(seatCenter);
             uint geodePhase=cmiGeodePhaseOf(geodeMember);
-            bool geodeSeatKnownPhase=geodePhase>=2u&&geodePhase<=uint(CMI_RESOURCE_STORM_GEODE_CARRY);
-            bool seatOpen=true;
+            bool geodeSeatKnownPhase=geodePhase>=uint(CMI_RESOURCE_STORM_GEODE_LIFT)&&geodePhase<=uint(CMI_RESOURCE_STORM_GEODE_CARRY);
             float sinceSeat=99.;
             uint seatId=cmiGeodeIdentity(geodeMember);
-            bool hasStage=geodeSeatKnown&&geodePhase!=0u&&uStarfallEnabled;
-            bool passedMouth=!hasStage;
-            if(hasStage){
-                bool newSite=geodePhase<=2u
-                        &&(CMI_STATE(starStateWrite,cmiNavigationRecord(geodeMember))!=seatId
-                        ||CMI_STATE(starStateWrite,geodeExtra)!=3u);
+            bool hasStage=geodeSeatKnown&&geodePhase!=0u&&uDomePoseStorageEnabled;
+            bool aboveShaft=geodePhase==uint(CMI_RESOURCE_STORM_GEODE_CARRY);
+            uint marker=geodeExtra+7u,dockStage=0u;
+            bool attached=hasStage&&geodeSeatKnownPhase
+                    &&CMI_STATE(starStateRead,marker)==(seatId|0x80000000u);
+            bool passedMouth=!hasStage||attached;
+            uint geodeAt=geodeSeatKnown?cmiGeodeSiteAt(cmiGeodeSlot(geodeMember)):0u;
+            float opened=0.;
+            if(hasStage&&!attached){
+                bool newSite=CMI_STATE(starStateWrite,cmiNavigationRecord(geodeMember))!=seatId
+                        ||CMI_STATE(starStateWrite,geodeExtra)!=3u;
                 cmiNavigationIdentity(geodeMember,seatId,3u);
                 if(newSite){
                     CMI_STATE(starStateWrite,stage)=0u;
                     CMI_STATE(starStateWrite,stage+1u)=0u;
-                }
-                uint stageWord=newSite?0u:CMI_STATE(starStateRead,stage);
-                passedMouth=(stageWord&mouthFlag)!=0u;
-                float nextProbe=uintBitsToFloat(stageWord&~mouthFlag);
-                float opened=newSite?0.:uintBitsToFloat(CMI_STATE(starStateRead,stage+1u));
-                seatOpen=!cmiStormVoxel||opened!=0.;
-                if(!seatOpen&&(nextProbe==0.||cmiStormElapsed(uTimeSec,nextProbe)>=0.)){
-                    // Seat occlusion is re-tested once every four storm ticks (0.2 s at 20 Hz),
-                    // matching the native kernels.
-                    CMI_STATE(starStateWrite,stage)=(stageWord&mouthFlag)|floatBitsToUint(uTimeSec+.2);
-                    // Everything above the carved shaft floor is reachable; a lower seat
-                    // opens once the column above it is clear. Crew always arrive from above.
-                    bool open=cmiCarryingSeat.y>=cmiGeodeCenterOf(geodeMember).y-.5;
-                    if(!open){
-                        CmiStormBody probe=cmiStormBody(cmiCarryingSeat+vec3(0.,.9,0.));
-                        open=probe.complete&&!probe.occupied;
-                    }
-                    if(open){
-                        seatOpen=true;
-                        // A seat chosen on approach already has a dedicated mouth lane.
-                        opened=geodePhase<=2u&&!passedMouth?-1.:uTimeSec+1.;
-                        CMI_STATE(starStateWrite,stage+1u)=floatBitsToUint(opened);
-                    }
-                }
-                if(opened>0.)sinceSeat=cmiStormElapsed(uTimeSec,opened-1.);
+                    CMI_STATE(starStateWrite,stage+2u)=0u;
+                }else dockStage=CMI_STATE(starStateRead,stage+2u);
+                passedMouth=!newSite&&CMI_STATE(starStateRead,stage)!=0u;
+                if(!newSite)opened=uintBitsToFloat(CMI_STATE(starStateRead,stage+1u));
             }
+            bool seatOpen=attached||opened>0.;
+            if(!seatOpen&&geodeSeatKnownPhase){
+                seatOpen=cmiGeodeSeatEligible(geodeAt,geodePhase,seatCenter.y,opened==0.);
+                if(hasStage&&(opened==0.||seatOpen)){
+                    opened=seatOpen?(!aboveShaft&&!passedMouth?.5:uTimeSec+1.):-1.;
+                    CMI_STATE(starStateWrite,stage+1u)=floatBitsToUint(opened);
+                }
+            }
+            if(opened>=1.)sinceSeat=cmiStormElapsed(uTimeSec,opened-1.)+uDt;
             if(cmiGeodeTarget(geodeMember,pos,geodeSeatKnown,cmiCarryingSeat,cmiCarryingVelocity,
                     seatOpen,sinceSeat,passedMouth,geodeTarget,geodeReference,geodeArrived,entering)){
-                if(hasStage&&passedMouth)CMI_STATE(starStateWrite,stage)|=mouthFlag;
+                if(hasStage&&passedMouth)CMI_STATE(starStateWrite,stage)=1u;
                 // Same phase gate as the display accessor, without a second row walk.
                 bool hasSeat=geodeSeatKnown&&geodeSeatKnownPhase;
                 if(hasSeat&&uDomePoseStorageEnabled){
-                    uint marker=geodeExtra+7u;
-                    bool attached=CMI_STATE(starStateRead,marker)==(seatId|0x80000000u);
                     cmiCarryingGeode=attached;
-                    if(!attached&&seatOpen&&distance(pos,cmiCarryingSeat)<=.35
-                            &&distance(vel,cmiCarryingVelocity)<=1.2){
+                    if(!attached&&seatOpen&&cmiGeodeCanAttach(pos,cmiManaPrior,cmiCarryingSeat,cmiCarryingVelocity)){
                         if(!cmiStormVoxel)cmiCarryingGeode=true;
                         else{CmiStormBody body=cmiStormBody(cmiCarryingSeat);cmiCarryingGeode=body.complete&&!body.occupied;}
                     }
@@ -352,16 +342,32 @@
                             CMI_STATE(starStateWrite,stage+2u)=floatBitsToUint(atan(-outward.x,outward.z));
                     }
                 }
-                CMI_STATE(starStateWrite,stage+3u)=floatBitsToUint(cmiCarryingGeode?1.:0.);
+                if(hasStage)CMI_STATE(starStateWrite,stage+3u)=floatBitsToUint(cmiCarryingGeode?1.:0.);
                 if(!cmiCarryingGeode){
+                    if(aboveShaft&&hasStage&&dockStage==0u)
+                        dockStage=cmiStormVoxel&&cmiDomePathSegment(pos,cmiCarryingSeat)!=0?1u:3u;
+                    if(aboveShaft&&dockStage!=0u&&dockStage<=2u){
+                        uint at=geodeAt;
+                        vec4 center=cmiGeodeRow(at);
+                        vec3 waypoint;
+                        if(!cmiGeodeDockWaypoint(cmiGeodeLane(geodeMember),dockStage,pos,cmiCarryingSeat,center.xyz,center.w,waypoint)){
+                            ++dockStage;
+                            if(dockStage<=2u)cmiGeodeDockWaypoint(cmiGeodeLane(geodeMember),dockStage,pos,cmiCarryingSeat,center.xyz,center.w,waypoint);
+                        }
+                        if(dockStage<=2u){
+                            geodeTarget=waypoint;
+                            geodeReference=cmiGeodeRow(at+16u).xyz+cross(cmiGeodeRow(at+20u).xyz,waypoint-cmiGeodeRow(at+8u).xyz);
+                        }
+                    }
+                    if(hasStage)CMI_STATE(starStateWrite,stage+2u)=dockStage;
                     float cap;
                     vec3 desired=cmiGeodeDesired(pos,geodeTarget,geodeReference,entering,cap);
-                    if(uStarfallEnabled&&cmiStormVoxel)desired=cmiNavigationSteer(geodeMember,pos,geodeTarget,desired,cap);
+                    if(hasStage&&cmiStormVoxel)desired=cmiNavigationSteer(geodeMember,pos,geodeTarget,desired,cap);
                     vel=cmiGeodeVelocity(cmiManaPrior,desired,uDt);
                     spMaxV=max(cap,length(vel));
                 }
                 if(geodeArrived)cmiGeodeReport(geodeMember);
-            }else if(uStarfallEnabled&&geodeMember<131072u&&CMI_STATE(starStateWrite,geodeExtra)==3u){
+            }else if(uDomePoseStorageEnabled&&geodeMember<131072u&&CMI_STATE(starStateWrite,geodeExtra)==3u){
                 cmiNavigationCancel(geodeMember);
                 CMI_STATE(starStateWrite,stage+3u)=0u;
             }

@@ -142,7 +142,7 @@ public final class StormNativeInputs {
             geodePoses.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_POSE,0,1,0,scope,
                     vector(anchor,(float)frame.entrance().y),
                     new StormControlJournal.Float4(rotation.x(),rotation.y(),rotation.z(),rotation.w())));
-            geodeMotion.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_MOTION,0,1,0,scope,vector(velocity,0),
+            geodeMotion.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_MOTION,0,1,0,scope,vector(velocity,frame.lowerSeatOpenY()),
                     vector(angularVelocity,0)));
         }
         var previous=geodes[slot];
@@ -151,11 +151,10 @@ public final class StormNativeInputs {
         if(previous!=null&&previous.id()==frame.id()){
             for(var seat:previous.seats())previousSeats.put(seat.member(),seat);
         }
-        for(int index=0;index<seats.size();index++){
-            var seat=seats.get(index);
+        for(var seat:seats){
             if(seat.equals(previousSeats.remove(seat.member())))continue;
             geodeSeats.addLast(StormControlJournal.Command.geodeSeat(scope,seat.member(),seat.sector(),
-                    vector(seat.local(),0),index));
+                    vector(seat.local(),0),seat.lane()));
         }
         var remaining=previousSeats.keySet().iterator();
         while(remaining.hasNext())geodeSeats.addLast(StormControlJournal.Command.geodeSeat(scope,remaining.nextInt(),

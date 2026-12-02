@@ -29,7 +29,7 @@ import org.lwjgl.opengl.*;
 /** Fixed member table and per-body transforms shared by the GPU steering and search kernels. */
 public final class StormGeodeClient {
     public static final StormGeodeClient INSTANCE = new StormGeodeClient();
-    private static final int MEMBERS = 131072, SITES = STORM_GEODE_SLOTS, STRIDE = 96;
+    private static final int MEMBERS = 131072, SITES = STORM_GEODE_SLOTS, STRIDE = 112;
     private static final int MEMBER_BYTES = MEMBERS * 16, SITE_BYTES = SITES * STRIDE;
     private static final int READ_BYTES = SITES * 4;
 
@@ -165,14 +165,12 @@ public final class StormGeodeClient {
         if (dirty) {
             for (int i = 0; i < MEMBER_BYTES; i += 16) memberUpload.putInt(i + 12, 0);
             for (int i = 0; i < SITES; i++) if (sites[i] != null) {
-                var seats = sites[i].seats;
-                for (int index = 0; index < seats.size(); index++) {
-                    Seat seat = seats.get(index);
+                for (Seat seat : sites[i].seats) {
                     int at = seat.member() * 16;
                     // bits 0..7 site slot, 8..15 sector, 16..31 stable seat lane (ring staging)
                     memberUpload.putFloat(at, (float) seat.local().x).putFloat(at + 4, (float) seat.local().y)
                             .putFloat(at + 8, (float) seat.local().z)
-                            .putInt(at + 12, (i + 1) | (seat.sector() << 8) | (index << 16));
+                            .putInt(at + 12, (i + 1) | (seat.sector() << 8) | (seat.lane() << 16));
                 }
             }
             GpuReplayCommands.namedBufferSubData(buffer, 0, memberUpload);
@@ -200,6 +198,7 @@ public final class StormGeodeClient {
             vector(pose == null ? Vec3.ZERO : pose.velocity, (float) frame.entrance().y);
             // at+20.w carries the shaft radius: ring staging must stay inside the carved column.
             vector(pose == null ? Vec3.ZERO : pose.angularVelocity, frame.shaftRadius());
+            vector(Vec3.ZERO, frame.lowerSeatOpenY());
         }
         GpuReplayCommands.namedBufferSubData(buffer, MEMBER_BYTES, siteUpload.flip());
         return gather;

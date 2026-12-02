@@ -29,6 +29,7 @@ final class StormGeodeAttack {
     private static final int MAX_TICKETS = 32, CACHE_SIZE = 4096;
     private static final long GATHER_TIMEOUT = 3600, FLIGHT_TIMEOUT = 300;
     private static final long LIFT_TIMEOUT = 1200, ORBIT_ACQUISITION_TIMEOUT = 1200, ORBIT_RECOVERY_GRACE = 100;
+    private static final double LOWER_SEAT_LIFT_RISE = 5;
     private static final TicketType<UUID> TICKET = TicketType.create("cmi_storm_geode", UUID::compareTo);
     private static final Map<MinecraftServer, Work> SERVER_WORK = new IdentityHashMap<>();
     private static final ExecutorService WORKERS = Executors.newFixedThreadPool(2, Thread.ofPlatform()
@@ -52,7 +53,7 @@ final class StormGeodeAttack {
     record CarrySeat(Vec3 local, int sector) {}
     private record CrewLayout(List<BlockPos> blocks, List<BlockPos> basalt) {}
 
-    static boolean crewReady(int ready, int seats) { return ready * 4 >= seats; }
+    static boolean crewReady(int ready, int seats) { return ready * 4 >= seats * 3; }
 
     static boolean orbitExpired(long now, long orbitStarted, long lastReadyTick) {
         return lastReadyTick < 0 ? now - orbitStarted > ORBIT_ACQUISITION_TIMEOUT
@@ -197,6 +198,7 @@ final class StormGeodeAttack {
         for (Site site : active) if (site.members != null) for (int rank = 0; rank < site.members.length; rank++) {
             if (site.members[rank] != member) continue;
             site.members[rank] = -1;
+            if (site.phase == GATHER) site.ready = Math.max(0, site.ready - 1);
             reserved.clear(member);
             return;
         }
@@ -342,10 +344,10 @@ final class StormGeodeAttack {
         List<CarrySeat> seats;
         CrewLayout crew;
         CompletableFuture<List<CarrySeat>> surfaceTask;
-        long nextCheck, readyTick, motionStarted, lowSince, launched, gatherStarted;
+        long nextCheck, readyTick, motionStarted, lowSince, launched, excavatedAt, gatherStarted;
         long lastOrbitReadyTick = -1;
         int phase, ready, stormCount;
-        boolean reservation, verified, excavated, closed, orbitReady, fired, finishing, crewDirty, refilling;
+        boolean reservation, verified, excavated, closed, lowerSeatHeightReached, orbitReady, fired, finishing, crewDirty, refilling;
 
         Site(int id, BlockPos origin, Vec3 naturalCenter, Long2ByteOpenHashMap shape, int[] baseline, LongSet footprint) {
             this.id = id;
@@ -378,10 +380,10 @@ final class StormGeodeAttack {
                 if (body.impact != null && !finishing) impact(identity, send);
                 return !closed && (finishing || now - launched <= FLIGHT_TIMEOUT);
             }
-            if (phase == 0) return excavate(storm, observed, now, identity, reserved, rings, send);
+            if (phase == 0) return excavate(storm, now, identity, reserved, rings, send);
             if (!maintainCrew(storm, now, identity, reserved, send)) return false;
             if (phase == GATHER) {
-                if (observed && now - gatherStarted > GATHER_TIMEOUT) return false;
+                if (now - gatherStarted > GATHER_TIMEOUT) return false;
                 boolean waiting = observed && (!crewReady(ready, members.length) || now - readyTick > 20);
                 if (waiting && !crewDirty && surfaceTask == null) return true;
                 if (surfaceTask != null && !surfaceTask.isDone()) return true;
@@ -403,6 +405,7 @@ final class StormGeodeAttack {
                         seats = updated;
                         ready = 0;
                         readyTick = lowSince = 0;
+                        excavatedAt = now;
                         phase = 0;
                         return true;
                     }
@@ -431,7 +434,12 @@ final class StormGeodeAttack {
                 return true;
             }
             if (phase == LIFT) {
-                if (body.bounds().minY <= approach.y + .5) return now - motionStarted <= LIFT_TIMEOUT;
+                boolean aboveLowerSeatHeight = body.position().y >= lowerSeatOpenY();
+                if (!lowerSeatHeightReached || !aboveLowerSeatHeight || body.bounds().minY <= approach.y + .5) {
+                    // Even a shallow shaft gets a LIFT update at the lower-seat threshold.
+                    lowerSeatHeightReached |= aboveLowerSeatHeight;
+                    return now - motionStarted <= LIFT_TIMEOUT;
+                }
                 if (!body.ignoreStaticTerrain(false)) return false;
                 if (!refilling) closeTickets();
                 var random = new SplittableRandom(origin.asLong() ^ storm.stormSeed);
@@ -453,13 +461,19 @@ final class StormGeodeAttack {
         }
 
 
-        private boolean excavate(AllayStormData storm, boolean observed, long now, StormIdentity identity,
+        private boolean excavate(AllayStormData storm, long now, StormIdentity identity,
                                  BitSet reserved, StormRings rings, Consumer<Frame> send) {
+            if (excavated && now - excavatedAt > GATHER_TIMEOUT) return false;
             if (now < nextCheck || shape.isEmpty()) return true;
             nextCheck = now + 4;
             if (shaft == null && !defineShaft()) return false;
-            if (!loadShaft(rings.drillCapacity() > 0
-                    && StormAttackMembers.available(storm.count, storm.dead, reserved) >= StormRingGeometry.MEMBERS)) return true;
+            int available = StormAttackMembers.available(storm.count, storm.dead, reserved);
+            if (seats != null && available < seats.size()) {
+                closeTickets();
+                return true;
+            }
+            // A completed shaft can reload for its carrying crew without allocating a drill ring.
+            if (!loadShaft(seats != null || rings.drillCapacity() > 0 && available >= StormRingGeometry.MEMBERS)) return true;
             if (!verified) {
                 if (body == null && replay != null && !level.getBiome(origin).value().getGenerationSettings().hasFeature(replay.feature))
                     return false;
@@ -474,7 +488,8 @@ final class StormGeodeAttack {
                 for (BlockPos block : obstacles) {
                     if (inFlight.contains(block.asLong()) || drillRetry.containsKey(block.asLong())) continue;
                     inFlight.add(block.asLong());
-                    rings.drill(new StormRingDrill(id, block, approach, shaftRadius, () -> !closed && phase == 0,
+                    rings.drill(new StormRingDrill(id, block, approach, shaftRadius,
+                            () -> !closed && phase == 0 && !tickets.isEmpty(),
                             this::canDrill, result -> {
                                 inFlight.remove(block.asLong());
                                 if (result == null) drillRetry.put(block.asLong(), level.getGameTime() + 20);
@@ -489,7 +504,10 @@ final class StormGeodeAttack {
                 }
                 return true;
             }
-            excavated = true;
+            if (!excavated) {
+                excavated = true;
+                excavatedAt = now;
+            }
             if (seats == null) {
                 if (surfaceTask == null) {
                     var layout = crewLayout();
@@ -503,10 +521,14 @@ final class StormGeodeAttack {
                 surfaceTask = null;
             }
             if (seats.isEmpty() || seats.size() > MAX_SEATS) return false;
-            if (StormAttackMembers.available(storm.count, storm.dead, reserved) < seats.size()) return true;
+            if (available < seats.size()) {
+                closeTickets();
+                return true;
+            }
             members = StormAttackMembers.selectExact(storm.count, storm.dead, reserved, seats.size(), id ^ storm.stormSeed);
             if (members.length != seats.size()) {
                 members = null;
+                closeTickets();
                 return true;
             }
             StormAttackMembers.reserve(reserved, members);
@@ -533,6 +555,7 @@ final class StormGeodeAttack {
                                      Consumer<Frame> send) {
             int survivors = 0;
             for (int member : members) if (member >= 0) survivors++;
+            if (phase == GATHER) ready = Math.min(ready, survivors);
             if (survivors * 2 < members.length) {
                 if (lowSince == 0) lowSince = now;
                 if (now - lowSince >= 40) return false;
@@ -590,7 +613,7 @@ final class StormGeodeAttack {
             Vec3 goal;
             Vec3 reference = Vec3.ZERO;
             if (phase == LIFT) {
-                goal = new Vec3(shaft.x, Math.max(approach.y + at.y - body.bounds().minY + 3, liftOrigin.y + 3), shaft.z);
+                goal = new Vec3(shaft.x, Math.max(approach.y + at.y - body.bounds().minY + 3, lowerSeatOpenY() + 1), shaft.z);
             } else {
                 double elapsed = (level.getGameTime() - motionStarted) / 20d;
                 Vec3 offset = orbit.offset(elapsed);
@@ -715,6 +738,10 @@ final class StormGeodeAttack {
                 if (work().tickets + shaftChunks.size() > MAX_TICKETS) return false;
                 if (!allowCold) for (ChunkPos pos : shaftChunks)
                     if (level.getChunkSource().getChunkNow(pos.x, pos.z) == null) return false;
+                // Terrain may have changed while a completed shaft had no tickets.
+                if (rimReady) for (int x = Mth.floor(shaft.x - shaftRadius); x <= Mth.floor(shaft.x + shaftRadius); x++)
+                    for (int z = Mth.floor(shaft.z - shaftRadius); z <= Mth.floor(shaft.z + shaftRadius); z++)
+                        if (horizontal(x + .5, z + .5)) dirtyColumns.add(BlockPos.asLong(x, 0, z));
                 for (ChunkPos pos : shaftChunks) {
                     tickets.add(pos);
                     work().tickets++;
@@ -817,15 +844,17 @@ final class StormGeodeAttack {
             body.persist(tag);
         }
 
+        private double lowerSeatOpenY() { return liftOrigin.y + LOWER_SEAT_LIFT_RISE; }
+
         Frame frame(StormIdentity identity, int phase, Vec3 point, float power, boolean roster) {
             var assignments = new ArrayList<Seat>();
             if (roster && members != null) for (int rank = 0; rank < members.length; rank++) {
                 var seat = seats.get(rank);
-                if (members[rank] >= 0) assignments.add(new Seat(members[rank], seat.local, seat.sector));
+                if (members[rank] >= 0) assignments.add(new Seat(members[rank], seat.local, seat.sector, rank));
             }
             return new Frame(identity, id, phase, body == null ? null : body.id(), point,
                     approach == null ? point : approach, Vec3.atLowerCornerOf(origin), ringOffset,
-                    (float) Math.min(96, radius), (float) shaftRadius, power,
+                    (float) Math.min(96, radius), (float) shaftRadius, phase == LIFT ? (float) lowerSeatOpenY() : 0, power,
                     List.copyOf(assignments));
         }
 
@@ -858,6 +887,7 @@ final class StormGeodeAttack {
         }
 
         private void closeTickets() {
+            if (tickets.isEmpty()) return;
             for (ChunkPos pos : tickets) level.getChunkSource().removeRegionTicket(TICKET, pos, 0, ticket);
             work().tickets -= tickets.size();
             tickets.clear();

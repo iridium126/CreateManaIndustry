@@ -197,7 +197,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
             GL45.glTextureBuffer(movingTexture,GL30.GL_R32UI,movingBuffer);
         }
         var patches=moving.changesFrom(movingUploaded).patches();
-        if(!patches.isEmpty())movingRevision++;
+        if(patches.stream().anyMatch(patch->patch.offset()>=STORM_MOVING_POSE_WORDS))movingRevision++;
         for(var patch:patches)patch.upload(movingBuffer);
         movingUploaded=moving;
     }

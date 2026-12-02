@@ -14,6 +14,9 @@
 layout(binding=CMI_RESOURCE_SAMPLER_STORM_MOVING) uniform usamplerBuffer uStormMovingTerrain;
 uniform bool uStormMovingOn,uStormMovingAdvance;
 #endif
+#ifndef CMI_MOVING_NARROW
+#define CMI_MOVING_NARROW CMI_MOVING_FN
+#endif
 
 struct CmiMovingResult { vec3 normal; vec3 push; float time; float depth; bool hit; bool unknown; bool limited; };
 
@@ -48,6 +51,28 @@ CMI_MOVING_FN CMI_MOVING_Q cmiMovingRotation(CMI_MOVING_Q a,CMI_MOVING_Q b,float
     return CMI_MOVING_QUAT(qx*scale,qy*scale,qz*scale,qw*scale);
 }
 CMI_MOVING_FN vec3 cmiMovingAxis(int axis){return vec3(axis==0?1.f:0.f,axis==1?1.f:0.f,axis==2?1.f:0.f);}
+
+// Exact for a point in local coordinates, or for an axis-aligned body expanded by its extent.
+CMI_MOVING_FN bool cmiMovingSlab(vec3 a,vec3 motion,vec3 halfBox,bool overlap,
+        CMI_MOVING_OUT(float) enter,CMI_MOVING_OUT(float) depth,CMI_MOVING_OUT(vec3) normal){
+    float exit=1.f;
+    enter=0.f;depth=1e20f;normal=vec3(0.f,1.f,0.f);
+    vec3 insideNormal=normal;
+    for(int i=0;i<3;i++){
+        vec3 axis=cmiMovingAxis(i);
+        float side=dot(a,axis),radius=dot(halfBox,axis),travel=dot(motion,axis);
+        float margin=radius-abs(side);
+        if(margin<depth){depth=margin;insideNormal=axis*(side<0.f?-1.f:1.f);}
+        if(overlap){if(margin<=.000001f)return false;continue;}
+        if(abs(travel)<.000001f){if(margin<0.f)return false;continue;}
+        float lo=(-radius-side)/travel,hi=(radius-side)/travel,first=min(lo,hi);
+        if(first>enter){enter=first;normal=axis*(travel<0.f?1.f:-1.f);}
+        exit=min(exit,max(lo,hi));
+        if(exit<enter)return false;
+    }
+    if(enter==0.f)normal=insideNormal;
+    return overlap||enter>0.f||depth>.00001f||dot(motion,normal)<0.f;
+}
 
 // Axis separation between the world AABB and one rigidly transformed local box.
 CMI_MOVING_FN float cmiMovingAxisRadius(vec3 axis,vec3 extent,vec3 halfBox,vec3 x,vec3 y,vec3 z){
@@ -112,14 +137,13 @@ CMI_MOVING_FN uint cmiMovingStamp(CMI_MOVING_PARAMETER vec3 lo,vec3 hi){
     return hash;
 }
 
-CMI_MOVING_FN CmiMovingResult cmiMovingQuery(CMI_MOVING_PARAMETER vec3 start,vec3 end,vec3 extent,float from,float to,bool overlap){
+CMI_MOVING_NARROW CmiMovingResult cmiMovingNarrow(CMI_MOVING_PARAMETER vec3 start,vec3 end,vec3 extent,
+        vec3 lo,vec3 hi,float from,float to,bool overlap){
 #ifdef CMI_MOVING_OWN
     CmiMovingResult result=CmiMovingResult(vec3(0.f),vec3(0.f),1.f,0.f,false,false,false);
 #else
     CmiMovingResult result={vec3(0.f),vec3(0.f),1.f,0.f,false,false,false};
 #endif
-    vec3 lo=cmiMovingMin(start,end)-extent,hi=cmiMovingMax(start,end)+extent;
-    if(!cmiMovingBroad(CMI_MOVING_ARGUMENT lo,hi))return result;
     uint worldEnd=CMI_MOVING_WORD(0u),bodies=CMI_MOVING_WORD(1u),visits=0u;
     for(uint node=0u;node<worldEnd;){
         uint at=4u+node,value=CMI_MOVING_WORD(at+7u);
@@ -134,8 +158,18 @@ CMI_MOVING_FN CmiMovingResult cmiMovingQuery(CMI_MOVING_PARAMETER vec3 start,vec
         vec3 previous=p0+(p1-p0)*from,current=p0+(p1-p0)*to;
         CMI_MOVING_Q qa=cmiMovingRotation(q0,q1,angle,from),qb=cmiMovingRotation(q0,q1,angle,to);
         vec3 a=cmiMovingInverse(start-previous,qa),b=cmiMovingInverse(end-current,qb);
-        float radius=length(extent)+.001f+turn*max(length(a),length(b))*.5f;
-        vec3 localLo=cmiMovingMin(a,b)-vec3(radius),localHi=cmiMovingMax(a,b)+vec3(radius);
+        bool aligned=qa.x==0.f&&qa.y==0.f&&qa.z==0.f;
+        bool pointQuery=dot(extent,extent)==0.f;
+        bool slab=turn<.000001f&&(aligned||pointQuery);
+        vec3 localExtent=vec3(length(extent));
+        if(turn<.000001f){
+            if(aligned||pointQuery)localExtent=extent;
+            else localExtent=cmiMovingAbs(cmiMovingInverse(vec3(extent.x,0.f,0.f),qa))
+                    +cmiMovingAbs(cmiMovingInverse(vec3(0.f,extent.y,0.f),qa))
+                    +cmiMovingAbs(cmiMovingInverse(vec3(0.f,0.f,extent.z),qa));
+        }
+        localExtent=localExtent+vec3(.001f+turn*max(length(a),length(b))*.5f);
+        vec3 localLo=cmiMovingMin(a,b)-localExtent,localHi=cmiMovingMax(a,b)+localExtent;
         for(uint part=0u;part<count;){
             if(++visits>8192u){
                 if(overlap)result.unknown=true;
@@ -154,7 +188,10 @@ CMI_MOVING_FN CmiMovingResult cmiMovingQuery(CMI_MOVING_PARAMETER vec3 start,vec
             vec3 local=(minBox+maxBox)*.5f,halfBox=(maxBox-minBox)*.5f,normal=vec3(0.f);
             float t=0.f,depth=0.f;
             bool hit=false,uncertain=false;
-            if(overlap){
+            if(slab){
+                hit=cmiMovingSlab(a-local,b-a,halfBox+extent,overlap,t,depth,normal);
+                if(hit&&!aligned)normal=cmiMovingRotate(normal,qa);
+            }else if(overlap){
                 depth=-cmiMovingGap(end,extent,local,halfBox,current,qb,normal);
                 hit=depth>.000001f;
             }else if(turn<.000001f){
@@ -178,7 +215,9 @@ CMI_MOVING_FN CmiMovingResult cmiMovingQuery(CMI_MOVING_PARAMETER vec3 start,vec
             if(kind==1u){result.unknown=true;continue;}
             if(overlap?(depth<=result.depth):(result.hit&&t>=result.time))continue;
             result.hit=true;result.time=t;result.depth=depth;result.normal=normal;result.limited=uncertain;
-            if(!overlap&&!uncertain){
+            if(!overlap&&!uncertain&&turn<.000001f){
+                result.push=normal*max(0.f,dot(current-previous,normal));
+            }else if(!overlap&&!uncertain){
                 vec3 contact=start+(end-start)*t;
                 vec3 translation=previous+(current-previous)*t;
                 CMI_MOVING_Q q=cmiMovingRotation(q0,q1,angle,from+(to-from)*t);
@@ -190,11 +229,27 @@ CMI_MOVING_FN CmiMovingResult cmiMovingQuery(CMI_MOVING_PARAMETER vec3 start,vec
     return result;
 }
 
+CMI_MOVING_FN CmiMovingResult cmiMovingQuery(CMI_MOVING_PARAMETER vec3 start,vec3 end,vec3 extent,float from,float to,bool overlap){
+    vec3 lo=cmiMovingMin(start,end)-extent,hi=cmiMovingMax(start,end)+extent;
+    if(cmiMovingBroad(CMI_MOVING_ARGUMENT lo,hi))return cmiMovingNarrow(CMI_MOVING_ARGUMENT start,end,extent,lo,hi,from,to,overlap);
+#ifdef CMI_MOVING_OWN
+    return CmiMovingResult(vec3(0.f),vec3(0.f),1.f,0.f,false,false,false);
+#else
+    CmiMovingResult clear={vec3(0.f),vec3(0.f),1.f,0.f,false,false,false};
+    return clear;
+#endif
+}
+
 CMI_MOVING_FN vec3 cmiMovingFeet(){return vec3(0.f,.3f,0.f);}
 CMI_MOVING_FN vec3 cmiMovingExtent(){return vec3(.17499f,.29999f,.17499f);}
 CMI_MOVING_FN CmiMovingResult cmiMovingBody(CMI_MOVING_PARAMETER vec3 feet){
     vec3 center=feet+cmiMovingFeet();
     return cmiMovingQuery(CMI_MOVING_ARGUMENT center,center,cmiMovingExtent(),1.f,1.f,true);
+}
+
+CMI_MOVING_FN CmiMovingResult cmiMovingCorridor(CMI_MOVING_PARAMETER vec3 first,vec3 last){
+    vec3 delta=last-first,center=cmiMovingFeet();
+    return cmiMovingQuery(CMI_MOVING_ARGUMENT first+center,last+center,cmiMovingExtent(),1.f,1.f,dot(delta,delta)<1e-10f);
 }
 
 CMI_MOVING_FN vec3 cmiMovingContact(vec3 start,vec3 end,CmiMovingResult contact){
@@ -219,3 +274,4 @@ CMI_MOVING_FN vec3 cmiMovingContact(vec3 start,vec3 end,CmiMovingResult contact)
 #undef CMI_MOVING_ON
 #undef CMI_MOVING_WORD
 #endif
+#undef CMI_MOVING_NARROW

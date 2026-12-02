@@ -392,7 +392,7 @@ void main() {
     }
 
     if(cmiStormVoxel&&cmiStormMissing)cmiContactSweepValid=false;
-    if(uStarfallEnabled&&stormA.x>.5){uint member=cmiStarMember(p0.w);if(member<131072u){if(corpse)cmiNavigationCancel(member);else if(cmiNavigationCurrentMember==member&&CMI_STATE(starStateWrite,cmiNavigationExtra(member))>=2u)cmiNavigationReturnAudit(member,pos,cmiTerrainClipped,cmiContactSweepValid,uDt);}}
+    if((uStarfallEnabled||cmiNavigationCurrentMember<131072u)&&stormA.x>.5){uint member=cmiStarMember(p0.w);if(member<131072u){if(corpse)cmiNavigationCancel(member);else if(cmiNavigationCurrentMember==member&&CMI_STATE(starStateWrite,cmiNavigationExtra(member))>=2u)cmiNavigationReturnAudit(member,pos,cmiTerrainClipped,cmiContactSweepValid,uDt);}}
     if(cmiDomeFollowing){uint member=cmiStarMember(p0.w);float error=distance(pos,cmiDomeFollowingPoint);
         uint assignment=cmiStarAssignment(p0.w);bool same=CMI_STATE(starStateRead,member*2u)==uint(cmiStarVec(cmiStarBase(cmiStarSlot(assignment))).x+.5);
         bool wasFollowing=same&&(CMI_STATE(starStateRead,member*2u+1u)&0x40000000u)!=0u;

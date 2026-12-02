@@ -42,7 +42,8 @@ static const uint domeSlots=CMI_RESOURCE_STORM_DOME_SLOTS;
 static const uint domeMembers=CMI_RESOURCE_STORM_DOME_MEMBERS;
 static const uint domeFlows=CMI_RESOURCE_STORM_DOME_FLOWS;
 static const uint domeBitmapWords=domeMembers/32;
-enum StormDomePhase  { DomeUnassigned, DomeGather, DomeReleasePending, DomeAttack, DomeReturn, DomeHome, GeodeDescend };
+enum StormDomePhase  { DomeUnassigned, DomeGather, DomeReleasePending, DomeAttack, DomeReturn, DomeHome, GeodeDescend,
+    GeodeDockOutside, GeodeDockLevel, GeodeDockSeat };
 enum StormRegionalKind  { RegionalDome=1, RegionalHelix=2, RegionalColumn=3, RegionalRing=4, RegionalGeode=5 };
 static const uint columnSlots=CMI_RESOURCE_STORM_COLUMN_SLOTS;
 static const uint columnMembers=CMI_RESOURCE_STORM_COLUMN_MEMBERS;

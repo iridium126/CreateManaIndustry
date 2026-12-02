@@ -53,7 +53,8 @@ constexpr unsigned domeSlots=CMI_RESOURCE_STORM_DOME_SLOTS;
 constexpr unsigned domeMembers=CMI_RESOURCE_STORM_DOME_MEMBERS;
 constexpr unsigned domeFlows=CMI_RESOURCE_STORM_DOME_FLOWS;
 constexpr unsigned domeBitmapWords=domeMembers/32;
-enum StormDomePhase : uint32_t { DomeUnassigned, DomeGather, DomeReleasePending, DomeAttack, DomeReturn, DomeHome, GeodeDescend };
+enum StormDomePhase : uint32_t { DomeUnassigned, DomeGather, DomeReleasePending, DomeAttack, DomeReturn, DomeHome, GeodeDescend,
+    GeodeDockOutside, GeodeDockLevel, GeodeDockSeat };
 enum StormRegionalKind : uint32_t { RegionalDome=1, RegionalHelix=2, RegionalColumn=3, RegionalRing=4, RegionalGeode=5 };
 constexpr unsigned columnSlots=CMI_RESOURCE_STORM_COLUMN_SLOTS;
 constexpr unsigned columnMembers=CMI_RESOURCE_STORM_COLUMN_MEMBERS;

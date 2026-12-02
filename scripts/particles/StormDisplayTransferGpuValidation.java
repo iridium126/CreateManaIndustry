@@ -196,7 +196,7 @@ public final class StormDisplayTransferGpuValidation {
                 journal.append(1,p,List.of(StormControlJournal.Command.lifecycle(true),StormControlJournal.Command.spawn(0,population,false)),movingTerrainPages());
                 submitMovingTick(api,worker,journal,null,deadline,false);
                 for(int scenario=0;scenario<3;scenario++){
-                    double[] times=new double[5];
+                    double[] times=new double[15];
                     int uploadBytes=0;
                     for(int i=0;i<=times.length;i++){
                         float x=scenario==1?128:0;
@@ -211,7 +211,7 @@ public final class StormDisplayTransferGpuValidation {
                         prior=scene;
                     }
                     java.util.Arrays.sort(times);
-                    System.out.println("Moving terrain native 65536 scenario="+scenario+" p50Ms="+times[2]+" maxMs="+times[4]
+                    System.out.println("Moving terrain native 65536 scenario="+scenario+" p50Ms="+times[times.length/2]+" maxMs="+times[times.length-1]
                             +" poseUploadBytes="+uploadBytes);
                 }
             }finally{
@@ -240,7 +240,7 @@ public final class StormDisplayTransferGpuValidation {
         int base=STORM_GEODE_BATCH_OFFSET+slot*8;
         long scope=StormControlJournal.Command.geodeScope(id,slot);
         var zero=StormControlJournal.Float4.ZERO;
-        var local=new StormControlJournal.Float4(2,1,0,0);
+        var local=new StormControlJournal.Float4(2,1.3f,0,0);
         var buried=new StormControlJournal.Float4(2,-3,0,0);
         float half=(float)Math.sqrt(.5);
         var rotation=new StormControlJournal.Float4(0,half,0,half);
@@ -248,38 +248,59 @@ public final class StormDisplayTransferGpuValidation {
         int bothReadyAt=-1,liftingAt=-1,aboveRimAt=-1,endedAt=-1;
         int[] mouthAt={-1,-1};
         boolean[] descended={false,false};
+        double closestUpperBeforeRise=Double.POSITIVE_INFINITY;
+        var shell=StormMovingTerrainFixture.box(1,-2.5f,-.8f,3,.5f,.8f,0);
+        StormMovingTerrain.Snapshot previousShell=null;
+        float oldX=1,oldY=46,oldZ=0;
+        var positions=new Vec3[MEMBERS];
+        int dockedAt=-1;
         for(int i=0;i<1000;i++){
             var commands=new ArrayList<StormControlJournal.Command>();
+            // Hold the body at takeoff height so eligibility is tested independently of its climb speed.
+            float y=liftingAt<0?46:Math.min(85,46+Math.max(0,i-liftingAt-35)*.2f);
+            if(aboveRimAt<0&&y==85)aboveRimAt=i;
+            float x=aboveRimAt<0?1:8,z=aboveRimAt<0?0:-2;
+            if(dockedAt>=0)x+=Math.min(2f,(i-dockedAt)*.2f);
             if(i==0){
                 commands.add(StormControlJournal.Command.lifecycle(true));
                 commands.add(StormControlJournal.Command.spawn(0,MEMBERS,false));
             }else {
-                int phase=endedAt>=0?0:aboveRimAt>=0?STORM_GEODE_CARRY:liftingAt>=0?2:STORM_GEODE_GATHER;
+                int phase=endedAt>=0?0:aboveRimAt>=0?STORM_GEODE_CARRY:liftingAt>=0?STORM_GEODE_LIFT:STORM_GEODE_GATHER;
                 if(endedAt<0||i==endedAt+1)commands.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_STATE,0,1,phase,scope,
-                        new StormControlJournal.Float4(0,46,0,6),new StormControlJournal.Float4(0,1,-1,4)));
+                        new StormControlJournal.Float4(x-1,y,z,6),new StormControlJournal.Float4(0,1,-1,4)));
                 if(liftingAt<0){
                     commands.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_POSE,0,1,0,scope,
                             new StormControlJournal.Float4(1,46,0,81),rotation));
                 }
                 if(liftingAt>=0&&endedAt<0){
                     // Lift inside the shaft. Wait for the crew to emerge before moving across the rim.
-                    var anchor=aboveRimAt<0?new StormControlJournal.Float4(1,Math.min(83,46+(i-liftingAt)*.2f),0,81)
-                            :new StormControlJournal.Float4(8,83,-2,81);
+                    var anchor=new StormControlJournal.Float4(x,y,z,81);
                     commands.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_POSE,0,1,0,scope,anchor,rotation));
-                    commands.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_MOTION,0,1,0,scope,zero,zero));
+                    var velocity=new StormControlJournal.Float4(dockedAt<0?0:(x-oldX)*20,(y-oldY)*20,0,51);
+                    commands.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_MOTION,0,1,0,scope,velocity,zero));
                 }
                 if(i==1){
                     commands.add(StormControlJournal.Command.geodeSeat(scope,0,0,local,0));
                     commands.add(StormControlJournal.Command.geodeSeat(scope,1,2,buried,1));
                 }
-                if(bothReadyAt>=0&&i==bothReadyAt+1)
-                    commands.add(StormControlJournal.Command.geodeSeat(scope,1,STORM_GEODE_RELEASE,zero,0));
+            }
+            var scene=StormMovingTerrain.EMPTY;
+            if(liftingAt>=0){
+                int[] poses=StormMovingTerrainFixture.scene(STORM_MOVING_POSE_WORDS,oldX,y,oldZ,x,0,i);
+                poses[13]=Float.floatToIntBits(oldY);
+                poses[18]=Float.floatToIntBits(z);
+                poses[25]=poses[21]=Float.floatToIntBits(half);
+                poses[27]=poses[23]=Float.floatToIntBits(half);
+                scene=new StormMovingTerrain.Snapshot(poses,shell);
             }
             var players=List.of(new StormControlJournal.Float4(0,82,0,81),
-                    new StormControlJournal.Float4(8,84,-4,83));
+                    new StormControlJournal.Float4(endedAt<0?8:x+3,84,-4,83),
+                    new StormControlJournal.Float4(x,y+2,z,y));
             journal.appendWorldSample(20+i,new StormControlJournal.Parameters(1,true,MEMBERS,19,stormX,stormY,0,2,
                     0,0,0,1,1+i*.05f,6,false),commands,i==0?StormControlTerrain.capture(pages):null,
-                    StormControlJournal.Target.ABSENT,0,players,true,null,List.of(),false);
+                    StormControlJournal.Target.ABSENT,0,players,true,null,List.of(),false,null,scene.active(),scene.changesFrom(previousShell));
+            if(scene.active())previousShell=scene;
+            oldX=x;oldY=y;oldZ=z;
             var tick=journal.sendable();
             var input=BufferUtils.createByteBuffer(tick.bytes());
             check(api.submitStormTick(worker,input,tick.encode(input),-1,false),"Geode tick submission");
@@ -296,23 +317,22 @@ public final class StormDisplayTransferGpuValidation {
                 if(bothReadyAt<0&&batch.getInt(base+4)==2){
                     check(descended[0]&&descended[1],"Both members must descend directly from their own mouth coordinates");
                     bothReadyAt=i;
-                }
-                else if(bothReadyAt>=0){
-                    check(batch.getInt(base+4)==1,"Released seat must stop contributing readiness");
-                    liftingAt=i;
+                    liftingAt=i+1;
                 }
             }
-            if(endedAt<0||i>=endedAt+8){
+            if(endedAt<0||i>=endedAt+3){
                 int count=batch.getInt(STORM_POSITION_BATCH_OFFSET);
                 int row=STORM_POSITION_BATCH_OFFSET+16;
+                int docked=0;
                 for(int n=0;n<count;n++,row+=STORM_POSITION_ROW_BYTES){
                     int member=(int)batch.getFloat(row);
                     var position=new Vec3(stormX+batch.getFloat(row+8),stormY+batch.getFloat(row+12),batch.getFloat(row+16));
-                    if(liftingAt<0){
-                        double angle=1.5*Math.TAU/9+(1+i*.05)*.16;
+                    positions[member]=position;
+                    if(liftingAt<0||i<liftingAt){
+                        double angle=(member+.5)*Math.TAU/9+(1+i*.05)*.16;
                         double ringRadius=1.15*4/6.4;
-                        double goalX=member==0?1:ringRadius*Math.cos(angle);
-                        double goalZ=member==0?-2:ringRadius*Math.sin(angle);
+                        double goalX=ringRadius*Math.cos(angle);
+                        double goalZ=ringRadius*Math.sin(angle);
                         double wait=Math.hypot(position.x-goalX,position.z-goalZ);
                         var velocity=new Vec3(batch.getFloat(row+20),batch.getFloat(row+24),batch.getFloat(row+28));
                         if(mouthAt[member]<0&&Math.abs(position.y-81)<.55&&wait<.55){
@@ -322,23 +342,30 @@ public final class StormDisplayTransferGpuValidation {
                         if(mouthAt[member]>=0&&i<=mouthAt[member]+9&&velocity.y<-1.5)descended[member]=true;
                         continue;
                     }
-                    if(member!=0)continue;
-                    if(aboveRimAt<0){
-                        if(position.distanceTo(new Vec3(1,84,-2))<.75)aboveRimAt=i;
-                        continue;
+                    if(y<51){
+                        double seatError=position.distanceTo(new Vec3(x,member==0?y+1:y-3.3,z-2));
+                        if(member==0&&y==46)closestUpperBeforeRise=Math.min(closestUpperBeforeRise,seatError);
+                        if(member==1)check(seatError>.45,"Lower seat was approached before lifting five blocks");
                     }
-                    double error=position.distanceTo(new Vec3(8,84,-4));
-                    if(endedAt<0&&error<.75)endedAt=i;
-                    else if(endedAt>=0&&i>=endedAt+8){
-                        check(error>1,"Released crew member should return towards the storm");
-                        System.out.println("Geode slot 64: approach over the rim, seat and ring readiness, rotated carry and return passed");
+                    if(aboveRimAt<0)continue;
+                    double error=position.distanceTo(new Vec3(x,member==0?86:81.7,-4));
+                    if(endedAt<0&&error<.08)docked|=1<<member;
+                    else if(member==0&&endedAt>=0&&error>1){
+                        // The upper seat is at least 1.5 blocks from the staging ring, even at its closest point.
+                        check(closestUpperBeforeRise<1.3,"Upper member stayed at its staging ring before the body rose: "+closestUpperBeforeRise);
+                        System.out.println("Geode slot 64: ring readiness, early upper-seat approach, top and underside docking, and return passed");
                         return;
                     }
+                }
+                if(docked==3&&dockedAt<0)dockedAt=i;
+                if(dockedAt>=0&&endedAt<0&&i-dockedAt==10){
+                    check(docked==3,"Crew did not remain attached as the shell moved: "+java.util.Arrays.toString(positions));
+                    endedAt=i;
                 }
             }
         }
         throw new AssertionError("Geode crew did not complete: mouth="+java.util.Arrays.toString(mouthAt)+", gather="+bothReadyAt
-                +", lift="+liftingAt+", carry="+aboveRimAt+", end="+endedAt);
+                +", lift="+liftingAt+", carry="+aboveRimAt+", dock="+dockedAt+", end="+endedAt+", positions="+java.util.Arrays.toString(positions));
     }
 
     private static void validateOpenGlStatus() {

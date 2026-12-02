@@ -4,6 +4,7 @@ uniform bool uStormGeodeEnabled;
 uniform bool uStormGeodeReport;
 const uint CMI_GEODE_MEMBER_COUNT = 131072u;
 const uint CMI_GEODE_SITE_OFFSET = CMI_GEODE_MEMBER_COUNT * 4u;
+const uint CMI_GEODE_SITE_WORDS = 28u;
 
 uint cmiGeodeWord(uint at) {
     return texelFetch(uStormGeodeData, int(at)).x;
@@ -17,54 +18,63 @@ uint cmiGeodeSlot(uint member) {
     if (!uStormGeodeEnabled || member >= CMI_GEODE_MEMBER_COUNT) return 0u;
     return cmiGeodeWord(member*4u+3u) & 255u;
 }
+uint cmiGeodeSiteAt(uint slot) { return CMI_GEODE_SITE_OFFSET+(slot-1u)*CMI_GEODE_SITE_WORDS; }
 uint cmiGeodeIdentity(uint member) {
     uint slot = cmiGeodeSlot(member);
-    return slot == 0u ? 0u : cmiGeodeWord(CMI_GEODE_SITE_OFFSET+(slot-1u)*24u+11u);
+    return slot == 0u ? 0u : cmiGeodeWord(cmiGeodeSiteAt(slot)+11u);
 }
 // Stable seat ordinal: the ring staging slot of a crew member never changes.
 uint cmiGeodeLane(uint member) { return cmiGeodeWord(member*4u+3u) >> 16u; }
 vec3 cmiGeodeCenterOf(uint member) {
     uint slot=cmiGeodeSlot(member);
-    return slot==0u?vec3(0):cmiGeodeRow(CMI_GEODE_SITE_OFFSET+(slot-1u)*24u).xyz;
+    return slot==0u?vec3(0):cmiGeodeRow(cmiGeodeSiteAt(slot)).xyz;
 }
 uint cmiGeodePhaseOf(uint member) {
     uint slot=cmiGeodeSlot(member);
-    return slot==0u?0u:uint(cmiGeodeRow(CMI_GEODE_SITE_OFFSET+(slot-1u)*24u+4u).w);
+    return slot==0u?0u:uint(cmiGeodeRow(cmiGeodeSiteAt(slot)+4u).w);
 }
 #pragma cmi_include chunks/storm_geode_target.glsl
 
-bool cmiGeodeSeatOf(uint member,out vec3 seat,out vec3 velocity) {
+bool cmiGeodeSeatCenterOf(uint member,out vec3 seatCenter,out vec3 velocity) {
     uint slot=cmiGeodeSlot(member);
     if(slot==0u)return false;
-    uint at=CMI_GEODE_SITE_OFFSET+(slot-1u)*24u;
+    uint at=cmiGeodeSiteAt(slot);
     vec3 offset=cmiGeodeOffset(cmiGeodeRow(member*4u).xyz,cmiGeodeRow(at+12u));
-    seat=cmiGeodeRow(at+8u).xyz+offset;
+    seatCenter=cmiGeodeRow(at+8u).xyz+offset;
     velocity=cmiGeodeRow(at+16u).xyz+cross(cmiGeodeRow(at+20u).xyz,offset);
     return true;
+}
+bool cmiGeodeSeatEligible(uint at,uint phase,float seatY,bool classify) {
+    if(phase!=uint(CMI_RESOURCE_STORM_GEODE_LIFT))return phase==uint(CMI_RESOURCE_STORM_GEODE_CARRY);
+    float centerY=uintBitsToFloat(cmiGeodeWord(at+1u));
+    return cmiGeodeSeatOpens(phase,classify&&seatY>centerY,centerY,
+            uintBitsToFloat(cmiGeodeWord(at+27u)));
 }
 // Display attachment only once the body is a moving rigid body.
 bool cmiGeodeSeat(uint member,out vec3 seat,out vec3 velocity) {
     uint slot=cmiGeodeSlot(member);
     if(slot==0u)return false;
-    uint at=CMI_GEODE_SITE_OFFSET+(slot-1u)*24u;
+    uint at=cmiGeodeSiteAt(slot);
     uint phase=uint(cmiGeodeRow(at+4u).w);
-    if(phase<2u||phase>uint(CMI_RESOURCE_STORM_GEODE_CARRY))return false;
-    return cmiGeodeSeatOf(member,seat,velocity);
+    if(phase<uint(CMI_RESOURCE_STORM_GEODE_LIFT)||phase>uint(CMI_RESOURCE_STORM_GEODE_CARRY))return false;
+    vec3 seatCenter;
+    if(!cmiGeodeSeatCenterOf(member,seatCenter,velocity))return false;
+    seat=cmiGeodeFeet(seatCenter);
+    return true;
 }
-// Seat first, ring staging only while the seat is covered by terrain. Ring
-// arrival also counts as ready: the crew is assembled and the geode may lift.
+// Ring arrival during GATHER signals that the crew is assembled and the geode may lift.
 // The shared cmiGeodeGather keeps the GLSL path byte-identical to the native kernels.
 bool cmiGeodeTarget(uint member, vec3 position, bool hasSeat, vec3 seat, vec3 seatVelocity,
         bool seatOpen, float sinceSeat, inout bool passedMouth,
         out vec3 target, out vec3 reference, out bool arrived, out bool entering) {
     uint slot = cmiGeodeSlot(member);
     if (slot == 0u) return false;
-    uint at = CMI_GEODE_SITE_OFFSET+(slot-1u)*24u;
+    uint at = cmiGeodeSiteAt(slot);
     vec4 ring = cmiGeodeRow(at+4u);
     uint phase = uint(ring.w);
     if (phase == 0u) return false;
     float mouthY = cmiGeodeRow(at+16u).w, shaftRadius = cmiGeodeRow(at+20u).w;
-    bool needsMouth = phase <= 2u && !passedMouth;
+    bool needsMouth = phase <= uint(CMI_RESOURCE_STORM_GEODE_LIFT) && !passedMouth;
     target = cmiGeodeGather(cmiGeodeLane(member), position, seat, seatVelocity,
             ring.xyz, shaftRadius, cmiGeodeRow(at+8u).xyz, cmiGeodeRow(at+12u),
             hasSeat && seatOpen, needsMouth ? 99. : sinceSeat, uTimeSec,

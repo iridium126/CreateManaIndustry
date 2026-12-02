@@ -31,18 +31,29 @@ int pathSegment(inout StormCollision terrain,float3 from,float3 to) {
     float3 displacement=to-from;
     int steps=int(ceil(length(displacement)*4.f));
     if(steps>56)return CorridorBlocked;
+    if(!steps)return CorridorFree;
     for(int i=1;i<=steps;i++){
-        int result=bodyTerrain(terrain,from+displacement*(float(i)/float(steps)));
-        if(result!=CorridorFree)return result;
+        StormBody sample=terrain.staticBody(from+displacement*(float(i)/float(steps)));
+        if(!sample.complete)return CorridorUnknown;
+        if(sample.occupied)return CorridorBlocked;
     }
-    return CorridorFree;
+    if(!movingActive)return CorridorFree;
+    CmiMovingResult moving=cmiMovingCorridor(from+displacement*(1.f/float(steps)),to);
+    return moving.unknown?CorridorUnknown:moving.hit?CorridorBlocked:CorridorFree;
 }
 float pathClearance(inout StormCollision terrain,float3 pos,float3 dir,float reach) {
     float clear=0.f;
     for(int i=1;i<=8&&clear<reach;i++){
         float distance=min(float(i)*.25f,reach);
-        if(bodyTerrain(terrain,pos+dir*distance)!=CorridorFree)break;
+        StormBody sample=terrain.staticBody(pos+dir*distance);
+        if(!sample.complete||sample.occupied)break;
         clear=distance;
+    }
+    if(movingActive&&clear>0.f){
+        float first=min(.25f,clear);
+        CmiMovingResult moving=cmiMovingCorridor(pos+dir*first,pos+dir*clear);
+        if(moving.unknown)return 0.f;
+        if(moving.hit)return moving.time<=0.f?0.f:max(0.f,first+(clear-first)*moving.time-.0001f);
     }
     return clear;
 }

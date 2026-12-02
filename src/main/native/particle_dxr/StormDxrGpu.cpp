@@ -452,7 +452,7 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
     auto terrainBytes = changedTerrain ? terrain.index.size()*sizeof(int4) + cellBytes(unsigned(terrain.uploads.size())) : 0;
     auto capacity = sizeof(tick)+commandBytes(tick.controls)+playerBytes(tick.playerCount)+terrainBytes;
     const auto editData=players+playerBytes(tick.playerCount);
-    if(tick.movingBytes||args.movingActive!=tick.movingActive)++args.terrainRevision;
+    if(args.movingActive!=tick.movingActive)++args.terrainRevision;
     args.movingActive=tick.movingActive;
     if(tick.movingActive&&inputs[10].size==4){
         if(!tick.movingBytes)throw std::runtime_error("Missing initial Storm moving terrain");
@@ -495,11 +495,15 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
     if (changedTerrain) uploadTerrain(tick, rows);
     if(tick.terrainEditBytes&&args.terrainEdited)uploadData(inputs[9],0,editData,tick.terrainEditBytes,srvState);
     if(tick.movingBytes){
+        bool geometryChanged=false;
         transition(inputs[10],D3D12_RESOURCE_STATE_COPY_DEST);
         visitStormMoving(editData+tick.terrainEditBytes,tick.movingBytes,[&](size_t offset,const unsigned char* data,size_t bytes){
+            geometryChanged|=offset>=size_t(CMI_RESOURCE_STORM_MOVING_POSE_WORDS)*4;
             uploadData(inputs[10],offset,data,bytes,D3D12_RESOURCE_STATE_COPY_DEST);
         });
         transition(inputs[10],srvState);
+        // Poses are checked by live corridors. They must not erase search cooldowns.
+        if(geometryChanged)++args.terrainRevision;
     }
     if (dome) {
         uploadData(inputs[5],0,dome->records.data(),dome->records.size()*4,srvState);
