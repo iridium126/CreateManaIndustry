@@ -284,25 +284,21 @@ void stepGeode(uint index,StormTick tick,StormGeode body,inout StormDomeMember s
         inout StormStepMember member,inout StormRoute route) {
     vec3 position=member.position.xyz,velocity=member.velocity.xyz;
     StormCollision collision=(StormCollision)0;
-    vec3 offset=cmiGeodeOffset(seat.joinOffset.xyz,body.rotation), seatPoint=body.anchor.xyz+offset;
+    vec3 offset=cmiGeodeOffset(seat.joinOffset.xyz,body.rotation), seatCenter=body.anchor.xyz+offset;
+    vec3 seatPoint=cmiGeodeFeet(seatCenter);
     vec3 seatVelocity=body.velocity.xyz+cross(body.angularVelocity.xyz,offset);
-    // Seat-first gather: an exposed seat is flown to directly, a buried one is
-    // staged on the concentric rings inside the carved shaft.
-    // outerTarget.w records when the seat opened (>0) or when to retry the probe (<0).
-    float staged=member.outerTarget.w;
     bool gathering=body.phase==CMI_RESOURCE_STORM_GEODE_GATHER;
-    bool needsMouth=body.phase<=2u&&seat.phase!=GeodeDescend;
+    bool needsMouth=body.phase<=CMI_RESOURCE_STORM_GEODE_LIFT&&seat.phase!=GeodeDescend;
+    bool aboveShaft=body.phase==CMI_RESOURCE_STORM_GEODE_CARRY;
+    // Classify on the first lift update. A lower seat stays in its group even if the body tilts.
+    float staged=member.outerTarget.w;
     bool seatOpen=staged>0.f;
-    if(!seatOpen&&(staged==0.f||tick.seconds>=-staged-1.f)){
-        bool open=seatPoint.y>=body.centerRadius.y-.5f;
-        if(!open)open=bodyTerrain(collision,seatPoint+vec3(0.f,.9f,0.f))==CorridorFree;
-        if(open){
-            seatOpen=true;
-            // A seat selected before the descent uses its own lane immediately.
-            member.outerTarget.w=needsMouth?.5f:tick.seconds+1.f;
-        }else member.outerTarget.w=-(tick.seconds+.2f+1.f);
+    if(!seatOpen&&!gathering){
+        seatOpen=cmiGeodeSeatOpens(body.phase,staged==0.f&&seatCenter.y>body.centerRadius.y,
+            body.centerRadius.y,body.velocity.w);
+        member.outerTarget.w=seatOpen?(needsMouth?.5f:tick.seconds+1.f):-1.f;
     }
-    float sinceSeat=seatOpen&&member.outerTarget.w>=1.f?domeElapsed(tick,member.outerTarget.w-1.f):99.f;
+    float sinceSeat=member.outerTarget.w>=1.f?domeElapsed(tick,member.outerTarget.w-1.f)+dt:99.f;
     bool arrived=false;
     vec3 reference;
     vec3 target=cmiGeodeGather(uint(seat.joinOffset.w),position,seatPoint,seatVelocity,
@@ -315,17 +311,36 @@ void stepGeode(uint index,StormTick tick,StormGeode body,inout StormDomeMember s
         if(entering){target=entry;reference.y=0.f;arrived=false;}
         else seat.phase=GeodeDescend;
     }
-    bool carrying=body.phase>=2u&&body.phase<=CMI_RESOURCE_STORM_GEODE_CARRY;
-    bool attached=carrying&&((member.terrainState&StormGeodeAttached)!=0u
-            ||(length(position-seatPoint)<=.35f&&length(velocity-seatVelocity)<=1.2f
+    bool carrying=body.phase>=CMI_RESOURCE_STORM_GEODE_LIFT&&body.phase<=CMI_RESOURCE_STORM_GEODE_CARRY;
+    bool wasAttached=(member.terrainState&StormGeodeAttached)!=0u;
+    bool attached=carrying&&(wasAttached
+            ||(seatOpen&&cmiGeodeCanAttach(position,velocity,seatPoint,seatVelocity)
               &&bodyTerrain(collision,seatPoint)==CorridorFree));
     member.previous=member.position;
     if(attached){
-        if((member.terrainState&StormGeodeAttached)==0u)member.previous=float4(seatPoint,0.f);
+        if(!wasAttached)member.previous=float4(seatPoint,0.f);
         position=seatPoint;velocity=seatVelocity;member.terrainState=StormGeodeAttached;
-        cancelStormSearch(CMI_NAV_GEODE,index);cancelStormSearch(CMI_NAV_ESCAPE,index);
+        if(!wasAttached){
+            cancelStormSearch(CMI_NAV_GEODE,index);cancelStormSearch(CMI_NAV_ESCAPE,index);
+            seat.phase=GeodeDockSeat;
+        }
         route=(StormRoute)0;
     }else{
+        if(aboveShaft&&seat.phase<GeodeDockOutside)
+            seat.phase=pathSegment(collision,position,seatPoint)==CorridorFree?GeodeDockSeat:GeodeDockOutside;
+        if(aboveShaft&&(seat.phase==GeodeDockOutside||seat.phase==GeodeDockLevel)){
+            vec3 waypoint;
+            uint stage=seat.phase==GeodeDockOutside?1u:2u;
+            if(!cmiGeodeDockWaypoint(uint(seat.joinOffset.w),stage,position,seatPoint,body.centerRadius.xyz,body.centerRadius.w,waypoint)){
+                ++seat.phase;
+                ++stage;
+                if(stage<=2u)cmiGeodeDockWaypoint(uint(seat.joinOffset.w),stage,position,seatPoint,body.centerRadius.xyz,body.centerRadius.w,waypoint);
+            }
+            if(stage<=2u){
+                target=waypoint;
+                reference=body.velocity.xyz+cross(body.angularVelocity.xyz,waypoint-body.anchor.xyz);
+            }
+        }
         float cap;
         vec3 desired=cmiGeodeDesired(position,target,reference,entering,cap);
         desired=navigateStorm(collision,route,tick.tick,index,position,target,desired,cap,CMI_NAV_GEODE).desired;

@@ -7,9 +7,11 @@ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelSerializer;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -17,7 +19,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.DistanceManager;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.Ticket;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
@@ -135,10 +139,16 @@ public final class StormGeodeSableGameTests {
             geodes.tick(storm, center.add(0, 16, 0), List.of(player), false, reserved, (member, point, margin) -> {},
                     rings, ids::incrementAndGet, frame -> {
                         frames.add(frame);
+                        if (frame.phase() == StormGeodePackets.LIFT)
+                            helper.assertTrue(Math.abs(frame.lowerSeatOpenY() - frame.center().y - 5) < .001,
+                                    "Lower seats did not latch the takeoff height plus five blocks");
                         if (frame.phase() == StormGeodePackets.LIFT && REQUIRE_TERRAIN_FILTER) {
                             for (BlockPos p : roofBlocks) level.setBlock(p, Blocks.OBSIDIAN.defaultBlockState(), 3);
                         }
                         if (frame.phase() == StormGeodePackets.CARRY) {
+                            var lift = frames.stream().filter(sample -> sample.phase() == StormGeodePackets.LIFT).findFirst().orElseThrow();
+                            helper.assertTrue(frame.center().y >= lift.lowerSeatOpenY() - .001,
+                                    "CARRY started before the lower-seat rise threshold");
                             var body = StormGeodeSable.find(level, frame.body());
                             clearanceAtCarry[0] = body.bounds().minY - frame.entrance().y;
                             terrainEnabledAtCarry.set(!body.ignoresStaticTerrain());
@@ -356,7 +366,7 @@ public final class StormGeodeSableGameTests {
 
     @GameTest(template = "storm_combat_test", timeoutTicks = 340)
     public static void recoveredGeodeKeepsGatherTargetsInItsWorldPose(GameTestHelper helper) {
-        if (!ModList.get().isLoaded("sable")) {
+        if (!CreateManaIndustry.SABLE_ACTIVE) {
             helper.succeed();
             return;
         }
@@ -424,7 +434,7 @@ public final class StormGeodeSableGameTests {
     }
 
     @GameTest(template = "storm_combat_test", timeoutTicks = 160)
-    public static void editedSeatsRequireFreshQuarterCrewReadiness(GameTestHelper helper) {
+    public static void editedSeatsRequireFreshThreeQuarterCrewReadiness(GameTestHelper helper) {
         if (!CreateManaIndustry.SABLE_ACTIVE) {
             helper.succeed();
             return;
@@ -468,9 +478,13 @@ public final class StormGeodeSableGameTests {
             }
             if (changed[1] >= 0 && now == changed[1] + 2) {
                 helper.assertTrue(lifts.isEmpty(), "Readiness from the old roster started the lift");
-                geodes.ready(new int[]{gatherings.getLast().id()}, new int[]{1});
+                geodes.ready(new int[]{gatherings.getLast().id()}, new int[]{2});
             }
-            helper.assertTrue(!lifts.isEmpty() && changed[1] >= 0 && now > changed[1] + 2,
+            if (changed[1] >= 0 && now == changed[1] + 4) {
+                helper.assertTrue(lifts.isEmpty(), "Two of three seats passed the 75 percent gate");
+                geodes.ready(new int[]{gatherings.getLast().id()}, new int[]{3});
+            }
+            helper.assertTrue(!lifts.isEmpty() && changed[1] >= 0 && now > changed[1] + 4,
                     "The revised geode is not lifted");
             storm.active = false;
             geodes.tick(storm, center, List.of(), false, slots, (member, point, margin) -> {}, rings, ids::incrementAndGet,
@@ -500,6 +514,94 @@ public final class StormGeodeSableGameTests {
             helper.assertTrue(level.isEmptyBlock(above) && level.isEmptyBlock(closed) && level.isEmptyBlock(lava),
                     "The refill crossed the water head, barrier, or lava source");
         });
+    }
+
+    @GameTest(template = "storm_combat_test", timeoutTicks = 180)
+    public static void waitingShaftReleasesTicketsAndReplacementsKeepTheirLanes(GameTestHelper helper) {
+        if (!CreateManaIndustry.SABLE_ACTIVE) {
+            helper.succeed();
+            return;
+        }
+        var level = helper.getLevel();
+        var pos = new BlockPos(648, 224, 648);
+        var chunk = new ChunkPos(pos);
+        boolean forced = level.setChunkForced(chunk.x, chunk.z, true);
+        level.getChunk(chunk.x, chunk.z);
+        level.setBlock(pos, Blocks.SMOOTH_BASALT.defaultBlockState(), 3);
+        level.setBlock(pos.east(), Blocks.CALCITE.defaultBlockState(), 3);
+        level.setBlock(pos.south(), Blocks.AMETHYST_BLOCK.defaultBlockState(), 3);
+        var center = Vec3.atCenterOf(pos);
+        var storm = AllayStormData.create(pos, 1024, level.getGameTime(), 26);
+        var geodes = new StormGeodeAttack(level);
+        var rings = new StormRings();
+        var ids = new AtomicInteger();
+        int site = ids.incrementAndGet();
+        var slots = new BitSet();
+        slots.set(3, storm.count);
+        var frames = new ArrayList<StormGeodePackets.Frame>();
+        var survivors = new ArrayList<StormGeodePackets.Seat>();
+        var tickets = chunkTickets(level);
+        helper.assertTrue(geodes.admit(candidate(pos, LongSet.of()), site, level.getGameTime()), "Could not admit test shaft");
+        helper.succeedWhen(new Runnable() {
+            boolean heldTicket, reacquiredTooEarly;
+            long releasedAt = -1;
+
+            @Override
+            public void run() {
+                long now = level.getGameTime();
+                geodes.tick(storm, center, List.of(), true, slots, (member, point, margin) -> {}, rings,
+                        ids::incrementAndGet, frame -> {
+                            if (frame.phase() == StormGeodePackets.GATHER && frame.id() == site) frames.add(frame);
+                        });
+                boolean holdsTicket = tickets.get(chunk.toLong()) instanceof Collection<?> entries
+                        && entries.stream().anyMatch(entry -> entry instanceof Ticket<?> ticket
+                                && ticket.getType().toString().equals("cmi_storm_geode"));
+                if (releasedAt < 0) {
+                    heldTicket |= holdsTicket;
+                    if (heldTicket && !holdsTicket) releasedAt = now;
+                }
+                helper.assertTrue(releasedAt >= 0, "A completed shaft held its ticket while the crew was unavailable");
+                if (now <= releasedAt + 12) {
+                    reacquiredTooEarly |= holdsTicket || !frames.isEmpty();
+                    if (now == releasedAt + 12) slots.clear(3, storm.count);
+                    helper.assertTrue(false, "Waiting for the crew deficit to end");
+                }
+                helper.assertTrue(!reacquiredTooEarly, "The shaft resumed while it was still short of crew");
+                helper.assertTrue(!frames.isEmpty() && holdsTicket, "The shaft did not reload and gather when enough crew became available");
+                var original = frames.getFirst().seats();
+                helper.assertTrue(original.size() == 4, "Expected four exterior seats");
+                var missing = original.getFirst();
+                if (survivors.isEmpty()) {
+                    storm.dead.set(missing.member());
+                    geodes.dead(missing.member(), slots);
+                    geodes.snapshot(StormIdentity.of(level, storm), frame -> {
+                        if (frame.id() == site) survivors.addAll(frame.seats());
+                    });
+                }
+                helper.assertTrue(survivors.equals(original.subList(1, original.size())), "A sparse snapshot renumbered surviving lanes");
+                helper.assertTrue(frames.size() >= 2, "Waiting for a replacement");
+                var replacement = frames.getLast().seats();
+                helper.assertTrue(replacement.size() == original.size()
+                                && replacement.getFirst().member() != missing.member()
+                                && replacement.getFirst().lane() == missing.lane()
+                                && replacement.subList(1, replacement.size()).equals(survivors),
+                        "The replacement did not inherit its seat's original lane");
+                storm.active = false;
+                geodes.tick(storm, center, List.of(), true, slots, (member, point, margin) -> {}, rings,
+                        ids::incrementAndGet, frame -> {});
+                if (forced) level.setChunkForced(chunk.x, chunk.z, false);
+            }
+        });
+    }
+
+    private static Long2ObjectMap<?> chunkTickets(ServerLevel level) {
+        try {
+            var field = DistanceManager.class.getDeclaredField("tickets");
+            field.setAccessible(true);
+            return (Long2ObjectMap<?>) field.get(level.getChunkSource().chunkMap.getDistanceManager());
+        } catch (ReflectiveOperationException exception) {
+            throw new IllegalStateException("Cannot inspect the fixture's chunk tickets", exception);
+        }
     }
 
     private static StormGeodeSeed.Candidate candidate(BlockPos pos, LongSet interior) {

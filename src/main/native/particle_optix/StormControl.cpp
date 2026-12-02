@@ -782,7 +782,7 @@ public:
                 terrainMask=terrainCache.primary-1;terrainOverflow=terrainCache.overflow;
             }
             if(input.playerCount)checked(cuMemcpyHtoDAsync(devicePlayers,s.playerUpload,playerBytes(input.playerCount),stream));
-            if(input.movingBytes||movingLive!=bool(input.movingActive))++terrainRevision;
+            if(movingLive!=bool(input.movingActive))++terrainRevision;
             movingLive=input.movingActive!=0;
             if(input.movingBytes){
                 if(!movingTerrain)allocate(movingTerrain,size_t(CMI_RESOURCE_STORM_MOVING_WORDS)*4);
@@ -795,10 +795,13 @@ public:
                 auto source=commands+commandBytes(input.controls)+rowBytes(input.terrainRows)+cellBytes(input.terrainPages)
                         +playerBytes(input.playerCount)+input.terrainEditBytes;
                 std::memcpy(s.movingUpload,source,input.movingBytes);
+                bool geometryChanged=false;
                 visitStormMoving(static_cast<const unsigned char*>(s.movingUpload),input.movingBytes,
                         [&](size_t offset,const unsigned char* data,size_t bytes){
+                            geometryChanged|=offset>=size_t(CMI_RESOURCE_STORM_MOVING_POSE_WORDS)*4;
                             checked(cuMemcpyHtoDAsync(movingTerrain+offset,data,bytes,stream));
                         });
+                if(geometryChanged)++terrainRevision;
             }
             if(input.terrainEditBytes){
                 auto source=commands+commandBytes(input.controls)+rowBytes(input.terrainRows)+cellBytes(input.terrainPages)
