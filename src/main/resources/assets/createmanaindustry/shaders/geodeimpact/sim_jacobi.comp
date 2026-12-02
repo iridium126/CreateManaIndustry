@@ -1,0 +1,27 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=0,rgba32f) uniform image3D uPressureSrc;
+layout(binding=1,rgba32f) uniform image3D uPressureDst;
+
+void main(){
+    ivec3 c=ivec3(gl_GlobalInvocationID);
+    if(any(greaterThanEqual(c,uVelGrid)))return;
+    ivec3 top=uVelGrid-ivec3(1);
+    vec4 me=imageLoad(uPressureSrc,c);
+    float h=uBox.x/float(uVelGrid.x);
+    vec4 nx0=imageLoad(uPressureSrc,clamp(c-ivec3(1,0,0),ivec3(0),top));
+    vec4 nx1=imageLoad(uPressureSrc,clamp(c+ivec3(1,0,0),ivec3(0),top));
+    vec4 ny0=imageLoad(uPressureSrc,clamp(c-ivec3(0,1,0),ivec3(0),top));
+    vec4 ny1=imageLoad(uPressureSrc,clamp(c+ivec3(0,1,0),ivec3(0),top));
+    vec4 nz0=imageLoad(uPressureSrc,clamp(c-ivec3(0,0,1),ivec3(0),top));
+    vec4 nz1=imageLoad(uPressureSrc,clamp(c+ivec3(0,0,1),ivec3(0),top));
+    float x0=c.x==0?0.:(nx0.z>.5?me.x:nx0.x);
+    float x1=c.x==top.x?0.:(nx1.z>.5?me.x:nx1.x);
+    float y0=c.y==0?me.x:(ny0.z>.5?me.x:ny0.x);
+    float y1=c.y==top.y?0.:(ny1.z>.5?me.x:ny1.x);
+    float z0=c.z==0?0.:(nz0.z>.5?me.x:nz0.x);
+    float z1=c.z==top.z?0.:(nz1.z>.5?me.x:nz1.x);
+    float p=(x0+x1+y0+y1+z0+z1-me.y*h*h)/6.;
+    imageStore(uPressureDst,c,vec4(p,me.y,me.z,0.));
+}

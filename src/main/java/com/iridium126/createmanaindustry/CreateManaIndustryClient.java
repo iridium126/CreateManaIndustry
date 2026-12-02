@@ -141,6 +141,8 @@ public class CreateManaIndustryClient {
                     MistClientHandler.setActive(packet.pos(), packet.fluid(), packet.radius()));
             MistClientHandler.init();
         }
+        if (CreateManaIndustry.IRISVEIL_ACTIVE && CreateManaIndustry.VEIL_ACTIVE)
+            com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactIrisHook.init();
 
         // The shader-pack MODEL-particle path needs no client init here: the
         // pack entity merge is reached through its renderLevel mixin, which
@@ -169,10 +171,8 @@ public class CreateManaIndustryClient {
         // NB: Stage is a plain class of constants (not an enum) in this NeoForge
         // version, so stage dispatch must use identity comparison, not switch.
         var stage = event.getStage();
-        if(stage==RenderLevelStageEvent.Stage.AFTER_ENTITIES) {
+        if(stage==RenderLevelStageEvent.Stage.AFTER_ENTITIES)
             com.iridium126.createmanaindustry.client.packages.feedback.PackageLightClient.render(event);
-            com.iridium126.createmanaindustry.client.allaystorm.StormGeodeEffects.packSolid(event);
-        }
         if(stage==RenderLevelStageEvent.Stage.AFTER_PARTICLES)
             com.iridium126.createmanaindustry.client.allaystorm.StormGeodeEffects.render(event);
         // ALLVR terrain is rendered by Sodium's normal terrain pass.  There is
@@ -182,10 +182,12 @@ public class CreateManaIndustryClient {
             if(CreateManaIndustry.HEX_ACTIVE)com.iridium126.createmanaindustry.client.hex.pattern.HexPatternService.prepareWorld();
             com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.beginFrame(event.getCamera(),
                     event.getModelViewMatrix(), event.getProjectionMatrix(), event.getPartialTick());
+            com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactRuntime.INSTANCE.captureCamera(event);
         } else if (stage == RenderLevelStageEvent.Stage.AFTER_LEVEL) {
             var scene = com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE;
             scene.endFrame(event.getCamera(), event.getModelViewMatrix(), event.getProjectionMatrix());
             if(CreateManaIndustry.HEX_ACTIVE)com.iridium126.createmanaindustry.client.hex.pattern.HexPatternService.drawWorld();
+            com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactRuntime.INSTANCE.render(event);
             scene.drawThrusterPlumes(event);
         }
     }
@@ -219,6 +221,7 @@ public class CreateManaIndustryClient {
     /** Releases the GPU particle engine's resources when the game shuts down. */
     @SubscribeEvent
     private static void onGameShuttingDown(GameShuttingDownEvent event) {
+        com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactRuntime.INSTANCE.reload();
         com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.close();
     }
 
@@ -328,7 +331,8 @@ public class CreateManaIndustryClient {
         // overworld's effects. Both handlers key their sources by BlockPos only
         // (no dimension), so without a clear on dimension switch they'd linger at
         // the same absolute coordinates in the new dimension.
-        if (event.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel) {
+        if (event.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel clientLevel) {
+            com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactRuntime.INSTANCE.unload(clientLevel);
             BlockParticleEmitterClient.clear();
             if (CreateManaIndustry.VEIL_ACTIVE) {
                 MistClientHandler.clearAll();
