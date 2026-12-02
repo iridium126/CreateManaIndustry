@@ -216,9 +216,17 @@ allprojects {
             if (project.hasProperty('hexSharedBenchmark')) args '--benchmark'
             if (project.hasProperty('hexSharedLongBenchmark')) args '--long-benchmark'
         }
+        def featherHarnessDir = layout.buildDirectory.dir('allay-feather-harness')
+        def compileFeatherHarness = tasks.register('compileAllayFeatherHarness', JavaCompile) {
+            dependsOn tasks.named('classes')
+            source = files('scripts/particles/AllayFeatherGpuValidation.java', 'scripts/particles/ModelPopulationGpuValidation.java')
+            classpath = validationClasspath
+            destinationDirectory = featherHarnessDir
+            options.release = 21
+        }
         tasks.register('validateAllayFeatherGpu', JavaExec) {
-            dependsOn 'compileStarfallHarness'
-            classpath = files(layout.buildDirectory.dir('starfall-harness')) + validationClasspath
+            dependsOn compileFeatherHarness
+            classpath = files(featherHarnessDir) + validationClasspath
             mainClass = 'AllayFeatherGpuValidation'
             if (project.hasProperty('allayFeatherBenchmark')) args '--benchmark'
         }
@@ -277,7 +285,6 @@ allprojects {
             source 'scripts/particles/ShaderFirstExecutionValidation.java'
             source 'scripts/particles/StormDepenetrationGpuValidation.java'
             source 'scripts/particles/StormLodGpuValidation.java'
-            source 'scripts/particles/AllayFeatherGpuValidation.java'
             options.release = 21
         }
         tasks.register('benchmarkModelAnimationStorage', JavaExec) {

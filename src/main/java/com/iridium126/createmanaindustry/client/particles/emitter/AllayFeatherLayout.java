@@ -11,6 +11,7 @@ public final class AllayFeatherLayout {
     public static final int LEAF_DISPATCH = 24;
     public static final int GROUND = HEADER, VISIBLE = GROUND + MAX_FEATHERS;
     public static final int IMPULSE_SLOTS = 16384, IMPULSES = VISIBLE + MAX_FEATHERS;
+    public static final int MAX_BLASTS_PER_STEP = 32;
     public static final int REQUEST_SLOTS = 8192, MAX_REQUESTS = 4096;
     public static final int REQUEST_HASH = IMPULSES + IMPULSE_SLOTS * 8;
     public static final int REQUESTS = REQUEST_HASH + REQUEST_SLOTS * 4;

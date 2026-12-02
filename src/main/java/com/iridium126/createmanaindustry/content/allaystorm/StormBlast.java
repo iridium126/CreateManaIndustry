@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
+import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormBlastImpulsePacket;
+import it.unimi.dsi.fastutil.HashCommon;
 import it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
@@ -13,7 +15,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -22,8 +27,10 @@ import net.minecraft.network.protocol.game.ClientboundExplodePacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.PrimedTnt;
@@ -34,18 +41,22 @@ import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.EventHooks;
+import net.neoforged.neoforge.network.PacketDistributor;
 
 /** Storm-only blast planning, vanilla entity response, and budgeted terrain commits. */
 public final class StormBlast {
-    private static final int MAX_WRITES = 2048;
-    private static final long MAX_NANOS = 4_000_000;
+    private static final long MAX_NANOS = 5_000_000;
     private static final Direction[] DIRECTIONS = Direction.values();
+    private static final Direction[] CRATER_FACES = {
+            Direction.DOWN, Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST
+    };
     private static final Vec3[] RAYS = rays();
     private static final Map<MinecraftServer, Queue> QUEUES = new WeakHashMap<>();
 
@@ -57,29 +68,38 @@ public final class StormBlast {
     }
 
     static List<BlockPos> explode(ServerLevel level, Vec3 point) {
-        return explode(new Job(level, point, 5, unused -> true, List.of(), false, null, unused -> {}));
+        return explode(new Job(level, point, 5, unused -> true, false, null, null, unused -> {}));
     }
 
     static List<BlockPos> explodeBeam(ServerLevel level, BlockHitResult hit) {
-        return explode(new Job(level, hit.getLocation(), 5, unused -> true, List.of(), false, hit, unused -> {}));
+        return explode(new Job(level, hit.getLocation(), 5, unused -> true, false, hit, null, unused -> {}));
     }
 
     private static List<BlockPos> explode(Job job) {
-        Plan plan = begin(job) ? complete(job) : null;
+        if (!begin(job)) return List.of();
+        if (job.scan != null) job.scan.step(job, () -> true);
+        Plan plan = complete(job);
         if (plan == null) return List.of();
-        while (plan.advance(null)) {}
+        while (plan.pending()) plan.advance(null);
         plan.flushDrops();
         return List.copyOf(plan.removed);
     }
 
-    static void enqueue(ServerLevel level, Vec3 point, float power, Predicate<BlockPos> mask,
-                        List<BlockPos> extra, boolean requireTerrain, Consumer<Result> result) {
-        queue(level).jobs.addLast(new Job(level, point, power, mask, extra, requireTerrain, null, result));
+    record GeodeImpact(List<BlockPos> blocks, long debrisSeed, BooleanSupplier active,
+                       Runnable finishBody, Runnable announce) {
+        GeodeImpact(List<BlockPos> blocks, BooleanSupplier active, Runnable finishBody, Runnable announce) {
+            this(blocks, ThreadLocalRandom.current().nextLong(), active, finishBody, announce);
+        }
+    }
+
+    static void enqueueGeodeImpact(ServerLevel level, Vec3 point, float power, Predicate<BlockPos> mask,
+                                   GeodeImpact impact, Consumer<Result> result) {
+        queue(level).work.addLast(new Job(level, point, power, mask, true, null, impact, result));
     }
 
     static void enqueueBeam(ServerLevel level, BlockHitResult hit, Predicate<BlockPos> mask,
                             boolean requireTerrain, Consumer<Result> result) {
-        queue(level).jobs.addLast(new Job(level, hit.getLocation(), 5, mask, List.of(), requireTerrain, hit, result));
+        queue(level).work.addLast(new Job(level, hit.getLocation(), 5, mask, requireTerrain, hit, null, result));
     }
 
     static boolean refillGeode(ServerLevel level, LongSet footprint, Runnable finished) {
@@ -92,9 +112,9 @@ public final class StormBlast {
                 air.add(key);
             }
         }
-        var refill = fluids(level, cells, air, pos -> footprint.contains(pos.asLong()), true);
+        var refill = waterRefill(level, cells, air, pos -> footprint.contains(pos.asLong()));
         if (refill.isEmpty()) return false;
-        queue(level).refills.addLast(new Refill(level, refill.entrySet().iterator(), finished));
+        queue(level).work.addLast(new Refill(level, refill.entrySet().iterator(), finished));
         return true;
     }
 
@@ -103,68 +123,73 @@ public final class StormBlast {
     }
 
     static Map<ServerLevel, LinkedHashSet<BlockPos>> drain(MinecraftServer server) {
+        return drain(server, System::nanoTime);
+    }
+
+    static Map<ServerLevel, LinkedHashSet<BlockPos>> drain(MinecraftServer server, LongSupplier clock) {
         Queue queue = QUEUES.get(server);
-        if (queue == null || queue.jobs.isEmpty() && queue.refills.isEmpty()) return Map.of();
+        if (queue == null || queue.work.isEmpty()) return Map.of();
         int tick = server.getTickCount();
         if (queue.tick == tick) return Map.of();
         queue.tick = tick;
         var cleared = new LinkedHashMap<ServerLevel, LinkedHashSet<BlockPos>>();
-        long deadline = System.nanoTime() + MAX_NANOS;
-        int writes = 0;
-        while (!queue.refills.isEmpty() && writes < 128 && System.nanoTime() < deadline) {
-            var refill = queue.refills.removeFirst();
-            placeFluid(refill.level, refill.entries.next(), unused -> true);
-            if (refill.entries.hasNext()) queue.refills.addLast(refill);
-            else refill.finished.run();
-            writes++;
-        }
-        while (!queue.jobs.isEmpty() && writes < MAX_WRITES && System.nanoTime() < deadline) {
-            Job job = queue.jobs.removeFirst();
-            if (!job.started) {
-                job.started = true;
-                if (!begin(job)) {
-                    job.result.accept(new Result(false, List.of()));
-                    continue;
-                }
+        long started = clock.getAsLong();
+        BooleanSupplier timeLeft = () -> clock.getAsLong() - started < MAX_NANOS;
+        while (!queue.work.isEmpty() && timeLeft.getAsBoolean()) {
+            Work work = queue.work.removeFirst();
+            boolean finished = switch (work) {
+                case Job job -> drainJob(job, timeLeft, cleared);
+                case Refill refill -> refill.drain(timeLeft);
+            };
+            if (!finished) {
+                queue.work.addFirst(work);
+                break;
             }
-            if (job.scan != null) {
-                job.scan.step(job, deadline);
-                if (!job.scan.done() || System.nanoTime() >= deadline) {
-                    queue.jobs.addLast(job);
-                    continue;
-                }
-            }
-            if (!job.admitted) {
-                job.plan = complete(job);
-                job.admitted = true;
-            }
-            if (job.plan == null) {
-                job.result.accept(new Result(false, List.of()));
-                continue;
-            }
-            int slice = 0;
-            Consumer<BlockPos> report = pos -> cleared.computeIfAbsent(job.level, unused -> new LinkedHashSet<>()).add(pos);
-            while (job.plan.pending() && slice < 128 && writes < MAX_WRITES && System.nanoTime() < deadline) {
-                job.plan.advance(report);
-                slice++;
-                writes++;
-            }
-            job.plan.flushDrops();
-            if (!job.plan.pending()) job.result.accept(new Result(true, List.copyOf(job.plan.removed)));
-            else queue.jobs.addLast(job);
         }
         cleared.forEach((level, cells) -> cells.removeIf(pos -> !loaded(level, pos)
                 || !level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()));
         return cleared;
     }
 
+    private static boolean drainJob(Job job, BooleanSupplier timeLeft,
+                                    Map<ServerLevel, LinkedHashSet<BlockPos>> cleared) {
+        Plan plan = job.plan;
+        if (job.impact != null && (plan == null || !plan.impactStarted) && !job.impact.active.getAsBoolean()) {
+            job.result.accept(new Result(false, plan == null ? List.of() : List.copyOf(plan.removed)));
+            return true;
+        }
+        if (!job.started) {
+            job.started = true;
+            if (!begin(job)) {
+                job.result.accept(new Result(false, List.of()));
+                return true;
+            }
+        }
+        if (job.scan != null) {
+            job.scan.step(job, timeLeft);
+            if (!job.scan.done() || !timeLeft.getAsBoolean()) return false;
+        }
+        if (plan == null) {
+            plan = job.plan = complete(job);
+            if (plan == null) {
+                job.result.accept(new Result(false, List.of()));
+                return true;
+            }
+        }
+        Consumer<BlockPos> report = pos -> cleared.computeIfAbsent(job.level, unused -> new LinkedHashSet<>()).add(pos);
+        while (plan.pending() && timeLeft.getAsBoolean()) plan.advance(report);
+        plan.flushDrops();
+        if (plan.pending() || !plan.finishDebris(timeLeft)) return false;
+        job.result.accept(new Result(true, List.copyOf(plan.removed)));
+        return true;
+    }
+
     static void unload(ServerLevel level) {
         var queue = QUEUES.get(level.getServer());
         if (queue != null) {
-            queue.jobs.removeIf(job -> job.level == level);
-            queue.refills.removeIf(refill -> {
-                if (refill.level != level) return false;
-                refill.finished.run();
+            queue.work.removeIf(work -> {
+                if (work.level() != level) return false;
+                if (work instanceof Refill refill) refill.finished.run();
                 return true;
             });
         }
@@ -181,44 +206,54 @@ public final class StormBlast {
     }
 
     private static final class Queue {
-        final ArrayDeque<Job> jobs = new ArrayDeque<>();
-        final ArrayDeque<Refill> refills = new ArrayDeque<>();
+        final ArrayDeque<Work> work = new ArrayDeque<>();
         int tick = Integer.MIN_VALUE;
     }
 
-    private record Refill(ServerLevel level, Iterator<Map.Entry<BlockPos, FluidState>> entries, Runnable finished) {}
+    private sealed interface Work permits Refill, Job {
+        ServerLevel level();
+    }
 
-    private static final class Job {
+    private record Refill(ServerLevel level, Iterator<Map.Entry<BlockPos, FluidState>> entries,
+                          Runnable finished) implements Work {
+        boolean drain(BooleanSupplier timeLeft) {
+            while (entries.hasNext() && timeLeft.getAsBoolean()) placeWater(level, entries.next(), unused -> true);
+            if (entries.hasNext()) return false;
+            finished.run();
+            return true;
+        }
+    }
+
+    private static final class Job implements Work {
         final ServerLevel level;
         final Vec3 point;
         final float power;
         final Predicate<BlockPos> mask;
-        final List<BlockPos> extra;
+        final GeodeImpact impact;
         final boolean requireTerrain;
-        final boolean beam;
         final Consumer<Result> result;
         BlockPos obsidian;
         boolean started;
-        boolean admitted;
         Explosion context;
         RayScan scan;
         Plan plan;
 
-        Job(ServerLevel level, Vec3 point, float power, Predicate<BlockPos> mask, List<BlockPos> extra,
-            boolean requireTerrain, BlockHitResult hit, Consumer<Result> result) {
+        Job(ServerLevel level, Vec3 point, float power, Predicate<BlockPos> mask, boolean requireTerrain,
+            BlockHitResult hit, GeodeImpact impact, Consumer<Result> result) {
             this.level = level;
             this.point = point;
             this.power = power;
             this.mask = mask;
-            this.extra = extra;
+            this.impact = impact;
             this.requireTerrain = requireTerrain;
-            this.beam = hit != null;
             this.result = result;
             if (hit != null) {
                 var pos = hit.getBlockPos();
                 if (loaded(level, pos) && level.getBlockState(pos).is(Blocks.OBSIDIAN)) obsidian = pos.immutable();
             }
         }
+
+        @Override public ServerLevel level() { return level; }
     }
 
     private static boolean begin(Job job) {
@@ -249,29 +284,40 @@ public final class StormBlast {
     private static Plan complete(Job job) {
         ServerLevel level = job.level;
         Explosion context = job.context;
-        Vec3 point = job.point;
-        float power = job.power;
         var affected = context.getToBlow();
+        var body = job.impact == null ? LongSet.of() : new LongOpenHashSet(job.impact.blocks.size());
         if (job.scan != null) {
-            while (!job.scan.done()) job.scan.step(job, Long.MAX_VALUE);
             job.scan = null;
             if (directObsidian(job)) affected.add(job.obsidian);
-            for (BlockPos pos : job.extra) if (loaded(level, pos) && job.mask.test(pos)) affected.add(pos);
+            if (job.impact != null) for (BlockPos pos : job.impact.blocks) {
+                if (body.add(pos.asLong()) && loaded(level, pos)) affected.add(pos);
+            }
         }
         var candidates = new LongOpenHashSet();
         for (BlockPos pos : affected) candidates.add(pos.asLong());
-        var entities = entities(level, context, point, power);
+        var entities = entities(level, context, job.point, job.power);
         var blocks = new ArrayList<BlockPos>(affected.size());
+        var bodyBlocks = new ArrayList<BlockPos>(body.size());
         var approved = new LongOpenHashSet();
         for (BlockPos pos : affected) {
             long key = pos.asLong();
-            if (candidates.contains(key) && approved.add(key)) blocks.add(pos.immutable());
+            if (candidates.contains(key) && approved.add(key)) {
+                (body.contains(key) ? bodyBlocks : blocks).add(pos.immutable());
+            }
         }
         if (job.requireTerrain && (!permitsTerrain(level)
-                || !job.extra.isEmpty() && job.extra.stream().anyMatch(pos -> !approved.contains(pos.asLong()))
+                || bodyBlocks.size() != body.size()
                 || !candidates.isEmpty() && approved.isEmpty())) return null;
-        affectEntities(level, context, point, power, entities);
-        return new Plan(level, context, blocks, approved, job.mask, point, power, job.beam, job.obsidian);
+        if (job.impact == null) {
+            affectEntities(level, context, job.point, job.power, entities);
+            return new Plan(job, blocks, approved, 0, null, null);
+        }
+        if (!job.impact.active.getAsBoolean()) return null;
+        candidates.removeAll(approved);
+        approved.removeAll(body);
+        int bodyEnd = bodyBlocks.size();
+        bodyBlocks.addAll(blocks);
+        return new Plan(job, bodyBlocks, approved, bodyEnd, entities, candidates);
     }
 
     private static final class RayScan {
@@ -288,9 +334,8 @@ public final class StormBlast {
 
         boolean done() { return next >= RAYS.length; }
 
-        void step(Job job, long deadline) {
-            int until = Math.min(RAYS.length, next + 160);
-            while (next < until && System.nanoTime() < deadline) {
+        void step(Job job, BooleanSupplier timeLeft) {
+            while (!done() && timeLeft.getAsBoolean()) {
                 cast(job, RAYS[next], energies[next]);
                 next++;
             }
@@ -344,7 +389,7 @@ public final class StormBlast {
         return level.isInWorldBounds(pos) && level.hasChunkAt(pos);
     }
 
-    private static List<net.minecraft.world.entity.Entity> entities(ServerLevel level, Explosion context, Vec3 point, float power) {
+    private static List<Entity> entities(ServerLevel level, Explosion context, Vec3 point, float power) {
         float diameter = 2 * power;
         var bounds = new AABB(Mth.floor(point.x - diameter - 1), Mth.floor(point.y - diameter - 1),
                 Mth.floor(point.z - diameter - 1), Mth.floor(point.x + diameter + 1),
@@ -355,11 +400,11 @@ public final class StormBlast {
     }
 
     private static void affectEntities(ServerLevel level, Explosion context, Vec3 point, float power,
-                                       List<net.minecraft.world.entity.Entity> entities) {
+                                       List<Entity> entities) {
         float diameter = 2 * power;
         var damage = Explosion.getDefaultDamageSource(level, null);
         for (var entity : entities) {
-            if (entity.ignoreExplosion(context)) continue;
+            if (entity.level() != level || !entity.isAlive() || entity.ignoreExplosion(context)) continue;
             double distance = Math.sqrt(entity.distanceToSqr(point)) / diameter;
             if (distance > 1) continue;
             double y = entity instanceof PrimedTnt ? entity.getY() : entity.getEyeY();
@@ -377,71 +422,99 @@ public final class StormBlast {
                 context.getHitPlayers().put(player, velocity);
             entity.onExplosionHit(null);
         }
+        var impulse = new ClientboundStormBlastImpulsePacket(level.dimension().location(), point, power);
         for (var player : level.players()) if (player.distanceToSqr(point) < 4096) {
             player.connection.send(new ClientboundExplodePacket(point.x, point.y, point.z, power, List.of(),
                     context.getHitPlayers().get(player), context.getBlockInteraction(),
                     ParticleTypes.EXPLOSION, ParticleTypes.EXPLOSION_EMITTER, SoundEvents.GENERIC_EXPLODE));
+            if (player.connection.isAcceptingMessages() && player.connection.hasChannel(ClientboundStormBlastImpulsePacket.TYPE))
+                PacketDistributor.sendToPlayer(player, impulse);
         }
     }
 
     private static final class Plan {
+        final Job job;
         final ServerLevel level;
         final Explosion context;
         final List<BlockPos> blocks;
-        final Predicate<BlockPos> mask;
-        final BlockPos obsidian;
-        final net.minecraft.world.level.block.state.BlockState[] initial;
+        final int bodyEnd;
+        final BlockState[] initial;
         final ArrayList<BlockPos> removed = new ArrayList<>();
         final LongOpenHashSet reported = new LongOpenHashSet();
-        final Map<BlockPos, FluidState> refill;
-        final ArrayDeque<Map.Entry<BlockPos, FluidState>> fill = new ArrayDeque<>();
+        final Iterator<Map.Entry<BlockPos, FluidState>> refill;
         final Map<Item, Drop> mergeable = new HashMap<>();
         final ArrayList<Drop> drops = new ArrayList<>();
+        final CraterDebris debris;
+        List<Entity> impactEntities;
+        boolean impactStarted;
         int index;
 
-        Plan(ServerLevel level, Explosion context, List<BlockPos> blocks, LongOpenHashSet approved,
-             Predicate<BlockPos> mask, Vec3 point, float power, boolean beam, BlockPos obsidian) {
-            this.level = level;
-            this.context = context;
+        Plan(Job job, List<BlockPos> blocks, LongSet approvedTerrain, int bodyEnd,
+             List<Entity> impactEntities, LongSet rejected) {
+            this.job = job;
+            this.level = job.level;
+            this.context = job.context;
             this.blocks = blocks;
-            this.mask = mask;
-            this.obsidian = obsidian;
-            initial = new net.minecraft.world.level.block.state.BlockState[blocks.size()];
+            this.bodyEnd = bodyEnd;
+            this.impactEntities = impactEntities;
+            debris = job.impact == null ? null : new CraterDebris(job, rejected);
+            initial = new BlockState[blocks.size()];
             for (int i = 0; i < blocks.size(); i++) initial[i] = level.getBlockState(blocks.get(i));
-            double reachSquared = Mth.square(power * 1.75);
-            refill = fluids(level, blocks, approved,
-                    pos -> pos.distToCenterSqr(point.x, point.y, point.z) <= reachSquared && mask.test(pos), beam);
-            if (blocks.isEmpty()) fill.addAll(refill.entrySet());
+            double reachSquared = Mth.square(job.power * 1.75);
+            refill = waterRefill(level, blocks.subList(bodyEnd, blocks.size()), approvedTerrain,
+                    pos -> pos.distToCenterSqr(job.point.x, job.point.y, job.point.z) <= reachSquared
+                            && job.mask.test(pos)).entrySet().iterator();
         }
 
         boolean pending() {
-            return index < blocks.size() || !fill.isEmpty();
+            return index < blocks.size() || refill.hasNext() || job.impact != null && !impactStarted;
         }
 
-        boolean advance(Consumer<BlockPos> cleared) {
-            if (index < blocks.size()) {
-                BlockPos pos = blocks.get(index++);
-                if (loaded(level, pos) && level.getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING) && mask.test(pos)) {
-                    var state = level.getBlockState(pos);
-                    if (state == initial[index - 1] && !state.isAir() && !state.liquid()
-                            && (!pos.equals(obsidian) || state.is(Blocks.OBSIDIAN))) {
-                        int nearby = 0;
-                        for (var direction : DIRECTIONS) {
-                            if (collider(pos.relative(direction))) nearby |= 1 << direction.ordinal();
-                        }
-                        boolean solid = collider(pos);
-                        state.onExplosionHit(level, pos, context, this::drop);
-                        if (solid) report(pos, cleared);
-                        for (var direction : DIRECTIONS) {
-                            if ((nearby & (1 << direction.ordinal())) != 0) report(pos.relative(direction), cleared);
-                        }
-                    }
-                }
-                if (index == blocks.size()) fill.addAll(refill.entrySet());
-            } else if (!fill.isEmpty()) {
-                placeFluid(level, fill.removeFirst(), mask);
+        void advance(Consumer<BlockPos> cleared) {
+            if (index < bodyEnd) {
+                breakBlock(cleared, true);
+                if (index == bodyEnd) startImpact();
+            } else if (job.impact != null && !impactStarted) {
+                startImpact();
+            } else if (index < blocks.size()) {
+                breakBlock(cleared, false);
+            } else {
+                placeWater(level, refill.next(), job.mask);
             }
-            return pending();
+        }
+
+        private void breakBlock(Consumer<BlockPos> cleared, boolean body) {
+            BlockPos pos = blocks.get(index++);
+            if (!loaded(level, pos) || !level.getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING)
+                    || !body && !job.mask.test(pos)) return;
+            var state = level.getBlockState(pos);
+            if (state != initial[index - 1] || state.isAir() || state.liquid()
+                    || pos.equals(job.obsidian) && !state.is(Blocks.OBSIDIAN)) return;
+            int nearby = 0;
+            for (var direction : DIRECTIONS) {
+                if (collider(pos.relative(direction))) nearby |= 1 << direction.ordinal();
+            }
+            boolean solid = collider(pos);
+            state.onExplosionHit(level, pos, context, this::drop);
+            if (solid) report(pos, cleared);
+            for (var direction : DIRECTIONS) {
+                if ((nearby & (1 << direction.ordinal())) != 0) report(pos.relative(direction), cleared);
+            }
+        }
+
+        private void startImpact() {
+            // Spawn plot drops while Sable can still project them into the world.
+            flushDrops();
+            debris.next = removed.size();
+            impactStarted = true;
+            job.impact.finishBody.run();
+            affectEntities(level, context, job.point, job.power, impactEntities);
+            impactEntities = null;
+            job.impact.announce.run();
+        }
+
+        boolean finishDebris(BooleanSupplier timeLeft) {
+            return debris == null || debris.finish(removed, timeLeft);
         }
 
         private boolean collider(BlockPos pos) {
@@ -479,26 +552,99 @@ public final class StormBlast {
         }
     }
 
+    private static final class CraterDebris {
+        final Job job;
+        final LongSet rejected;
+        final LongOpenHashSet seen = new LongOpenHashSet();
+        final BlockPos.MutableBlockPos surface = new BlockPos.MutableBlockPos();
+        int next;
+        int face;
+
+        CraterDebris(Job job, LongSet rejected) {
+            this.job = job;
+            this.rejected = rejected;
+        }
+
+        boolean finish(List<BlockPos> removed, BooleanSupplier timeLeft) {
+            if (next == removed.size()) return true;
+            if (!timeLeft.getAsBoolean()) return false;
+            if (!permitsTerrain(job.level)) return true;
+            while (next < removed.size() && timeLeft.getAsBoolean()) {
+                BlockPos opening = removed.get(next);
+                if (isOpening(opening)) {
+                    do {
+                        decorate(opening, CRATER_FACES[face++]);
+                    } while (face < CRATER_FACES.length && timeLeft.getAsBoolean());
+                    if (face < CRATER_FACES.length) return false;
+                }
+                face = 0;
+                next++;
+            }
+            return next == removed.size();
+        }
+
+        private boolean isOpening(BlockPos opening) {
+            ServerLevel level = job.level;
+            if (!loaded(level, opening) || !job.mask.test(opening)) return false;
+            var state = level.getBlockState(opening);
+            return state.isAir() || isWater(state);
+        }
+
+        private void decorate(BlockPos opening, Direction direction) {
+            surface.setWithOffset(opening, direction);
+            long key = surface.asLong();
+            if (!seen.add(key) || rejected.contains(key)) return;
+            BlockState fragment = craterFragment(surface, job.point, job.power, job.impact.debrisSeed);
+            ServerLevel level = job.level;
+            if (fragment == null || !loaded(level, surface) || !job.mask.test(surface)) return;
+            var ground = level.getBlockState(surface);
+            if (isCraterGround(ground) && ground.getFluidState().isEmpty() && !ground.hasBlockEntity()
+                    && ground.getDestroySpeed(level, surface) >= 0 && ground.isCollisionShapeFullBlock(level, surface)) {
+                level.setBlockAndUpdate(surface.immutable(), fragment);
+            }
+        }
+    }
+
+    static BlockState craterFragment(BlockPos pos, Vec3 impact, float power, long seed) {
+        double distance = Math.sqrt(pos.distToCenterSqr(impact.x, impact.y, impact.z));
+        double chance = .25 - .20 * Math.min(1, distance / (power * 1.75));
+        long sample = HashCommon.murmurHash3(seed ^ pos.asLong());
+        if ((sample >>> 32) * 0x1.0p-32 >= chance) return null;
+        return (sample & 0xFFFF_FFFFL) < 0xC000_0000L
+                ? Blocks.SMOOTH_BASALT.defaultBlockState() : Blocks.CALCITE.defaultBlockState();
+    }
+
+    private static boolean isCraterGround(BlockState state) {
+        return state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.BASE_STONE_NETHER)
+                || state.is(BlockTags.DIRT) || state.is(BlockTags.SAND) || state.is(BlockTags.TERRACOTTA)
+                || state.is(Blocks.GRAVEL) || state.is(Blocks.SANDSTONE) || state.is(Blocks.RED_SANDSTONE)
+                || state.is(Blocks.END_STONE);
+    }
+
     private record FluidHead(BlockPos pos, FluidState fluid) {}
 
-    private static void placeFluid(ServerLevel level, Map.Entry<BlockPos, FluidState> entry, Predicate<BlockPos> mask) {
+    private static boolean isWater(BlockState state) {
+        return state.liquid() && state.getFluidState().is(FluidTags.WATER);
+    }
+
+    private static void placeWater(ServerLevel level, Map.Entry<BlockPos, FluidState> entry, Predicate<BlockPos> mask) {
         BlockPos pos = entry.getKey();
         if (loaded(level, pos) && level.isEmptyBlock(pos) && mask.test(pos)
                 && level.getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING))
             level.setBlockAndUpdate(pos, entry.getValue().createLegacyBlock());
     }
 
-    private static Map<BlockPos, FluidState> fluids(ServerLevel level, List<BlockPos> cells, LongSet approved,
-                                                    Predicate<BlockPos> mask, boolean waterOnly) {
+    private static Map<BlockPos, FluidState> waterRefill(ServerLevel level, List<BlockPos> cells, LongSet approved,
+                                                         Predicate<BlockPos> mask) {
         if (approved.isEmpty()) return Map.of();
         var seeds = new ArrayList<FluidHead>();
         var seenSeeds = new LongOpenHashSet();
         for (var cell : cells) for (var direction : DIRECTIONS) {
             BlockPos pos = cell.relative(direction);
             if (!seenSeeds.add(pos.asLong()) || !loaded(level, pos)) continue;
-            var fluid = level.getFluidState(pos);
-            if (fluid.isSource() && (fluid.is(FluidTags.WATER) || !waterOnly && fluid.is(FluidTags.LAVA))
-                    && level.getBlockState(pos).liquid()) seeds.add(new FluidHead(pos, fluid));
+            var state = level.getBlockState(pos);
+            var fluid = state.getFluidState();
+            if (fluid.isSource() && isWater(state)) seeds.add(new FluidHead(pos, fluid));
         }
         if (seeds.isEmpty()) return Map.of();
         seeds.sort(Comparator.comparingInt((FluidHead source) -> source.pos.getY()).reversed());
@@ -515,8 +661,7 @@ public final class StormBlast {
                             || seen.contains(neighbor.asLong()) || !loaded(level, neighbor) || !mask.test(neighbor)) continue;
                     var state = level.getBlockState(neighbor);
                     boolean cavity = approved.contains(neighbor.asLong());
-                    if (!cavity && (waterOnly ? !state.liquid() || !state.getFluidState().is(FluidTags.WATER)
-                            : state.getFluidState().getType() != seed.fluid.getType())) continue;
+                    if (!isWater(state) && (!cavity || state.liquid())) continue;
                     seen.add(neighbor.asLong());
                     if (cavity) refill.put(neighbor, seed.fluid);
                     queue.addLast(neighbor);

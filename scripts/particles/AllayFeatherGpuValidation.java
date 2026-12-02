@@ -211,6 +211,45 @@ public class AllayFeatherGpuValidation extends ModelPopulationGpuValidation {
         var unique=new HashSet<String>();for(int i=0;i<MAX_REQUESTS;i++){int b=i*16;check(requested.getInt(b+12)==1,"retained request initialized");check(unique.add(requested.getInt(b)+":"+requested.getInt(b+4)+":"+requested.getInt(b+8)),"retained requests unique");}
         check(requested.getInt(MAX_REQUESTS*16)==0x12345678,"request overflow does not write beyond retained capacity");
     }}
+    static void stormBlastDisturbance(){
+        try (var q = new FeatherFixture(1024)) {
+            int blast = GL20.glGetUniformLocation(q.tools, "uStormBlasts[0]");
+            GL41.glProgramUniform4f(q.tools, blast, 2, 1.003f, 2, 5);
+            ui(q.tools, "uStormBlastCount", 1);
+            float previousLift = Float.POSITIVE_INFINITY;
+            for (float distance : new float[]{0, 6, 9, 10, 11}) {
+                q.clear();
+                q.simulate(one(2 + distance, 1.003f, 2, 1, true), 1, .05f);
+                q.lists(1);
+                q.ground();
+                var feather = read(q.output, 64);
+                check((feather.getFloat(12) > 0) == (distance < 10), "StormBlast radius at distance " + distance);
+                if (distance < 10) {
+                    float lift = feather.getFloat(20);
+                    check(lift > 0 && lift < previousLift, "StormBlast lift falls off with distance");
+                    if (distance > 0) check(feather.getFloat(16) > 0, "StormBlast pushes outward");
+                    previousLift = lift;
+                }
+            }
+
+            q.clear();
+            q.simulate(one(8, 2, 2, 1, false), 1, .05f);
+            var airborne = read(q.output, 64);
+            q.lists(1);
+            check(q.metadata().getInt(8) == 0, "airborne feather stays out of the ground pass");
+            q.ground();
+            var afterBlast = read(q.output, 64);
+            for (int offset = 16; offset <= 24; offset += 4)
+                near(afterBlast.getFloat(offset), airborne.getFloat(offset), 0, "StormBlast leaves airborne velocity alone");
+
+            q.floor(false);
+            q.clear();
+            q.simulate(one(8, 1.003f, 2, 1, true), 1, .05f);
+            q.lists(1);
+            q.ground();
+            check(read(q.output, 64).getFloat(20) > 0, "StormBlast lifts a feather whose support was removed");
+        }
+    }
     static void starfallBloomDisturbance(){
         for(int mode=0;mode<4;mode++)try(var q=new FeatherFixture(1024);var star=new StarfallGpuBuffers()){
             // Exercise both confirmed transition branches, absent ground and disabled feather work.
@@ -621,7 +660,7 @@ public class AllayFeatherGpuValidation extends ModelPopulationGpuValidation {
         try(var errors=GLFWErrorCallback.createPrint(System.err)){
             runBenchmark=Arrays.asList(args).contains("--benchmark");errors.set();long window=GpuValidationSupport.open(64,64,"Allay feather validation",true);check(window!=0,"GL context");
             try{GL30.glBindVertexArray(GL30.glGenVertexArrays());System.out.println(GL11.glGetString(GL11.GL_RENDERER));
-                com.mojang.blaze3d.systems.RenderSystem.initRenderThread();productionOwnership();try(var stress=new FeatherFixture(65536)){stress.modelImpact();}manualLifecycle();if(!Arrays.asList(args).contains("--manual-only")){appearance();behavior();starfallBloomDisturbance();groundSupportAndNativeImpact();landingDisplay();paletteDistribution();surfaceAndGold();hybridSurface();surfaceSnapshots();manualGold();radialDensity();goldDrawing();vertex();spriteVertices();}if(runBenchmark){benchmark();benchmarkGoldEmission();benchmarkHybridSurface();}check(GL11.glGetError()==0,"GL errors");System.out.println("Allay feather GPU: "+checks+" assertions passed");
+                com.mojang.blaze3d.systems.RenderSystem.initRenderThread();productionOwnership();try(var stress=new FeatherFixture(65536)){stress.modelImpact();}manualLifecycle();if(!Arrays.asList(args).contains("--manual-only")){appearance();behavior();stormBlastDisturbance();starfallBloomDisturbance();groundSupportAndNativeImpact();landingDisplay();paletteDistribution();surfaceAndGold();hybridSurface();surfaceSnapshots();manualGold();radialDensity();goldDrawing();vertex();spriteVertices();}if(runBenchmark){benchmark();benchmarkGoldEmission();benchmarkHybridSurface();}check(GL11.glGetError()==0,"GL errors");System.out.println("Allay feather GPU: "+checks+" assertions passed");
             }finally{GpuValidationSupport.close(window);}
         }
     }

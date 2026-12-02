@@ -8,6 +8,8 @@ layout(std430,binding=18) readonly buffer Players {vec4 data[];} players;
 layout(std430,binding=0) readonly buffer NativeImpacts {vec4 rows[];} nativeImpacts;
 layout(std430,binding=2) readonly buffer FeatherSupport {ivec4 rows[];} featherSupport;
 uniform uint uPhase,uPlayerCount,uMovementBase,uImpactCount;
+uniform uint uStormBlastCount;
+uniform vec4 uStormBlasts[CMI_FEATHER_MAX_BLASTS_PER_STEP];
 uniform bool uFeatherSupport;
 uint cmiSupportTag(ivec3 block){
     if(!uFeatherSupport)return 0u;
@@ -44,8 +46,13 @@ void main(){
     int page=cmiStormPage(section);
     bool known=page!=-1,supported=page==-3||(page>=0&&cmiStormSolidInPage(support,page));
     vec3 lift=supported&&p3.x*20.>=float((tag>>4u)&2047u)?cmiFeatherLift(p0.xyz):vec3(0);
-    if(known&&(!supported||lift.y>0.)){
-        p0.w=abs(p0.w);p1.xyz=lift;p1.w-=(p2.z+p2.w*(p3.x+.05))*p3.x;
+    // A blast can lift a resting feather even when its support was just cleared.
+    for(uint i=0u;i<uStormBlastCount;i++){
+        vec4 blast=uStormBlasts[i];
+        lift+=cmiFeatherRadialLift(p0.xyz-blast.xyz,2.*blast.w,min(blast.w,3.5));
+    }
+    if(lift.y>0.||(known&&!supported)){
+        p0.w=abs(p0.w);p1.xyz=lift.y>3.5?lift*(3.5/lift.y):lift;p1.w-=(p2.z+p2.w*(p3.x+.05))*p3.x;
         tag=(tag&0x3000fu)|(uint(ceil((p3.x+.5)*20.))<<4u);
     }else if(supported)tag=(tag&~leafAttachment)|cmiSupportTag(support);
     // Unknown collision coverage keeps the settled pose and attachment. The draw

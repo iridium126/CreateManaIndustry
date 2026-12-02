@@ -61,6 +61,12 @@ void cmiFeatherDisturb(vec3 position,float strength){
         atomicMax(CMI_FEATHER_WORD(19),key.x);atomicMax(CMI_FEATHER_WORD(20),key.y);atomicMax(CMI_FEATHER_WORD(21),key.z);return;
     }
 }
+vec3 cmiFeatherRadialLift(vec3 delta,float radius,float strength){
+    vec3 offset=delta/radius;
+    float distanceSquared=dot(offset,offset);
+    if(distanceSquared<1.)return vec3(offset.x*1.3,1.,offset.z*1.3)*(strength*(1.-distanceSquared));
+    return vec3(0.);
+}
 vec3 cmiFeatherLift(vec3 position){
     if(CMI_FEATHER_WORD(15)==0)return vec3(0);ivec3 key=ivec3(floor(position/2.));
     if(any(lessThan(key,ivec3(CMI_FEATHER_WORD(16),CMI_FEATHER_WORD(17),CMI_FEATHER_WORD(18))-1))||any(greaterThan(key,ivec3(CMI_FEATHER_WORD(19),CMI_FEATHER_WORD(20),CMI_FEATHER_WORD(21))+1)))return vec3(0);
@@ -70,10 +76,10 @@ vec3 cmiFeatherLift(vec3 position){
         for(uint probe=0u;probe<8u;probe++){
             uint row=CMI_FEATHER_IMPULSES+((hash+probe)&16383u)*8u;int state=CMI_FEATHER_WORD(row);if(state==0)break;
             if(state!=2||any(notEqual(ivec3(CMI_FEATHER_WORD(row+1u),CMI_FEATHER_WORD(row+2u),CMI_FEATHER_WORD(row+3u)),cell)))continue;
-            vec3 d=position-vec3(intBitsToFloat(CMI_FEATHER_WORD(row+4u)),intBitsToFloat(CMI_FEATHER_WORD(row+5u)),intBitsToFloat(CMI_FEATHER_WORD(row+6u)));float q=dot(d,d);
-            if(q<4.){float force=intBitsToFloat(CMI_FEATHER_WORD(row+7u))*(1.-q/4.);lift+=vec3(d.x*.65,1.,d.z*.65)*force;}break;
+            vec3 center=vec3(intBitsToFloat(CMI_FEATHER_WORD(row+4u)),intBitsToFloat(CMI_FEATHER_WORD(row+5u)),intBitsToFloat(CMI_FEATHER_WORD(row+6u)));
+            lift+=cmiFeatherRadialLift(position-center,2.,intBitsToFloat(CMI_FEATHER_WORD(row+7u)));break;
         }
     }
-    return lift.y>3.5?lift*(3.5/lift.y):lift;
+    return lift;
 }
 #endif

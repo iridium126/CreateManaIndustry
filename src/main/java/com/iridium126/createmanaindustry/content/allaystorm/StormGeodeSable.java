@@ -61,6 +61,11 @@ public final class StormGeodeSable {
                     .getClass().getName().endsWith(".RapierPhysicsPipeline");
     }
 
+    static boolean inPlot(ServerLevel level, BlockPos pos) {
+        var container = SubLevelContainer.getContainer(level);
+        return container != null && container.inBounds(pos);
+    }
+
     static Body assemble(ServerLevel level, BlockPos anchor, java.util.List<BlockPos> blocks) {
         var min = new BlockPos.MutableBlockPos(anchor.getX(), anchor.getY(), anchor.getZ());
         var max = new BlockPos.MutableBlockPos(anchor.getX(), anchor.getY(), anchor.getZ());

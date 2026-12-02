@@ -77,7 +77,7 @@ public final class StormGeodeSableGameTests {
         runSable(helper);
     }
 
-    @GameTest(template = "storm_combat_test", timeoutTicks = 420)
+    @GameTest(template = "storm_combat_test", batch = "storm_geode_impact", timeoutTicks = 420)
     public static void geodeLaunchIgnoresItsOwnShellAndExplodesOnTerrain(GameTestHelper helper) {
         if (!CreateManaIndustry.SABLE_ACTIVE) {
             helper.assertTrue(!REQUIRE_TERRAIN_FILTER && !EXPECT_TERRAIN_FALLBACK, "The Sable runtime fixture was not loaded");
@@ -135,10 +135,23 @@ public final class StormGeodeSableGameTests {
         var frames = new ArrayList<StormGeodePackets.Frame>();
         double[] clearanceAtCarry = {Double.NaN};
         var terrainEnabledAtCarry = new AtomicBoolean();
+        var launchedBody = new java.util.concurrent.atomic.AtomicReference<StormGeodeSable.Body>();
+        Vec3[] lastPosition = {null};
+        Vec3[] contact = {null};
         helper.succeedWhen(() -> {
+            var current = launchedBody.get();
+            if (current != null && !current.removed()) {
+                lastPosition[0] = current.position();
+                if (current.impact != null) contact[0] = current.impact;
+            }
             geodes.tick(storm, center.add(0, 16, 0), List.of(player), false, reserved, (member, point, margin) -> {},
                     rings, ids::incrementAndGet, frame -> {
                         frames.add(frame);
+                        if (frame.phase() == StormGeodePackets.LAUNCH)
+                            launchedBody.set(StormGeodeSable.find(level, frame.body()));
+                        if (frame.phase() == StormGeodePackets.IMPACT)
+                            helper.assertTrue(StormGeodeSable.find(level, frame.body()) == null,
+                                    "The Sable body was still registered when the impact was announced");
                         if (frame.phase() == StormGeodePackets.LIFT)
                             helper.assertTrue(Math.abs(frame.lowerSeatOpenY() - frame.center().y - 5) < .001,
                                     "Lower seats did not latch the takeoff height plus five blocks");
@@ -156,7 +169,8 @@ public final class StormGeodeSableGameTests {
                     });
             var phases = frames.stream().map(StormGeodePackets.Frame::phase).toList();
             int impactIndex = phases.indexOf(StormGeodePackets.IMPACT);
-            helper.assertTrue(impactIndex >= 0, "No impact after phases " + phases);
+            helper.assertTrue(impactIndex >= 0, "No impact after phases " + phases + ", last position "
+                    + lastPosition[0] + ", contact " + contact[0]);
             helper.assertTrue(phases.subList(0, impactIndex + 1).equals(List.of(StormGeodePackets.GATHER, StormGeodePackets.LIFT,
                     StormGeodePackets.CARRY, StormGeodePackets.LAUNCH, StormGeodePackets.IMPACT)),
                     "Unexpected geode lifecycle " + phases);
@@ -207,14 +221,14 @@ public final class StormGeodeSableGameTests {
         lifting.retain(true);
         obstacle.retain(true);
         resting.retain(true);
-        setObstacleFrozen(level, obstacle.id(), true);
+        SableFixture.setObstacleFrozen(level, obstacle.id(), true);
         lifting.control = step -> {
             var change = new Vec3(0, 6, 0).subtract(lifting.velocity()).scale(3.25);
             step.impulse(change.subtract(step.gravity).scale(step.dt));
         };
         Runnable cleanup = () -> {
             lifting.remove();
-            setObstacleFrozen(level, obstacle.id(), false);
+            SableFixture.setObstacleFrozen(level, obstacle.id(), false);
             obstacle.remove();
             resting.remove();
             if (forced) level.setChunkForced(chunk.x, chunk.z, false);
@@ -262,12 +276,6 @@ public final class StormGeodeSableGameTests {
             }
             helper.succeed();
         });
-    }
-
-    private static void setObstacleFrozen(ServerLevel level, UUID id, boolean frozen) {
-        var sub = (ServerSubLevel) SubLevelContainer.getContainer(level).getSubLevel(id);
-        if (frozen) RiftSableFreeze.lock(sub);
-        else RiftSableFreeze.unlock(sub, false);
     }
 
     @GameTest(template = "storm_combat_test", timeoutTicks = 360)
@@ -350,14 +358,7 @@ public final class StormGeodeSableGameTests {
         var added = body.plotAnchor().above();
         level.setBlock(removed, Blocks.AIR.defaultBlockState(), 3);
         level.setBlock(added, Blocks.GOLD_BLOCK.defaultBlockState(), 3);
-        var container = SubLevelContainer.getContainer(level);
-        var sub = (ServerSubLevel) container.getSubLevel(body.id());
-        var saved = SubLevelSerializer.fromData(SubLevelSerializer.toData(sub, List.of()).fullTag().copy());
-        body.remove();
-        container.processSubLevelRemovals();
-        var reloaded = SubLevelSerializer.fullyLoad(level, saved);
-        helper.assertTrue(reloaded != null, "Sable could not reload the saved geode");
-        var newBody = StormGeodeSable.find(level, reloaded.getUniqueId());
+        var newBody = SableFixture.reload(helper, level, body);
         var current = newBody.blocks();
         helper.assertTrue(current.contains(chest) && current.contains(added) && !current.contains(removed),
                 "The reloaded plot inventory ignored block changes");
@@ -379,15 +380,8 @@ public final class StormGeodeSableGameTests {
         level.setBlock(origin.south(), Blocks.AMETHYST_BLOCK.defaultBlockState(), 3);
         var body = StormGeodeSable.assemble(level, origin, List.of(origin, origin.east(), origin.south()));
         body.retain(true);
-        var container = SubLevelContainer.getContainer(level);
-        var sub = (ServerSubLevel) container.getSubLevel(body.id());
         var moved = body.position().add(2, 0, -2);
-        var turn = new org.joml.Quaterniond().rotationY(Math.PI / 2);
-        var point = new org.joml.Vector3d(moved.x, moved.y, moved.z);
-        container.physicsSystem().getPipeline().teleport(sub, point, turn);
-        sub.logicalPose().position().set(point);
-        sub.logicalPose().orientation().set(turn);
-        sub.updateLastPose();
+        SableFixture.teleport(level, body.id(), moved);
 
         var tag = new net.minecraft.nbt.CompoundTag();
         tag.putLong("Origin", origin.asLong());
@@ -431,6 +425,37 @@ public final class StormGeodeSableGameTests {
             geodes.unload();
             body.remove();
         });
+    }
+
+    // The GameTest registry loads the outer class even when Sable is absent.
+    private static final class SableFixture {
+        static void setObstacleFrozen(ServerLevel level, UUID id, boolean frozen) {
+            var sub = (ServerSubLevel) SubLevelContainer.getContainer(level).getSubLevel(id);
+            if (frozen) RiftSableFreeze.lock(sub);
+            else RiftSableFreeze.unlock(sub, false);
+        }
+
+        static StormGeodeSable.Body reload(GameTestHelper helper, ServerLevel level, StormGeodeSable.Body body) {
+            var container = SubLevelContainer.getContainer(level);
+            var sub = (ServerSubLevel) container.getSubLevel(body.id());
+            var saved = SubLevelSerializer.fromData(SubLevelSerializer.toData(sub, List.of()).fullTag().copy());
+            body.remove();
+            container.processSubLevelRemovals();
+            var reloaded = SubLevelSerializer.fullyLoad(level, saved);
+            helper.assertTrue(reloaded != null, "Sable could not reload the saved geode");
+            return StormGeodeSable.find(level, reloaded.getUniqueId());
+        }
+
+        static void teleport(ServerLevel level, UUID id, Vec3 moved) {
+            var container = SubLevelContainer.getContainer(level);
+            var sub = (ServerSubLevel) container.getSubLevel(id);
+            var turn = new org.joml.Quaterniond().rotationY(Math.PI / 2);
+            var point = new org.joml.Vector3d(moved.x, moved.y, moved.z);
+            container.physicsSystem().getPipeline().teleport(sub, point, turn);
+            sub.logicalPose().position().set(point);
+            sub.logicalPose().orientation().set(turn);
+            sub.updateLastPose();
+        }
     }
 
     @GameTest(template = "storm_combat_test", timeoutTicks = 160)

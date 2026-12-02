@@ -243,6 +243,7 @@ public final class ParticlePrograms {
                 "GROUND",com.iridium126.createmanaindustry.client.particles.emitter.AllayFeatherLayout.GROUND,
                 "VISIBLE",com.iridium126.createmanaindustry.client.particles.emitter.AllayFeatherLayout.VISIBLE,
                 "IMPULSES",com.iridium126.createmanaindustry.client.particles.emitter.AllayFeatherLayout.IMPULSES,
+                "MAX_BLASTS_PER_STEP",com.iridium126.createmanaindustry.client.particles.emitter.AllayFeatherLayout.MAX_BLASTS_PER_STEP,
                 "REQUEST_HASH",com.iridium126.createmanaindustry.client.particles.emitter.AllayFeatherLayout.REQUEST_HASH,
                 "REQUESTS",com.iridium126.createmanaindustry.client.particles.emitter.AllayFeatherLayout.REQUESTS);
         featherConstants.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry->sb.append("#define CMI_FEATHER_").append(entry.getKey()).append(' ').append(entry.getValue()).append("u\n"));

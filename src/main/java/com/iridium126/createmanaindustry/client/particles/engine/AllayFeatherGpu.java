@@ -7,6 +7,7 @@ import com.iridium126.createmanaindustry.client.allaystorm.lod.StormLodClient;
 import com.iridium126.createmanaindustry.client.particles.emitter.*;
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers;
 import com.iridium126.createmanaindustry.content.allaystorm.StormIdentity;
+import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormBlastImpulsePacket;
 import com.iridium126.createmanaindustry.infrastructure.config.ClientConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Camera;
@@ -29,9 +30,11 @@ public final class AllayFeatherGpu implements AutoCloseable {
     private final Set<StormCollisionPages.Section> prewarmKeys=new LinkedHashSet<>();
     private final Set<Integer> armedPrograms=new HashSet<>();
     private final ArrayDeque<float[]> nativeImpacts=new ArrayDeque<>();
+    private final ArrayDeque<ClientboundStormBlastImpulsePacket> blasts = new ArrayDeque<>();
     private StormIdentity nativeImpactIdentity;
     private ByteBuffer nativeImpactUpload;
     private int nativeImpactBuffer,stagedNativeImpacts;
+    private int stagedBlasts;
     private FeatherLeafDisplayGpu leafDisplay;
     private int displayBuffer;
     private int bank,candidate,featherId=-1,goldId=-1,spawn,goldSpawn,frames;
@@ -173,13 +176,26 @@ public final class AllayFeatherGpu implements AutoCloseable {
     }
     public void ground(){
         stagedNativeImpacts=0;
+        stagedBlasts=0;
         if(!hasFeathers()||!Objects.equals(nativeImpactIdentity,AllayStormRuntime.INSTANCE.identity()))nativeImpacts.clear();
-        if(!hasFeathers())return;int p=ParticlePrograms.INSTANCE.featherTools();com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(p);bind(p);
+        if (!hasFeathers()) {
+            blasts.clear();
+            return;
+        }
+        int p=ParticlePrograms.INSTANCE.featherTools();com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(p);bind(p);
         ParticleBuffers.INSTANCE.bindParticleWrite(1);StormCollisionRuntime.bindCurrent(p);
         FeatherSupportGpu.INSTANCE.bind(p,Minecraft.getInstance()==null?null:Minecraft.getInstance().level);
         publishNativeImpacts(p);
         setUIntUniform(p,"uPhase",0);com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.dispatchCompute(1,1,1);barrier();
         setUIntUniform(p,"uPhase",2);
+        for (var blast : blasts) {
+            if (stagedBlasts == MAX_BLASTS_PER_STEP) break;
+            var center = blast.center();
+            uniform4f(p, loc(p, "uStormBlasts[" + stagedBlasts + "]"),
+                    (float) center.x, (float) center.y, (float) center.z, blast.power());
+            stagedBlasts++;
+        }
+        setUIntUniform(p, "uStormBlastCount", stagedBlasts);
         try{
             GpuBindings.bind(GL43.GL_DISPATCH_INDIRECT_BUFFER,buffer());com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.dispatchComputeIndirect(offset(candidate)+8L*4);barrier();
         }finally{
@@ -187,6 +203,11 @@ public final class AllayFeatherGpu implements AutoCloseable {
             // Grid head words are particle indices, never valid dispatch dimensions.
             ParticleBuffers.INSTANCE.bindDispatch();
         }
+    }
+    public void acceptBlast(ClientboundStormBlastImpulsePacket blast) {
+        var level = Minecraft.getInstance().level;
+        if (level != null && world == level && hasFeathers() && level.dimension().location().equals(blast.dimension()))
+            blasts.addLast(blast);
     }
     public void acceptNativeImpacts(StormIdentity identity,float[] rows){
         if(!hasFeathers()||rows.length==0)return;
@@ -217,6 +238,8 @@ public final class AllayFeatherGpu implements AutoCloseable {
     public void commit(long nextGeneration){
         for(int i=0;i<stagedNativeImpacts;i++)nativeImpacts.removeFirst();
         stagedNativeImpacts=0;
+        for (int i = 0; i < stagedBlasts; i++) blasts.removeFirst();
+        stagedBlasts = 0;
         FeatherSupportGpu.INSTANCE.commit();
         if(enabled){bank=candidate;generation=nextGeneration;}
         if(candidateBirth){lastCreationGeneration=nextGeneration;mayFeathers=true;}
@@ -292,7 +315,10 @@ public final class AllayFeatherGpu implements AutoCloseable {
         com.mojang.blaze3d.systems.RenderSystem.enableDepthTest();com.mojang.blaze3d.systems.RenderSystem.depthMask(true);com.mojang.blaze3d.systems.RenderSystem.disableBlend();GL11.glDisable(GL11.GL_CULL_FACE);
         ParticleBuffers.INSTANCE.bindVao();GpuBindings.bind(GL40.GL_DRAW_INDIRECT_BUFFER,drawBuffer());GpuBindings.prepareStorage();GL40.glDrawArraysIndirect(GL11.GL_TRIANGLES,drawOffset()+11L*4);GL11.glEnable(GL11.GL_CULL_FACE);
     }
-    public void reset(){clearDisplay();StormCollisionRuntime.releaseFeathers();surface.reset();FeatherSupportGpu.INSTANCE.reset();mayFeathers=mayGold=manual=manualGold=enabled=candidateBirth=candidateGoldBirth=nativeDrawn=false;spawn=goldSpawn=0;remainder=candidateRemainder=goldRemainder=candidateGoldRemainder=0;lastCreationGeneration=lastGoldCreationGeneration=generation=0;warmRadius=-1;prewarmTick=Long.MIN_VALUE;frames=0;world=null;warmX=warmY=warmZ=warmLow=Integer.MAX_VALUE;prewarmKeys.clear();requests.clear();nativeImpacts.clear();nativeImpactIdentity=null;stagedNativeImpacts=0;}
+    public void reset(){clearDisplay();StormCollisionRuntime.releaseFeathers();surface.reset();FeatherSupportGpu.INSTANCE.reset();mayFeathers=mayGold=manual=manualGold=enabled=candidateBirth=candidateGoldBirth=nativeDrawn=false;spawn=goldSpawn=0;remainder=candidateRemainder=goldRemainder=candidateGoldRemainder=0;lastCreationGeneration=lastGoldCreationGeneration=generation=0;warmRadius=-1;prewarmTick=Long.MIN_VALUE;frames=0;world=null;warmX=warmY=warmZ=warmLow=Integer.MAX_VALUE;prewarmKeys.clear();requests.clear();nativeImpacts.clear();nativeImpactIdentity=null;stagedNativeImpacts=0;
+        blasts.clear();
+        stagedBlasts = 0;
+    }
     @Override public void close(){
         state[0]=state[1]=0;reset();armedPrograms.clear();featherId=goldId=-1;surface.close();FeatherSupportGpu.INSTANCE.close();
         if(leafDisplay!=null){leafDisplay.close();leafDisplay=null;}
