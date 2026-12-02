@@ -10,7 +10,8 @@ public final class ParticleAtlasLayout {
         }
     }
     public static final int SPRITE_WIDTH=32,SPRITE_HEIGHT=27,SPRITE_FRAMES=23;
-    public static final int ALLAY_WIDTH=64,ALLAY_HEIGHT=64,ALLAY_FRAMES=7,ALLAY_MAX_MIP=4;
+    public static final int ALLAY_WIDTH=64,ALLAY_HEIGHT=64,ALLAY_FRAMES=8,ALLAY_MAX_MIP=4;
+    public static final int ALLAY_LOD1_BODY=7;
     public static final int FEATHER_FRAMES=36;
     private static final Rect[] SPRITES=new Rect[SPRITE_FRAMES],MODELS=new Rect[ALLAY_FRAMES],FEATHERS=new Rect[FEATHER_FRAMES];
     static {
@@ -20,6 +21,7 @@ public final class ParticleAtlasLayout {
         MODELS[0]=new Rect(0,0,32,32);
         for(int tier=1;tier<=4;tier++)MODELS[tier]=new Rect(32+((tier-1)%2)*16,((tier-1)/2)*16,16,16);
         MODELS[5]=new Rect(0,32,16,16);MODELS[6]=new Rect(16,32,16,16);
+        MODELS[ALLAY_LOD1_BODY]=new Rect(0,48,16,16);
         // Six columns x six rows: three palettes, native 3x3 sources and one-pixel gutters.
         for(int i=0;i<FEATHER_FRAMES;i++)FEATHERS[i]=new Rect(33+(i%6)*5,33+(i/6)*5,3,3);
     }
@@ -37,6 +39,8 @@ public final class ParticleAtlasLayout {
     public static String shaderPrelude() {
         var out=new StringBuilder("#ifndef CMI_PARTICLE_ATLAS_LAYOUT\n#define CMI_PARTICLE_ATLAS_LAYOUT\n");
         out.append("const vec2 CMI_ALLAY_INV_SIZE=1.0/vec2(").append(ALLAY_WIDTH).append(".0,").append(ALLAY_HEIGHT).append(".0);\n");
+        var lodBody=MODELS[ALLAY_LOD1_BODY];
+        out.append("const vec2 CMI_LOD_BODY_ORIGIN_PX=vec2(").append(lodBody.x).append(".0,").append(lodBody.y).append(".0);\n");
         rects(out,"CMI_SPRITE_RECTS",SPRITES,SPRITE_WIDTH,SPRITE_HEIGHT);
         rects(out,"CMI_FEATHER_RECTS",FEATHERS,ALLAY_WIDTH,ALLAY_HEIGHT);
         return out.append("#endif\n").toString();

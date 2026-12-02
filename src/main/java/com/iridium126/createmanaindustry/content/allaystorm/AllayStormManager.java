@@ -205,7 +205,7 @@ public final class AllayStormManager {
         Runtime(ServerLevel level) {
             this.level = level;
             terrain = new StormTerrainHeight(level);
-            geodes = new StormGeodeAttack(level, terrain);
+            geodes = new StormGeodeAttack(level);
         }
     }
 

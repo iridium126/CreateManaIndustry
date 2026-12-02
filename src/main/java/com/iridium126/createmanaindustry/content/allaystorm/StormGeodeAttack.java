@@ -29,7 +29,7 @@ import net.minecraft.world.phys.Vec3;
 final class StormGeodeAttack {
     private static final int MAX_TICKETS = 32, CACHE_SIZE = 4096;
     private static final long GATHER_TIMEOUT = 3600, FLIGHT_TIMEOUT = 300;
-    private static final long LIFT_TIMEOUT = 1200, ORBIT_ACQUISITION_TIMEOUT = 1200, ORBIT_RECOVERY_GRACE = 100;
+    private static final long LIFT_TIMEOUT = 1200, ORBIT_ACQUISITION_TIMEOUT = 1200, ORBIT_RECOVERY_GRACE = 1200;
     static final int CHASE_LIMIT = 256;
     private static final long CHASE_TIMEOUT = 600;
     private static final TicketType<UUID> TICKET = TicketType.create("cmi_storm_geode", UUID::compareTo);
@@ -39,8 +39,6 @@ final class StormGeodeAttack {
     private static final Direction[] SIDES = Direction.values();
 
     private final ServerLevel level;
-    private final StormTerrainHeight terrain;
-    private final boolean ownTerrain;
     private final ArrayList<Site> active = new ArrayList<>();
     private final LinkedHashMap<Long, StormGeodeSeed.Candidate> cache = new LinkedHashMap<>(128, .75f, true);
     private final Map<Long, Long> cooldown = new HashMap<>();
@@ -80,6 +78,7 @@ final class StormGeodeAttack {
 
     static boolean crewReady(int ready, int seats) { return ready * 10 >= seats * 9; }
     static boolean clearOfMouth(double bottom, double mouth) { return bottom > mouth + 1; }
+    static boolean withinOrbit(Vec3 at, Vec3 goal) { return at.distanceToSqr(goal) < 144; }
 
     static BitSet commonArrivals(Set<UUID> observers, Map<UUID, BitSet> reports) {
         BitSet common = null;
@@ -143,12 +142,8 @@ final class StormGeodeAttack {
         return result;
     }
 
-    StormGeodeAttack(ServerLevel level) { this(level, new StormTerrainHeight(level), true); }
-    StormGeodeAttack(ServerLevel level, StormTerrainHeight terrain) { this(level, terrain, false); }
-    private StormGeodeAttack(ServerLevel level, StormTerrainHeight terrain, boolean ownTerrain) {
+    StormGeodeAttack(ServerLevel level) {
         this.level = level;
-        this.terrain = terrain;
-        this.ownTerrain = ownTerrain;
     }
 
     private Work work() { return SERVER_WORK.computeIfAbsent(level.getServer(), unused -> new Work()); }
@@ -162,7 +157,6 @@ final class StormGeodeAttack {
     void tick(AllayStormData storm, Vec3 center, List<ServerPlayer> due, Set<UUID> observers, BitSet reserved,
               StormMemberReturns.Release release, StormRings rings, IntSupplier ids, Consumer<Frame> send) {
         long now = level.getGameTime();
-        terrain.begin(now);
         var identity = StormIdentity.of(level, storm);
         boolean enabled = available();
         if (enabled && now % 20 == 0) {
@@ -176,7 +170,8 @@ final class StormGeodeAttack {
         int first = sites.isEmpty() ? 0 : Math.floorMod(siteCursor++, sites.size());
         for (int offset = 0; offset < sites.size(); offset++) {
             Site site = sites.get((first + offset) % sites.size());
-            boolean allowed = enabled && (storm.active || site.phase == LAUNCH)
+            boolean allowed = enabled && (storm.active || site.phase == LAUNCH || site.phase == IMPACT
+                    || site.phase == CARRY && site.body.impact != null)
                     && (site.phase > GATHER || site.excavated || StormGeodeSeed.inRange(site.center(), center));
             if (!allowed || !site.advance(storm, center, observers, now, identity, reserved, release, rings, ids, send)) {
                 site.end(identity, reserved, release, send);
@@ -184,16 +179,15 @@ final class StormGeodeAttack {
             }
         }
         for (ServerPlayer player : due) {
-            var site = active.stream().filter(candidate -> candidate.phase == CARRY && candidate.orbitReady && candidate.target == null)
+            var site = active.stream().filter(candidate -> candidate.phase == CARRY && candidate.orbitReady
+                            && candidate.target == null && candidate.body.impact == null)
                     .min(Comparator.comparingDouble(candidate -> candidate.center().distanceToSqr(player.position()))).orElse(null);
             if (site != null) site.target = player.getUUID();
         }
-        if (ownTerrain) terrain.submit();
     }
 
     void unload() {
         if (scan != null) scan.cancel(false);
-        if (ownTerrain) terrain.clear();
         for (Site site : active) {
             if (site.surfaceTask != null) site.surfaceTask.cancel(false);
             if (site.routeTask != null) site.routeTask.cancel(false);
@@ -423,6 +417,7 @@ final class StormGeodeAttack {
                         BitSet reserved, StormMemberReturns.Release release, StormRings rings, IntSupplier ids,
                         Consumer<Frame> send) {
             if (closed) return false;
+            if (finishing) return true;
             this.stormCenter = stormCenter;
             stormCount = storm.count;
             stormRadius = AllayStormData.vortexRadius(storm.count);
@@ -439,6 +434,13 @@ final class StormGeodeAttack {
                 }
                 if (body.impact != null && !finishing) impact(identity, send);
                 return finishing || now - launched <= FLIGHT_TIMEOUT;
+            }
+            if (phase == CARRY && body.impact != null) {
+                phase = IMPACT;
+                releaseCrew(reserved, release);
+                send.accept(frame(identity, END, center(), 0, false));
+                impact(identity, send);
+                return true;
             }
             if (phase == 0) return excavate(storm, now, identity, reserved, rings, send);
             reports.keySet().retainAll(observers);
@@ -536,6 +538,7 @@ final class StormGeodeAttack {
                         Math.signum(AllayStormData.vortexOmega(stormRadius, storm.stormSeed)));
                 motionStarted = now;
                 phase = CARRY;
+                body.armed = true;
                 for (int rank = 0; rank < members.length; rank++) if (members[rank] < 0) vacancies.addLast(rank);
                 rosterDirty = true;
                 publishRoster(identity, send);
@@ -583,7 +586,7 @@ final class StormGeodeAttack {
                                     dirtyColumns.add(BlockPos.asLong(block.getX(), 0, block.getZ()));
                                     if (result.removed().isEmpty()) drillRetry.put(block.asLong(), level.getGameTime() + 20);
                                 }
-                            }));
+                            }, drillOrder));
                 }
                 return true;
             }
@@ -856,15 +859,9 @@ final class StormGeodeAttack {
         }
 
         private void physics(StormGeodeSable.Step step) {
-            if (closed || phase == LAUNCH) return;
+            if (closed || body.impact != null || phase == LAUNCH) return;
             Vec3 at = body.position();
             Vec3 velocity = body.velocity();
-            if (target != null) {
-                var player = level.getPlayerByUUID(target);
-                target = null;
-                if (player instanceof ServerPlayer serverPlayer && serverPlayer.isAlive() && !serverPlayer.isSpectator()
-                        && level.canSeeSky(serverPlayer.blockPosition()) && launch(step, serverPlayer, at, velocity)) return;
-            }
             Vec3 goal;
             Vec3 reference = Vec3.ZERO;
             if (phase == LIFT) {
@@ -876,11 +873,13 @@ final class StormGeodeAttack {
                 goal = new Vec3(goal.x, Math.max(approach.y + radius + 3,
                         Math.min(level.getMaxBuildHeight() + 48, goal.y)), goal.z);
                 reference = orbit.offset(elapsed + step.dt).subtract(offset).scale(1 / step.dt);
-                boolean clear = clearOrbit(goal);
-                orbitReady = clear && at.distanceToSqr(goal) < 144;
-                if (!clear) {
-                    goal = new Vec3(at.x, Math.max(at.y, approach.y + radius + 6), at.z);
-                    reference = Vec3.ZERO;
+                orbitReady = withinOrbit(at, goal);
+                if (target != null) {
+                    var player = level.getPlayerByUUID(target);
+                    target = null;
+                    if (orbitReady && player instanceof ServerPlayer serverPlayer && serverPlayer.isAlive()
+                            && !serverPlayer.isSpectator() && level.canSeeSky(serverPlayer.blockPosition())
+                            && launch(step, serverPlayer, at, velocity)) return;
                 }
             }
             var desired = StormGeodeMotion.cap(goal.subtract(at).scale(1.4).add(reference), phase == CARRY ? 13 : 7);
@@ -888,64 +887,22 @@ final class StormGeodeAttack {
             step.impulse(correction.subtract(step.gravity).scale(step.dt));
         }
 
-        private boolean clearOrbit(Vec3 goal) {
-            var chunk = new ChunkPos(BlockPos.containing(goal));
-            if (level.getChunkSource().getChunkNow(chunk.x, chunk.z) != null) {
-                if (level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Mth.floor(goal.x), Mth.floor(goal.z))
-                        > goal.y - radius) return false;
-            } else if (terrain.height(Mth.floor(goal.x), Mth.floor(goal.z)) > goal.y - radius) return false;
-            for (Site other : active) if (other != this && other.body != null && other.id < id && other.phase != LAUNCH) {
-                double distance = radius + other.radius + 3;
-                if (other.body.position().distanceToSqr(goal) < distance * distance) return false;
-            }
-            return true;
-        }
-
         private boolean launch(StormGeodeSable.Step step, ServerPlayer player, Vec3 at, Vec3 currentVelocity) {
-            Vec3 target = player.position();
-            if (!StormAttackKind.GEODE.withinRange(target.x, target.z, stormCenter.x, stormCenter.z, stormCount))
+            Vec3 feet = player.position();
+            if (!StormAttackKind.GEODE.withinRange(feet.x, feet.z, stormCenter.x, stormCenter.z, stormCount))
                 return false;
-            var aim = target.add(0, Math.max(1, at.y - body.bounds().minY + .25), 0);
-            for (double seconds = 2; seconds <= 10; seconds += .75) {
-                var shot = StormGeodeMotion.solve(at, aim, step.gravity, step.drag, step.dt, seconds, 72);
-                if (shot == null || obstructed(shot, at)) continue;
-                phase = LAUNCH;
-                launched = level.getGameTime();
-                body.armed = true;
-                body.control = null;
-                step.impulse(shot.velocity().subtract(currentVelocity));
-                saveBody(launched + FLIGHT_TIMEOUT);
-                fired = true;
-                stats.count(StormAttackStats.Reason.LAUNCHED);
-                return true;
-            }
-            return false;
-        }
-
-        private boolean obstructed(StormGeodeMotion.Shot shot, Vec3 from) {
             var bounds = body.bounds();
-            var probes = new Vec3[]{Vec3.ZERO,
-                    new Vec3(bounds.minX - from.x + .25, 0, 0), new Vec3(bounds.maxX - from.x - .25, 0, 0),
-                    new Vec3(0, 0, bounds.minZ - from.z + .25), new Vec3(0, 0, bounds.maxZ - from.z - .25),
-                    new Vec3(0, bounds.minY - from.y + .05, 0), new Vec3(0, bounds.maxY - from.y - .25, 0)};
-            Vec3 previous = from;
-            for (int segment = 1; segment <= 12; segment++) {
-                Vec3 next = from.add(shot.displacementAt(shot.steps() * segment / 12));
-                if (!loadedPath(previous, next, bounds.getXsize() * .5, bounds.getZsize() * .5)) return true;
-                for (Vec3 probe : probes)
-                    if (body.trajectoryBlocked(previous.add(probe), next.add(probe))) return true;
-                previous = next;
-            }
-            return false;
-        }
-
-        private boolean loadedPath(Vec3 from, Vec3 to, double halfX, double halfZ) {
-            int minX = Mth.floor(Math.min(from.x, to.x) - halfX) >> 4;
-            int maxX = Mth.floor(Math.max(from.x, to.x) + halfX) >> 4;
-            int minZ = Mth.floor(Math.min(from.z, to.z) - halfZ) >> 4;
-            int maxZ = Mth.floor(Math.max(from.z, to.z) + halfZ) >> 4;
-            for (int x = minX; x <= maxX; x++) for (int z = minZ; z <= maxZ; z++)
-                if (level.getChunkSource().getChunkNow(x, z) == null) return false;
+            var aim = feet.add(0, Math.max(1, at.y - bounds.minY + .25), 0);
+            var terrain = new StormGeodeBallistics(level, at, bounds, feet, FLIGHT_TIMEOUT / 20.0);
+            var shot = StormGeodeBallistics.select(at, aim, feet, step.gravity, step.drag, step.dt, terrain::firstContact);
+            if (shot == null) return false;
+            phase = LAUNCH;
+            launched = level.getGameTime();
+            body.control = null;
+            step.impulse(shot.velocity().subtract(currentVelocity));
+            saveBody(launched + FLIGHT_TIMEOUT);
+            fired = true;
+            stats.count(StormAttackStats.Reason.LAUNCHED);
             return true;
         }
 
@@ -972,6 +929,7 @@ final class StormGeodeAttack {
         private final Map<Long, BlockPos> frontier = new HashMap<>();
         private final LongOpenHashSet dirtyColumns = new LongOpenHashSet();
         private Set<ChunkPos> shaftChunks;
+        private StormDrillOrder drillOrder;
         private boolean rimReady;
         private final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap drillRetry =
                 new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
@@ -979,12 +937,11 @@ final class StormGeodeAttack {
         private boolean loadShaft(boolean allowCold) {
             if (shaftChunks == null) {
                 shaftChunks = new LinkedHashSet<>();
-                for (int x = Mth.floor(shaft.x - shaftRadius); x <= Mth.floor(shaft.x + shaftRadius); x++)
-                    for (int z = Mth.floor(shaft.z - shaftRadius); z <= Mth.floor(shaft.z + shaftRadius); z++)
-                        if (horizontal(x + .5, z + .5)) {
-                            shaftChunks.add(new ChunkPos(x >> 4, z >> 4));
-                            dirtyColumns.add(BlockPos.asLong(x, 0, z));
-                        }
+                drillOrder = new StormDrillOrder(shaft, shaftRadius);
+                for (BlockPos column : drillOrder.columns()) {
+                    shaftChunks.add(new ChunkPos(column));
+                    dirtyColumns.add(column.asLong());
+                }
                 if (body == null) for (long key : footprint) shaftChunks.add(new ChunkPos(BlockPos.of(key)));
             }
             if (tickets.isEmpty()) {
@@ -992,9 +949,7 @@ final class StormGeodeAttack {
                 if (!allowCold) for (ChunkPos pos : shaftChunks)
                     if (level.getChunkSource().getChunkNow(pos.x, pos.z) == null) return false;
                 // Terrain may have changed while a completed shaft had no tickets.
-                if (rimReady) for (int x = Mth.floor(shaft.x - shaftRadius); x <= Mth.floor(shaft.x + shaftRadius); x++)
-                    for (int z = Mth.floor(shaft.z - shaftRadius); z <= Mth.floor(shaft.z + shaftRadius); z++)
-                        if (horizontal(x + .5, z + .5)) dirtyColumns.add(BlockPos.asLong(x, 0, z));
+                if (rimReady) for (BlockPos column : drillOrder.columns()) dirtyColumns.add(column.asLong());
                 for (ChunkPos pos : shaftChunks) {
                     tickets.add(pos);
                     work().tickets++;
@@ -1005,9 +960,8 @@ final class StormGeodeAttack {
                 if (level.getChunkSource().getChunkNow(pos.x, pos.z) == null) return false;
             if (rimReady) return true;
             double rim = approach.y - 1;
-            for (int x = Mth.floor(shaft.x - shaftRadius); x <= Mth.floor(shaft.x + shaftRadius); x++)
-                for (int z = Mth.floor(shaft.z - shaftRadius); z <= Mth.floor(shaft.z + shaftRadius); z++)
-                    if (horizontal(x + .5, z + .5)) rim = Math.max(rim, level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z));
+            for (BlockPos column : drillOrder.columns())
+                rim = Math.max(rim, level.getHeight(Heightmap.Types.MOTION_BLOCKING, column.getX(), column.getZ()));
             approach = new Vec3(shaft.x, rim + 1, shaft.z);
             rimReady = true;
             return true;
@@ -1031,9 +985,7 @@ final class StormGeodeAttack {
                 }
             }
             dirtyColumns.clear();
-            var result = new ArrayList<>(frontier.values());
-            result.sort(Comparator.<BlockPos>comparingInt(BlockPos::getY).reversed().thenComparingLong(BlockPos::asLong));
-            return result;
+            return new ArrayList<>(frontier.values());
         }
 
         private boolean horizontal(double x, double z) {
@@ -1125,9 +1077,10 @@ final class StormGeodeAttack {
         private void releaseCrew(BitSet reserved, StormMemberReturns.Release release) {
             closeChases();
             if (members == null) return;
+            Vec3 from = center();
             for (int member : members) if (member >= 0) {
                 reserved.clear(member);
-                release.accept(member, center(), 2);
+                release.accept(member, from, 2);
             }
             members = null;
             reports.clear();
@@ -1142,7 +1095,7 @@ final class StormGeodeAttack {
             if (!refilling) closeTickets();
             releaseReservation();
             if (!impactBodyHandled && body != null && !body.removed()) settleBody();
-            if (phase > 0) send.accept(frame(identity, END, center(), 0, false));
+            if (phase > 0 && phase != IMPACT) send.accept(frame(identity, END, center(), 0, false));
             releaseCrew(reserved, release);
             cooldown.put(origin.asLong(), level.getGameTime() + 200);
         }

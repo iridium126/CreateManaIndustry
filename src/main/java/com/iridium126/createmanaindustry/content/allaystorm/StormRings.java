@@ -6,6 +6,7 @@ import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundS
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -300,6 +301,7 @@ final class StormRings {
                         reserved, nearby, ids, now, changed, plan.route, !observed)) {
                     queue.pending.remove(plan.drill.block());
                     queue.targets.remove(plan.drill.block());
+                    plan.drill.dispatched();
                     queue.failed = null;
                     available -= MEMBERS;
                     activeDrills++;
@@ -330,6 +332,7 @@ final class StormRings {
                 bounds = bounds.minmax(new AABB(point, point).inflate(BEAM_RANGE + 1));
             }
             if (candidates.isEmpty()) continue;
+            candidates.sort(Comparator.comparingInt(item -> item.drill.priority()));
             if (observed) bounds = bounds.minmax(new AABB(center, first.entry()).inflate(StormRingNavigation.DRILL_MARGIN + 4));
             var snapshot = new StormRingNavigation.Terrain(level, bounds);
             var task = CompletableFuture.supplyAsync(() -> planDrill(snapshot, center, observed, candidates, occupied), WORKERS);
@@ -346,20 +349,28 @@ final class StormRings {
                                         List<DrillTarget> candidates, List<Vec3> occupied) {
         List<DrillTarget> planned = candidates.stream().map(DrillTarget::plan).toList();
         DrillPlan indirect = null;
-        for (DrillTarget item : planned) for (var station : item.stations) {
-            if (occupied.stream().anyMatch(p -> p.distanceToSqr(station.stop())
-                    < StormRingDrill.STATION_GAP_SQUARED)) continue;
-            StormRingDrill drill = item.drill;
-            if (!drill.visible(terrain, station.stop(), item.point)) continue;
-            if (!observed) return new DrillBatch(planned, new DrillPlan(drill, station, List.of()));
-            if (!StormRingNavigation.clear(terrain, station.stop(), station.stop())) continue;
-            if (drill.insideShaft(center, station.stop()) && StormRingNavigation.clear(terrain, center, station.stop()))
-                return new DrillBatch(planned, new DrillPlan(drill, station, List.of(station.stop())));
-            if (indirect == null && (drill.insideClearedColumn(station.stop())
-                    || station.stop().y >= drill.mouth().y && StormRingNavigation.clear(terrain, drill.entry(), station.stop())))
-                indirect = new DrillPlan(drill, station, List.of());
+        DrillPlan direct = null;
+        for (DrillTarget item : planned) {
+            DrillPlan fallback = null;
+            for (var station : item.stations) {
+                if (occupied.stream().anyMatch(p -> p.distanceToSqr(station.stop())
+                        < StormRingDrill.STATION_GAP_SQUARED)) continue;
+                StormRingDrill drill = item.drill;
+                if (!drill.visible(terrain, station.stop(), item.point)) continue;
+                if (!observed) return new DrillBatch(planned, new DrillPlan(drill, station, List.of()));
+                if (!StormRingNavigation.clear(terrain, station.stop(), station.stop())) continue;
+                if (drill.insideShaft(center, station.stop()) && StormRingNavigation.clear(terrain, center, station.stop())) {
+                    direct = new DrillPlan(drill, station, List.of(station.stop()));
+                    break;
+                }
+                if (indirect == null && fallback == null && (drill.insideClearedColumn(station.stop())
+                        || station.stop().y >= drill.mouth().y && StormRingNavigation.clear(terrain, drill.entry(), station.stop())))
+                    fallback = new DrillPlan(drill, station, List.of());
+            }
+            if (direct != null) break;
+            if (indirect == null) indirect = fallback;
         }
-        if (indirect == null) return new DrillBatch(planned, null);
+        if (indirect == null) return new DrillBatch(planned, direct);
         Vec3 entry = indirect.drill.entry();
         var path = new ArrayList<Vec3>();
         if (StormRingNavigation.clear(terrain, center, entry)) {
@@ -367,7 +378,7 @@ final class StormRings {
         } else {
             var search = new StormRingNavigation.Search(center, entry, StormRingNavigation.DRILL_MARGIN);
             search.advance(terrain, 2048);
-            if (search.route().isEmpty()) return new DrillBatch(planned, null);
+            if (search.route().isEmpty()) return new DrillBatch(planned, direct);
             path.addAll(search.route());
         }
         path.add(indirect.approach.stop());

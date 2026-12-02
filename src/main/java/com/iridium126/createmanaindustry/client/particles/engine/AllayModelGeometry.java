@@ -74,6 +74,8 @@ public final class AllayModelGeometry {
      * segment (cmd4).
      */
     public static final int BODY_OPAQUE_INDEX_COUNT;
+    /** LOD1 shares the head and skin prefix and scales the skin in its vertex path. */
+    public static final int LOD1_INDEX_COUNT;
     static final int OPAQUE_INDEX_COUNT;
 
     /**
@@ -118,6 +120,7 @@ public final class AllayModelGeometry {
         cube(verts, idx, 0, 0, 0, -2.5f, -5f, -2.5f, 5f, 5f, 5f, 0f, false, 0);
         // part 1: body skin texOffs(0,10) box(-1.5,0,-1, 3,4,2)
         cube(verts, idx, 1, 0, 10, -1.5f, 0f, -1f, 3f, 4f, 2f, 0f, false, 0);
+        LOD1_INDEX_COUNT = idx.size();
         // part 2: right_arm texOffs(23,0) box(-0.75,-0.5,-1, 1,4,2) inflate -0.01
         cube(verts, idx, 2, 23, 0, -0.75f, -0.5f, -1f, 1f, 4f, 2f, -0.01f, false, 0);
         // part 3: left_arm  texOffs(23,6) box(-0.25,-0.5,-1, 1,4,2) inflate -0.01

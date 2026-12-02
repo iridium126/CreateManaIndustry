@@ -123,6 +123,9 @@ public final class StormGeodeSableGameTests {
         var lockedTarget = Vec3.atBottomCenterOf(landing);
         player.setPos(lockedTarget);
         level.addNewPlayer(player);
+        var shelter = landing.above(4);
+        for (BlockPos pos : BlockPos.betweenClosed(shelter.offset(-2, 0, -2), shelter.offset(2, 0, 2)))
+            level.setBlock(pos, Blocks.OBSIDIAN.defaultBlockState(), 3);
 
         var geodes = new StormGeodeAttack(level);
         var rings = new StormRings();
@@ -138,7 +141,15 @@ public final class StormGeodeSableGameTests {
         var launchedBody = new java.util.concurrent.atomic.AtomicReference<StormGeodeSable.Body>();
         Vec3[] lastPosition = {null};
         Vec3[] contact = {null};
+        long[] carriedAt = {-1};
         helper.succeedWhen(() -> {
+            if (carriedAt[0] >= 0 && level.getGameTime() == carriedAt[0] + 10)
+                helper.assertTrue(!level.canSeeSky(player.blockPosition()), "The launch fixture must be sheltered during CARRY");
+            if (carriedAt[0] >= 0 && level.getGameTime() == carriedAt[0] + 100) {
+                helper.assertTrue(launchedBody.get() == null, "The geode launched at a sheltered player");
+                for (BlockPos pos : BlockPos.betweenClosed(shelter.offset(-2, 0, -2), shelter.offset(2, 0, 2)))
+                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
+            }
             var current = launchedBody.get();
             if (current != null && !current.removed()) {
                 lastPosition[0] = current.position();
@@ -160,6 +171,7 @@ public final class StormGeodeSableGameTests {
                             for (BlockPos p : roofBlocks) level.setBlock(p, Blocks.OBSIDIAN.defaultBlockState(), 3);
                         }
                         if (frame.phase() == StormGeodePackets.CARRY) {
+                            carriedAt[0] = level.getGameTime();
                             var body = StormGeodeSable.find(level, frame.body());
                             clearanceAtCarry[0] = body.bounds().minY - frame.entrance().y;
                             terrainEnabledAtCarry.set(!body.ignoresStaticTerrain());
@@ -182,6 +194,107 @@ public final class StormGeodeSableGameTests {
             level.removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);
             for (ChunkPos chunk : forced) level.setChunkForced(chunk.x, chunk.z, false);
         });
+    }
+
+    @GameTest(template = "storm_combat_test", batch = "storm_geode_carry_impact", timeoutTicks = 260)
+    public static void geodeCarrySideImpactStopsControlAndReleasesTheCrew(GameTestHelper helper) {
+        if (!CreateManaIndustry.SABLE_ACTIVE) {
+            helper.succeed();
+            return;
+        }
+        var level = helper.getLevel();
+        var origin = new BlockPos(840, 224, 840);
+        var chunk = new ChunkPos(origin);
+        boolean forced = level.setChunkForced(chunk.x, chunk.z, true);
+        level.getChunk(chunk.x, chunk.z);
+        level.setBlock(origin, Blocks.SMOOTH_BASALT.defaultBlockState(), 3);
+        level.setBlock(origin.east(), Blocks.CALCITE.defaultBlockState(), 3);
+        level.setBlock(origin.south(), Blocks.AMETHYST_BLOCK.defaultBlockState(), 3);
+        var geodes = new StormGeodeAttack(level);
+        var rings = new StormRings();
+        var slots = new BitSet();
+        var ids = new AtomicInteger();
+        int id = ids.incrementAndGet();
+        var storm = AllayStormData.create(origin, 1024, level.getGameTime(), 9);
+        var center = Vec3.atCenterOf(origin).add(0, 16, 0);
+        helper.assertTrue(geodes.admit(candidate(origin, LongSet.of()), id, level.getGameTime()), "Site was not admitted");
+        int startBudget = chaseBudget(geodes).occupied();
+        var released = new BitSet();
+        var events = new ArrayList<StormGeodePackets.Frame>();
+        helper.succeedWhen(new Runnable() {
+            StormGeodeSable.Body body;
+            int wallX;
+            boolean spentSeat, installedWall, sawContact;
+            long impactTick = -1;
+
+            @Override
+            public void run() {
+                if (body != null && body.impact != null && !sawContact) {
+                    sawContact = true;
+                    helper.assertTrue(body.control == null, "The carry servo ran after terrain contact");
+                    helper.assertTrue(Math.abs(body.impact.x - wallX) < .25, "Expected a side-wall contact: " + body.impact);
+                }
+                int first = events.size();
+                geodes.tick(storm, center, List.of(), spentSeat ? java.util.Set.of(SEAT_OBSERVER) : java.util.Set.of(), slots,
+                        (member, point, margin) -> released.set(member), rings, ids::incrementAndGet,
+                        frame -> { if (frame.id() == id) events.add(frame); });
+                for (int i = first; i < events.size(); i++) {
+                    var frame = events.get(i);
+                    if (frame.phase() == StormGeodePackets.LIFT && !spentSeat) {
+                        spentSeat = true;
+                        int member = frame.seats().getFirst().member();
+                        storm.dead.set(member);
+                        geodes.dead(member, slots);
+                    }
+                    if (frame.phase() == StormGeodePackets.CARRY && !installedWall && frame.seats().stream()
+                            .anyMatch(seat -> seat.state() == StormGeodePackets.CHASE)) {
+                        installedWall = true;
+                        helper.assertTrue(chaseBudget(geodes).occupied() == startBudget + 1, "The chase permit was never acquired");
+                        body = StormGeodeSable.find(level, frame.body());
+                        wallX = net.minecraft.util.Mth.floor(body.bounds().maxX) + 2;
+                        var wall = new BlockPos(wallX, (int) body.position().y, origin.getZ());
+                        for (BlockPos pos : BlockPos.betweenClosed(wall.offset(0, -3, -4), wall.offset(0, 4, 4)))
+                            level.setBlock(pos, Blocks.OBSIDIAN.defaultBlockState(), 3);
+                        var controller = body.control;
+                        body.control = step -> {
+                            step.impulse(new Vec3(18, 0, 0).subtract(body.velocity()));
+                            body.control = controller;
+                        };
+                    }
+                }
+                if (sawContact && impactTick < 0) {
+                    helper.assertTrue(slots.isEmpty() && released.cardinality() == 4,
+                            "The first server update after contact did not release the full crew");
+                    helper.assertTrue(chaseBudget(geodes).occupied() == startBudget, "CARRY impact leaked a chase permit");
+                    helper.assertTrue(events.stream().anyMatch(frame -> frame.phase() == StormGeodePackets.END),
+                            "The client crew remained assigned while the blast was pending");
+                }
+                StormBlast.drain(level);
+                long impacts = events.stream().filter(frame -> frame.phase() == StormGeodePackets.IMPACT).count();
+                if (impacts == 1 && impactTick < 0) impactTick = level.getGameTime();
+                helper.assertTrue(impactTick >= 0 && level.getGameTime() >= impactTick + 8,
+                        "Waiting for CARRY impact after " + events.stream().map(StormGeodePackets.Frame::phase).toList());
+                helper.assertTrue(impacts == 1 && events.stream().noneMatch(frame -> frame.phase() == StormGeodePackets.LAUNCH),
+                        "CARRY impact emitted a launch or duplicate blast");
+                var impact = events.stream().filter(frame -> frame.phase() == StormGeodePackets.IMPACT).findFirst().orElseThrow();
+                helper.assertTrue(Math.abs(impact.center().x - wallX) < .25, "The blast did not use the wall contact point");
+                geodes.unload();
+                if (forced) level.setChunkForced(chunk.x, chunk.z, false);
+            }
+        });
+    }
+
+    private static StormGeodeAttack.ChaseBudget chaseBudget(StormGeodeAttack geodes) {
+        try {
+            var getWork = StormGeodeAttack.class.getDeclaredMethod("work");
+            getWork.setAccessible(true);
+            Object work = getWork.invoke(geodes);
+            var chase = work.getClass().getDeclaredField("chase");
+            chase.setAccessible(true);
+            return (StormGeodeAttack.ChaseBudget) chase.get(work);
+        } catch (ReflectiveOperationException exception) {
+            throw new IllegalStateException("Cannot inspect the fixture's active chase permits", exception);
+        }
     }
 
     @GameTest(template = "storm_combat_test", timeoutTicks = 210)
@@ -239,6 +352,7 @@ public final class StormGeodeSableGameTests {
                 boolean enabled = lifting.ignoreStaticTerrain(true);
                 helper.assertTrue(enabled == REQUIRE_TERRAIN_FILTER,
                         "Unexpected state of the CMI runtime terrain filter");
+                lifting.armed = enabled;
                 if (EXPECT_TERRAIN_FALLBACK) {
                     cleanup.run();
                     helper.succeed();
@@ -255,9 +369,12 @@ public final class StormGeodeSableGameTests {
                 helper.assertTrue(bounds.minY > roof.getY() + 1.1, "The lifting body was stopped by static terrain " + bounds);
                 helper.assertTrue(Math.abs(bounds.maxY - plate.getY()) < .15,
                         "The lifting body did not stop against the underside of the other sublevel " + bounds);
+                helper.assertTrue(lifting.impact == null && lifting.control != null,
+                        "An ordinary sublevel contact was reported as a terrain impact");
                 helper.assertTrue(Math.abs(resting.bounds().minY - restPosition.getY()) < .15,
                         "Reclassifying terrain changed its collision with an ordinary sublevel");
                 helper.assertTrue(lifting.ignoreStaticTerrain(false), "The native terrain filter could not be restored");
+                lifting.armed = false;
                 lifting.control = null;
                 lifting.grounded = false;
             } catch (RuntimeException failure) {

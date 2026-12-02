@@ -15,7 +15,15 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 import static com.iridium126.createmanaindustry.content.allaystorm.StormRingGeometry.BEAM_RANGE;
 
 record StormRingDrill(int shaft, BlockPos block, Vec3 mouth, double radius, BooleanSupplier valid,
-                      Predicate<BlockPos> mask, Consumer<StormBlast.Result> completion) {
+                      Predicate<BlockPos> mask, Consumer<StormBlast.Result> completion, StormDrillOrder order) {
+    StormRingDrill(int shaft, BlockPos block, Vec3 mouth, double radius, BooleanSupplier valid,
+                   Predicate<BlockPos> mask, Consumer<StormBlast.Result> completion) {
+        this(shaft, block, mouth, radius, valid, mask, completion, null);
+    }
+
+    int priority() { return order == null ? 0 : order.priority(block); }
+    void dispatched() { if (order != null) order.dispatched(block); }
+
     // Ring radius plus a member's dimensions and the client readiness tolerance.
     private static final double SIDE = StormRingNavigation.SIDE;
     private static final double MIN_DOWN = Math.sqrt(3) * .5;
