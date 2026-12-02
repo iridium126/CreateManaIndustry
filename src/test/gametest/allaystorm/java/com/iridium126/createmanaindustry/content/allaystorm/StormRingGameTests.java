@@ -362,9 +362,16 @@ public final class StormRingGameTests {
         var fired = new java.util.HashMap<Integer, Frame>();
         var reports = new java.util.HashMap<Integer, Long>();
         var observers = List.<net.minecraft.server.level.ServerPlayer>of(player);
+        var order = new StormDrillOrder(mouth, 9);
         Consumer<com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket> check = packet -> {
             for (Frame frame : packet.frames()) {
                 if (frame.phase() == GATHER) {
+                    if (frame.excavation() && first.values().stream().noneMatch(Frame::excavation)) {
+                        helper.assertTrue(order.priority(block) == order.columns().size() - 1,
+                                "The first drill followed insertion order instead of the shaft's five-block scan");
+                        helper.assertTrue(order.priority(secondBlock) < order.priority(block),
+                                "The next separated column was not ahead of the just-dispatched column");
+                    }
                     first.put(frame.id(), frame);
                     helper.assertTrue(frame.roster().length == MEMBERS, "Incomplete initial ring crew");
                     var displacement = frame.center().subtract(center);
@@ -395,8 +402,8 @@ public final class StormRingGameTests {
                 }
             }
         };
-        for (BlockPos target : List.of(block, secondBlock))
-            rings.drill(new StormRingDrill(1, target, mouth, 9, () -> true, target::equals, ignored -> {}));
+        for (BlockPos target : List.of(secondBlock, block))
+            rings.drill(new StormRingDrill(1, target, mouth, 9, () -> true, target::equals, ignored -> {}, order));
         rings.tick(level,data,center,observers,observers,reserved,(m,point1,margin)->{},
                 StormNearbyRoster.lazy(data,center,level.getGameTime()+4,reserved),ids::incrementAndGet,check);
         helper.runAtTickTime(239, () -> level.removePlayerImmediately(player, Entity.RemovalReason.DISCARDED));

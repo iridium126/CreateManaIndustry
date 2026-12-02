@@ -11,6 +11,7 @@ import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.
 /** Production analytic kernels and extended-depth MRT, executed on the real driver. */
 public class StormLodGpuValidation extends ModelPopulationGpuValidation {
  static final int N=131072;
+ static final int LOD1_INDICES=AllayModelGeometry.LOD1_INDEX_COUNT;
  static int graphics(String vertex,String fragment){return GpuShaderCompiler.graphics(vertex,"#version 450 core\n"+ParticlePrograms.commonPrelude()+source(vertex),"#version 450 core\n"+ParticlePrograms.commonPrelude()+source(fragment));}
  static class Lod implements AutoCloseable {
   final int program;
@@ -19,7 +20,7 @@ public class StormLodGpuValidation extends ModelPopulationGpuValidation {
   int records=buffer(bytes(N*32)),order=buffer(bytes(N*16)),commands=buffer(bytes(40)),dead=buffer(bytes(N/8)),near=buffer(bytes(N/8));
   void run(int count,float z){
    bind(0,records);bind(1,order);bind(2,commands);bind(3,dead);bind(4,near);
-   put(commands,bytes(40).putInt(0,144).putInt(20,6));
+   put(commands,bytes(40).putInt(0,LOD1_INDICES).putInt(20,6));
    ui(program,"uCount",count);f(program,"uSeed",16777215);f(program,"uRadius",32);f(program,"uOmega",.12f);f(program,"uRotation",.7f);f(program,"uCirculation",.3f);f(program,"uCirculationRate",.015f);
    f(program,"uNear",120);f(program,"uMiddle",1024);f(program,"uFar",8192);
    GL41.glProgramUniform3f(program,GL20.glGetUniformLocation(program,"uCenter"),0,150,z);
@@ -71,7 +72,7 @@ public class StormLodGpuValidation extends ModelPopulationGpuValidation {
     var phase=com.iridium126.createmanaindustry.content.allaystorm.AllayStormPhases.evaluate(.5f,45.254833f,20,0,(long)(radius*radius*64),0f,128.*radius*radius,seed);
     String variant=reference.replace("16777215.0",Float.toString((float)seed)).replace("seed,32.,.12,.7,.3,.015,6.","seed,"+radius+","+phase.omega()+","+phase.rotation()+","+phase.conveyor()+","+phase.conveyorRate()+",6.");
     int referenceProgram=GpuShaderCompiler.compute("seed/growth reference","#version 450 core\n"+ParticlePrograms.commonPrelude()+source("chunks/allay_storm.glsl")+variant);
-    lod.run(4096,-2000);put(lod.commands,bytes(40).putInt(0,144).putInt(20,6));f(lod.program,"uSeed",seed);f(lod.program,"uRadius",radius);f(lod.program,"uOmega",phase.omega());f(lod.program,"uRotation",phase.rotation());f(lod.program,"uCirculation",phase.conveyor());f(lod.program,"uCirculationRate",phase.conveyorRate());dispatch(lod.program,4096/64);
+    lod.run(4096,-2000);put(lod.commands,bytes(40).putInt(0,LOD1_INDICES).putInt(20,6));f(lod.program,"uSeed",seed);f(lod.program,"uRadius",radius);f(lod.program,"uOmega",phase.omega());f(lod.program,"uRotation",phase.rotation());f(lod.program,"uCirculation",phase.conveyor());f(lod.program,"uCirculationRate",phase.conveyorRate());dispatch(lod.program,4096/64);
     bind(0,result);dispatch(referenceProgram,4096/64);actual=read(lod.records,4096*32);expected=read(result,4096*32);for(int i=0;i<4096*8;i++)check(Math.abs(actual.getFloat(i*4)-expected.getFloat(i*4))<.0003,"Seed/growth mismatch");deleteProgram(referenceProgram);
    }
    GL15.glDeleteBuffers(result);deleteProgram(ref);
@@ -114,10 +115,23 @@ public class StormLodGpuValidation extends ModelPopulationGpuValidation {
   }
  }
  static int assetTexture()throws Exception{
-  var image=javax.imageio.ImageIO.read(StormLodGpuValidation.class.getResourceAsStream("/assets/createmanaindustry/textures/particle/allay_0.png"));
   int width=ParticleAtlasLayout.ALLAY_WIDTH,height=ParticleAtlasLayout.ALLAY_HEIGHT;
-  var pixels=bytes(width*height*4);for(int y=0;y<32;y++)for(int x=0;x<32;x++){int c=image.getRGB(x,y),offset=(y*width+x)*4;pixels.put(offset,(byte)(c>>16)).put(offset+1,(byte)(c>>8)).put(offset+2,(byte)c).put(offset+3,(byte)(c>>>24));}
+  var pixels=bytes(width*height*4);
+  copyAtlasFrame(pixels, "allay_0", 0);
+  copyAtlasFrame(pixels, "allay_lod1_body", ParticleAtlasLayout.ALLAY_LOD1_BODY);
   int texture=GL11.glGenTextures();GL11.glBindTexture(GL11.GL_TEXTURE_2D,texture);GL11.glTexImage2D(GL11.GL_TEXTURE_2D,0,GL11.GL_RGBA8,width,height,0,GL11.GL_RGBA,GL11.GL_UNSIGNED_BYTE,pixels);GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_MIN_FILTER,GL11.GL_NEAREST);GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_MAG_FILTER,GL11.GL_NEAREST);return texture;
+ }
+ static void copyAtlasFrame(ByteBuffer pixels,String name,int frame)throws Exception {
+  try (var stream=StormLodGpuValidation.class.getResourceAsStream("/assets/createmanaindustry/textures/particle/"+name+".png")) {
+   var image=javax.imageio.ImageIO.read(stream);
+   var rect=ParticleAtlasLayout.model(frame);
+   check(image.getWidth()==rect.width()&&image.getHeight()==rect.height(),"Incorrect atlas fixture size for "+name);
+   for(int y=0;y<rect.height();y++)for(int x=0;x<rect.width();x++){
+    int color=image.getRGB(x,y),offset=((y+rect.y())*ParticleAtlasLayout.ALLAY_WIDTH+x+rect.x())*4;
+    if(frame==ParticleAtlasLayout.ALLAY_LOD1_BODY)check((color>>>24)==255,"LOD1 body's mip tile must be opaque");
+    pixels.put(offset,(byte)(color>>16)).put(offset+1,(byte)(color>>8)).put(offset+2,(byte)color).put(offset+3,(byte)(color>>>24));
+   }
+  }
  }
  static void hardCutoff()throws Exception{
   int fbo=GL30.glGenFramebuffers(),color=texture(GL30.GL_RGBA32F),depth=texture(GL30.GL_DEPTH_COMPONENT32F),vao=GL30.glGenVertexArrays();GL30.glBindVertexArray(vao);GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER,fbo);GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER,GL30.GL_COLOR_ATTACHMENT0,GL11.GL_TEXTURE_2D,color,0);GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER,GL30.GL_DEPTH_ATTACHMENT,GL11.GL_TEXTURE_2D,depth,0);GL20.glDrawBuffers(new int[]{GL30.GL_COLOR_ATTACHMENT0});GL11.glViewport(0,0,16,16);
@@ -249,14 +263,14 @@ public class StormLodGpuValidation extends ModelPopulationGpuValidation {
    for(float middle:new float[]{1024,8192})for(float separation:new float[]{.64f,.70f,.76f}){
     lod.run(1,-2000);f(lod.program,"uMiddle",middle);
     GL41.glProgramUniform4fv(lod.program,GL20.glGetUniformLocation(lod.program,"uFrustum"),new float[]{1,0,0,-position.getFloat(0)-separation,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0});
-    put(lod.commands,bytes(40).putInt(0,144).putInt(20,6));dispatch(lod.program,1);
+    put(lod.commands,bytes(40).putInt(0,LOD1_INDICES).putInt(20,6));dispatch(lod.program,1);
     lod.verify(separation<(middle==1024?.75f:.65f)?1:0,middle==1024?2:1);
    }
    GL41.glProgramUniform4fv(lod.program,GL20.glGetUniformLocation(lod.program,"uFrustum"),new float[24]);
    lod.run(1,-2000);lod.verify(1,2);
    float distance=(float)Math.sqrt(position.getFloat(0)*position.getFloat(0)+position.getFloat(4)*position.getFloat(4)+position.getFloat(8)*position.getFloat(8));
    for(float middle:new float[]{distance-.02f,distance+.02f}){
-    lod.run(1,-2000);f(lod.program,"uMiddle",middle);put(lod.commands,bytes(40).putInt(0,144).putInt(20,6));dispatch(lod.program,1);lod.verify(1,middle<distance?2:1);
+    lod.run(1,-2000);f(lod.program,"uMiddle",middle);put(lod.commands,bytes(40).putInt(0,LOD1_INDICES).putInt(20,6));dispatch(lod.program,1);lod.verify(1,middle<distance?2:1);
    }
    lod.run(1,-2000);
    // Even-sized viewport: an on-axis tiny square falls between sample centres.
@@ -288,7 +302,7 @@ public class StormLodGpuValidation extends ModelPopulationGpuValidation {
   int records=buffer(bytes(64).putFloat(0,-.2f).putFloat(8,-3).putFloat(12,.3f)
           .putFloat(32,.2f).putFloat(40,-3).putFloat(44,.3f));
   int order=buffer(bytes((N+1)*8).putInt(N*8,1));
-  int commands=buffer(bytes(40).putInt(0,bodyCount).putInt(4,1).putInt(20,6).putInt(24,1));
+  int commands=buffer(bytes(40).putInt(0,LOD1_INDICES).putInt(4,1).putInt(20,6).putInt(24,1));
   var lod=StormLodGpu.INSTANCE;
   var field=StormLodGpu.class.getDeclaredField("bank");field.setAccessible(true);int bank=field.getInt(lod);
   var bankBuffers=new ArrayList<int[]>();
@@ -348,6 +362,11 @@ public class StormLodGpuValidation extends ModelPopulationGpuValidation {
     check(lit,"Merged LOD"+grade+" did not produce pixels");
    }
    check(GL11.glGetError()==0,"Merged LOD GL error");
+   bind(0,records);bind(1,order);gpu.bindModelGeo();
+   var mesh=(float[])geometryField.get(null);
+   var indices=(int[])indicesField.get(null);
+   checkLod1Pose(prelude+source("storm_lod.vsh"),false,lod,records,mesh,indices);
+   checkLod1Pose(prelude+vertex,true,lod,records,mesh,indices);
   }finally{
    GL20.glUseProgram(0);deleteProgram(program);
    for(int[] bankBuffer:bankBuffers)bankBuffer[bank]=0;
@@ -355,6 +374,65 @@ public class StormLodGpuValidation extends ModelPopulationGpuValidation {
    for(int b:new int[]{records,order,commands})GL15.glDeleteBuffers(b);
    for(int t:new int[]{color,depth,atlas})GL11.glDeleteTextures(t);
    GL30.glDeleteFramebuffers(fbo);
+  }
+ }
+ static void checkLod1Pose(String vertex,boolean merged,StormLodGpu lod,int records,float[] mesh,int[] indices){
+  int shader=GL20.glCreateShader(GL20.GL_VERTEX_SHADER),program=GL20.glCreateProgram();
+  GL20.glShaderSource(shader,vertex);GL20.glCompileShader(shader);
+  check(GL20.glGetShaderi(shader,GL20.GL_COMPILE_STATUS)!=0,GL20.glGetShaderInfoLog(shader));
+  GL20.glAttachShader(program,shader);
+  GL30.glTransformFeedbackVaryings(program,new String[]{"gl_Position","vNormalView","vUv"},GL30.GL_INTERLEAVED_ATTRIBS);
+  GL20.glLinkProgram(program);
+  check(GL20.glGetProgrami(program,GL20.GL_LINK_STATUS)!=0,GL20.glGetProgramInfoLog(program));
+  GL20.glDeleteShader(shader);
+  int stride=9*Float.BYTES,feedback=buffer(bytes(LOD1_INDICES*stride));
+  int query=GL15.glGenQueries();
+  try {
+   GL30.glBindBufferBase(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,0,feedback);
+   GL20.glUseProgram(program);
+   GL20.glUniform1i(GL20.glGetUniformLocation(program,"cmi_LodPass"),1);
+   if(merged){
+    GL20.glUniform1i(GL20.glGetUniformLocation(program,"cmi_Geo"),SAMPLER_MERGED_GEOMETRY);
+    GL20.glUniform1i(GL20.glGetUniformLocation(program,"cmi_Pool"),SAMPLER_MERGED_GEOMETRY+1);
+    GL20.glUniform1i(GL20.glGetUniformLocation(program,"cmi_Sorted"),SAMPLER_MERGED_GEOMETRY+3);
+   }
+   float[] identity=new Matrix4f().get(new float[16]);
+   GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program,"ModelViewMat"),false,identity);
+   GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program,"ProjMat"),false,identity);
+   var texture=ParticleAtlasLayout.model(ParticleAtlasLayout.ALLAY_LOD1_BODY);
+   float unit=.6f/AllayModelGeometry.MODEL_ABOVE_FEET/16f;
+   for(int omegaSign:new int[]{1,-1}){
+    // At +X a positive angular velocity moves along +Z; the other seed reverses.
+    put(records,bytes(64).putFloat(24,omegaSign));
+    GL11.glEnable(GL30.GL_RASTERIZER_DISCARD);
+    GL15.glBeginQuery(GL30.GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN,query);
+    GL30.glBeginTransformFeedback(GL11.GL_TRIANGLES);
+    lod.drawBody();
+    GL30.glEndTransformFeedback();
+    GL15.glEndQuery(GL30.GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN);
+    GL11.glDisable(GL30.GL_RASTERIZER_DISCARD);
+    check(GL15.glGetQueryObjecti(query,GL15.GL_QUERY_RESULT)==24,"LOD1 must draw exactly two cuboids");
+    GL42.glMemoryBarrier(GL42.GL_TRANSFORM_FEEDBACK_BARRIER_BIT|GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+    var capture=read(feedback,LOD1_INDICES*stride);
+    for(int i=0;i<LOD1_INDICES;i++){
+     int at=i*stride,source=indices[i]*7,part=(int)mesh[source+5],axis=(int)mesh[source+6];
+     boolean head=i<36;
+     check(part==(head?0:1),"LOD1 draw included a separate arm or omitted the head");
+     float x=mesh[source]*(head?1:5f/3f),y=mesh[source+1]+(head?19.51f:19.5f),z=mesh[source+2]*(head?1:.5f);
+     check(Math.abs(capture.getFloat(at)-x*unit*omegaSign)<1e-5
+          &&Math.abs(capture.getFloat(at+4)-(1.501f*16-y)*unit)<1e-5
+          &&Math.abs(capture.getFloat(at+8)+z*unit*omegaSign)<1e-5,"LOD1 head or body dimensions changed");
+     float u=capture.getFloat(at+28),v=capture.getFloat(at+32);
+     if(head){
+      check(u==mesh[source+3]&&v==mesh[source+4],"LOD1 head UV changed");
+      if(axis==5)check(capture.getFloat(at+24)*omegaSign>.999f,"LOD1 front is facing against the rotation");
+     }else check(u*64>texture.x()&&u*64<texture.x()+texture.width()
+          &&v*64>texture.y()&&v*64<texture.y()+texture.height(),"LOD1 body crossed its atlas tile");
+    }
+   }
+  }finally{
+   GL20.glUseProgram(0);GL30.glBindBufferBase(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,0,0);
+   GL15.glDeleteQueries(query);GL15.glDeleteBuffers(feedback);deleteProgram(program);
   }
  }
  static void target()throws Exception{

@@ -149,6 +149,28 @@ class StormGeodeRulesTest {
         assertNull(StormGeodeMotion.solve(from, goal, new Vec3(0, -9.81, 0), 0, .0125, .2, 13));
     }
 
+    @Test void ballisticRankingUsesThreeDimensionalFeetDistanceWithoutACutoff() {
+        Vec3 from = new Vec3(0, 24, 0), feet = new Vec3(20, 1, 0), gravity = new Vec3(0, -9.81, 0);
+        var chosen = StormGeodeBallistics.select(from, feet, feet, gravity, .04, .05, shot -> switch (shot.steps()) {
+            case 40 -> feet.add(0, 30, 0);
+            case 55, 70 -> feet.add(20, 0, 0);
+            default -> null;
+        });
+        assertNotNull(chosen);
+        assertEquals(55, chosen.steps(), "Equal predictions should use the shorter flight");
+        assertNull(StormGeodeBallistics.select(from, feet, feet, gravity, .04, .05, unused -> null));
+    }
+
+    @Test void continuousEnvelopeSweepDetectsSideAndPartialHeightContacts() {
+        var box = new AABB(-1, 10, -1, 1, 12, 1);
+        assertEquals(.25, StormGeodeBallistics.contactTime(box, new Vec3(4, 0, 0),
+                new AABB(2, 11, 0, 3, 12, 1)), 1e-9);
+        assertEquals(.375, StormGeodeBallistics.contactTime(box, new Vec3(0, -4, 0),
+                new AABB(0, 8, 0, 1, 8.5, 1)), 1e-9);
+        assertTrue(Double.isNaN(StormGeodeBallistics.contactTime(box, new Vec3(-4, 0, 0),
+                new AABB(1, 11, 0, 2, 12, 1))), "A separating touch is not an impact");
+    }
+
     @Test void tiltedOrbitReversesWithTheStormSpin() {
         var positive = new StormGeodeMotion.Orbit(50, .2, .3, .4, 1);
         var negative = new StormGeodeMotion.Orbit(50, .2, .3, .4, -1);
@@ -159,6 +181,8 @@ class StormGeodeRulesTest {
     }
 
     @Test void orbitTimeoutUsesTheLastReadyTickAfterAcquisition() {
+        assertTrue(StormGeodeAttack.withinOrbit(Vec3.ZERO, new Vec3(0, 11.99, 0)));
+        assertFalse(StormGeodeAttack.withinOrbit(Vec3.ZERO, new Vec3(0, 12, 0)));
         long started = 20;
         assertFalse(StormGeodeAttack.orbitExpired(1220, started, -1));
         assertTrue(StormGeodeAttack.orbitExpired(1221, started, -1));
@@ -166,6 +190,34 @@ class StormGeodeRulesTest {
         assertTrue(StormGeodeAttack.orbitExpired(2101, started, 2000));
         assertFalse(StormGeodeAttack.orbitExpired(2200, started, 2100));
         assertTrue(StormGeodeAttack.orbitExpired(2201, started, 2100));
+    }
+
+    @Test void drillOrderCoversNegativeColumnsAndKeepsItsCursorAcrossLayers() {
+        var shaft = new Vec3(-11.5, 25, -7.5);
+        var order = new StormDrillOrder(shaft, 9);
+        var expected = new java.util.HashSet<BlockPos>();
+        for (int x = -21; x <= -2; x++) for (int z = -17; z <= 2; z++)
+            if ((x + .5 - shaft.x) * (x + .5 - shaft.x) + (z + .5 - shaft.z) * (z + .5 - shaft.z) <= 81)
+                expected.add(new BlockPos(x, 0, z));
+        var columns = order.columns();
+        assertEquals(expected.size(), columns.size());
+        assertEquals(expected, new java.util.HashSet<>(columns));
+        for (int i = 1; i < columns.size(); i++) {
+            var previous = columns.get(i - 1);
+            var next = columns.get(i);
+            if (Math.floorMod(previous.getX() - next.getX(), 5) == 0
+                    && Math.floorMod(previous.getZ() - next.getZ(), 5) == 0)
+                assertTrue(previous.distSqr(next) >= 25);
+        }
+        // A failed attempt leaves the same first candidate. A dispatch skips it,
+        // and a deeper target in the completed column joins the back of the cycle.
+        assertEquals(0, order.priority(columns.getFirst()));
+        assertEquals(2, order.priority(columns.get(2).atY(19)));
+        order.dispatched(columns.get(2).atY(19));
+        assertEquals(0, order.priority(columns.get(3).atY(18)));
+        assertEquals(columns.size() - 1, order.priority(columns.get(2).atY(17)));
+        order.dispatched(columns.getLast());
+        assertEquals(0, order.priority(columns.getFirst().atY(16)));
     }
 
     @Test void retainedGeodesStillReserveSlotsAfterSavingAndLoading() {

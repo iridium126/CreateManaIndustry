@@ -5,7 +5,6 @@ import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicketType;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
-import dev.ryanhcode.sable.mixinterface.clip_overwrite.ClipContextExtension;
 import dev.ryanhcode.sable.physics.config.dimension_physics.DimensionPhysicsData;
 import dev.ryanhcode.sable.platform.SableEventPlatform;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
@@ -26,11 +25,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Unit;
-import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.phys.shapes.CollisionContext;
 import net.neoforged.fml.ModList;
 import org.joml.Vector3d;
 import org.joml.Vector3dc;
@@ -129,6 +125,7 @@ public final class StormGeodeSable {
         var pose = sub.logicalPose();
         var point = pose.orientation().transform(new Vector3d(x, y, z)).add(pose.position());
         body.impact = vec(point);
+        body.control = null;
     }
 
     public static void restoreTerrainFilter(ServerSubLevel sub) {
@@ -190,12 +187,6 @@ public final class StormGeodeSable {
         AABB bounds() {
             var bounds = sub.boundingBox();
             return new AABB(bounds.minX(), bounds.minY(), bounds.minZ(), bounds.maxX(), bounds.maxY(), bounds.maxZ());
-        }
-        boolean trajectoryBlocked(Vec3 from, Vec3 to) {
-            var clip = new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE,
-                    CollisionContext.empty());
-            ((ClipContextExtension) clip).sable$setIgnoredSubLevel(sub);
-            return level.clip(clip).getType() != HitResult.Type.MISS;
         }
         boolean ignoresStaticTerrain() { return ignoringStaticTerrain; }
         boolean ignoreStaticTerrain(boolean ignore) {

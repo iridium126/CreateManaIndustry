@@ -79,7 +79,7 @@ public final class StormLodGpu implements AutoCloseable {
             mask.flip();GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,dead);GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,0,mask);uploadedRevision=StormLodClient.revision;
         }
         GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,commands[candidate]);
-        GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,0,new int[]{AllayModelGeometry.BODY_OPAQUE_INDEX_COUNT,0,0,0,0,6,0,0,0,0});
+        GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,0,new int[]{AllayModelGeometry.LOD1_INDEX_COUNT,0,0,0,0,6,0,0,0,0});
         int program=ParticlePrograms.INSTANCE.lodCompute();com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(program);
         GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,0,records[candidate]);GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,1,order[candidate]);
         GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,2,commands[candidate]);GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,3,dead);GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,4,covered);

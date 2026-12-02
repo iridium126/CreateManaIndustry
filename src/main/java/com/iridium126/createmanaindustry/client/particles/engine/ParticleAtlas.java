@@ -41,16 +41,13 @@ public final class ParticleAtlas {
     /** Shared ALPHA-sprite + OPAQUE-combat atlas (see class doc). */
     public static final ParticleAtlas SPRITE = new ParticleAtlas(SPRITE_FILES, false);
     /**
-     * MODEL atlas: frame 0 is the vanilla allay entity texture, frames 1..6
-     * the held-item sword tiers ({@code EmitterSpec.HeldItem} order) — ONE
-     * texture so the shader-pack merged path can sample all three kinds.
-     * Native 32x32 allay, six 16x16 swords and twelve 3x3 recolored feathers
-     * occupy 64x48 pixels. Mip levels stop at 4, before 16px material regions mix.
+     * The vanilla allay, six sword tiers, LOD1 body and baked feathers share
+     * one 64x64 texture. Mips stop before the aligned 16px regions mix.
      */
     public static final ParticleAtlas ALLAY = new ParticleAtlas(new String[] {
             "allay_0",
             "sword_wooden", "sword_stone", "sword_golden", "sword_iron",
-            "sword_diamond", "sword_netherite" },
+            "sword_diamond", "sword_netherite", "allay_lod1_body" },
             true);
 
     private final String name;

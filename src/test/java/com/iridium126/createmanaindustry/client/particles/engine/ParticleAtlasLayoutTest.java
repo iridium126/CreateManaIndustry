@@ -18,7 +18,7 @@ class ParticleAtlasLayoutTest {
             occupy(sprite,32,27,r,0);
         }
         var model=new boolean[ParticleAtlasLayout.ALLAY_WIDTH*ParticleAtlasLayout.ALLAY_HEIGHT];
-        for(int i=0;i<7;i++){
+        for(int i=0;i<ParticleAtlasLayout.ALLAY_FRAMES;i++){
             var r=ParticleAtlasLayout.model(i);assertEquals(i==0?32:16,r.width());assertEquals(r.width(),r.height());
             assertEquals(0,r.x()%16);assertEquals(0,r.y()%16);occupy(model,64,64,r,0);
         }

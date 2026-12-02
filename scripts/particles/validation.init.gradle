@@ -291,7 +291,6 @@ allprojects {
             source 'scripts/particles/ShaderColdCompileValidation.java'
             source 'scripts/particles/ShaderFirstExecutionValidation.java'
             source 'scripts/particles/StormDepenetrationGpuValidation.java'
-            source 'scripts/particles/StormLodGpuValidation.java'
             options.release = 21
         }
         tasks.register('benchmarkModelAnimationStorage', JavaExec) {
@@ -376,14 +375,21 @@ allprojects {
             if (project.hasProperty('starfallBenchmark')) args '--benchmark'
             if (project.hasProperty('outerBenchmark')) args '--outer-benchmark'
         }
+        tasks.register('compileStormLodHarness', JavaCompile) {
+            dependsOn tasks.named('classes')
+            source = files('scripts/particles/ModelPopulationGpuValidation.java', 'scripts/particles/StormLodGpuValidation.java')
+            classpath = validationClasspath
+            destinationDirectory = layout.buildDirectory.dir('storm-lod-harness')
+            options.release = 21
+        }
         tasks.register('validateStormLodGpu', JavaExec) {
-            dependsOn 'compileStarfallHarness'
-            classpath = files(layout.buildDirectory.dir('starfall-harness')) + validationClasspath
+            dependsOn 'compileStormLodHarness'
+            classpath = files(layout.buildDirectory.dir('storm-lod-harness')) + validationClasspath
             mainClass = 'StormLodGpuValidation'
         }
         tasks.register('benchmarkStormLodGpu', JavaExec) {
-            dependsOn 'compileStarfallHarness'
-            classpath = files(layout.buildDirectory.dir('starfall-harness')) + validationClasspath
+            dependsOn 'compileStormLodHarness'
+            classpath = files(layout.buildDirectory.dir('storm-lod-harness')) + validationClasspath
             mainClass = 'StormLodGpuValidation'
             args '--benchmark'
         }
