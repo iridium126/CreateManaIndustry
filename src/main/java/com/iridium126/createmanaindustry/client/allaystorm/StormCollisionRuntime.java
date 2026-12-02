@@ -53,6 +53,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
     private StormCollisionCache.Cursor gpuCursor;
     private final Map<Section,Long> featherDemand=new HashMap<>();
     private long featherExpiry=Long.MAX_VALUE;
+    private final Map<Section,Integer> impactDemand=new HashMap<>();
     private int[] bounds;
     private final StormCollisionDemand leases=new StormCollisionDemand();
     private Set<Section> activeDemand=Set.of();
@@ -73,7 +74,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
             if(current.featherDemand.entrySet().removeIf(e->e.getValue()<=level.getGameTime()))current.bounds=null;
             current.featherExpiry=current.featherDemand.values().stream().mapToLong(Long::longValue).min().orElse(Long.MAX_VALUE);
         }
-        if(!active&&(current==null||current.featherDemand.isEmpty())){if(current!=null&&level.getGameTime()-current.lastActive>20)reset();return;}
+        if(!active&&(current==null||current.featherDemand.isEmpty()&&current.impactDemand.isEmpty())){if(current!=null&&level.getGameTime()-current.lastActive>20)reset();return;}
         if(current==null)current=new StormCollisionRuntime(level);
         current.lastActive=level.getGameTime();current.demand(active,center,radius,attacks);
     }
@@ -100,6 +101,20 @@ public final class StormCollisionRuntime implements AutoCloseable {
     public static void releaseFeathers(){
         if(current==null||current.featherDemand.isEmpty())return;
         current.featherDemand.clear();current.featherExpiry=Long.MAX_VALUE;current.bounds=null;
+    }
+    /** Keeps the shared collision publication resident for a transient impact volume. */
+    public static void retainImpact(Collection<Section> sections){
+        var level=Minecraft.getInstance().level;if(level==null||sections.isEmpty())return;
+        if(current!=null&&current.level!=level)reset();if(current==null)current=new StormCollisionRuntime(level);
+        for(var section:sections)if(current.impactDemand.merge(section,1,Integer::sum)==1)current.bounds=null;
+    }
+    public static void releaseImpact(Collection<Section> sections){
+        if(current==null)return;
+        for(var section:sections)current.impactDemand.computeIfPresent(section,(key,count)->{
+            if(count>1)return count-1;
+            current.bounds=null;
+            return null;
+        });
     }
     private void demand(boolean active,Vec3 center,float radius,ClientboundStormWavePacket[] attacks){
         double pad=radius*1.15+20,minX=center.x-pad,maxX=center.x+pad,minZ=center.z-pad,maxZ=center.z+pad,minY=center.y-20,maxY=center.y+20;
@@ -141,7 +156,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
             bounds=next;var keys=new LinkedHashSet<Section>();
             // A whole swept envelope also covers every member's return to the moving body.
             for(int y=next[1];y<=next[4];y++)for(int z=next[2];z<=next[5];z++)for(int x=next[0];x<=next[3];x++)keys.add(new Section(x,y,z));
-            keys.addAll(featherDemand.keySet());activeDemand=keys;
+            keys.addAll(featherDemand.keySet());keys.addAll(impactDemand.keySet());activeDemand=keys;
         }
         List<Section> requested=new ArrayList<>(leases.update(activeDemand,tick));
         Vec3 eye=Minecraft.getInstance().player==null?center:Minecraft.getInstance().player.getEyePosition();
@@ -268,6 +283,18 @@ public final class StormCollisionRuntime implements AutoCloseable {
             else GpuUniforms.setIntUniform(part,"uStormTerrainEdited",0);
             bindMoving(part);
         }
+    }
+    /** Impact only samples stationary terrain and the existing edit overlay. */
+    public static void bindImpact(int program){
+        boolean available=current!=null&&current.error.isEmpty();
+        if(available) {
+            current.gpu.bind(program);
+            bindEdits(program);
+        } else {
+            GpuUniforms.setIntUniform(program,"uStormCollisionOn",0);
+            GpuUniforms.setIntUniform(program,"uStormTerrainEdited",0);
+        }
+        GpuUniforms.setIntUniform(program,"uStormMovingOn",0);
     }
     /** Existing immutable publication, without capture, demand or transfer. */
     public static StormCollisionGpu publication(){return current!=null&&current.error.isEmpty()?current.gpu:null;}

@@ -1,0 +1,95 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+// Blast heat/fuel, combustion, fire-to-soot cooling and ground dust lift.
+uniform int uSteam;
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=3) uniform sampler3D uVel;
+layout(binding=12) uniform sampler3D uGasIn;
+layout(binding=0,rgba16f) uniform image3D uGasOut;
+
+void main(){
+    ivec3 c=ivec3(gl_GlobalInvocationID);
+    if(any(greaterThanEqual(c,uGrid)))return;
+    vec3 w=cmiWorldOf(c,uGrid);
+    vec3 uvw=cmiUvw(w);
+    ivec3 vc=ivec3(uvw*vec3(uVelGrid));
+    if(cmiSolidCell(vc)){
+        imageStore(uGasOut,c,vec4(0.));
+        return;
+    }
+    vec4 gs=texture(uGasIn,uvw);
+    float T=gs.x,soot=gs.y,dust=gs.z,fuel=gs.w;
+    float t=uTime;
+
+    vec3 off=w-uBlast;
+    float horizontal=length(off.xz);
+    float height=off.y+1.;
+    bool makesDust=t<1.35&&horizontal<uShape.w+.4;
+    float liftBody=smoothstep(.08,uPeak,t);
+    float radius=uShape.x*mix(.30,1.,smoothstep(0.,uPeak,t));
+    bool makesCore=t<1.1&&horizontal<radius*1.2;
+    if(!makesCore&&!makesDust&&all(equal(gs,vec4(0.)))){
+        imageStore(uGasOut,c,vec4(0.));
+        return;
+    }
+    float intake=0.;
+    float gust=makesCore||makesDust?texture(uNoise,off*.028+vec3(t*.13,.6,.1)).x:0.;
+    if(makesCore){
+        float rise=uSteam==1?uShape.z*.24:uShape.y*.34;
+        float vertical=mix(radius*.75,max(radius*.8,rise),liftBody);
+        vec3 corePos=off-vec3(0.,rise*liftBody,0.);
+        float warp=texture(uNoise,off*.093+vec3(.14,-t*.19,.29)).x;
+        float shape=length(corePos/vec3(radius,vertical,radius));
+        shape+=(gust-.5)*.28+(warp-.5)*.13;
+        float core=1.-smoothstep(.19,1.,shape);
+        intake=core*(1.-smoothstep(uPeak,1.1,t))*(.74+.42*gust+.15*warp)*(1.-uDissipate);
+    }
+    if(uSteam==0){
+        fuel=max(fuel,intake*.93);
+        T=max(T,intake*(2.15+.18*uStrength));
+    }else{
+        soot=max(soot,intake*1.85);
+        T=max(T,intake*.58);
+    }
+
+    vec3 vv=texture(uVel,uvw).xyz;
+    float speed=length(vv);
+    bool solidBelow=cmiSolidCell(vc+ivec3(0,-1,0));
+    int probe=max(1,int(ceil(.65*float(uVelGrid.y)/uBox.y)));
+    bool nearGround=vc.y>=probe&&cmiSolidCell(vc-ivec3(0,probe,0));
+    if(makesDust){
+        float reach=uShape.w*mix(.28,.91,smoothstep(0.,.85,t));
+        float ring=(horizontal-reach)/max(.55,uShape.w*.11);
+        float ground=uSteam==1?exp(-max(height,0.)*1.1)
+            : (nearGround?1.:solidBelow&&vc.y>0?.75:0.);
+        float limit=1.-smoothstep(uShape.w*.87,uShape.w+.4,horizontal);
+        float lift=(exp(-ring*ring)*1.7+max(length(vv.xz)-1.8,0.)*.32)*ground*gust;
+        dust+=lift*uDt*(1.-smoothstep(uPeak,1.35,t))*(1.-uDissipate)*limit*uStrength;
+    }
+
+    if(uSteam==0){
+        float burn=min(fuel,2.2*uDt*smoothstep(.1,.28,T));
+        fuel-=burn;
+        T+=burn*.85;
+        float slow=1.-smoothstep(3.,10.,speed);
+        float before=T;
+        T=T*exp(-(1.1*(slow*1.2+1.)+uDissipate*6.)*uDt)-T*T*T*T*uDt*.4;
+        T=max(T,0.);
+        soot+=(before-T)*(1.3*uStrength)*slow*(1.-smoothstep(.35,.95,T));
+        soot*=exp(-(.32+uDissipate*3.)*uDt);
+        dust*=exp(-(.35+uDissipate*3.+(nearGround||solidBelow?0.:1.2))*uDt);
+    }else{
+        T*=exp(-(2.2+uDissipate*6.)*uDt);
+        soot*=exp(-(.30+uDissipate*3.)*uDt);
+        dust*=exp(-(.22+uDissipate*3.)*uDt);
+    }
+    dust*=exp(-smoothstep(.9,4.5,height)*6.*uDt);
+    float above= smoothstep(uShape.z*.86,uShape.z+1.5,height);
+    soot*=exp(-above*2.5*uDt);
+    if(uSteam==0)T*=exp(-smoothstep(uShape.y*.86,uShape.y+1.,height)*4.*uDt);
+
+    float edge=min(min(uvw.x,1.-uvw.x),min(uvw.z,1.-uvw.z));
+    float keep=smoothstep(0.,.06,min(edge,1.-uvw.y));
+    vec4 outg=vec4(min(vec3(T,soot,dust),vec3(4.)),min(fuel,1.))*keep;
+    imageStore(uGasOut,c,outg);
+}

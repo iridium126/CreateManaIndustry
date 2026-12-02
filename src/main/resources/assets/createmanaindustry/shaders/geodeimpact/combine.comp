@@ -1,0 +1,21 @@
+#version 450 core
+// Front-to-back premultiplied composition.
+uniform ivec2 uSize;
+uniform int uTwoLayers;
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D uA;
+layout(binding=1) uniform sampler2D uB;
+layout(binding=2,rgba16f) uniform image2D uOut;
+
+void main(){
+    ivec2 c=ivec2(gl_GlobalInvocationID.xy);
+    if(c.x>=uSize.x||c.y>=uSize.y)return;
+    vec2 uv=(vec2(c)+.5)/vec2(uSize);
+    vec4 a=textureLod(uA,uv,0.);
+    if(uTwoLayers==0){
+        imageStore(uOut,c,a);
+        return;
+    }
+    vec4 b=textureLod(uB,uv,0.);
+    imageStore(uOut,c,vec4(a.rgb+a.a*b.rgb,a.a*b.a));
+}

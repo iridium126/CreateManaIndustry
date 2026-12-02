@@ -1,0 +1,21 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=3) uniform sampler3D uVelSrc;
+layout(binding=0,rgba16f) uniform image3D uCurl;
+
+void main(){
+    ivec3 c=ivec3(gl_GlobalInvocationID);
+    if(any(greaterThanEqual(c,uVelGrid)))return;
+    vec3 uvw=(vec3(c)+vec3(.5))/vec3(uVelGrid);
+    vec3 uc=1./vec3(uVelGrid);
+    vec4 x0=texture(uVelSrc,uvw-vec3(uc.x,0,0)),x1=texture(uVelSrc,uvw+vec3(uc.x,0,0));
+    vec4 y0=texture(uVelSrc,uvw-vec3(0,uc.y,0)),y1=texture(uVelSrc,uvw+vec3(0,uc.y,0));
+    vec4 z0=texture(uVelSrc,uvw-vec3(0,0,uc.z)),z1=texture(uVelSrc,uvw+vec3(0,0,uc.z));
+    float h=uBox.x/float(uVelGrid.x);
+    vec3 wv=vec3(
+        (y1.z-y0.z)-(z1.y-z0.y),
+        (z1.x-z0.x)-(x1.z-x0.z),
+        (x1.y-x0.y)-(y1.x-y0.x))/(2.*h);
+    imageStore(uCurl,c,vec4(wv,length(wv)));
+}
