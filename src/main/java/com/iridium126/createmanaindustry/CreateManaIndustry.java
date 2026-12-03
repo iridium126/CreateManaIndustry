@@ -175,7 +175,7 @@ public class CreateManaIndustry {
     }
 
     private static void registerPayloads(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar(MODID).versioned("35");
+        PayloadRegistrar registrar = event.registrar(MODID).versioned("36");
         com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.register(registrar);
         registrar.playToClient(ClientboundStormRingPacket.TYPE,ClientboundStormRingPacket.STREAM_CODEC,ClientboundStormRingPacket::handle);
         registrar.playToClient(ClientboundStormBlastPacket.TYPE,ClientboundStormBlastPacket.STREAM_CODEC,ClientboundStormBlastPacket::handle);

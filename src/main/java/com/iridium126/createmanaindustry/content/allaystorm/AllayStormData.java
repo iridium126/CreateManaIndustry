@@ -123,6 +123,8 @@ public final class AllayStormData {
     /** Saved vanilla state of members touched by a spell. */
     final it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<CompoundTag> spellState =
             new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
+    final it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<java.util.UUID> originalAllays =
+            new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
     /** HP of damaged-but-alive members; absent = full HP. */
     public final Int2FloatOpenHashMap hp = new Int2FloatOpenHashMap();
     {
@@ -134,6 +136,10 @@ public final class AllayStormData {
     /** Alive member count under the current definition. */
     public int aliveCount() {
         return Math.max(0, count - dead.cardinality());
+    }
+
+    boolean readyToDisperse() {
+        return active && count > 0 && count == finalCount && aliveCount() * 1000L < finalCount;
     }
 
     /** HP lookup with the full-HP default. */
@@ -274,6 +280,11 @@ public final class AllayStormData {
                 int i = row.getInt("Member");
                 if (i >= 0 && i < d.count && !d.dead.get(i)) d.spellState.put(i, row.getCompound("Entity"));
             }
+            for (var entry : tag.getList("OriginalAllays", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
+                var row = (CompoundTag) entry;
+                int i = row.getInt("Member");
+                if (i >= 0 && i < d.count && row.hasUUID("UUID")) d.originalAllays.put(i, row.getUUID("UUID"));
+            }
             return d;
         }
 
@@ -320,6 +331,16 @@ public final class AllayStormData {
                     rows.add(row);
                 }
                 tag.put("SpellState", rows);
+            }
+            if (!d.originalAllays.isEmpty()) {
+                var rows = new net.minecraft.nbt.ListTag();
+                d.originalAllays.int2ObjectEntrySet().forEach(entry -> {
+                    var row = new CompoundTag();
+                    row.putInt("Member", entry.getIntKey());
+                    row.putUUID("UUID", entry.getValue());
+                    rows.add(row);
+                });
+                tag.put("OriginalAllays", rows);
             }
             return tag;
         }

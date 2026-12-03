@@ -56,11 +56,13 @@ public final class StormDisplayTransferGpuValidation {
             if (List.of(args).contains("--interaction-only")) {
                 validateInteractionSampler();
                 validateOpenGlInteractionMotion();
+                validateOpenGlRitual();
                 boolean dxr = List.of(args).contains("--dxr");
                 var device = dxr ? StormGpuDevices.discoverDxr().stream()
                         .filter(gpu -> adapter.isEmpty() || gpu.selection().label().equalsIgnoreCase(adapter))
                         .findFirst().orElseThrow().selection().uuid() : StormGpuDevices.discoverCuda().getFirst().uuid();
                 validateInteractionMotion(new StormControlNative(dxr), device);
+                validateNativeRitual(new StormControlNative(dxr), device);
                 return;
             }
             if (List.of(args).contains("--geode-pressure")) {
@@ -120,14 +122,84 @@ public final class StormDisplayTransferGpuValidation {
                 name, path -> {
                     try {
                         var text = Files.readString(Path.of("src/main/resources/assets/createmanaindustry", path));
-                        return text.contains("#pragma cmi_types update") ? text.replace("#pragma cmi_types update",
-                                com.iridium126.createmanaindustry.client.particles.emitter.ParticleTypes.shaderHooks("update")) : text;
+                        for (String phase : List.of("spawn", "update")) {
+                            String hook = "#pragma cmi_types " + phase;
+                            if (text.contains(hook)) text = text.replace(hook,
+                                    com.iridium126.createmanaindustry.client.particles.emitter.ParticleTypes.shaderHooks(phase));
+                        }
+                        return text;
                     }
                     catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
                 });
         return com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderCompiler.compute(
                 name, "#version 450 core\n"
                         + com.iridium126.createmanaindustry.client.particles.engine.ParticlePrograms.commonPrelude() + source);
+    }
+
+    private static void validateOpenGlRitual() {
+        int program = interactionProgram("emit.comp");
+        int[] buffers = new int[6];
+        GL45.glCreateBuffers(buffers);
+        int population = 1024, stamp = 3;
+        try {
+            var center = new Vec3(0, 64, 0);
+            var commands = new com.iridium126.createmanaindustry.client.particles.emitter.EmitCommandWriter();
+            commands.members(0, population, center, 0, true);
+            commands.basic(1, 250, Vec3.ZERO, 0);
+            commands.limitParticles(population, 0, population);
+            check(commands.size() == 1 && commands.particles() == population, "Ritual command split under emission pressure");
+            GL45.glNamedBufferData(buffers[0], (long) population * 64, GL15.GL_DYNAMIC_COPY);
+            GL45.glNamedBufferData(buffers[1], BufferUtils.createByteBuffer(16), GL15.GL_DYNAMIC_COPY);
+            GL45.glNamedBufferData(buffers[2], commands.encode(1), GL15.GL_STATIC_DRAW);
+            GL45.glNamedBufferData(buffers[3],
+                    com.iridium126.createmanaindustry.client.allaystorm.AllayStormSpec.packedHeader(4, center), GL15.GL_STATIC_DRAW);
+            var overrides = BufferUtils.createByteBuffer((131072 + population) * 32);
+            for (int member : new int[]{0, 511}) {
+                int offset = (131072 + member) * 32;
+                overrides.putFloat(offset, 20 + member).putFloat(offset + 4, 65)
+                        .putFloat(offset + 8, 2).putInt(offset + 12, stamp).putFloat(offset + 28, 2);
+            }
+            GL45.glNamedBufferData(buffers[4], overrides, GL15.GL_STATIC_DRAW);
+            GL45.glNamedBufferData(buffers[5], 16, GL15.GL_DYNAMIC_COPY);
+            int[] slots = {1, 3, 4, 5, BINDING_CORRECTION_BB, 0};
+            for (int i = 0; i < slots.length; i++) {
+                int binding = com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderCompiler.storageBinding(program, slots[i]);
+                GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding, buffers[i]);
+            }
+            GL20.glUseProgram(program);
+            GL30.glUniform1ui(GL20.glGetUniformLocation(program, "uCapacity"), population);
+            GL30.glUniform1ui(GL20.glGetUniformLocation(program, "uTotalSpawn"), population);
+            GL30.glUniform1ui(GL20.glGetUniformLocation(program, "uEmitCount"), 1);
+            GL30.glUniform1ui(GL20.glGetUniformLocation(program, "uRitualMode"), 1);
+            GL30.glUniform1ui(GL20.glGetUniformLocation(program, "uStormMotionStamp"), stamp);
+            GL43.glDispatchCompute(population / 64, 1, 1);
+            GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+            var counter = BufferUtils.createByteBuffer(16);
+            GL45.glGetNamedBufferSubData(buffers[1], 0, counter);
+            check(counter.getInt(0) == population, "OpenGL first ritual commit did not contain all members");
+            var rows = BufferUtils.createByteBuffer(population * 64);
+            GL45.glGetNamedBufferSubData(buffers[0], 0, rows);
+            var members = new java.util.BitSet();
+            for (int row = 0; row < population; row++) {
+                int offset = row * 64;
+                int member = (int) rows.getFloat(offset + 12) - 1;
+                check(member >= 0 && member < population && !members.get(member), "Invalid ritual identity");
+                members.set(member);
+                float x = rows.getFloat(offset), z = rows.getFloat(offset + 8);
+                if (member == 0 || member == 511) {
+                    check(x == 20 + member && z == 2 && rows.getFloat(offset + 4) == 65,
+                            "Imported allay missed its OpenGL launch origin");
+                } else {
+                    check(Math.hypot(x, z) >= 4, "Unfilled ritual member did not start on the growth ring");
+                }
+            }
+            check(GL11.glGetError() == GL11.GL_NO_ERROR, "OpenGL ritual error");
+            System.out.println("OpenGL committed all 1024 ritual births with explicit origins and growth ring");
+        } finally {
+            GL20.glUseProgram(0);
+            GL15.glDeleteBuffers(buffers);
+            GL20.glDeleteProgram(program);
+        }
     }
 
     private static void validateInteractionSampler() {
@@ -332,6 +404,49 @@ public final class StormDisplayTransferGpuValidation {
         }
     }
 
+    private static void validateNativeRitual(StormControlNative api, String device) throws Exception {
+        int count = 1024, converted = 512;
+        try (var staged = new StormStagedDisplay(count)) {
+            long worker = api.dxr() ? StormDxrNative.create(count, device, staged.mappings, 2, 0, 0)
+                    : SpatialNative.createStagedStormControl(count, device, staged.mappings, 2);
+            long deadline = System.nanoTime() + 60_000_000_000L;
+            try {
+                var journal = new StormControlJournal();
+                var state = new StormControlJournal.Parameters(1, true, count, 19,
+                        0, 64, 0, 4, 0, 0, 0, 1, 1, 6, false);
+                var commands = new ArrayList<StormControlJournal.Command>();
+                commands.add(StormControlJournal.Command.lifecycle(true));
+                commands.add(StormControlJournal.Command.spawn(0, count, true));
+                for (int i = 0; i < converted; i++) {
+                    commands.add(new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION, i, 1, 1, 0,
+                            new StormControlJournal.Float4(20 + i, 65, 2, 0), StormControlJournal.Float4.ZERO));
+                }
+                journal.append(1, state, commands, movingTerrainPages());
+                var rows = interactionDisplay(api, worker, journal, staged, deadline, count);
+                var members = new java.util.BitSet();
+                for (int row = 0; row < count; row++) {
+                    int offset = row * STORM_DISPLAY_RECORD_BYTES;
+                    int member = rows.getInt(offset + STORM_DISPLAY_KEY_OFFSET);
+                    check(member >= 0 && member < count && !members.get(member), "Invalid committed ritual identity");
+                    members.set(member);
+                    float x = rows.getFloat(offset), z = rows.getFloat(offset + 8);
+                    if (member < converted) {
+                        check(x == 20 + member && z == 2 && rows.getFloat(offset + 4) == 65,
+                                "Native ritual missed the imported allay launch origin");
+                    } else {
+                        check(Math.hypot(x, z) >= 4, "Native ritual member did not start at the growth ring");
+                    }
+                }
+                System.out.println((api.dxr() ? "DXR" : "OptiX") + " committed all 1024 ritual births with explicit origins and growth ring");
+            } finally {
+                while (!api.closeStormControl(worker)) {
+                    check(System.nanoTime() < deadline, "Ritual worker retirement");
+                    Thread.sleep(1);
+                }
+            }
+        }
+    }
+
     private static ByteBuffer interactionDisplay(StormControlNative api, long worker, StormControlJournal journal,
             StormStagedDisplay staged, long deadline, int expected) throws Exception {
         while (!api.prepareStormDisplaySlot(worker, 0)) {
@@ -355,7 +470,7 @@ public final class StormDisplayTransferGpuValidation {
         }
         check(meta[0] == expected, "Unexpected living member count " + meta[0]);
         staged.upload(0, expected, meta[1]);
-        var row = BufferUtils.createByteBuffer(STORM_DISPLAY_RECORD_BYTES);
+        var row = BufferUtils.createByteBuffer(Math.max(1, expected) * STORM_DISPLAY_RECORD_BYTES);
         if (expected > 0) GL45.glGetNamedBufferSubData(staged.buffer(0), STORM_DISPLAY_HEADER_BYTES, row);
         long fence = GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         try {

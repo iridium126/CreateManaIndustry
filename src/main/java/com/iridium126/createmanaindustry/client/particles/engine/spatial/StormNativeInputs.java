@@ -139,6 +139,10 @@ public final class StormNativeInputs {
         add(StormControlJournal.Command.spawn(first,count,growth));
         return true;
     }
+    public void ritualOrigin(int member, Vec3 origin) {
+        add(new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION, member, 1, 1, 0,
+                vector(origin, 0), StormControlJournal.Float4.ZERO));
+    }
     public void damage(int member,float damage,float kbX,float kbZ,float light,boolean died){
         if(active){
             add(StormControlJournal.Command.damage(member,damage,kbX,kbZ,light,died));

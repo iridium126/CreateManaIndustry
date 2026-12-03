@@ -54,8 +54,11 @@ public class AllayBurnerMovementBehaviour implements MovementBehaviour {
 
     @OnlyIn(Dist.CLIENT)
     private static void clientTick(MovementContext context) {
-        if (!shouldRender(context))
+        if (!shouldRender(context)) {
+            if (context.state.getOptionalValue(AllayBurnerBlock.HAS_RECORD).orElse(false))
+                AllayBurnerClientSounds.followMusic(context, getContraptionData(context));
             return;
+        }
 
         RandomSource r = context.world.getRandom();
         Vec3 c = context.position;
@@ -85,8 +88,13 @@ public class AllayBurnerMovementBehaviour implements MovementBehaviour {
     }
 
     private static boolean shouldRender(MovementContext context) {
-        return context.state.getOptionalValue(AllayBurnerBlock.HEAT_LEVEL)
+        return currentState(context).getOptionalValue(AllayBurnerBlock.HEAT_LEVEL)
             .orElse(AllayBurnerBlock.HeatLevel.NONE) != AllayBurnerBlock.HeatLevel.NONE;
+    }
+
+    static net.minecraft.world.level.block.state.BlockState currentState(MovementContext context) {
+        var info = context.contraption.getBlocks().get(context.localPos);
+        return info == null ? context.state : info.state();
     }
 
     /** Per-burner state on a contraption; stored in the transient, never-serialized object slot. */

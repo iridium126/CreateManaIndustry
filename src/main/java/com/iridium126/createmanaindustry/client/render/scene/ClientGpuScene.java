@@ -147,6 +147,7 @@ public final class ClientGpuScene {
     }
 
     public long renderFrameToken(){return levelFrame.token();}
+    public boolean primaryLevelFrame(){return levelFrame.primary();}
     public boolean applyWorldEffectCamera(foundry.veil.api.client.render.shader.program.UniformAccess shader){
         if(!levelFrame.primary()||levelCamera==null||frameLevel!=Minecraft.getInstance().level)return false;
         var projection=shader.getUniform("CmiWorldCamera.IProjMat");if(projection!=null)projection.setMatrix(new org.joml.Matrix4f(levelProjection).invert());

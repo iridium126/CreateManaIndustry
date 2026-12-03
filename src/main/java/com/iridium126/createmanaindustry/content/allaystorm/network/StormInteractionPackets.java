@@ -10,6 +10,7 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
@@ -23,6 +24,7 @@ public final class StormInteractionPackets {
     private static final ClientPayloadHandler<Request> REQUESTS = new ClientPayloadHandler<>();
     private static final ClientPayloadHandler<Motion> MOTION = new ClientPayloadHandler<>();
     private static final ClientPayloadHandler<Status> STATUS = new ClientPayloadHandler<>();
+    private static final ClientPayloadHandler<Ritual> RITUAL = new ClientPayloadHandler<>();
 
     private StormInteractionPackets() {}
 
@@ -36,6 +38,10 @@ public final class StormInteractionPackets {
         }));
         registrar.playToClient(Motion.TYPE, Motion.CODEC, (p, ctx) -> ctx.enqueueWork(() -> MOTION.dispatch(p)));
         registrar.playToClient(Status.TYPE, Status.CODEC, (p, ctx) -> ctx.enqueueWork(() -> STATUS.dispatch(p)));
+        registrar.playToClient(Ritual.TYPE, Ritual.CODEC, (p, ctx) -> ctx.enqueueWork(() -> RITUAL.dispatch(p)));
+        registrar.playToServer(Capture.TYPE, Capture.CODEC, (p, ctx) -> ctx.enqueueWork(() -> {
+            if (ctx.player() instanceof ServerPlayer player) AllayStormManager.captureWithBurner(player, p);
+        }));
     }
 
     public static void installClient(Consumer<Request> requests, Consumer<Motion> motion, Consumer<Status> status) {
@@ -87,6 +93,39 @@ public final class StormInteractionPackets {
     }
 
     public record Sample(int member, Vec3 position, Vec3 velocity) {}
+
+    public static void installRitualClient(Consumer<Ritual> launch) {
+        RITUAL.install(launch);
+    }
+
+    /** Origins are in member-index order. The remaining initial members use the growth ring. */
+    public record Ritual(StormIdentity storm, List<Vec3> origins) implements CustomPacketPayload {
+        public Ritual { origins = List.copyOf(origins); }
+        public static final Type<Ritual> TYPE = typeOf("storm_ritual_launch");
+        public static final StreamCodec<RegistryFriendlyByteBuf, Ritual> CODEC = StreamCodec.of((b, p) -> {
+            writeStorm(b, p.storm);
+            b.writeVarInt(p.origins.size());
+            for (var origin : p.origins) writeVec(b, origin);
+        }, b -> {
+            var storm = readStorm(b);
+            int count = bounded(b, 0, 1024);
+            var origins = new ArrayList<Vec3>(count);
+            for (int i = 0; i < count; i++) origins.add(readVec(b));
+            return new Ritual(storm, origins);
+        });
+        @Override public Type<Ritual> type() { return TYPE; }
+    }
+
+    public record Capture(StormIdentity storm, int member, InteractionHand hand) implements CustomPacketPayload {
+        public static final Type<Capture> TYPE = typeOf("storm_capture");
+        public static final StreamCodec<RegistryFriendlyByteBuf, Capture> CODEC = StreamCodec.of((b, p) -> {
+            writeStorm(b, p.storm);
+            b.writeVarInt(p.member);
+            b.writeBoolean(p.hand == InteractionHand.OFF_HAND);
+        }, b -> new Capture(readStorm(b), bounded(b, 0, 131071),
+                b.readBoolean() ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND));
+        @Override public Type<Capture> type() { return TYPE; }
+    }
 
     public record Traits(float scale, float weight, float speed, float lift, int flags) {
         public static final Traits NORMAL = new Traits(1, 1, 1, 0, 0);

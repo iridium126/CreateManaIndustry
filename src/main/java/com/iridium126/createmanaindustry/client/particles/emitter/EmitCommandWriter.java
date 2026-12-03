@@ -76,18 +76,27 @@ public final class EmitCommandWriter {
 
     /** Reserves one record per leading command when scaling, then returns the retained prefix length. */
     public int limitParticles(int capacity, int leading) {
+        return limitParticles(capacity, leading, 0);
+    }
+
+    /** Retains one indivisible command immediately after the leading commands. */
+    public int limitParticles(int capacity, int leading, int whole) {
         if (capacity < 0) throw new IllegalArgumentException("Particle capacity");
         if (leading < 0 || leading > size) throw new IllegalArgumentException("Priority command count");
+        if (whole < 0 || whole > capacity || whole > 0 && (leading == size
+                || rows[leading * WORDS + ParticleLayout.COMMAND_COUNT] != whole))
+            throw new IllegalArgumentException("Reserved command count");
         if (particles <= capacity) return leading;
-        int reserved = Math.min(leading, capacity);
-        double scale = (double) (capacity - reserved) / (particles - reserved);
+        int reserved = Math.min(leading, capacity - whole);
+        double scale = (double) (capacity - reserved - whole) / (particles - reserved - whole);
         int write = 0, oldSize = size;
         int keptLeading = 0;
         particles = 0;
         for (int read = 0; read < oldSize; read++) {
             int b = read * WORDS;
             int minimum = read < reserved ? 1 : 0;
-            int count = minimum + (int)((rows[b+ParticleLayout.COMMAND_COUNT] - minimum) * scale);
+            int count = read == leading && whole != 0 ? whole
+                    : minimum + (int)((rows[b+ParticleLayout.COMMAND_COUNT] - minimum) * scale);
             if (count == 0) continue;
             if (read < leading) keptLeading++;
             if (read != write) {

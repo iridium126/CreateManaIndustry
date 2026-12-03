@@ -223,6 +223,20 @@ public final class ModelInteractionRuntime {
         ((MinecraftInvoker) (Object) mc).createmanaindustry$invokeStartUseItem();
     }
 
+    public boolean captureStormAllay(Minecraft mc) {
+        var storm = AllayStormRuntime.INSTANCE.identity();
+        if (storm == null || hitMemberIdx < 0 || !hitRayCurrent() || mc.player == null) return false;
+        for (var hand : InteractionHand.values()) {
+            if (mc.player.getItemInHand(hand).is(com.iridium126.createmanaindustry.CMIBlocks.EMPTY_ALLAY_BURNER.get())) {
+                net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                        new com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Capture(
+                                storm, hitMemberIdx, hand));
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Client attack-key hook ({@code InputEvent.InteractionKeyMappingTriggered}):
      * consumes the newest completed hit-query snapshot and performs a

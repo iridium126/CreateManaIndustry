@@ -7,6 +7,7 @@ import org.jetbrains.annotations.Nullable;
 
 import com.iridium126.createmanaindustry.CMIPartialModels;
 import com.iridium126.createmanaindustry.CMISpriteShifts;
+import com.iridium126.createmanaindustry.client.particles.engine.BurnerAllayGpu;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
@@ -39,7 +40,8 @@ import net.minecraft.world.level.block.state.BlockState;
  * {@link AllayModel}, driven by {@link RenderedAllay} which replicates the
  * vanilla dance animation. While burning, a glowing flame base (Create's
  * {@code blaze_flame.obj} with UV-scrolling sprite) rises from the cage
- * bottom. Classic BER only — no Flywheel visual.
+ * bottom. The BER supplies the cage transform or draws the vanilla model
+ * while the particle renderer is unavailable.
  */
 public class AllayBurnerRenderer extends SafeBlockEntityRenderer<AllayBurnerBlockEntity> {
 
@@ -109,9 +111,12 @@ public class AllayBurnerRenderer extends SafeBlockEntityRenderer<AllayBurnerBloc
         ms.scale(-1.0F, -1.0F, 1.0F);
         ms.translate(0, -1.501F, 0);
 
-        getAllayModel().setupAnim(allay, 0, 0, ageInTicks, 0, 0);
-        VertexConsumer allayBuffer = bufferSource.getBuffer(RenderType.entityTranslucent(ALLAY_TEXTURE));
-        getAllayModel().renderToBuffer(ms, allayBuffer, LightTexture.FULL_BRIGHT, overlay, 0xFFFFFFFF);
+        if (be.isVirtual() || !BurnerAllayGpu.submit(ms.last().pose(), ageInTicks,
+                allay.dancePhase(), allay.getSpinningProgress(partialTicks))) {
+            getAllayModel().setupAnim(allay, 0, 0, ageInTicks, 0, 0);
+            VertexConsumer allayBuffer = bufferSource.getBuffer(RenderType.entityTranslucent(ALLAY_TEXTURE));
+            getAllayModel().renderToBuffer(ms, allayBuffer, LightTexture.FULL_BRIGHT, overlay, 0xFFFFFFFF);
+        }
 
         ms.popPose();
 
@@ -133,7 +138,7 @@ public class AllayBurnerRenderer extends SafeBlockEntityRenderer<AllayBurnerBloc
     public static void renderInContraption(MovementContext context, VirtualRenderWorld renderWorld,
             ContraptionMatrices matrices, MultiBufferSource bufferSource,
             AllayBurnerMovementBehaviour.ContraptionData data) {
-        BlockState state = context.state;
+        BlockState state = AllayBurnerMovementBehaviour.currentState(context);
         AllayBurnerBlock.HeatLevel heat = AllayBurnerBlock.getHeatLevelOf(state);
         if (heat == AllayBurnerBlock.HeatLevel.NONE)
             return;
@@ -160,10 +165,13 @@ public class AllayBurnerRenderer extends SafeBlockEntityRenderer<AllayBurnerBloc
         ms.scale(-1.0F, -1.0F, 1.0F);
         ms.translate(0, -1.501F, 0);
 
-        AllayModel model = getAllayModel();
-        model.setupAnim(data.allay, 0, 0, ageInTicks, 0, 0);
-        VertexConsumer allayBuffer = bufferSource.getBuffer(RenderType.entityTranslucent(ALLAY_TEXTURE));
-        model.renderToBuffer(ms, allayBuffer, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+        if (level != Minecraft.getInstance().level || !BurnerAllayGpu.submit(ms.last().pose(), ageInTicks,
+                data.allay.dancePhase(), data.allay.getSpinningProgress(partialTicks))) {
+            AllayModel model = getAllayModel();
+            model.setupAnim(data.allay, 0, 0, ageInTicks, 0, 0);
+            VertexConsumer allayBuffer = bufferSource.getBuffer(RenderType.entityTranslucent(ALLAY_TEXTURE));
+            model.renderToBuffer(ms, allayBuffer, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+        }
 
         ms.popPose();
 

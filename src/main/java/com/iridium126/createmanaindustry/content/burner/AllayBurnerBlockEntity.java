@@ -2,6 +2,7 @@ package com.iridium126.createmanaindustry.content.burner;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import org.jetbrains.annotations.Nullable;
 
@@ -14,6 +15,7 @@ import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
 import com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation;
 import com.simibubi.create.content.fluids.tank.FluidTankBlock;
 import com.simibubi.create.content.processing.basin.BasinBlock;
+import com.simibubi.create.content.processing.basin.BasinBlockEntity;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import com.simibubi.create.foundation.blockEntity.behaviour.fluid.SmartFluidTankBehaviour;
@@ -80,6 +82,7 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
     protected FuelType activeFuel;
     protected int remainingBurnTime;
     protected boolean isCreative;
+    private UUID capturedAllay;
 
     protected SmartFluidTankBehaviour tank;
 
@@ -117,6 +120,53 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
 
     public boolean isCreative() {
         return isCreative;
+    }
+
+    @Nullable
+    public UUID capturedAllay() {
+        return capturedAllay;
+    }
+
+    public void setCapturedAllay(@Nullable UUID token) {
+        capturedAllay = token;
+        setChanged();
+    }
+
+    @Nullable
+    public Runnable stageStormExtraction() {
+        if (getHeatLevelFromBlock() == AllayBurnerBlock.HeatLevel.NONE || level == null || level.isClientSide)
+            return null;
+        var original = getBlockState();
+        var savedAllay = capturedAllay;
+        var fuel = activeFuel;
+        int ticks = remainingBurnTime;
+        boolean creative = isCreative;
+        var empty = original.setValue(AllayBurnerBlock.HEAT_LEVEL, AllayBurnerBlock.HeatLevel.NONE);
+        if (!level.setBlockAndUpdate(worldPosition, empty)) return null;
+        capturedAllay = null;
+        activeFuel = FuelType.NONE;
+        remainingBurnTime = 0;
+        isCreative = false;
+        notifyUpdate();
+        if (level.getBlockEntity(worldPosition.above()) instanceof BasinBlockEntity basin)
+            basin.notifyChangeOfContents();
+        return () -> {
+            level.setBlockAndUpdate(worldPosition, original);
+            capturedAllay = savedAllay;
+            activeFuel = fuel;
+            remainingBurnTime = ticks;
+            isCreative = creative;
+            notifyUpdate();
+            if (level.getBlockEntity(worldPosition.above()) instanceof BasinBlockEntity basin)
+                basin.notifyChangeOfContents();
+        };
+    }
+
+    public void finishStormExtraction() {
+        if (wasActive) MistFieldStore.setActive(level, worldPosition, false, 0);
+        wasActive = false;
+        currentRadius = 0;
+        notifyUpdate();
     }
 
     @Override
@@ -162,7 +212,7 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
             sendData();
         }
 
-        if (isCreative)
+        if (isCreative || getHeatLevelFromBlock() == AllayBurnerBlock.HeatLevel.NONE)
             return;
 
         if (remainingBurnTime > 0)
@@ -213,6 +263,7 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
 
     @Override
     public void write(CompoundTag compound, HolderLookup.Provider registries, boolean clientPacket) {
+        if (!clientPacket && capturedAllay != null) compound.putUUID(BurnerCaptures.KEY, capturedAllay);
         if (!isCreative) {
             compound.putInt("fuelLevel", activeFuel.ordinal());
             compound.putInt("burnTimeRemaining", remainingBurnTime);
@@ -233,6 +284,7 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
 
     @Override
     protected void read(CompoundTag compound, HolderLookup.Provider registries, boolean clientPacket) {
+        if (!clientPacket) capturedAllay = BurnerCaptures.token(compound);
         activeFuel = FuelType.values()[compound.getInt("fuelLevel")];
         remainingBurnTime = compound.getInt("burnTimeRemaining");
         isCreative = compound.getBoolean("isCreative");
@@ -460,6 +512,8 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
     }
 
     protected AllayBurnerBlock.HeatLevel getHeatLevel() {
+        if (getHeatLevelFromBlock() == AllayBurnerBlock.HeatLevel.NONE)
+            return AllayBurnerBlock.HeatLevel.NONE;
         if (isCreative)
             return AllayBurnerBlock.HeatLevel.ALLAYHEATED;
         return remainingBurnTime > 0 ? AllayBurnerBlock.HeatLevel.ALLAYHEATED : AllayBurnerBlock.HeatLevel.IDLE;

@@ -13,6 +13,7 @@ import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -23,13 +24,12 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
  * server-authoritative: the definition persists in the level attachment and
  * every player sees the same swarm.
  * <pre>
- *   /cmi particle allaystorm [count &lt;=131072]   (default 2048)
+ *   /cmi particle allaystorm [count &lt;=131072]   (default 1024)
  *   /cmi particle allaystorm status
  *   /cmi particle allaystorm stop
  * </pre>
- * Re-running the command on an ACTIVE storm is an anchor-only retarget: the
- * count argument is ignored, identity/HP/seed and generated progress survive.
- * Only {@code stop} + re-create resets everything. The radius derives from the
+ * Starting a storm requires an inactive dimension. An initial population
+ * of 1024 invokes the summoning ritual. The radius derives from the
  * population ({@link AllayStormData#vortexRadius}) and the angular velocity
  * follows the current radius ({@link AllayStormData#vortexOmega}); neither is a
  * command argument. Feedback reports the CANONICAL attachment values, never
@@ -49,7 +49,7 @@ public final class AllayStormCommand {
     static LiteralArgumentBuilder<CommandSourceStack> commandTree() {
         var storm = Commands.literal("allaystorm")
                 .requires(src -> src.hasPermission(2))
-                .executes(ctx -> allayStorm(ctx, 2048))
+                .executes(ctx -> allayStorm(ctx, StormSummoning.POPULATION))
                 .then(Commands.literal("stop").executes(AllayStormCommand::allayStormStop))
                 .then(Commands.literal("status").executes(AllayStormCommand::allayStormStatus))
                 .then(Commands.argument("count", IntegerArgumentType.integer(1, 131072))
@@ -60,17 +60,29 @@ public final class AllayStormCommand {
     private static int allayStorm(CommandContext<CommandSourceStack> ctx, int count) {
         CommandSourceStack src = ctx.getSource();
         ServerLevel level = src.getLevel();
-        boolean wasActive = level.getData(CMIAttachments.STORM_DATA.get()).active;
-        AllayStormManager.setStorm(level,
-                BlockPos.containing(src.getPosition().add(0.0, 1.0, 0.0)), count);
+        if (level.getData(CMIAttachments.STORM_DATA.get()).active) {
+            src.sendFailure(Component.translatable("commands.createmanaindustry.allaystorm.active"));
+            return 0;
+        }
+        BlockPos anchor = BlockPos.containing(src.getPosition().add(0.0, 1.0, 0.0));
+        if (count == StormSummoning.POPULATION) {
+            var result = StormSummoning.summon(level, anchor, src.getPosition());
+            if (result == null) {
+                src.sendFailure(Component.translatable("commands.createmanaindustry.allaystorm.ritual_failed"));
+                return 0;
+            }
+            src.sendSuccess(() -> Component.translatable("commands.createmanaindustry.allaystorm.ritual",
+                    result.vanilla(), result.burners(), result.couriers(),
+                    StormSummoning.POPULATION - result.converted()), true);
+        } else {
+            AllayStormManager.setStorm(level, anchor, count);
+        }
         AllayStormData data = level.getData(CMIAttachments.STORM_DATA.get());
-        // The argument is clamped by setStorm and ignored for active storms, so
-        // every derived value must come from the persisted attachment.
         float radius = AllayStormData.vortexRadius(data.count);
         float spin = Math.abs(AllayStormData.vortexOmega(radius, 0));
         CMICommandOutput.sendReport(src, CMICommandOutput.STORM,
-                wasActive ? "Allay Storm anchor retargeted" : "Allay Storm created",
-                "action", wasActive ? "retarget (existing storm preserved)" : "new storm",
+                "Allay Storm created",
+                "action", count == StormSummoning.POPULATION ? "summoning ritual" : "new storm",
                 "members", data.count,
                 "final members", data.finalCount,
                 "growth", data.growthPerSecond > 0.0
