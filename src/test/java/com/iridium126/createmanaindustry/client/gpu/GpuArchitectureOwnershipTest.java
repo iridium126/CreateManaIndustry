@@ -34,7 +34,9 @@ class GpuArchitectureOwnershipTest {
             assertTrue(engine.methods.stream().anyMatch(m->m.name.equals(entry)),entry);
     }
     @Test void narrowResourcePortsReturnOnlyOperationsOrImmutableValues()throws Exception {
-        for(String name:List.of("allaystorm/StormParticlePort","particles/interaction/ModelParticlePort",
+        for(String name:List.of("allaystorm/StormParticlePort","allaystorm/StormEmitterPort",
+                "allaystorm/StormFeedbackPort","allaystorm/StormInteractionPort","allaystorm/StormWaveContactTarget",
+                "particles/interaction/ModelParticlePort",
                 "packages/render/PackageParticlePort","particles/engine/ParticleAppendTarget")) {
             var port=read(ROOT+name);assertTrue(port.fields.isEmpty(),name);
             for(var method:port.methods) {

@@ -186,10 +186,10 @@ class StormGeodeRulesTest {
         long started = 20;
         assertFalse(StormGeodeAttack.orbitExpired(1220, started, -1));
         assertTrue(StormGeodeAttack.orbitExpired(1221, started, -1));
-        assertFalse(StormGeodeAttack.orbitExpired(2100, started, 2000));
-        assertTrue(StormGeodeAttack.orbitExpired(2101, started, 2000));
-        assertFalse(StormGeodeAttack.orbitExpired(2200, started, 2100));
-        assertTrue(StormGeodeAttack.orbitExpired(2201, started, 2100));
+        assertFalse(StormGeodeAttack.orbitExpired(3200, started, 2000));
+        assertTrue(StormGeodeAttack.orbitExpired(3201, started, 2000));
+        assertFalse(StormGeodeAttack.orbitExpired(3300, started, 2100));
+        assertTrue(StormGeodeAttack.orbitExpired(3301, started, 2100));
     }
 
     @Test void drillOrderCoversNegativeColumnsAndKeepsItsCursorAcrossLayers() {

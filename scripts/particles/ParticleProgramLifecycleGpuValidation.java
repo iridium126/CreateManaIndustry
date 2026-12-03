@@ -5,6 +5,11 @@ import org.lwjgl.glfw.*;
 import org.lwjgl.opengl.*;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderCompiler;
 import com.iridium126.createmanaindustry.client.particles.emitter.ParticleTypes;
+import com.iridium126.createmanaindustry.client.particles.emitter.EmitterPresets;
+import com.iridium126.createmanaindustry.client.particles.engine.AllayModelGeometry;
+import com.iridium126.createmanaindustry.client.particles.engine.BurnerAllayGpu;
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleBuffers;
+import org.joml.Matrix4f;
 import com.iridium126.createmanaindustry.client.particles.engine.ParticlePrograms;
 import com.iridium126.createmanaindustry.client.particles.engine.ParticleShaderSource;
 
@@ -123,73 +128,197 @@ public final class ParticleProgramLifecycleGpuValidation {
     }
 
     private static void burnerAllay() throws Exception {
-        String version = "#version 450 core\n";
-        int program = GpuShaderCompiler.graphics("burner allay", version + body("shaders/particles/burner_allay.vsh"),
-                version + body("shaders/particles/burner_allay.fsh"));
-        int vao = GL45.glCreateVertexArrays(), texture = GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
-        int[] buffers = new int[3];
-        GL45.glCreateBuffers(buffers);
+        int program = GpuShaderCompiler.graphics("MODEL", source("shaders/particles/model.vsh"),
+                source("shaders/particles/model.fsh"));
+        int texture = GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
+        var gpu = ParticleBuffers.INSTANCE;
+        var anchored = BurnerAllayGpu.INSTANCE;
         try {
-            check(GL20.glGetAttribLocation(program, "model") == 3, "Burner instance transform missing");
-            check(GL20.glGetAttribLocation(program, "animation") == 7, "Burner GPU dance inputs missing");
-            check(GL20.glGetUniformLocation(program, "uAllay") >= 0, "Burner texture missing");
-            var mesh = com.iridium126.createmanaindustry.client.particles.engine.AllayModelGeometry.class;
-            var vertices = mesh.getDeclaredField("VERTICES");
+            check(GL20.glGetAttribLocation(program, "cmi_ModelInstanceKind") == BurnerAllayGpu.INSTANCE_ATTRIBUTE,
+                    "MODEL program lost the indirect instance attribute");
+            check(gpu.init(1024, 64), "MODEL buffer allocation failed");
+            var vertices = AllayModelGeometry.class.getDeclaredField("VERTICES");
+            var indices = AllayModelGeometry.class.getDeclaredField("INDICES");
+            var opaque = AllayModelGeometry.class.getDeclaredField("OPAQUE_INDEX_COUNT");
             vertices.setAccessible(true);
-            var indices = mesh.getDeclaredField("INDICES");
             indices.setAccessible(true);
-            var vertexData = (float[]) vertices.get(null);
-            var indexData = (int[]) indices.get(null);
-            GL45.glNamedBufferData(buffers[0], vertexData, GL15.GL_STATIC_DRAW);
-            GL45.glNamedBufferData(buffers[1], indexData, GL15.GL_STATIC_DRAW);
-            var instances = org.lwjgl.BufferUtils.createFloatBuffer(40);
-            new org.joml.Matrix4f().translate(-.48f, -.35f, 0).scale(-1, -1, 1)
-                    .translate(0, -1.501f, 0).get(0, instances);
-            new org.joml.Matrix4f().translate(.48f, -.35f, 0).rotateY(.61f).scale(-1, -1, 1)
-                    .translate(0, -1.501f, 0).get(20, instances);
-            instances.put(17, -1).put(36, 1).put(37, 10).put(38, .67f);
-            GL45.glNamedBufferData(buffers[2], instances, GL15.GL_STATIC_DRAW);
-            GL45.glVertexArrayVertexBuffer(vao, 0, buffers[0], 0, 7 * Float.BYTES);
-            GL45.glVertexArrayVertexBuffer(vao, 1, buffers[2], 0, 20 * Float.BYTES);
-            GL45.glVertexArrayBindingDivisor(vao, 1, 1);
-            GL45.glVertexArrayElementBuffer(vao, buffers[1]);
-            int[] widths = {3, 2, 1, 4, 4, 4, 4, 3}, offsets = {0, 3, 5, 0, 4, 8, 12, 16};
-            for (int i = 0; i < widths.length; i++) {
-                GL45.glEnableVertexArrayAttrib(vao, i);
-                GL45.glVertexArrayAttribFormat(vao, i, widths[i], GL11.GL_FLOAT, false, offsets[i] * Float.BYTES);
-                GL45.glVertexArrayAttribBinding(vao, i, i < 3 ? 0 : 1);
-            }
-            var white = org.lwjgl.BufferUtils.createByteBuffer(4).putInt(0, -1);
+            opaque.setAccessible(true);
+            gpu.uploadModelGeometry((float[]) vertices.get(null), (int[]) indices.get(null),
+                    AllayModelGeometry.BODY_OPAQUE_INDEX_COUNT, opaque.getInt(null));
+
+            // A regular instance uses the exact emitter header that the debug
+            // emit command queues. Its instance index lives in the particle pool.
+            GL45.glNamedBufferSubData(gpu.particleDrawBufferId(), 0,
+                    new float[] {0, -.5f, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 20, .1f, 0});
+            GL45.glNamedBufferSubData(gpu.emitterBufferId(), 0, EmitterPresets.ALLAY_FLY.packed());
+            GL45.glNamedBufferSubData(gpu.sortBuffer(0), 0, new int[] {0, 0});
+            int ordinary = gpu.drawIndirectBuffer();
+            GL45.glNamedBufferSubData(ordinary, 2L * ParticleBuffers.INDIRECT_STRIDE + 4, new int[] {1});
+            GL45.glNamedBufferSubData(ordinary, 4L * ParticleBuffers.INDIRECT_STRIDE + 4, new int[] {1});
+
+            var white = org.lwjgl.BufferUtils.createByteBuffer(4).put(new byte[] {-1, -1, -1, (byte) 192}).flip();
             GL45.glTextureStorage2D(texture, 1, GL11.GL_RGBA8, 1, 1);
             GL45.glTextureSubImage2D(texture, 0, 0, 0, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, white);
-            GL45.glBindTextureUnit(0, texture);
+            GL45.glBindTextureUnit(1, texture);
             GL20.glUseProgram(program);
-            GL30.glBindVertexArray(vao);
-            GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program, "uViewProjection"), false,
-                    new org.joml.Matrix4f().get(new float[16]));
+            BurnerAllayGpu.setSampler(program);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program, "uSprite"), 1);
+            GL20.glUniform1f(GL20.glGetUniformLocation(program, "uFadeDist"), 128);
+            GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program, "ModelViewMat"), false,
+                    new Matrix4f().get(new float[16]));
+            GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program, "ProjMat"), false,
+                    new Matrix4f().get(new float[16]));
+            gpu.bindModelDrawInputs(gpu.sortBuffer(0));
             GL11.glViewport(0, 0, 64, 64);
-            GL11.glDisable(GL11.GL_BLEND);
+            GL11.glDisable(GL11.GL_CULL_FACE);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glEnable(GL11.GL_DEPTH_TEST);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
             GL11.glClearColor(0, 0, 0, 0);
-            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
-            GL31.glDrawElementsInstanced(GL11.GL_TRIANGLES,
-                    com.iridium126.createmanaindustry.client.particles.engine.AllayModelGeometry.BODY_OPAQUE_INDEX_COUNT,
-                    GL11.GL_UNSIGNED_INT, 0, 2);
-            var pixels = org.lwjgl.BufferUtils.createByteBuffer(64 * 64 * 4);
-            GL11.glReadPixels(0, 0, 64, 64, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
-            int[] visible = new int[2];
-            for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++)
-                if (pixels.get((y * 64 + x) * 4) != 0) visible[x / 32]++;
-            check(visible[0] > 40 && visible[1] > 40, "Stationary and moving burner allays were not both drawn");
-            check(GL11.glGetError() == GL11.GL_NO_ERROR, "Burner instanced draw produced OpenGL errors");
+
+            anchored.begin(1);
+            anchored.add(burnerPose(-.72f, 0).scale(.65f), .5f, -1, 0);
+            anchored.add(burnerPose(.72f, .61f).scale(.65f), 1, 10, .67f);
+            check(anchored.prepare(1, ordinary), "Combined command list was not published");
+            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+            anchored.drawAll();
+            var combined = visibleThirds();
+            check(combined[0] > 25 && combined[1] > 25 && combined[2] > 25,
+                    "Combined draw lost idle, ordinary or moving dancing MODEL: " + Arrays.toString(combined));
+
+            check(anchored.prepare(1, 0), "Burner-only command list was not published");
+            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+            anchored.drawAll();
+            var alone = visibleThirds();
+            check(alone[0] == combined[0] && alone[1] == 0 && alone[2] == combined[2],
+                    "Burner-only scene changed transform or replayed an ordinary MODEL: " + Arrays.toString(alone));
+
+            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+            GL11.glEnable(GL11.GL_SCISSOR_TEST);
+            GL11.glScissor(0, 0, 21, 64);
+            GL11.glClearDepth(.05);
+            GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
+            GL11.glClearDepth(1);
+            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            anchored.drawBody();
+            anchored.drawGhost();
+            var depth = visibleThirds();
+            check(depth[0] == 0 && depth[2] == alone[2], "Iris-style segment submission lost depth or ghost geometry");
+            anchored.begin(2);
+            check(!anchored.prepare(2, ordinary), "Previous-frame burners leaked through an empty frame");
+            BurnerAllayGpu.reset();
+            check(!anchored.pending(1), "Reload retained old anchored MODEL rows");
+            check(GL11.glGetError() == GL11.GL_NO_ERROR, "Combined MODEL draw produced OpenGL errors");
+            if (Boolean.getBoolean("cmi.burner.benchmark")) benchmarkBurners(gpu, program, ordinary);
         } finally {
+            BurnerAllayGpu.reset();
+            gpu.free();
             GL20.glUseProgram(0);
             GL30.glBindVertexArray(0);
-            GL30.glDeleteVertexArrays(vao);
             GL11.glDeleteTextures(texture);
-            GL15.glDeleteBuffers(buffers);
             GL20.glDeleteProgram(program);
         }
     }
+
+    private static Matrix4f burnerPose(float x, float yaw) {
+        return new Matrix4f().translation(x, -.5f, 0).rotateY(yaw)
+                .scale(-.85f, -.85f, .85f).translate(0, -1.501f, 0);
+    }
+
+    private static int[] visibleThirds() {
+        var pixels = org.lwjgl.BufferUtils.createByteBuffer(64 * 64 * 4);
+        GL11.glReadPixels(0, 0, 64, 64, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+        var visible = new int[3];
+        for (int y = 0; y < 64; y++) {
+            for (int x = 0; x < 64; x++) {
+                if (pixels.get((y * 64 + x) * 4) == 0) continue;
+                if (x < 20) visible[0]++;
+                else if (x >= 28 && x < 36) visible[1]++;
+                else if (x >= 44) visible[2]++;
+            }
+        }
+        return visible;
+    }
+
+    /** Render-thread microbenchmark with the vanilla fallback mesh path and a fixed pose. */
+    private static void benchmarkBurners(ParticleBuffers gpu, int modelProgram, int ordinary) {
+        var anchored = BurnerAllayGpu.INSTANCE;
+        var model = new net.minecraft.client.model.AllayModel(net.minecraft.client.model.AllayModel.createBodyLayer().bakeRoot());
+        var format = com.mojang.blaze3d.vertex.DefaultVertexFormat.NEW_ENTITY;
+        var pose = new com.mojang.blaze3d.vertex.PoseStack();
+        int cpuProgram = GpuShaderCompiler.graphics("vanilla MODEL vertex upload benchmark",
+                "#version 450 core\nlayout(location=0) in vec3 pos; void main(){gl_Position=vec4(pos,1);}",
+                "#version 450 core\nout vec4 color; void main(){color=vec4(1);}");
+        int vao = GL45.glCreateVertexArrays(), vertex = GL45.glCreateBuffers(), indices = GL45.glCreateBuffers();
+        try (var meshData = new com.mojang.blaze3d.vertex.ByteBufferBuilder(1 << 20)) {
+            GL45.glVertexArrayVertexBuffer(vao, 0, vertex, 0, format.getVertexSize());
+            GL45.glVertexArrayAttribFormat(vao, 0, 3, GL11.GL_FLOAT, false, 0);
+            GL45.glEnableVertexArrayAttrib(vao, 0);
+            GL45.glVertexArrayElementBuffer(vao, indices);
+            int[] quads = new int[128 * 7 * 6 * 6];
+            for (int i = 0; i < quads.length / 6; i++) {
+                int v = i * 4, j = i * 6;
+                quads[j] = v; quads[j + 1] = v + 1; quads[j + 2] = v + 2;
+                quads[j + 3] = v + 2; quads[j + 4] = v + 3; quads[j + 5] = v;
+            }
+            GL45.glNamedBufferData(indices, quads, GL15.GL_STATIC_DRAW);
+            System.out.println("burners,vanilla_mesh_cpu_p50_us,vanilla_mesh_cpu_p95_us,merged_cpu_p50_us,merged_cpu_p95_us,baseline_submits,merged_submits");
+            long token = 1000;
+            for (int count : new int[] {0, 1, 8, 32, 128}) {
+                var transforms = new Matrix4f[count];
+                for (int i = 0; i < count; i++) {
+                    transforms[i] = burnerPose((i % 16 - 7.5f) * .1f, (i % 4) * .17f)
+                            .translate(0, -(i / 16) * .06f, 0);
+                }
+                long[][] samples = new long[2][250];
+                for (int sample = -100; sample < samples[0].length; sample++) {
+                    for (int pass = 0; pass < 2; pass++) {
+                        int mode = (sample + pass) & 1;
+                        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+                        GL11.glFinish(); // Bound queue depth outside the measured CPU interval.
+                        long start = System.nanoTime();
+                        GL20.glUseProgram(modelProgram);
+                        gpu.bindModelDrawInputs(gpu.sortBuffer(0));
+                        if (mode == 0 || count == 0) {
+                            gpu.drawModelSegments();
+                            if (count != 0) {
+                                var builder = new com.mojang.blaze3d.vertex.BufferBuilder(meshData,
+                                        com.mojang.blaze3d.vertex.VertexFormat.Mode.QUADS, format);
+                                for (var transform : transforms) {
+                                    pose.last().pose().set(transform);
+                                    model.renderToBuffer(pose, builder, 0xf000f0, 0, -1);
+                                }
+                                try (var mesh = builder.buildOrThrow()) {
+                                    GL45.glNamedBufferData(vertex, mesh.vertexBuffer(), GL15.GL_STREAM_DRAW);
+                                    GL20.glUseProgram(cpuProgram);
+                                    GL30.glBindVertexArray(vao);
+                                    GL11.glDrawElements(GL11.GL_TRIANGLES, mesh.drawState().indexCount(), GL11.GL_UNSIGNED_INT, 0);
+                                }
+                            }
+                        } else {
+                            anchored.begin(++token);
+                            for (var transform : transforms) anchored.add(transform, .5f, -1, 0);
+                            if (!anchored.prepare(token, ordinary)) throw new AssertionError("Benchmark MODEL upload failed");
+                            anchored.drawAll();
+                        }
+                        long elapsed = System.nanoTime() - start;
+                        if (sample >= 0) samples[mode][sample] = elapsed;
+                    }
+                }
+                Arrays.sort(samples[0]);
+                Arrays.sort(samples[1]);
+                System.out.printf(Locale.ROOT, "%d,%.2f,%.2f,%.2f,%.2f,%d,1%n", count,
+                        samples[0][125] / 1000., samples[0][237] / 1000.,
+                        samples[1][125] / 1000., samples[1][237] / 1000., count == 0 ? 1 : 2);
+            }
+            check(GL11.glGetError() == GL11.GL_NO_ERROR, "MODEL benchmark produced OpenGL errors");
+        } finally {
+            GL20.glDeleteProgram(cpuProgram);
+            GL30.glDeleteVertexArrays(vao);
+            GL15.glDeleteBuffers(new int[] {vertex, indices});
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         try (var errors = GLFWErrorCallback.createPrint(System.err)) {
             errors.set();

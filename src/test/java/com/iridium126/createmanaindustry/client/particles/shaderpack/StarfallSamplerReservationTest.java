@@ -1,10 +1,12 @@
 package com.iridium126.createmanaindustry.client.particles.shaderpack;
+import com.iridium126.createmanaindustry.client.particles.engine.BurnerAllayGpu;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 class StarfallSamplerReservationTest {
- @Test void mergedSamplersReserveEightUnitsAndNestedScopesRestore(){
+ @Test void mergedSamplersReserveTheAnchoredModelUnitAndNestedScopesRestore(){
     int units=ShaderPackProgramCompiler.MERGED_SAMPLER_UNIT_COUNT;
-    assertEquals(8,units);
+    assertEquals(9,units);
+    assertEquals(BurnerAllayGpu.TEXTURE_UNIT, ShaderPackProgramCompiler.MERGED_SAMPLER_UNIT_BASE + units - 1);
     assertFalse(PackageSamplerReservation.active());
     try(var outer=PackageSamplerReservation.open()){
         assertEquals(3,PackageSamplerReservation.units());

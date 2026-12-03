@@ -239,6 +239,21 @@ mat4 cmiAllayPartTransform(float ageSec, float seed, vec3 vel, int anim, int pid
     return bodyM * cmiPart(vec3(0.5, 0.0, 0.6), wingXR, CMI_PI / 4.0 - f1, 0.0);
 }
 
+void cmiAnchoredAllayVertex(samplerBuffer instances, int instance, vec3 local, int part,
+                           int axis, out vec4 position, out vec3 normal) {
+    int base = instance * 5;
+    mat4 anchor = mat4(texelFetch(instances, base), texelFetch(instances, base + 1),
+                       texelFetch(instances, base + 2), texelFetch(instances, base + 3));
+    vec3 anim = texelFetch(instances, base + 4).xyz;
+    cmiAllayAnimationValid = true;
+    cmiAnimationDance = anim.y;
+    cmiAnimationSpinProgress = anim.z;
+    float yaw;
+    mat4 pose = cmiAllayPartTransform(anim.x, 0.0, vec3(0.0), anim.y < 0.0 ? 0 : 1, part, yaw, 0.0);
+    position = anchor * vec4((pose * vec4(local, 1.0)).xyz / 16.0, 1.0);
+    normal = normalize(mat3(anchor) * mat3(pose) * CMI_FACE_NORMALS[axis]);
+}
+
 mat4 cmiAllayStarPartTransform(float age,float seed,vec3 velocity,int animation,int part,out float yaw,float carry,bool starAttack){
  mat4 transform=cmiAllayPartTransform(age,seed,velocity,animation,part,yaw,carry);
  if(starAttack&&uStarfallEnabled){mat4 center=mat4(1.);center[3].y=23.5;mat4 inverseCenter=mat4(1.);inverseCenter[3].y=-23.5;transform=center*cmiRotX(clamp(-velocity.y*.08,-.45,.45)*carry)*inverseCenter*transform;}return transform;

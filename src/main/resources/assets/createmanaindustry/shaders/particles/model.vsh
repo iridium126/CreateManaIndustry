@@ -45,6 +45,8 @@ uniform vec4 uHeldItemUV[7]; // per-tier atlas rects {uvMin.xy, uvMax.xy}, slot 
 // fixed base of the held-item CARRIER region inside the sort buffer
 // (= the pool capacity; keygen appends carrier instances there)
 uniform uint uCarrierBase;
+layout(location = 15) in uint cmi_ModelInstanceKind;
+uniform samplerBuffer cmi_AnchoredAllays;
 
 layout(std430, binding = BIND_POOL_WRITE) readonly buffer ParticleRead { vec4 data[]; } particles; // freshly written pool
 layout(std430, binding = BIND_EMITTER) readonly buffer EmitterBuf { vec4 u[]; } emitters;
@@ -77,6 +79,20 @@ void main() {
     // part inside the OPAQUE-class segments, so the old pid >= 4 test would
     // shunt it into the blended sub-draw
     vSeg = (pid >= 4 && pid <= 6) ? 1.0 : 0.0;
+    if (cmi_ModelInstanceKind != 0u) {
+        vec4 position;
+        vec3 normal;
+        cmiAnchoredAllayVertex(cmi_AnchoredAllays, gl_InstanceID,
+                vec3(geo.v[vb], geo.v[vb + 1u], geo.v[vb + 2u]), pid, normalCode, position, normal);
+        gl_Position = ProjMat * ModelViewMat * position;
+        vUv = vec2(geo.v[vb + 3u], geo.v[vb + 4u]);
+        vNormalView = normalize(mat3(ModelViewMat) * normal);
+        vDist = length(position.xyz);
+        vColor = vec3(1.0);
+        vOverlay = 0.0;
+        vStormTraits = 0;
+        return;
+    }
     uvec2 item;
     if (pid == 7) {
         item = sortedKv.kv[uCarrierBase + uint(gl_InstanceID)];

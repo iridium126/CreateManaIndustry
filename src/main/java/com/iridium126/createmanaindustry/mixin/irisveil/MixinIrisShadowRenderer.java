@@ -31,7 +31,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * particles are entities, not the player.
  *
  * <p>The IrisVeil group requires both Iris and IrisVeil. The runtime IRISVEIL_ACTIVE check
- * mirrors {@code LevelRendererBlockEntitiesMixin}: the hook class's irisveil
+ * mirrors {@code IrisModelPhaseMixin}: the hook class's irisveil
  * imports must never be resolved when the mod is absent.
  */
 @Mixin(value = ShadowRenderer.class, remap = false)

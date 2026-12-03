@@ -43,11 +43,8 @@ import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
 
 
 /**
- * Draws the MODEL (allay) particle segments INSIDE the gbuffer phase -- at the
- * exact point Flywheel draws its entity-stage instanced content: injected by
- * {@code LevelRendererBlockEntitiesMixin} just before the profiler section
- * switches to {@code blockentities}, i.e. after regular entities and before
- * block entities, translucent terrain and any deferred composite.
+ * Draws MODEL particles and burner allays after block-entity submission,
+ * while the opaque gbuffer is still active and before Iris snapshots depth.
  *
  * <p>The MODEL segments are drawn through a program MERGED into the active
  * shader pack's {@code gbuffers_entities} pipeline (see
@@ -113,7 +110,8 @@ public final class CMIPackEntityMergeHook {
     private static GpuComputeState shadowComputeState;
     private static PackageRenderState shadowDrawState;
     private static final com.iridium126.createmanaindustry.client.gpu.state.GpuTextureBufferState mergedTboState=
-            new com.iridium126.createmanaindustry.client.gpu.state.GpuTextureBufferState(ShaderPackProgramCompiler.MERGED_SAMPLER_UNIT_BASE,ShaderPackProgramCompiler.MERGED_SAMPLER_UNIT_COUNT);
+            new com.iridium126.createmanaindustry.client.gpu.state.GpuTextureBufferState(
+                    ShaderPackProgramCompiler.MERGED_SAMPLER_UNIT_BASE,ShaderPackProgramCompiler.MERGED_SAMPLER_UNIT_COUNT - 1);
     public static void invalidateShadow(){if(MODEL_SHADOW!=null)MODEL_SHADOW.close();MODEL_SHADOW=null;SHADOW_TIMING.close();SHADOW_PREPARE.close();SHADOW_DRAW.close();MERGE_TIMER.close();DRAW_TIMING.close();DRAW_TIMING.configure(detailed);}
     public static void invalidatePrograms(){
         invalidateShadow();COMPILER.reset();com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.clear();
@@ -157,26 +155,41 @@ public final class CMIPackEntityMergeHook {
     // Entry point (mixin, render thread)
     // ------------------------------------------------------------------
 
-    /** Called from {@code LevelRendererBlockEntitiesMixin} inside renderLevel. */
+    /** Called after burner instance collection and before Iris snapshots world depth. */
     public static void render() {
         try(var diagnostic=com.iridium126.createmanaindustry.client.particles.engine.ParticleFrameStages.begin("submission.pack.merge-whole")) {
         try(var accounting=com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.budgets.prepare()) {
-            if (!ClientConfig.shaderPackIntegration
+            var scene = com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE;
+            var publication = scene.publication();
+            var anchored = com.iridium126.createmanaindustry.client.particles.engine.BurnerAllayGpu.INSTANCE;
+            long token = scene.renderFrameToken();
+            if (!scene.primaryLevelFrame() || com.iridium126.createmanaindustry.client.allaystorm.rift.RiftRenderFrame.auxiliary()
+                    || !ClientConfig.shaderPackIntegration
                     || !IrisVeilCompat.isShaderPackInUse()
-                    || com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication()==null
+                    || publication == null && !anchored.pending(token)
                     || !com.iridium126.createmanaindustry.client.particles.engine.ParticleAtlas.ALLAY.ready())
                 return;
 
             if (!ensureCompiledWithListener())
                 return; // sticky failure recorded; the engine's plain AFTER_LEVEL path takes over
+            boolean combined = anchored.prepare(token, publication == null ? 0 : ParticleBuffers.INSTANCE.drawIndirectBuffer());
+            if (publication == null && !combined) return;
 
             boolean timed=beginTimer(),succeeded=false;
             try(var drawState=new ModelRenderState();
                 var state=new com.iridium126.createmanaindustry.client.allaystorm.rift.SkyRenderState();
                 var materialState=com.iridium126.createmanaindustry.client.gpu.state.GpuTexture2DState.withSamplerRange(net.irisshaders.iris.gl.IrisRenderSystem::bindSamplerToUnit,net.irisshaders.iris.gl.sampler.SamplerLimits.get().getMaxTextureUnits(),0,1,2,COMPILER.gtextureUnit(),COMPILER.ghostGtextureUnit(),COMPILER.carrierGtextureUnit())){
                 mergedTboState.capture();
-                try {drawEntities();succeeded=true;}
-                finally {net.irisshaders.iris.gl.blending.BlendModeStorage.restoreBlend();mergedTboState.restore();if(timed)endTimer(succeeded);}
+                try {
+                    if (combined) anchored.captureTextureBinding();
+                    drawEntities(publication, combined);
+                    succeeded = true;
+                } finally {
+                    if (combined) anchored.restoreTextureBinding();
+                    net.irisshaders.iris.gl.blending.BlendModeStorage.restoreBlend();
+                    mergedTboState.restore();
+                    if(timed)endTimer(succeeded);
+                }
             }
 
             // Latch even when this frame's instance count is zero: skipping the
@@ -350,10 +363,12 @@ public final class CMIPackEntityMergeHook {
     // Draw
     // ------------------------------------------------------------------
 
-    private static void drawEntities() {
+    private static void drawEntities(com.iridium126.createmanaindustry.client.gpu.frame.GpuFrameCoordinator.Publication publication,
+                                     boolean combined) {
         var gpu = ParticleBuffers.INSTANCE;
+        var anchored = com.iridium126.createmanaindustry.client.particles.engine.BurnerAllayGpu.INSTANCE;
 
-        bindSharedResources(gpu);
+        bindSharedResources(gpu, publication);
         gpu.bindDrawIndirect();
 
         // Cutout segment: native solid-entity treatment -- no blending, depth
@@ -374,17 +389,20 @@ public final class CMIPackEntityMergeHook {
         RenderSystem.depthMask(true);
         bindAtlas(COMPILER.gtextureUnit());
         DRAW_TIMING.begin(ModelMergeTelemetry.Segment.BODY);boolean bodyDrawn=false;
-        try{gpu.drawModelCutout();bodyDrawn=true;}finally{DRAW_TIMING.end(ModelMergeTelemetry.Segment.BODY,bodyDrawn);}
+        try {
+            if (combined) anchored.drawBody();
+            else gpu.drawModelCutout();
+            bodyDrawn = true;
+        } finally { DRAW_TIMING.end(ModelMergeTelemetry.Segment.BODY, bodyDrawn); }
         var feather=com.iridium126.createmanaindustry.client.particles.engine.AllayFeatherGpu.INSTANCE;
-        if(feather.generation()==com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().generation()){
+        if(publication != null && feather.generation()==publication.generation()){
             DRAW_TIMING.begin(ModelMergeTelemetry.Segment.FEATHER);boolean featherDrawn=false;
             try{feather.drawMerged(progId);featherDrawn=true;}finally{DRAW_TIMING.end(ModelMergeTelemetry.Segment.FEATHER,featherDrawn);}
         }
-        bindSharedResources(gpu);gpu.bindDrawIndirect();
+        bindSharedResources(gpu, publication);gpu.bindDrawIndirect();
         var lod=com.iridium126.createmanaindustry.client.particles.engine.StormLodGpu.INSTANCE;
-        var publication=com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication();
         var captured=CapturedRenderingState.INSTANCE;
-        if(com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.currentFrameReady())lod.drawNative(publication.generation(),captured.getGbufferModelView(),captured.getGbufferProjection(),projection->{
+        if(publication != null && com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.currentFrameReady())lod.drawNative(publication.generation(),captured.getGbufferModelView(),captured.getGbufferProjection(),projection->{
             uploadIrisMatrices(progId,projection,captured.getGbufferModelView());
             com.iridium126.createmanaindustry.client.xessfg.XessFgRuntime.gpuLodMotion(progId, captured.getGbufferProjection(), projection);
             lod.bindNative();
@@ -395,15 +413,15 @@ public final class CMIPackEntityMergeHook {
             setInt(progId,"cmi_LodPass",2);DRAW_TIMING.begin(ModelMergeTelemetry.Segment.LOD2);boolean lod2Drawn=false;
             try{lod.drawPixel();lod2Drawn=true;}finally{DRAW_TIMING.end(ModelMergeTelemetry.Segment.LOD2,lod2Drawn);}
         });
-        if(COMPILER.carrierShader()==shader){
-            gpu.beginBindings();bindSharedResources(gpu);gpu.bindDrawIndirect();uploadSegmentUniforms(progId);
+        if(publication != null && COMPILER.carrierShader()==shader){
+            gpu.beginBindings();bindSharedResources(gpu, publication);gpu.bindDrawIndirect();uploadSegmentUniforms(progId);
             drawCarrier(gpu,progId,COMPILER.gtextureUnit());
         }
         }finally{GpuPrograms.clearExternal(shader);}
         // A separate apply is necessary only for a distinct neutral specialization.
         ShaderInstance carrier=COMPILER.carrierShader();
-        if(carrier!=shader){
-            gpu.beginBindings();bindSharedResources(gpu);gpu.bindDrawIndirect();bindAtlas(COMPILER.carrierGtextureUnit());
+        if(publication != null && carrier!=shader){
+            gpu.beginBindings();bindSharedResources(gpu, publication);gpu.bindDrawIndirect();bindAtlas(COMPILER.carrierGtextureUnit());
             try{GpuPrograms.applyExternal(carrier);int progId=carrier.getId();
                 com.iridium126.createmanaindustry.client.xessfg.XessFgRuntime.gpuParticleMotion(progId, gpu);
                 uploadSegmentUniforms(progId);drawCarrier(gpu,progId,COMPILER.carrierGtextureUnit());}
@@ -430,7 +448,11 @@ public final class CMIPackEntityMergeHook {
         RenderSystem.depthMask(true);
         bindAtlas(COMPILER.ghostGtextureUnit());
         DRAW_TIMING.begin(ModelMergeTelemetry.Segment.GHOST);boolean ghostDrawn=false;
-        try{gpu.drawModelGhost();ghostDrawn=true;}finally{DRAW_TIMING.end(ModelMergeTelemetry.Segment.GHOST,ghostDrawn);}
+        try {
+            if (combined) anchored.drawGhost();
+            else gpu.drawModelGhost();
+            ghostDrawn = true;
+        } finally { DRAW_TIMING.end(ModelMergeTelemetry.Segment.GHOST, ghostDrawn); }
         }finally{GpuPrograms.clearExternal(ghost);}
 
         RenderSystem.depthMask(true);
@@ -469,11 +491,12 @@ public final class CMIPackEntityMergeHook {
             GL20.glUniformMatrix4fv(l, false, m.get(matrixWords));
     }
 
-    private static void bindSharedResources( ParticleBuffers gpu) {
+    private static void bindSharedResources(ParticleBuffers gpu,
+            com.iridium126.createmanaindustry.client.gpu.frame.GpuFrameCoordinator.Publication publication) {
         // Merged programs read particle data through TBO views pinned to fixed
         // texture units; plain sampler declarations survive every in-game pass
         // where interface blocks demonstrably do not.
-        int permId = com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().permutation();
+        int permId = publication == null ? -1 : publication.permutation();
         gpu.bindMergedTbos(ShaderPackProgramCompiler.MERGED_SAMPLER_UNIT_BASE,
                 gpu.particleDrawBufferId(),
                 permId >= 0 ? permId : gpu.sortBuffer(0));

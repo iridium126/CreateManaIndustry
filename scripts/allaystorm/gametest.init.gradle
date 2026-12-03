@@ -1,7 +1,6 @@
 gradle.projectsEvaluated {
     def p = gradle.rootProject
     def withoutHex = p.hasProperty('stormWithoutHex')
-    def biotechJar = p.providers.gradleProperty('stormBiotechJar')
     if (withoutHex) {
         p.configurations.hexalLocalRuntime.dependencies.clear()
         p.configurations.hexcastingLocalRuntime.dependencies.clear()
@@ -9,16 +8,8 @@ gradle.projectsEvaluated {
     p.apply from: p.file('scripts/testing/common.gradle')
     p.configureCmiGameTests(name: 'allaystorm', sources: 'src/test/gametest/allaystorm/java',
             structure: 'storm_combat_test', size: 8, trickster: false,
-            runDir: biotechJar.isPresent() ? 'build/gametest/allaystorm-biotech' :
-                withoutHex ? 'build/gametest/allaystorm-without-hex' : null)
+            runDir: withoutHex ? 'build/gametest/allaystorm-without-hex' : null)
     p.neoForge.runs.gameTestServer.logLevel = org.slf4j.event.Level.INFO
-    if (biotechJar.isPresent()) {
-        def install = p.tasks.register('copyStormGameTestBiotech', Copy) {
-            from(p.file(biotechJar.get()))
-            into(p.file('build/gametest/allaystorm-biotech/mods'))
-        }
-        p.tasks.named('runGameTestServer').configure { dependsOn(install) }
-    }
     def unverified = p.providers.gradleProperty('geodeUnverifiedSableJar')
     def legacy = p.hasProperty('geodeLegacySable')
     def disabled = p.hasProperty('geodeDisableTerrainFilter')

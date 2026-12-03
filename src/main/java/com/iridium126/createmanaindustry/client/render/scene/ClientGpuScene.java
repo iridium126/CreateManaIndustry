@@ -148,6 +148,10 @@ public final class ClientGpuScene {
 
     public long renderFrameToken(){return levelFrame.token();}
     public boolean primaryLevelFrame(){return levelFrame.primary();}
+    public boolean acceptsBurnerModels() {
+        return levelFrame.primary() && frameAttempted && frameLevel == Minecraft.getInstance().level
+                && ClientConfig.particleEnabled && particles.available() && !ParticlePrograms.INSTANCE.needsRebuild();
+    }
     public boolean applyWorldEffectCamera(foundry.veil.api.client.render.shader.program.UniformAccess shader){
         if(!levelFrame.primary()||levelCamera==null||frameLevel!=Minecraft.getInstance().level)return false;
         var projection=shader.getUniform("CmiWorldCamera.IProjMat");if(projection!=null)projection.setMatrix(new org.joml.Matrix4f(levelProjection).invert());
@@ -288,8 +292,13 @@ public final class ClientGpuScene {
                 this.frameCoordinator.draw();
                 try(var accounting=budgets.prepare()) { ParticleRenderer.INSTANCE.draw(renderInput,frameCoordinator.publication(),camera,view,projectionMatrix,frameTiming?drawTimer:null); }
                 finally { this.frameCoordinator.finishDraw(); }
+            } else if (BurnerAllayGpu.INSTANCE.pending(renderFrameToken())) {
+                try (var accounting = budgets.prepare()) {
+                    ParticleRenderer.INSTANCE.draw(null, null, camera, view, projectionMatrix, null);
+                }
             }
         } finally {
+            BurnerAllayGpu.INSTANCE.finishFrame(renderFrameToken(), view);
             // Prefer the lagged GPU-side cost of BOTH phases (each ring reads a
             // 3-frame-old completed sample, summed); fall back to CPU submit
             // time across beginFrame..endFrame until samples flow. Hook-side

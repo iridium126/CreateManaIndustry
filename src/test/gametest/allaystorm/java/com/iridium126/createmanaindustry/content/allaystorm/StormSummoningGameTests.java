@@ -8,7 +8,15 @@ import com.iridium126.createmanaindustry.content.burner.AllayBurnerBlock;
 import com.iridium126.createmanaindustry.content.burner.AllayBurnerBlockEntity;
 import com.iridium126.createmanaindustry.content.burner.BurnerCaptures;
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
+import com.iridium126.createmanaindustry.infrastructure.loading.OptionalModVersions;
 import com.mojang.authlib.GameProfile;
+import com.nobodiiiii.createbiotech.content.allay.block.allayport.AllayPortBlockEntity;
+import com.nobodiiiii.createbiotech.content.allay.entity.courier.AllayCourierEntity;
+import com.nobodiiiii.createbiotech.content.allay.logistics.courier.AllayCourierTask;
+import com.nobodiiiii.createbiotech.content.allay.logistics.courier.AllayCourierTaskManager;
+import com.nobodiiiii.createbiotech.content.allay.logistics.courier.AllayCourierTaskSavedData;
+import com.nobodiiiii.createbiotech.registry.CBBlocks;
+import net.minecraft.nbt.Tag;
 import com.simibubi.create.content.contraptions.OrientedContraptionEntity;
 import com.simibubi.create.content.contraptions.bearing.BearingContraption;
 import com.simibubi.create.content.contraptions.behaviour.MovementContext;
@@ -16,10 +24,8 @@ import com.simibubi.create.content.logistics.box.PackageItem;
 import com.simibubi.create.content.logistics.box.PackageEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
@@ -38,7 +44,6 @@ import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
-import net.neoforged.neoforge.items.ItemStackHandler;
 import org.apache.commons.lang3.tuple.MutablePair;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
@@ -126,6 +131,7 @@ public final class StormSummoningGameTests {
         var source = level.getServer().createCommandSourceStack().withLevel(level).withPosition(center).withSuppressedOutput();
         var commands = level.getServer().getCommands();
         var other = level.getServer().getLevel(Level.NETHER);
+        var burnerPos = origin.east();
         var otherPos = new BlockPos(0, 85, 0);
         other.getChunkAt(otherPos);
         var remote = EntityType.ALLAY.create(other);
@@ -136,7 +142,6 @@ public final class StormSummoningGameTests {
             ServerConfig.stormSummonConvertVanillaAllays = false;
             ServerConfig.stormSummonConvertBurnerAllays = true;
             ServerConfig.stormSummonConvertBiotechAllays = false;
-            var burnerPos = origin.east();
             var state = CMIBlocks.ALLAY_BURNER.get().defaultBlockState().setValue(AllayBurnerBlock.HEAT_LEVEL, AllayBurnerBlock.HeatLevel.IDLE);
             level.setBlockAndUpdate(burnerPos, state);
             var burner = (AllayBurnerBlockEntity) level.getBlockEntity(burnerPos);
@@ -181,6 +186,7 @@ public final class StormSummoningGameTests {
                     == AllayBurnerBlock.HeatLevel.IDLE, "Explicit ritual or independent burner switch failed");
         } finally {
             remote.discard();
+            level.removeBlock(burnerPos, false);
             AllayStormManager.stopStorm(level);
             level.setData(CMIAttachments.STORM_DATA.get(), saved);
             ServerConfig.stormSummonConvertVanillaAllays = vanilla;
@@ -339,78 +345,134 @@ public final class StormSummoningGameTests {
     }
 
     @GameTest(template = TEMPLATE, batch = BATCH)
-    public static void biotechRitualCountsTaskAndCarrierOnceAndKeepsPackages(GameTestHelper h) throws Exception {
-        if (!ModList.get().isLoaded("create_biotech")) {
-            h.succeed();
-            return;
-        }
-        var level = h.getLevel();
-        var saved = level.getData(CMIAttachments.STORM_DATA.get());
-        boolean vanilla = ServerConfig.stormSummonConvertVanillaAllays;
-        boolean burners = ServerConfig.stormSummonConvertBurnerAllays;
-        boolean biotech = ServerConfig.stormSummonConvertBiotechAllays;
-        var anchor = h.absolutePos(new BlockPos(3, 3, 3));
-        var pos = Vec3.atCenterOf(anchor);
-        var portPos = anchor.east();
-        var portBlock = BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create_biotech:allay_port"));
-        var root = "com.nobodiiiii.createbiotech.content.allay.";
-        Class<?> taskType = Class.forName(root + "logistics.courier.AllayCourierTask");
-        Class<?> manager = Class.forName(root + "logistics.courier.AllayCourierTaskManager");
-        var cargo = PackageItem.containing(List.of(new ItemStack(Items.DIAMOND)));
-        try {
-            level.setData(CMIAttachments.STORM_DATA.get(), new AllayStormData());
-            ServerConfig.stormSummonConvertVanillaAllays = false;
-            ServerConfig.stormSummonConvertBurnerAllays = false;
-            ServerConfig.stormSummonConvertBiotechAllays = false;
-            level.setBlockAndUpdate(portPos, portBlock.defaultBlockState());
-            var port = level.getBlockEntity(portPos);
-            var inventory = (ItemStackHandler) port.getClass().getMethod("getCarrierInventory").invoke(port);
-            h.assertTrue((boolean) port.getClass().getMethod("receivePackageAndScheduleCarrierReturnToPlayer",
-                    ItemStack.class, UUID.class, int.class).invoke(port, cargo.copy(), UUID.randomUUID(), 100), "Port setup failed");
-            var target = UUID.randomUUID();
-            var task = taskType.getMethod("forCarrierReturnToPlayer", UUID.class, ServerLevel.class, UUID.class,
-                    net.minecraft.resources.ResourceKey.class, Vec3.class, Vec3.class)
-                    .invoke(null, UUID.randomUUID(), level, target, level.dimension(), pos, new Vec3(1, 0, 0));
-            h.assertTrue((boolean) manager.getMethod("addTask", net.minecraft.server.MinecraftServer.class, taskType)
-                    .invoke(null, level.getServer(), task), "Task setup failed");
-            var courierType = Class.forName(root + "entity.courier.AllayCourierEntity");
-            var courier = (Allay) courierType.getMethod("createWaiting", net.minecraft.world.level.Level.class, ItemStack.class, Vec3.class)
-                    .invoke(null, level, cargo.copy(), new Vec3(1, 0, 0));
-            courier.setPos(pos.add(-2, 0, 0));
-            level.addFreshEntity(courier);
-
-            var disabled = StormSummoning.summon(level, anchor, pos);
-            h.assertTrue(disabled.couriers() == 0 && !inventory.getStackInSlot(0).isEmpty() && courier.isAlive(),
-                    "Disabling Biotech conversion did not preserve its allays");
-            AllayStormManager.stopStorm(level);
-            ServerConfig.stormSummonConvertBiotechAllays = true;
-            Consumer<EntityJoinLevelEvent> cancel = event -> {
-                if (event.getEntity() instanceof PackageEntity)
-                    event.setCanceled(true);
-            };
-            NeoForge.EVENT_BUS.addListener(cancel);
-            try {
-                h.assertTrue(StormSummoning.summon(level, anchor, pos) == null && courier.isAlive()
-                        && !inventory.getStackInSlot(0).isEmpty(), "A canceled cargo drop partially converted the ritual");
-            } finally {
-                NeoForge.EVENT_BUS.unregister(cancel);
-            }
-
-            var result = StormSummoning.summon(level, anchor, pos);
-            h.assertTrue(result != null && result.couriers() == 3 && !courier.isAlive() && inventory.getStackInSlot(0).isEmpty(),
-                    "Courier sources " + result + ", standalone alive " + courier.isAlive()
-                            + ", reserved carrier items " + inventory.getStackInSlot(0).getCount());
-            var drops = level.getEntitiesOfClass(PackageEntity.class, new AABB(pos, pos).inflate(5));
-            h.assertTrue(drops.size() == 1, "Cargo was lost or duplicated");
-            drops.forEach(PackageEntity::discard);
-        } finally {
-            AllayStormManager.stopStorm(level);
-            level.setData(CMIAttachments.STORM_DATA.get(), saved);
-            ServerConfig.stormSummonConvertVanillaAllays = vanilla;
-            ServerConfig.stormSummonConvertBurnerAllays = burners;
-            ServerConfig.stormSummonConvertBiotechAllays = biotech;
+    public static void biotechRitualCountsTaskAndCarrierOnceAndKeepsPackages(GameTestHelper h) {
+        boolean absent = Boolean.getBoolean("cmi.storm.expectBiotechAbsent");
+        h.assertTrue(ModList.get().isLoaded(OptionalModVersions.CREATE_BIOTECH.modId()) != absent,
+                "Unexpected Create-Biotech runtime contents");
+        if (!absent) {
+            h.assertTrue(OptionalModVersions.active(OptionalModVersions.CREATE_BIOTECH),
+                    "Expected the supported Create-Biotech release");
+            BiotechFixture.run(h);
         }
         h.succeed();
+    }
+
+    @GameTest(template = TEMPLATE, batch = BATCH)
+    public static void biotechPartialPortConversionKeepsRemainingReturn(GameTestHelper h) {
+        if (OptionalModVersions.active(OptionalModVersions.CREATE_BIOTECH)) BiotechFixture.partialPort(h);
+        h.succeed();
+    }
+
+    // Keep upstream types out of the class loaded by the test registry on the
+    // same dedicated server when Create-Biotech is absent.
+    private static final class BiotechFixture {
+        static void run(GameTestHelper h) {
+            var level = h.getLevel();
+            var saved = level.getData(CMIAttachments.STORM_DATA.get());
+            boolean vanilla = ServerConfig.stormSummonConvertVanillaAllays;
+            boolean burners = ServerConfig.stormSummonConvertBurnerAllays;
+            boolean biotech = ServerConfig.stormSummonConvertBiotechAllays;
+            var anchor = h.absolutePos(new BlockPos(3, 3, 3));
+            var pos = Vec3.atCenterOf(anchor);
+            var portPos = anchor.east();
+            var cargo = PackageItem.containing(List.of(new ItemStack(Items.DIAMOND)));
+            try {
+                level.setData(CMIAttachments.STORM_DATA.get(), new AllayStormData());
+                ServerConfig.stormSummonConvertVanillaAllays = false;
+                ServerConfig.stormSummonConvertBurnerAllays = false;
+                ServerConfig.stormSummonConvertBiotechAllays = false;
+                level.setBlockAndUpdate(portPos, CBBlocks.ALLAY_PORT.get().defaultBlockState());
+                var port = (AllayPortBlockEntity) level.getBlockEntity(portPos);
+                var inventory = port.getCarrierInventory();
+                h.assertTrue(port.receivePackageAndScheduleCarrierReturnToPlayer(cargo.copy(), UUID.randomUUID(), 100),
+                        "Port setup failed");
+                var task = AllayCourierTask.forCarrierReturnToPlayer(UUID.randomUUID(), level, UUID.randomUUID(),
+                        level.dimension(), pos, new Vec3(1, 0, 0));
+                h.assertTrue(AllayCourierTaskManager.addTask(level.getServer(), task), "Task setup failed");
+                var courier = AllayCourierEntity.createWaiting(level, cargo.copy(), new Vec3(1, 0, 0));
+                courier.setPos(pos.add(-2, 0, 0));
+                level.addFreshEntity(courier);
+
+                var disabled = StormSummoning.summon(level, anchor, pos);
+                h.assertTrue(disabled.couriers() == 0 && !inventory.getStackInSlot(0).isEmpty() && courier.isAlive(),
+                        "Disabling Biotech conversion did not preserve its allays");
+                AllayStormManager.stopStorm(level);
+                ServerConfig.stormSummonConvertBiotechAllays = true;
+                Consumer<EntityJoinLevelEvent> cancel = event -> {
+                    if (event.getEntity() instanceof PackageEntity) event.setCanceled(true);
+                };
+                NeoForge.EVENT_BUS.addListener(cancel);
+                var tasks = AllayCourierTaskSavedData.getOrCreate(level.getServer()).getTasks();
+                try {
+                    h.assertTrue(StormSummoning.summon(level, anchor, pos) == null && courier.isAlive()
+                            && tasks.contains(task) && !inventory.getStackInSlot(0).isEmpty()
+                            && returns(port, level).size() == 1, "A canceled cargo drop partially converted the ritual");
+                } finally {
+                    NeoForge.EVENT_BUS.unregister(cancel);
+                }
+
+                var result = StormSummoning.summon(level, anchor, pos);
+                h.assertTrue(result != null && result.couriers() == 3 && !courier.isAlive() && !tasks.contains(task)
+                        && inventory.getStackInSlot(0).isEmpty() && returns(port, level).isEmpty(),
+                        "Courier sources " + result + ", standalone alive " + courier.isAlive()
+                                + ", reserved carrier items " + inventory.getStackInSlot(0).getCount());
+                h.assertTrue(packages(port) == 1, "Port package was removed during conversion");
+                var drops = level.getEntitiesOfClass(PackageEntity.class, new AABB(pos, pos).inflate(5));
+                h.assertTrue(drops.size() == 1, "Cargo was lost or duplicated");
+                drops.forEach(PackageEntity::discard);
+            } finally {
+                if (level.getBlockEntity(portPos) instanceof AllayPortBlockEntity port) {
+                    port.clearContent();
+                    level.removeBlock(portPos, false);
+                }
+                AllayStormManager.stopStorm(level);
+                level.setData(CMIAttachments.STORM_DATA.get(), saved);
+                ServerConfig.stormSummonConvertVanillaAllays = vanilla;
+                ServerConfig.stormSummonConvertBurnerAllays = burners;
+                ServerConfig.stormSummonConvertBiotechAllays = biotech;
+            }
+        }
+
+        static void partialPort(GameTestHelper h) {
+            var level = h.getLevel();
+            var pos = h.absolutePos(new BlockPos(3, 3, 3));
+            level.setBlockAndUpdate(pos, CBBlocks.ALLAY_PORT.get().defaultBlockState());
+            var port = (AllayPortBlockEntity) level.getBlockEntity(pos);
+            try {
+                var cargo = PackageItem.containing(List.of(new ItemStack(Items.DIAMOND)));
+                var remaining = UUID.randomUUID();
+                h.assertTrue(port.receivePackageAndScheduleCarrierReturnToPlayer(cargo, UUID.randomUUID(), 30)
+                        && port.receivePackageAndScheduleCarrierReturnToPlayer(cargo, remaining, 100), "Port setup failed");
+                var sources = new ArrayList<StormSummoning.Source>();
+                StormBiotechConversions.collect(level, List.of(), List.of(port), sources);
+                var selected = sources.stream().filter(source -> source.order().startsWith("port:")).findFirst().orElseThrow();
+                var rollback = selected.stage().get();
+                h.assertTrue(rollback != null && returns(port, level).size() == 2, "Port staging consumed a pending return");
+                rollback.run();
+                h.assertTrue(port.getCarrierInventory().getStackInSlot(0).getCount() == 2, "Port rollback lost a carrier");
+                h.assertTrue(selected.stage().get() != null, "Port could not be staged again");
+                selected.finish().run();
+                port.tick();
+                var remainingReturns = returns(port, level);
+                h.assertTrue(packages(port) == 2 && port.getCarrierInventory().getStackInSlot(0).getCount() == 1
+                        && remainingReturns.size() == 1 && remainingReturns.getCompound(0).getUUID("PlayerId").equals(remaining)
+                        && remainingReturns.getCompound(0).getInt("DelayTicks") == 99,
+                        "Remaining return lost its package, carrier, owner, or processing");
+            } finally {
+                port.clearContent();
+                level.removeBlock(pos, false);
+            }
+        }
+
+        private static net.minecraft.nbt.ListTag returns(AllayPortBlockEntity port, ServerLevel level) {
+            return port.saveWithoutMetadata(level.registryAccess()).getList("PendingReturnCarriers", Tag.TAG_COMPOUND);
+        }
+
+        private static int packages(AllayPortBlockEntity port) {
+            int count = 0;
+            for (int i = 0; i < port.inventory.getSlots(); i++) count += port.inventory.getStackInSlot(i).getCount();
+            return count;
+        }
     }
 
     private static FakePlayer fake(ServerLevel level) {

@@ -107,6 +107,12 @@ requiredMods=["hexcasting"]
     side="CLIENT"
 
 [[dependencies.${mod_id}]]
+    modId="create_biotech"
+    type="optional"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
     modId="trickster"
     type="optional"
     versionRange="[2.0.0-beta.56,)"
