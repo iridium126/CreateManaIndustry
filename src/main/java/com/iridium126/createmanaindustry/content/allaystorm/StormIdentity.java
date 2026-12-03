@@ -11,4 +11,9 @@ public record StormIdentity(ResourceLocation dimension, long epoch) {
     public boolean acceptsLifecycle(int action, ResourceLocation currentDimension, StormIdentity active) {
         return dimension.equals(currentDimension) && (action == 0 || equals(active));
     }
+
+    public int memberIndex(java.util.UUID uuid) {
+        var member = StormInteractionSamples.Member.decode(this, uuid);
+        return member == null ? -1 : member.index();
+    }
 }

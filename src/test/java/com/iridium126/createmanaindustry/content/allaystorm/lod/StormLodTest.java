@@ -1,6 +1,7 @@
 package com.iridium126.createmanaindustry.content.allaystorm.lod;
 
 import java.util.BitSet;
+import java.util.List;
 import java.util.Random;
 import com.iridium126.createmanaindustry.content.allaystorm.*;
 import com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPacket;
@@ -39,7 +40,13 @@ class StormLodTest {
         var law=new StormVisualDefinition(16777215,0,2,64,128);
         BitSet dead=new BitSet();dead.set(3);dead.set(131071);
         var original=new StormLodPacket(id,7,StormLodPacket.INIT,8192,law,previous,current,dead);dead.clear();assertEquals(2,original.deaths().cardinality());
-        for(var p:new StormLodPacket[]{original,new StormLodPacket(id,7,StormLodPacket.UPDATE,0,null,null,current,new BitSet()),new StormLodPacket(id,7,StormLodPacket.UPDATE,0,null,null,null,original.deaths()),new StormLodPacket(id,7,StormLodPacket.REMOVE,0,null,null,null,new BitSet())}){
+        var restored = new BitSet();
+        restored.set(131071);
+        for(var p:List.of(original,
+                new StormLodPacket(id,7,StormLodPacket.UPDATE,0,null,null,current,new BitSet()),
+                new StormLodPacket(id,7,StormLodPacket.UPDATE,0,null,null,null,original.deaths()),
+                new StormLodPacket(id,7,StormLodPacket.UPDATE,0,null,null,null,new BitSet(),restored),
+                new StormLodPacket(id,7,StormLodPacket.REMOVE,0,null,null,null,new BitSet()))){
             var b=buffer();try{
                 StormLodPacket.STREAM_CODEC.encode(b,p);if(p.action()==StormLodPacket.UPDATE)assertTrue(b.readableBytes()<100);
                 assertEquals(p,StormLodPacket.STREAM_CODEC.decode(b));assertFalse(b.isReadable());

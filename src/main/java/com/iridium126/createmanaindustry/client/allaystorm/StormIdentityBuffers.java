@@ -1,9 +1,12 @@
 package com.iridium126.createmanaindustry.client.allaystorm;
 
 import com.iridium126.createmanaindustry.client.gpu.state.GpuBindings;
+import com.iridium126.createmanaindustry.compat.trickster.partition.PartitionBounds;
 
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import java.util.List;
+import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.*;
 
 /** Identity-indexed Storm storage, independent of the shared particle pool's capacity. */
@@ -11,6 +14,9 @@ public final class StormIdentityBuffers implements AutoCloseable {
     public static final int LIMIT = 131072;
     private int corrections, members, capacity;
     private boolean motionStorage;
+    private int partitionCapacity;
+    private boolean traitStorage;
+    private List<PartitionBounds> partitions = List.of();
 
     public void initialize() {
         if (capacity != 0) return;
@@ -67,17 +73,55 @@ public final class StormIdentityBuffers implements AutoCloseable {
     public void writeMotion(int identity, FloatBuffer values) {
         if (identity < 0 || identity >= LIMIT) throw new IllegalArgumentException("Storm identity range");
         ensureMembers();
-        if (!motionStorage) {
-            long length = LIMIT * 32L;
-            int grown = allocate(length * 2);
-            org.lwjgl.opengl.GL45.glCopyNamedBufferSubData(corrections, grown, 0, 0, length);
-            com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(corrections);
-            corrections = grown;
-            motionStorage = true;
-        }
+        if (!motionStorage) grow(0);
         GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER, corrections);
         com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(
                 GL43.GL_SHADER_STORAGE_BUFFER, (LIMIT + identity) * 32L, values);
+    }
+
+    public int partitions(List<PartitionBounds> current) {
+        if (current.equals(partitions)) return current.size();
+        if (!current.isEmpty()) {
+            ensureMembers();
+            if (current.size() > partitionCapacity || !traitStorage) {
+                int next = Math.max(current.size(), 2 * partitionCapacity);
+                traitStorage = true;
+                grow(next);
+            }
+            var data = BufferUtils.createFloatBuffer(current.size() * 8);
+            for (var bounds : current) {
+                data.put(bounds.minX()).put(bounds.minY()).put(bounds.minZ()).put(0);
+                data.put((float) bounds.high(0)).put((float) bounds.high(1)).put((float) bounds.high(2)).put(0);
+            }
+            data.flip();
+            GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER, corrections);
+            com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(
+                    GL43.GL_SHADER_STORAGE_BUFFER, LIMIT * 96L, data);
+        }
+        partitions = current;
+        return current.size();
+    }
+
+    public void writeTraits(int member, FloatBuffer values) {
+        ensureMembers();
+        if (!traitStorage) {
+            traitStorage = true;
+            grow(0);
+        }
+        GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER, corrections);
+        com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(
+                GL43.GL_SHADER_STORAGE_BUFFER, (LIMIT * 2L + member) * 32L, values);
+    }
+
+    private void grow(int nextCapacity) {
+        long length = LIMIT * 32L;
+        int grown = allocate(length * (traitStorage ? 3 : 2) + nextCapacity * 32L);
+        long previousBytes = GL45.glGetNamedBufferParameteri64(corrections, GL15.GL_BUFFER_SIZE);
+        GL45.glCopyNamedBufferSubData(corrections, grown, 0, 0, previousBytes);
+        com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(corrections);
+        corrections = grown;
+        motionStorage = true;
+        partitionCapacity = nextCapacity;
     }
 
     public void clearMembers() {
@@ -93,5 +137,8 @@ public final class StormIdentityBuffers implements AutoCloseable {
         if (members != 0) com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(members);
         corrections = members = capacity = 0;
         motionStorage = false;
+        traitStorage = false;
+        partitionCapacity = 0;
+        partitions = List.of();
     }
 }

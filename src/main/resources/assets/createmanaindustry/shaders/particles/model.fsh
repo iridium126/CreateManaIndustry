@@ -20,6 +20,7 @@ in float vDist;
 flat in float vSeg;
 flat in vec3 vNormalView;
 flat in float vOverlay; // vanilla hurt overlay flag (hurt timer or corpse)
+flat in int vStormTraits;
 
 out vec4 fragColor;
 
@@ -65,6 +66,11 @@ void main() {
     // segments (vanilla renders the cloak through the same entity program).
     if (vOverlay > 0.5)
         shaded.rgb = mix(shaded.rgb, vec3(1.0, 0.0, 0.0), 77.0 / 255.0);
+    if ((vStormTraits & 2) != 0) {
+        float rim = 1.0 - smoothstep(.1, .55, abs(n.z));
+        if ((vStormTraits & 1) != 0 && (rim < .5 || tex.a < .02)) discard;
+        shaded = mix(shaded, vec3(1.0), rim);
+    }
     if (vSeg < 0.5) {
         if (tex.a < 0.5)
             discard;

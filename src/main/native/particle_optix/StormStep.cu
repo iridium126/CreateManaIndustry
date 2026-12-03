@@ -141,6 +141,13 @@ __device__ unsigned liveSweep(StormCollision& collision,StormFeatherCell* cells,
     if(collision.hitDown)featherImpact(cells,collision.impactPoint,incomingY);
     return flags;
 }
+
+__device__ vec3 stormSpellMotion(vec3 velocity, float4 traits) {
+    if(traits.w>.125f)velocity.y+=(traits.w-velocity.y)*.2f;
+    if(velocity.y<0.f&&(traits.w==.125f||traits.y<1.f))
+        velocity.y*=fmaxf(.8f,traits.w==.125f?.15f:traits.y);
+    return velocity;
+}
 __device__ vec3 repelPlayers(vec3 position,const float4* players,unsigned count){
     constexpr float radius=3.f,weight=14.f;
     vec3 result(0.f);
@@ -263,6 +270,7 @@ extern "C" __global__ void compactStormFeatherImpacts(const StormFeatherCell* ce
 }
 
 __device__ void applyStormControlRow(StormStepMember* members,StormTick tick,StormControl command,StormDomeView dome,unsigned rank) {
+    if(command.op==CMI_RESOURCE_STORM_CONTROL_PARTITION)return;
     unsigned index=command.member+rank;
     unsigned id=unsigned(command.scope),slot=unsigned(command.scope>>32);
     if(command.op>=CMI_RESOURCE_STORM_CONTROL_GEODE_STATE&&command.op<=CMI_RESOURCE_STORM_CONTROL_GEODE_SEAT){
@@ -468,8 +476,28 @@ __device__ void applyStormControlRow(StormStepMember* members,StormTick tick,Sto
         return;
     }
     StormStepMember& member=members[index];
+    if(command.op==CMI_RESOURCE_STORM_CONTROL_MEMBER_TRAITS){
+        if(member.identity!=tick.identity){member={};member.identity=tick.identity;}
+        member.spellTraits=command.a;
+        return;
+    }
     if(command.op==CMI_RESOURCE_STORM_CONTROL_INTERACTION_MOTION){
         if(member.identity!=tick.identity){member={};member.identity=tick.identity;}
+        if(command.flags==2u){
+            member.state=StormDead;
+            if(dome.assignments){dome.assignments[index]={};dome.routes[index]={};}
+            return;
+        }
+        if(command.flags==5u){
+            auto traits=member.spellTraits;
+            member={};
+            member.identity=tick.identity;
+            member.state=StormAlive;
+            member.birthSequence=tick.sequence;
+            member.seed=cmiStormMemberSeed(float(tick.seed),index);
+            member.hp=20.f;
+            member.spellTraits=traits;
+        }
         if(member.state==StormCorpse||member.state==StormDead)return;
         if(command.flags&1u){
             member.previous=member.position=command.a;
@@ -495,6 +523,7 @@ __device__ void applyStormControlRow(StormStepMember* members,StormTick tick,Sto
             born.outerTarget=member.outerTarget;
             born.outerCycle=member.outerCycle;
             born.outerState=member.outerState;
+            born.spellTraits=member.spellTraits;
         }
         vec3 point(0.f),motion(0.f),position(0.f),velocity(0.f);
         home(tick,born.seed,point,motion);
@@ -687,6 +716,7 @@ __device__ __noinline__ void advanceGeodeCrew(unsigned index,const StormTick& ti
         const StormDomeView& view,const StormGeode& body,StormDomeMember* assignment,StormStepMember& member) {
     vec3 position(member.position),velocity(member.velocity);
     StormCollision collision{terrain};
+    collision.bodyScale=member.spellTraits.x>0.f?member.spellTraits.x:1.f;
     auto offset=cmiGeodeOffset(vec3(assignment->joinOffset),body.rotation), seatCenter=vec3(body.anchor)+offset;
     auto seatPoint=cmiGeodeFeet(seatCenter);
     auto seatVelocity=vec3(body.velocity)+cross(vec3(body.angularVelocity),offset);
@@ -761,6 +791,7 @@ __device__ __noinline__ void advanceGeodeCrew(unsigned index,const StormTick& ti
         desired=navigateStorm(collision,route,view.pathSearches,tick.tick,index,position,target,desired,cap,CMI_NAV_GEODE).desired;
         velocity=cmiGeodeVelocity(velocity,desired,dt);
         vec3 motion=velocity;
+        if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
         member.terrainState=liveSweep(collision,view.featherCells,position,velocity);
         if(recoverStormMember(collision,member,view.pathSearches,index,tick.tick,position,velocity,motion))route={};
     }
@@ -769,13 +800,46 @@ __device__ __noinline__ void advanceGeodeCrew(unsigned index,const StormTick& ti
     member.age+=dt;member.hurt=fmaxf(0.f,member.hurt-2.f*dt);member.hp=fminf(20.f,member.hp+2.f*dt);
 }
 
+#define CMI_PARTITION_FN __device__
+#define CMI_PARTITION_PARAMETERS , const StormControl* partitions
+#define CMI_PARTITION_LOW(i) vec3(partitions[i].a)
+#define CMI_PARTITION_HIGH(i) vec3(partitions[i].b)
+#include "storm_partition.glsl"
+#undef CMI_PARTITION_HIGH
+#undef CMI_PARTITION_LOW
+#undef CMI_PARTITION_PARAMETERS
+#undef CMI_PARTITION_FN
+
+struct StormPartitionSweep {
+    StormStepMember& member;
+    vec3 before;
+    int count;
+    const StormControl* rows;
+
+    __device__ ~StormPartitionSweep() {
+        if(count==0)return;
+        vec3 after(member.position);
+        vec3 clipped=cmiPartitionMove(before,after,member.spellTraits.x>0.f?member.spellTraits.x:1.f,count,rows);
+        vec3 difference=clipped-after;
+        if(fabsf(difference.x)+fabsf(difference.y)+fabsf(difference.z)<.0001f)return;
+        member.position=clipped.row(member.position.w);
+        if(fabsf(difference.x)>.0001f)member.velocity.x=0.f;
+        if(fabsf(difference.y)>.0001f)member.velocity.y=0.f;
+        if(fabsf(difference.z)>.0001f)member.velocity.z=0.f;
+        member.terrainState|=StormTerrainClipped;
+    }
+};
+
 extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick tick,StormTerrain terrain,
-        StormDomeView view,const float4* players,const float4* hints,unsigned geodePass) {
+        StormDomeView view,const float4* players,const float4* hints,unsigned geodePass,const StormControl* controls) {
     unsigned index=blockIdx.x*blockDim.x+threadIdx.x;
     if(index>=tick.population)return;
     StormStepMember& member=members[index];
     if(member.identity!=tick.identity||member.state==StormAbsent||member.state==StormDead
         ||member.birthSequence==tick.sequence)return;
+    StormPartitionSweep partitions{member,vec3(member.position),int(tick.partitionCount),
+        controls+tick.controls-tick.partitionCount};
+    if(member.spellTraits.x>0.f)tick.speed*=fmaxf(.05f,member.spellTraits.z);
     StormDomeMember* assignment=view.assignments?view.assignments+index:nullptr;
     bool deferGeode=false;
     if(assignment&&assignment->identity==tick.identity&&assignment->kind==RegionalGeode&&assignment->phase!=DomeHome){
@@ -800,6 +864,7 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
     if(geodePass&&!deferGeode)return;
     vec3 position(member.position),velocity(member.velocity);
     StormCollision collision{terrain};
+    collision.bodyScale=member.spellTraits.x>0.f?member.spellTraits.x:1.f;
     vec3 separation=vec3(hints[index])*(fminf(6.f,length(velocity))*6.f);
     if(member.state==StormCorpse){
         if(member.hp<=-1.f){
@@ -810,6 +875,7 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
         member.previous=member.position;
         velocity=velocity*(1.f-1.88621f*dt);
         velocity=correctedVelocity(member,tick,position,velocity,tick.speed,false);
+        if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
         member.terrainState=liveSweep(collision,view.featherCells,position,velocity);
         member.position=position.row(0.f);member.velocity=velocity.row(member.damageLight);
         member.age+=dt;member.hurt=fmaxf(0.f,member.hurt-2.f*dt);
@@ -831,6 +897,7 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
             auto end=position+velocity*dt;
             if(collision.body(position).complete&&collision.body(end).complete){
                 auto motion=velocity;
+                if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
                 member.terrainState=liveSweep(collision,view.featherCells,position,velocity);
                 recoverStormMember(collision,member,view.pathSearches,index,tick.tick,position,velocity,motion);
             }else{
@@ -865,6 +932,7 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
                 velocity=velocity*(8.f/fmaxf(8.f,length(velocity)));
                 member.previous=member.position;
                 auto motion=velocity;
+                if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
                 member.terrainState=liveSweep(collision,view.featherCells,position,velocity);
                 recoverStormMember(collision,member,view.pathSearches,index,tick.tick,position,velocity,motion);
                 member.position=position.row(0.f);member.velocity=velocity.row(0.f);
@@ -976,6 +1044,7 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
     if(member.terrainState&StormInteractionMotion)velocity=vec3(member.velocity);
     member.previous=member.position;
     auto motionBeforeSweep=velocity;
+    if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
     member.terrainState=liveSweep(collision,view.featherCells,position,velocity);
     if(interactionTeleport)member.terrainState|=StormDiscontinuity;
     if(recoverStormMember(collision,member,view.pathSearches,index,tick.tick,position,velocity,motionBeforeSweep)&&route)*route={};

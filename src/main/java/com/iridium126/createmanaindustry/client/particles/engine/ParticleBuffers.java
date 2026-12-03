@@ -999,6 +999,19 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
         bindBase(GL43.GL_SHADER_STORAGE_BUFFER, CORRECTION_BB, this.stormIdentities.corrections());
     }
 
+    int stormPartitions(net.minecraft.world.level.Level level) {
+        return stormIdentities.partitions(com.iridium126.createmanaindustry.compat.trickster.partition.PartitionCollision.stormBounds(level));
+    }
+
+    void writeStormTraits(int member, com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Traits traits,
+            int stamp) {
+        correctionTmp.clear();
+        correctionTmp.put(traits.scale()).put(traits.weight()).put(traits.speed()).put(traits.lift());
+        correctionTmp.put(traits.flags()).put(0).put(0).put(Float.intBitsToFloat(stamp)).flip();
+        stormIdentities.writeTraits(member, correctionTmp);
+        bound[CORRECTION_BB] = -1;
+    }
+
     /**
      * Writes one member's correction slot (32 bytes at
      * {@code memberIdx * 32}): {target.xyz, arrivalTime} and
@@ -1020,7 +1033,12 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
         var velocity = motion.sample().velocity();
         correctionTmp.clear();
         correctionTmp.put((float) position.x).put((float) position.y).put((float) position.z).put(Float.intBitsToFloat(stamp));
-        correctionTmp.put((float) velocity.x).put((float) velocity.y).put((float) velocity.z).put(motion.teleport() ? 1 : 0);
+        float operation = switch (motion.presence()) {
+            case com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion.REMOVE -> -1;
+            case com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion.RESTORE -> 2;
+            default -> motion.teleport() ? 1 : 0;
+        };
+        correctionTmp.put((float) velocity.x).put((float) velocity.y).put((float) velocity.z).put(operation);
         correctionTmp.flip();
         stormIdentities.writeMotion(motion.sample().member(), correctionTmp);
         bound[CORRECTION_BB] = -1;

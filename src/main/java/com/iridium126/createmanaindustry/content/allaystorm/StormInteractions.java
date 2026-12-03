@@ -23,12 +23,15 @@ import java.util.function.Supplier;
 
 public final class StormInteractions {
     private static final ThreadLocal<Impact> IMPACT = new ThreadLocal<>();
+    private static final String SPELL = "CMIStormSpell";
+    private static final String SPELL_PLAYER = "CMIStormSpellPlayer";
 
     private StormInteractions() {}
 
     /** Launch ownership survives projectile deflection. */
     public interface ProjectileAccess {
         UUID cmi$launchPlayer();
+        void cmi$spellPlayer(UUID player);
         void cmi$restorePiercingId(StormMemberProxy proxy);
         void cmi$rememberPiercingId(StormMemberProxy proxy);
     }
@@ -41,6 +44,27 @@ public final class StormInteractions {
 
     public static UUID player(Entity entity) {
         return entity instanceof ServerPlayer ? entity.getUUID() : null;
+    }
+
+    public static void markSpellEntity(Entity entity, UUID player) {
+        var tag = entity.getPersistentData();
+        tag.putBoolean(SPELL, true);
+        if (player != null) {
+            if (entity instanceof ProjectileAccess projectile) projectile.cmi$spellPlayer(player);
+            else tag.putUUID(SPELL_PLAYER, player);
+        }
+        if (entity.level() instanceof ServerLevel level && !(entity instanceof Projectile))
+            AllayStormManager.interactionDemand(level, player, entity.getBoundingBox().inflate(8), StormInteractionSamples.PROJECTILE);
+    }
+
+    public static boolean isSpellEntity(Entity entity) {
+        return entity != null && entity.getPersistentData().getBoolean(SPELL);
+    }
+
+    public static UUID spellSource(Entity entity) {
+        if (entity instanceof Projectile projectile) return playerFor(projectile);
+        if (entity.getPersistentData().hasUUID(SPELL_PLAYER)) return entity.getPersistentData().getUUID(SPELL_PLAYER);
+        return null;
     }
 
     public static <T> T duringImpact(Projectile projectile, StormMemberProxy direct, Supplier<T> hit) {
@@ -62,7 +86,9 @@ public final class StormInteractions {
 
     public static List<Entity> sweep(List<Entity> vanilla, Entity projectile, AABB broadPhase,
             Vec3 start, Vec3 end, Predicate<? super Entity> filter) {
-        if (!(projectile instanceof Projectile shot) || !(shot.level() instanceof ServerLevel level)) return vanilla;
+        if (projectile == null || !(projectile.level() instanceof ServerLevel level)) return vanilla;
+        if (!(projectile instanceof Projectile shot))
+            return isSpellEntity(projectile) ? append(vanilla, level, spellSource(projectile), broadPhase, filter, true, null) : vanilla;
         UUID source = playerFor(shot);
         var delta = shot.getDeltaMovement();
         double radius = switch (shot) {
@@ -102,7 +128,11 @@ public final class StormInteractions {
         var impact = IMPACT.get();
         Projectile projectile = entity instanceof Projectile p ? p : cause instanceof Projectile p ? p : null;
         if (projectile == null && impact != null) projectile = impact.projectile;
-        if (projectile == null || projectile.level() != level) return vanilla;
+        if (projectile == null) {
+            var spell = isSpellEntity(entity) ? entity : isSpellEntity(cause) ? cause : null;
+            return spell == null ? vanilla : append(vanilla, level, spellSource(spell), area, ignored -> true, true, null);
+        }
+        if (projectile.level() != level) return vanilla;
         UUID source = impact != null && impact.projectile == projectile ? impact.player : playerFor(projectile);
         var direct = impact != null && impact.projectile == projectile ? impact.direct : null;
         return append(vanilla, level, source, area, ignored -> true, true, direct);
@@ -113,6 +143,11 @@ public final class StormInteractions {
         return append(vanilla, level, player(caster), area, filter, false, null);
     }
 
+    public static <T extends Entity> List<T> spellArea(List<T> vanilla, ServerLevel level, Entity spell, AABB bounds,
+            Predicate<? super T> filter, Class<T> type) {
+        return isSpellEntity(spell) ? append(vanilla, level, spellSource(spell), bounds, filter, true, null, type) : vanilla;
+    }
+
     private static List<Entity> append(List<Entity> vanilla, ServerLevel level, UUID source, AABB area,
             Predicate<? super Entity> filter, boolean combat, StormMemberProxy direct) {
         return append(vanilla, level, source, area, filter, combat, direct, Entity.class);
@@ -120,15 +155,17 @@ public final class StormInteractions {
 
     private static <T extends Entity> List<T> append(List<T> vanilla, ServerLevel level, UUID source, AABB area,
             Predicate<? super T> filter, boolean combat, StormMemberProxy direct, Class<T> type) {
-        var bounds = area.inflate(.6);
+        var bounds = area.inflate(AllayStormManager.hasModifiedMembers(level) ? 4.8 : .6);
         var samples = AllayStormManager.interactionQuery(level, source, bounds, StormInteractionSamples.EXACT);
         List<T> combined = null;
         for (Sample sample : samples) {
             if (direct != null && sample.member() == direct.member().index()) continue;
-            if (!area.intersects(EntityType.ALLAY.getDimensions().makeBoundingBox(sample.position()))) continue;
+            if (!area.intersects(EntityType.ALLAY.getDimensions().scale(AllayStormManager.interactionScale(level, sample.member()))
+                    .makeBoundingBox(sample.position()))) continue;
             var proxy = AllayStormManager.interactionProxy(level, sample, combat);
             if (proxy == null || !type.isInstance(proxy)) continue;
             T candidate = type.cast(proxy);
+            proxy.rememberSource(source);
             if (filter.test(candidate)) {
                 if (combined == null) combined = new ArrayList<>(vanilla);
                 combined.add(candidate);

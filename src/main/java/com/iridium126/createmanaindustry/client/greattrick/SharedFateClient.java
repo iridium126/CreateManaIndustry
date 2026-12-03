@@ -36,6 +36,12 @@ public final class SharedFateClient {
         void set(Pose pose){previous=current;current=pose;updated=now();}
         Pose resolve(float partial) {
             if(current.anchored())return current;
+            if (current.entityId() < 0) {
+                var runtime = com.iridium126.createmanaindustry.client.particles.engine.ParticleRuntime.INSTANCE;
+                var member = runtime.stormPose(current.entity());
+                if (member != null) return new Pose(current.entity(), -1, member.position(),
+                        net.minecraft.world.entity.EntityType.ALLAY.getHeight() * runtime.stormScale(member.member()));
+            }
             var entity=Minecraft.getInstance().level.getEntity(current.entityId());
             if(entity!=null&&entity.getUUID().equals(current.entity())){
                 trackedUpdated=updated;

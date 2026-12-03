@@ -11,6 +11,7 @@ import com.iridium126.createmanaindustry.compat.trickster.casting.CastChains;
 import com.iridium126.createmanaindustry.compat.trickster.greattrick.GreatTricks;
 import com.iridium126.createmanaindustry.compat.trickster.net.ClientboundSharedFatePacket;
 import com.iridium126.createmanaindustry.compat.trickster.net.ClientboundSharedFatePacket.*;
+import com.iridium126.createmanaindustry.content.allaystorm.StormMemberProxy;
 import dev.enjarai.trickster.spell.fragment.EntityFragment;
 import java.lang.ref.WeakReference;
 import java.util.*;
@@ -39,6 +40,7 @@ public final class SharedFateManager {
             NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post event) -> {
                 var runtime = RUNTIMES.get(event.getServer());
                 if (runtime != null) {
+                    runtime.retryPending();
                     runtime.refresh();
                     if ((event.getServer().getTickCount() & 1) == 0) runtime.sync();
                 }
@@ -69,13 +71,21 @@ public final class SharedFateManager {
     public static void resume(CastChain chain,ServerPlayer caster) {
         if(chain.fateTargets().isEmpty())return;
         Runtime runtime=runtime(caster.getServer());
+        boolean waiting = false;
         for(UUID targetId:chain.fateTargets()) {
             var existing=runtime.graph.find(caster.getUUID(),targetId);
             if(existing!=null&&existing.chain().equals(chain.id()))continue;
             CastingOrigin origin=chain.fateOrigin(targetId);
-            if(origin!=null&&origin.source().resolve(caster.getServer()).status()==CircleSourceDescriptor.Status.WAITING)continue;
+            if(origin!=null&&origin.source().resolve(caster.getServer()).status()==CircleSourceDescriptor.Status.WAITING) {
+                waiting = true;
+                continue;
+            }
             var world=CastingContexts.world(caster,origin);
-            Entity target=world==null?null:world.getEntity(targetId);
+                Entity target=world==null?null:resolve(world,caster.getUUID(),targetId);
+                if (target == null && world != null && StormMemberProxy.memberAlive(world, targetId)) {
+                    waiting = true;
+                    continue;
+                }
             try {
                 if(target==null)throw new SharedFateBlunder("missing");
                 if(origin!=null&&origin.source().resolve(caster.getServer()).status()==CircleSourceDescriptor.Status.INVALID)throw new SharedFateBlunder("missing");
@@ -87,16 +97,25 @@ public final class SharedFateManager {
                 chain.removeFateTarget(targetId);
             }
         }
+        if (waiting) runtime.pending.put(chain.id(), new Pending(chain, new WeakReference<>(caster)));
+        else runtime.pending.remove(chain.id());
         runtime.sync();
     }
     public static void endChain(CastChain chain) {
         Runtime runtime = RUNTIMES.get(chain.runtime());
-        if (runtime != null) runtime.stop(runtime.links.values().stream().filter(l->l.edge.chain().equals(chain.id())).toList(),true);
+        if (runtime != null) {
+            runtime.pending.remove(chain.id());
+            runtime.stop(runtime.links.values().stream().filter(l->l.edge.chain().equals(chain.id())).toList(),true);
+        }
         chain.clearFateTargets();
     }
     public static void suspend(MinecraftServer server,UUID caster) {
         Runtime runtime=RUNTIMES.get(server);
         if(runtime!=null) {
+            runtime.pending.values().removeIf(entry -> {
+                var player = entry.caster.get();
+                return player == null || player.getUUID().equals(caster);
+            });
             runtime.stop(runtime.links.values().stream().filter(l->l.edge.caster().equals(caster)).toList(),false);
             runtime.observers.remove(caster);
         }
@@ -123,10 +142,17 @@ public final class SharedFateManager {
         LinkData link = edge == null ? null : runtime.links.get(edge.id());
         if (link == null || link.origin != null
                 && link.origin.source().resolve(server).status() != CircleSourceDescriptor.Status.READY) return null;
-        return link.level.getEntity(target);
+        return resolve(link.level, caster, target);
     }
+
+    private static Entity resolve(ServerLevel level, UUID caster, UUID id) {
+        Entity entity = level.getEntity(id);
+        return entity != null ? entity : StormMemberProxy.resolve(level, caster, id);
+    }
+
     private static Pose pose(Entity entity) {
-        return new Pose(entity.getUUID(),entity.getId(),entity.position(),entity.getBbHeight());
+        return new Pose(entity.getUUID(),entity instanceof StormMemberProxy ? -1 : entity.getId(),
+                entity.position(),entity.getBbHeight());
     }
     private static final class LinkData {
         final SharedFateGraph.Edge edge;
@@ -134,6 +160,7 @@ public final class SharedFateManager {
         final WeakReference<ServerPlayer> caster;
         final ServerLevel level;
         final long born;
+        final boolean stormMember;
         final CastingOrigin origin;
         Pose casterPose,targetPose;
         LinkData(SharedFateGraph.Edge edge,CastChain chain,ServerPlayer caster,Entity target) {
@@ -141,6 +168,7 @@ public final class SharedFateManager {
             this.chain=chain;
             this.caster=new WeakReference<>(caster);
             level=(ServerLevel)target.level();
+            stormMember=target instanceof StormMemberProxy;
             origin=chain.fateOrigin(target.getUUID());
             born=level.getGameTime();
             casterPose=sourcePose(caster);
@@ -157,11 +185,13 @@ public final class SharedFateManager {
         final Set<UUID> known=new HashSet<>();
         final Map<UUID,Pose> lastPoses=new HashMap<>();
     }
+    private record Pending(CastChain chain, WeakReference<ServerPlayer> caster) {}
     private static final class Runtime {
         final MinecraftServer server;
         final SharedFateGraph graph=new SharedFateGraph();
         final Map<UUID,LinkData> links=new LinkedHashMap<>();
         final Map<UUID,Observer> observers=new HashMap<>();
+        final Map<UUID,Pending> pending=new HashMap<>();
         Runtime(MinecraftServer server) {
             this.server=server;
         }
@@ -171,6 +201,14 @@ public final class SharedFateManager {
         }
         void refresh() {
             refreshLinks(links.values());
+        }
+        void retryPending() {
+            if (pending.isEmpty()) return;
+            for (Pending entry : List.copyOf(pending.values())) {
+                var caster = entry.caster.get();
+                if (caster == null || caster.isRemoved() || !entry.chain.live()) pending.remove(entry.chain.id());
+                else resume(entry.chain, caster);
+            }
         }
         void refresh(UUID caster) {
             refreshLinks(graph.outgoing(caster).stream().map(edge->links.get(edge.id())).toList());
@@ -182,10 +220,16 @@ public final class SharedFateManager {
             for(LinkData link:candidates) {
                 if(link.origin!=null&&link.origin.source().resolve(server).status()==CircleSourceDescriptor.Status.WAITING)continue;
                 ServerPlayer caster=link.caster.get();
-                Entity target=link.level.getEntity(link.edge.target());
+                Entity target=link.stormMember
+                        ? StormMemberProxy.follow(link.level,link.edge.caster(),link.edge.target())
+                        : link.level.getEntity(link.edge.target());
                 if(caster==null||!caster.isAlive()||caster.isRemoved()||!link.chain.live()||(link.origin==null&&caster.serverLevel()!=link.level)
-                    ||(link.origin!=null&&link.origin.source().resolve(server).status()==CircleSourceDescriptor.Status.INVALID)
-                    ||target==null||!target.isAlive()||target.isRemoved()
+                    ||(link.origin!=null&&link.origin.source().resolve(server).status()==CircleSourceDescriptor.Status.INVALID)) {
+                    removed.add(link);
+                    continue;
+                }
+                if (target == null && link.stormMember && StormMemberProxy.memberAlive(link.level,link.edge.target())) continue;
+                if(target==null||!target.isAlive()||target.isRemoved()
                         ||!EntityFragment.isValidEntity(target)) {
                     removed.add(link);
                     continue;
@@ -262,6 +306,7 @@ public final class SharedFateManager {
             com.iridium126.createmanaindustry.compat.hexcasting.HexCastChainState.persist(player, chain);
     }
     private static void send(ServerPlayer player,List<Link> links,List<Pose> poses) {
+        if (player.connection == null || player.connection.getConnection().channel() == null) return;
         for(int li=0,pi=0;li<links.size()||pi<poses.size();) {
             int le=Math.min(li+ClientboundSharedFatePacket.MAX_LINKS,links.size()),pe=Math.min(pi+ClientboundSharedFatePacket.MAX_POSES,poses.size());
                 PacketDistributor.sendToPlayer(player,new ClientboundSharedFatePacket(player.serverLevel().dimension().location(),

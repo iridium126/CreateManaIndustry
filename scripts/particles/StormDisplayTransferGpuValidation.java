@@ -176,6 +176,18 @@ public final class StormDisplayTransferGpuValidation {
                 check(seen.add(result.getInt(header + (170 + i) * 32)), "Duplicate from overlapping sampling regions");
             for (int i = 0; i < 9; i++)
                 check(seen.add(result.getInt(header + (340 + i) * 32)), "Duplicate or overflow overwrote next region");
+            GL45.glClearNamedBufferData(buffers[4], GL30.GL_R32UI, GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT,
+                    (java.nio.IntBuffer) null);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program, "uRegions"), 0);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program, "uPerRegion"), 1);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program, "uMembers"), 2);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program, "uMember[0]"), 612);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program, "uMember[1]"), 619);
+            GL43.glDispatchCompute((members + 63) / 64, 1, 1);
+            GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+            GL45.glGetNamedBufferSubData(buffers[4], 0, result);
+            check(result.getInt(0) == 1 && result.getInt(4) == 0 && result.getInt(header) == 612,
+                    "GPU identity demand missed a living member or selected a corpse");
             System.out.println("OpenGL interaction sampling passed: position, velocity, priority, deduplication and regional bounds");
         } finally {
             GL20.glUseProgram(0);
@@ -193,7 +205,7 @@ public final class StormDisplayTransferGpuValidation {
         int[] buffers = new int[bindings.length];
         GL45.glCreateBuffers(buffers);
         int parameters = GL45.glCreateBuffers();
-        long motionOffset = 131072 * 32L;
+        long motionOffset = 131072 * 32L, traitOffset = motionOffset * 2, partitionOffset = motionOffset * 3;
         try {
             var input = BufferUtils.createByteBuffer(64).putFloat(4, 65).putFloat(8, 1)
                     .putFloat(12, 1).putFloat(52, 20);
@@ -204,7 +216,7 @@ public final class StormDisplayTransferGpuValidation {
                     BufferUtils.createByteBuffer(16).putInt(0, 1),
                     BufferUtils.createByteBuffer((com.iridium126.createmanaindustry.client.particles.engine.ParticleBuffers.GRID_TABLE + 1) * 4),
                     BufferUtils.createByteBuffer(16), BufferUtils.createByteBuffer(16),
-                    BufferUtils.createByteBuffer((int) motionOffset + 32), BufferUtils.createByteBuffer(4),
+                    BufferUtils.createByteBuffer((int) partitionOffset + 32), BufferUtils.createByteBuffer(4),
                     BufferUtils.createByteBuffer(48).putInt(0, 1).putInt(4, 1).putInt(8, 1).putInt(12, 3)
                             .putInt(16, 1).putInt(24, 1).putInt(28, 1)};
             for (int i = 0; i < buffers.length; i++) {
@@ -234,8 +246,37 @@ public final class StormDisplayTransferGpuValidation {
             GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
             GL45.glGetNamedBufferSubData(buffers[1], 0, result);
             check(result.getFloat(12) == 1 && Math.abs(result.getFloat(0) - 41) > .05, "OpenGL replayed a committed command");
+            GL45.glNamedBufferSubData(buffers[8], partitionOffset, BufferUtils.createByteBuffer(32)
+                    .putFloat(0, 41).putFloat(4, 64).putFloat(8, 0).putFloat(16, 42).putFloat(20, 68).putFloat(24, 2));
+            GL45.glNamedBufferSubData(buffers[8], traitOffset, BufferUtils.createByteBuffer(32)
+                    .putFloat(0, 2).putFloat(4, 1).putFloat(8, 1).putInt(28, 11));
+            GL20.glUniform1i(GL20.glGetUniformLocation(program, "uStormPartitions"), 1);
+            GL30.glUniform1ui(GL20.glGetUniformLocation(program, "uStormTraitsStamp"), 11);
+            GL30.glUniform1ui(GL20.glGetUniformLocation(program, "uStormMotionStamp"), 17);
+            command.putFloat(0, 40.6f).putFloat(16, 32);
+            GL45.glNamedBufferSubData(buffers[8], motionOffset, command);
+            GL45.glNamedBufferSubData(buffers[2], 0, data[2]);
+            GL43.glDispatchCompute(1, 1, 1);
+            GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+            GL45.glGetNamedBufferSubData(buffers[1], 0, result);
+            check(Math.abs(result.getFloat(0) - 40.65f) < .005 && Math.abs(result.getFloat(16)) < .005
+                    && result.getFloat(32) == 2, "OpenGL crossed a partition or ignored member size");
+            command.putFloat(0, 41).putFloat(28, 1);
+            GL45.glNamedBufferSubData(buffers[8], motionOffset, command);
+            GL45.glNamedBufferSubData(buffers[2], 0, data[2]);
+            GL43.glDispatchCompute(1, 1, 1);
+            GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+            GL45.glGetNamedBufferSubData(buffers[1], 0, result);
+            check(Math.abs(result.getFloat(0) - 42.6f) < .02, "OpenGL trapped a member straddling a new boundary");
+            command.putFloat(28, -1);
+            GL45.glNamedBufferSubData(buffers[8], motionOffset, command);
+            GL45.glNamedBufferSubData(buffers[2], 0, data[2]);
+            GL43.glDispatchCompute(1, 1, 1);
+            GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+            GL45.glGetNamedBufferSubData(buffers[2], 0, data[2]);
+            check(data[2].getInt(0) == 0, "OpenGL still published a sealed member");
             check(GL11.glGetError() == GL11.GL_NO_ERROR, "OpenGL motion fixture state");
-            System.out.println("OpenGL committed member motion passed");
+            System.out.println("OpenGL committed motion, scaled partition collision, overlap escape and suspension passed");
         } finally {
             GL20.glUseProgram(0);
             GL15.glDeleteBuffers(buffers);
@@ -258,42 +299,30 @@ public final class StormDisplayTransferGpuValidation {
                 var command = new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION, 0, 1, 1, 0,
                         new StormControlJournal.Float4(1, 65, 1, 0), new StormControlJournal.Float4(20, 0, 0, 0));
                 journal.append(2, state, List.of(command));
-                while (!api.prepareStormDisplaySlot(worker, 0)) {
-                    check(System.nanoTime() < deadline, "Interaction display slot");
-                    Thread.sleep(1);
-                }
-                var tick = journal.sendable();
-                var input = BufferUtils.createByteBuffer(tick.bytes());
-                check(api.submitStormTick(worker, input, tick.encode(input), 0, false), "Interaction motion submitted");
-                journal.sent(tick);
-                while (api.pollStormTick(worker, tick.sequence()) == 1) {
-                    check(System.nanoTime() < deadline, "Interaction tick timeout");
-                    Thread.sleep(1);
-                }
-                check(api.consumeStormTick(worker, tick.sequence()) == 2, api.stormControlDiagnostics(worker));
-                journal.receive(tick.sequence(), true);
-                long[] meta = new long[2];
-                while (api.stagedStormDisplayTime(worker, 0, tick.sequence(), meta) < 0) {
-                    check(System.nanoTime() < deadline, "Interaction motion display timeout");
-                    Thread.sleep(1);
-                }
-                check(meta[0] == 1, "Motion retained the living member");
-                staged.upload(0, 1, meta[1]);
-                var row = BufferUtils.createByteBuffer(STORM_DISPLAY_RECORD_BYTES);
-                GL45.glGetNamedBufferSubData(staged.buffer(0), STORM_DISPLAY_HEADER_BYTES, row);
+                var row = interactionDisplay(api, worker, journal, staged, deadline, 1);
                 check(row.getInt(STORM_DISPLAY_KEY_OFFSET) == 0 && Math.abs(row.getFloat(0) - 2) < .01
                         && Math.abs(row.getFloat(4) - 65) < .01 && Math.abs(row.getFloat(32) - 20) < .01,
                         "Committed native display lost moved member position or velocity");
                 check((row.getInt(STORM_DISPLAY_KEY_OFFSET + 12) & STORM_DISPLAY_DISCONTINUITY) != 0,
                         "Teleport must break display interpolation");
-                long fence = GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-                try {
-                    while (!api.recycleStormDisplay(worker, 0, tick.sequence(), fence)) {
-                        check(System.nanoTime() < deadline, "Interaction display retirement");
-                        Thread.sleep(1);
-                    }
-                } finally { GL32.glDeleteSync(fence); }
-                System.out.println((api.dxr() ? "DXR" : "OptiX") + " committed member motion passed");
+                var traits = new StormControlJournal.Command(STORM_CONTROL_MEMBER_TRAITS, 0, 1, 0, 0,
+                        new StormControlJournal.Float4(2, 1, 1, 0), StormControlJournal.Float4.ZERO);
+                var partition = new StormControlJournal.Command(STORM_CONTROL_PARTITION, 0, 1, 0, 0,
+                        new StormControlJournal.Float4(2, 64, 0, 0), new StormControlJournal.Float4(3, 68, 2, 0));
+                var travel = new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION, 0, 1, 1, 0,
+                        new StormControlJournal.Float4(1.6f, 65, 1, 0), new StormControlJournal.Float4(32, 0, 0, 0));
+                journal.append(3, state, List.of(traits, travel, partition));
+                row = interactionDisplay(api, worker, journal, staged, deadline, 1);
+                check(Math.abs(row.getFloat(0) - 1.65f) < .005 && Math.abs(row.getFloat(32)) < .005,
+                        "Native member crossed a partition or ignored body scale");
+                journal.append(4, state, List.of(new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION, 0, 1, 2, 0,
+                        StormControlJournal.Float4.ZERO, StormControlJournal.Float4.ZERO)));
+                interactionDisplay(api, worker, journal, staged, deadline, 0);
+                journal.append(5, state, List.of(new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION, 0, 1, 5, 0,
+                        new StormControlJournal.Float4(5, 65, 1, 0), StormControlJournal.Float4.ZERO)));
+                row = interactionDisplay(api, worker, journal, staged, deadline, 1);
+                check(row.getInt(STORM_DISPLAY_KEY_OFFSET) == 0 && row.getFloat(0) == 5, "Native restore changed identity or position");
+                System.out.println((api.dxr() ? "DXR" : "OptiX") + " committed motion, scaled partition collision and member restoration passed");
             } finally {
                 while (!api.closeStormControl(worker)) {
                     check(System.nanoTime() < deadline, "Interaction worker retirement");
@@ -301,6 +330,41 @@ public final class StormDisplayTransferGpuValidation {
                 }
             }
         }
+    }
+
+    private static ByteBuffer interactionDisplay(StormControlNative api, long worker, StormControlJournal journal,
+            StormStagedDisplay staged, long deadline, int expected) throws Exception {
+        while (!api.prepareStormDisplaySlot(worker, 0)) {
+            check(System.nanoTime() < deadline, "Interaction display slot");
+            Thread.sleep(1);
+        }
+        var tick = journal.sendable();
+        var input = BufferUtils.createByteBuffer(tick.bytes());
+        check(api.submitStormTick(worker, input, tick.encode(input), 0, false), "Interaction motion submitted");
+        journal.sent(tick);
+        while (api.pollStormTick(worker, tick.sequence()) == 1) {
+            check(System.nanoTime() < deadline, "Interaction tick timeout");
+            Thread.sleep(1);
+        }
+        check(api.consumeStormTick(worker, tick.sequence()) == 2, api.stormControlDiagnostics(worker));
+        journal.receive(tick.sequence(), true);
+        long[] meta = new long[2];
+        while (api.stagedStormDisplayTime(worker, 0, tick.sequence(), meta) < 0) {
+            check(System.nanoTime() < deadline, "Interaction motion display timeout");
+            Thread.sleep(1);
+        }
+        check(meta[0] == expected, "Unexpected living member count " + meta[0]);
+        staged.upload(0, expected, meta[1]);
+        var row = BufferUtils.createByteBuffer(STORM_DISPLAY_RECORD_BYTES);
+        if (expected > 0) GL45.glGetNamedBufferSubData(staged.buffer(0), STORM_DISPLAY_HEADER_BYTES, row);
+        long fence = GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        try {
+            while (!api.recycleStormDisplay(worker, 0, tick.sequence(), fence)) {
+                check(System.nanoTime() < deadline, "Interaction display retirement");
+                Thread.sleep(1);
+            }
+        } finally { GL32.glDeleteSync(fence); }
+        return row;
     }
 
     private static void validateStagedGameplay(boolean dxr,boolean geodes,boolean moving,String adapter) throws Exception {

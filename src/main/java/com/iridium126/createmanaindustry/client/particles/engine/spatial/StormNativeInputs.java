@@ -68,11 +68,24 @@ public final class StormNativeInputs {
 
     long committedMotionRevision() { return committedMotionRevision; }
 
+    public void interactionStatus(com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Status status) {
+        if (!active) return;
+        var traits = status.traits();
+        add(new StormControlJournal.Command(STORM_CONTROL_MEMBER_TRAITS, status.member(), 1, 0, 0,
+                new StormControlJournal.Float4(traits.scale(), traits.weight(), traits.speed(), traits.lift()),
+                StormControlJournal.Float4.ZERO));
+    }
+
     public void interactionMotion(com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion motion) {
         if (!active) return;
         var sample = motion.sample();
+        int flags = switch (motion.presence()) {
+            case com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion.REMOVE -> 2;
+            case com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion.RESTORE -> 5;
+            default -> motion.teleport() ? 1 : 0;
+        };
         add(new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION, sample.member(), 1,
-                motion.teleport() ? 1 : 0, 0, vector(sample.position(), 0), vector(sample.velocity(), 0)));
+                flags, 0, vector(sample.position(), 0), vector(sample.velocity(), 0)));
         interactionMotions.addLast(new MotionReceipt(journal.nextSequence(), motion));
     }
 
@@ -385,6 +398,13 @@ public final class StormNativeInputs {
         var edits=active?StormCollisionRuntime.terrainEdits():StormTerrainEdits.EMPTY;
         var moving=active?StormCollisionRuntime.movingTerrain():StormMovingTerrain.EMPTY;
         if(active)appendGeodes(population);
+        if (active) {
+            var partitions = com.iridium126.createmanaindustry.compat.trickster.partition.PartitionCollision.stormBounds(
+                    net.minecraft.client.Minecraft.getInstance().level);
+            for (var bounds : partitions) pending.add(new StormControlJournal.Command(STORM_CONTROL_PARTITION, 0, 1, 0, 0,
+                    new StormControlJournal.Float4(bounds.minX(), bounds.minY(), bounds.minZ(), 0),
+                    new StormControlJournal.Float4((float) bounds.high(0), (float) bounds.high(1), (float) bounds.high(2), 0)));
+        }
         journal.appendWorldSample(gameTime,p,pending,terrain,contact,projectedSequence,samples,positionSnapshot,geometry,captures,
                 featherImpacts,edits==lastEdits?null:edits,moving.active(),moving.changesFrom(lastMoving));
         if(moving.active())lastMoving=moving;

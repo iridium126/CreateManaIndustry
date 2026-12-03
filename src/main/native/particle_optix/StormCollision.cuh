@@ -7,6 +7,7 @@ struct StormCollision {
     unsigned cachedRow=0;
     bool hasPage=false;
     bool hitDown=false;
+    float bodyScale=1.f;
     vec3 impactPoint{0.f};
 
     __device__ static bool same(int3 a,int3 b){return a.x==b.x&&a.y==b.y&&a.z==b.z;}
@@ -131,8 +132,8 @@ struct StormCollision {
         return false;
     }
     __device__ StormBody staticBody(vec3 feet){
-        auto lo=block(feet+vec3(-.17499f,.00001f,-.17499f));
-        auto hi=block(feet+vec3(.17499f,.59999f,.17499f));
+        auto lo=block(feet+vec3(-.17499f,.00001f,-.17499f)*bodyScale);
+        auto hi=block(feet+vec3(.17499f,.59999f,.17499f)*bodyScale);
         auto key=section(lo);
         bool single=same(key,section(hi));
         int shared=single?lookup(key):-4;
@@ -154,8 +155,8 @@ struct StormCollision {
     __device__ bool staticAirSweep(vec3 start,vec3 end) {
         auto key=section(block(start));
         if(lookup(key)!=-2||editPage(key)>=int(1u<<29u))return false;
-        auto lo=section(block(vec3(fminf(start.x,end.x)-.175f,fminf(start.y,end.y),fminf(start.z,end.z)-.175f)));
-        auto hi=section(block(vec3(fmaxf(start.x,end.x)+.175f,fmaxf(start.y,end.y)+.6f,fmaxf(start.z,end.z)+.175f)));
+        auto lo=section(block(vec3(fminf(start.x,end.x),fminf(start.y,end.y),fminf(start.z,end.z))+vec3(-.175f,0.f,-.175f)*bodyScale));
+        auto hi=section(block(vec3(fmaxf(start.x,end.x),fmaxf(start.y,end.y),fmaxf(start.z,end.z))+vec3(.175f,.6f,.175f)*bodyScale));
         return same(key,lo)&&same(key,hi);
     }
     __device__ unsigned staticSweep(vec3& position,vec3& velocity,float dt){

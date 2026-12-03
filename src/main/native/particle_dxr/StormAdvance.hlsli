@@ -1,3 +1,33 @@
+#define CMI_PARTITION_FN
+#define CMI_PARTITION_PARAMETERS , uint first
+#define CMI_PARTITION_LOW(i) controls[first + uint(i)].a.xyz
+#define CMI_PARTITION_HIGH(i) controls[first + uint(i)].b.xyz
+#include "storm_partition.glsl"
+#undef CMI_PARTITION_HIGH
+#undef CMI_PARTITION_LOW
+#undef CMI_PARTITION_PARAMETERS
+#undef CMI_PARTITION_FN
+
+void sweepStormPartitions(StormTick tick, vec3 before, inout StormStepMember member) {
+    if(tick.partitionCount==0)return;
+    float scale=member.spellTraits.x>0.f?member.spellTraits.x:1.f;
+    vec3 clipped=cmiPartitionMove(before,member.position.xyz,scale,int(tick.partitionCount),tick.controls-tick.partitionCount);
+    vec3 difference=abs(clipped-member.position.xyz);
+    if(difference.x+difference.y+difference.z<.0001f)return;
+    member.position.xyz=clipped;
+    if(difference.x>.0001f)member.velocity.x=0.f;
+    if(difference.y>.0001f)member.velocity.y=0.f;
+    if(difference.z>.0001f)member.velocity.z=0.f;
+    member.terrainState|=StormTerrainClipped;
+}
+
+vec3 stormSpellMotion(vec3 velocity,float4 traits) {
+    if(traits.w>.125f)velocity.y=lerp(velocity.y,traits.w,.2f);
+    if(velocity.y<0.f&&(traits.w==.125f||traits.y<1.f))
+        velocity.y*=max(.8f,traits.w==.125f?.15f:traits.y);
+    return velocity;
+}
+
 uint64_t waitingForTerrain() {
     return (uint64_t(1)<<63u)|uint64_t(terrainRevision);
 }
@@ -15,6 +45,8 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
         inout StormDomeMember assignment, inout StormRoute route) {
     vec3 position=member.position.xyz,velocity=member.velocity.xyz;
     StormCollision collision=(StormCollision)0;
+    collision.bodyScale=member.spellTraits.x>0.f?member.spellTraits.x:1.f;
+    if(member.spellTraits.x>0.f)tick.speed*=max(.05f,member.spellTraits.z);
     vec3 separation=hints[index].xyz*(min(6.f,length(velocity))*6.f);
     if(member.state==StormCorpse){
         if(member.hp<=-1.f){
@@ -25,6 +57,7 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
         member.previous=member.position;
         velocity=velocity*(1.f-1.88621f*dt);
         velocity=correctedVelocity(member,tick,position,velocity,tick.speed,false);
+        if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
         member.terrainState=liveSweep(collision,position,velocity);
         member.position=float4(position,0.f);member.velocity=float4(velocity,member.damageLight);
         member.age+=dt;member.hurt=max(0.f,member.hurt-2.f*dt);
@@ -46,6 +79,7 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
             vec3 end=position+velocity*dt;
             if(collision.body(position).complete&&collision.body(end).complete){
                 vec3 motion=velocity;
+                if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
                 member.terrainState=liveSweep(collision,position,velocity);
                 requestStormRecovery(member,index,velocity,motion);
             }else{
@@ -81,6 +115,7 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
                 velocity=velocity*(8.f/max(8.f,length(velocity)));
                 member.previous=member.position;
                 vec3 motion=velocity;
+                if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
                 member.terrainState=liveSweep(collision,position,velocity);
                 requestStormRecovery(member,index,velocity,motion);
                 member.position=float4(position,0.f);member.velocity=float4(velocity,0.f);
@@ -194,6 +229,7 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     if(member.terrainState&StormInteractionMotion)velocity=member.velocity.xyz;
     member.previous=member.position;
     vec3 motionBeforeSweep=velocity;
+    if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
     member.terrainState=liveSweep(collision,position,velocity);
     if(interactionTeleport)member.terrainState|=StormDiscontinuity;
     requestStormRecovery(member,index,velocity,motionBeforeSweep);
@@ -287,6 +323,7 @@ void stepGeode(uint index,StormTick tick,StormGeode body,inout StormDomeMember s
         inout StormStepMember member,inout StormRoute route) {
     vec3 position=member.position.xyz,velocity=member.velocity.xyz;
     StormCollision collision=(StormCollision)0;
+    collision.bodyScale=member.spellTraits.x>0.f?member.spellTraits.x:1.f;
     vec3 offset=cmiGeodeOffset(seat.joinOffset.xyz,body.rotation), seatCenter=body.anchor.xyz+offset;
     vec3 seatPoint=cmiGeodeFeet(seatCenter);
     vec3 seatVelocity=body.velocity.xyz+cross(body.angularVelocity.xyz,offset);
@@ -359,6 +396,7 @@ void stepGeode(uint index,StormTick tick,StormGeode body,inout StormDomeMember s
         desired=navigateStorm(collision,route,tick.tick,index,position,target,desired,cap,CMI_NAV_GEODE).desired;
         velocity=cmiGeodeVelocity(velocity,desired,dt);
         vec3 motion=velocity;
+        if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
         member.terrainState=liveSweep(collision,position,velocity);
         requestStormRecovery(member,index,velocity,motion);
     }
@@ -400,7 +438,9 @@ void advanceStorm(uint index:SV_DispatchThreadID) {
             assignment.phase=DomeHome;route=(StormRoute)0;
         }
     }
+    vec3 before=member.position.xyz;
     stepMember(index,tick,member,assignment,route);
+    sweepStormPartitions(tick,before,member);
     members[index]=member;
     if(assignment.identity==tick.identity) {
         assignments[index]=assignment;
@@ -416,7 +456,9 @@ void advanceGeodes(uint index:SV_DispatchThreadID) {
     if(assignment.identity!=tick.identity||assignment.kind!=RegionalGeode||!assignment.tracked)return;
     StormStepMember member=members[index];
     StormRoute route=routes[index];
+    vec3 before=member.position.xyz;
     stepGeode(index,tick,geodes[assignment.slot],assignment,member,route);
+    sweepStormPartitions(tick,before,member);
     members[index]=member;
     routes[index]=route;
     assignment.tracked=false;
@@ -435,7 +477,9 @@ void recoverStormMembers(uint job:SV_DispatchThreadID) {
         ||(member.terrainState&(StormCoverageUnknown|StormEmbedded))!=StormEmbedded
         ||member.recoveryTick==waitingForTerrain())return;
     StormCollision collision=(StormCollision)0;
+    collision.bodyScale=member.spellTraits.x>0.f?member.spellTraits.x:1.f;
     vec3 position=member.position.xyz,velocity=member.velocity.xyz;
+    vec3 before=position;
     if(!escapeStormBody(collision,position,velocity)){
         member.velocity.xyz=0;
         member.recoveryTick=waitingForTerrain();
@@ -444,6 +488,8 @@ void recoverStormMembers(uint job:SV_DispatchThreadID) {
         member.velocity=float4(velocity,0.f);
         member.terrainState=StormDiscontinuity;
         member.recoveryTick=tick.tick;
+        sweepStormPartitions(tick,before,member);
+        member.previous=member.position;
         if(hasRegional&&assignments[index].identity==tick.identity)routes[index]=(StormRoute)0;
     }
     members[index]=member;

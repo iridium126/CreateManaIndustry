@@ -294,17 +294,60 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
 
     private final StormInteractionGpu interactionSamples = new StormInteractionGpu();
     private final java.util.Map<Integer, StormInteractionPackets.Motion> stormMotions = new java.util.HashMap<>();
+    private final it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<StormInteractionPackets.Traits> stormTraits =
+            new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
+    private final it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<StormInteractionPackets.Traits> dirtyTraits =
+            new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
     private StormIdentity motionIdentity;
     private int motionStamp;
+    private int traitsStamp;
+    private long traitsBufferEpoch = Long.MIN_VALUE;
     private long glMotionRevision;
 
     public void requestStormInteraction(StormInteractionPackets.Request request) { interactionSamples.request(request); }
+
+    public StormInteractionPackets.Sample stormPose(java.util.UUID id) {
+        var runtime = AllayStormRuntime.INSTANCE;
+        var identity = runtime.identity();
+        var level = net.minecraft.client.Minecraft.getInstance().level;
+        if (identity == null || level == null) return null;
+        int member = identity.memberIndex(id);
+        return member >= 0 && runtime.livingMember(member) ? interactionSamples.localPose(member, level.getGameTime()) : null;
+    }
+
+    public float stormScale(int member) {
+        var traits = stormTraits.get(member);
+        return traits == null ? 1 : traits.scale();
+    }
+
+    public void queueStormTraits(StormInteractionPackets.Status status) {
+        if (!status.storm().equals(AllayStormRuntime.INSTANCE.identity())) return;
+        syncMotionIdentity();
+        if (status.traits().equals(StormInteractionPackets.Traits.NORMAL)) {
+            if (stormTraits.remove(status.member()) == null) return;
+        } else stormTraits.put(status.member(), status.traits());
+        dirtyTraits.put(status.member(), status.traits());
+    }
+
+    private void uploadStormTraits() {
+        long epoch = gpu.identityEpoch();
+        if (epoch != traitsBufferEpoch) {
+            traitsBufferEpoch = epoch;
+            dirtyTraits.putAll(stormTraits);
+        }
+        for (var entry : dirtyTraits.int2ObjectEntrySet())
+            gpu.writeStormTraits(entry.getIntKey(), entry.getValue(), traitsStamp);
+        dirtyTraits.clear();
+    }
 
     public void queueStormMotion(StormInteractionPackets.Motion motion) {
         if (!motion.storm().equals(AllayStormRuntime.INSTANCE.identity())) return;
         syncMotionIdentity();
         stormMotions.merge(motion.sample().member(), motion, (old, next) -> {
             if (old.revision() >= next.revision()) return old;
+            if (next.presence() != StormInteractionPackets.Motion.KEEP) return next;
+            if (old.presence() == StormInteractionPackets.Motion.RESTORE)
+                return new StormInteractionPackets.Motion(next.storm(), next.revision(), next.tick(), next.sample(), true, old.presence());
             return old.teleport() && !next.teleport()
                     ? new StormInteractionPackets.Motion(next.storm(), next.revision(), next.tick(), next.sample(), true) : next;
         });
@@ -314,6 +357,9 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         interactionSamples.invalidateActivation();
         motionIdentity = null;
         stormMotions.clear();
+        stormTraits.clear();
+        dirtyTraits.clear();
+        if (++traitsStamp == 0) ++traitsStamp;
         glMotionRevision = 0;
     }
 
@@ -322,6 +368,9 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         if (java.util.Objects.equals(motionIdentity, identity)) return;
         motionIdentity = identity;
         stormMotions.clear();
+        stormTraits.clear();
+        dirtyTraits.clear();
+        if (++traitsStamp == 0) ++traitsStamp;
         glMotionRevision = 0;
     }
 
@@ -469,6 +518,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         private ParticleReadbacks.Slot snapshot;
         private StormBatchReadbacks.Batch stormBatch;
         private final java.util.ArrayList<StormInteractionPackets.Motion> stagedMotions = new java.util.ArrayList<>();
+        private final java.util.HashSet<Integer> stagedRestores = new java.util.HashSet<>();
         private com.iridium126.createmanaindustry.client.particles.engine.spatial.NativeStormSimulation nativeStorm;
         private Vec3 targetAim;
         private LocalPlayer targetIdentity;
@@ -590,6 +640,17 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         }
         manaBeamCommands = emitCommands.size();
         AllayStormRuntime.INSTANCE.scheduleSpawnRuns(ParticleRuntime.this.emitCommands);
+        stagedRestores.clear();
+        if (!AllayStormRuntime.INSTANCE.nativeInputOwned()) {
+            int emitter = AllayStormRuntime.INSTANCE.nativeProjectionEmitter();
+            if (emitter >= 0) for (var motion : stormMotions.values()) {
+                int member = motion.sample().member();
+                if (motion.presence() != StormInteractionPackets.Motion.RESTORE
+                        || !AllayStormRuntime.INSTANCE.spawnedBeforeFrame(member)) continue;
+                if (!emitCommands.members(emitter, 1, motion.sample().position(), member, false)) break;
+                stagedRestores.add(member);
+            }
+        }
         // continuous chased center: rewrite the storm header's anchor slot from
         // the interpolated center every frame (1 Hz snapshots, frame-rate motion)
         AllayStormRuntime.INSTANCE.refreshCenterHeader();
@@ -801,11 +862,13 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
             gpu.simulationParameters().upload(cap,dt,playerCount,collisionBake.ready());
             stagedMotions.clear();
             syncMotionIdentity();
+            uploadStormTraits();
             if (nativeStorm == null && !stormMotions.isEmpty()) {
                 if (++motionStamp == 0) ++motionStamp;
                 for (var motion : stormMotions.values()) {
                     int member = motion.sample().member();
                     if (!AllayStormRuntime.INSTANCE.spawnedBeforeFrame(member)) continue;
+                    if (motion.presence() == StormInteractionPackets.Motion.RESTORE && !stagedRestores.contains(member)) continue;
                     gpu.writeCorrection(member, 0, 0, 0, 0, 0, 0, 0, 0);
                     gpu.writeStormMotion(motion, motionStamp);
                     stagedMotions.add(motion);
@@ -832,8 +895,11 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                 if(pass>=2)ParticleRuntime.this.gpu.bindDamage();
                 ParticleRuntime.this.gpu.bindPlayers(); // all-player repulsion source
                 if(pass==3){
+                    int partitions = gpu.stormPartitions(net.minecraft.client.Minecraft.getInstance().level);
                     gpu.bindCorrections();
                     gpu.bindMemberMap();
+                    setIntUniform(updateProgram, "uStormPartitions", partitions);
+                    setUIntUniform(updateProgram, "uStormTraitsStamp", stormTraits.isEmpty() ? 0 : traitsStamp);
                     setUIntUniform(updateProgram, "uStormMotionStamp", stagedMotions.isEmpty() ? 0 : motionStamp);
                 }
                 if (ParticleRuntime.this.collisionBake.ready()) {
@@ -883,11 +949,16 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         }
         private void finishSimulation(int playerCount){
             if(nativeStorm!=null){step=1;return;}
+            int partitions = gpu.stormPartitions(net.minecraft.client.Minecraft.getInstance().level);
+            if (partitions != 0) gpu.bindCorrections();
             long updateFrame=com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.renderFrameToken(),updateGeneration=committedGeneration+1;
             if(StarfallGpuBuffers.INSTANCE.hasDome()){
                 ParticleDiagnostics.INSTANCE.beginUpdate(ParticleDiagnostics.UpdateStage.DOME_CONTACTS,updateFrame,updateGeneration);boolean domeDone=false;try{
                 int domeProgram=ParticleRuntime.this.programs.domeContacts();
-                for(int part:DomeBodyContacts.related(domeProgram))com.iridium126.createmanaindustry.client.allaystorm.StormCollisionRuntime.bindCurrent(part);
+                for(int part:DomeBodyContacts.related(domeProgram)){
+                    com.iridium126.createmanaindustry.client.allaystorm.StormCollisionRuntime.bindCurrent(part);
+                    setIntUniform(part,"uStormPartitions",partitions);
+                }
                 DomeBodyContacts.run(programs.grid(),domeProgram,gpu.particleReadBufferId(),gpu.counterBufferId(lastGoodSlot),
                         gpu.particleWriteBufferId(),gpu.counterBufferId(slot),gpu.gridBufferId(),AllayStormRuntime.INSTANCE.timeSec(),dt,
                         playerCount,StarfallGpuBuffers.INSTANCE,gpu.candidatePopulationBuffer(),gpu.dispatchBufferId());
@@ -895,6 +966,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
             }
             ParticleDiagnostics.INSTANCE.beginUpdate(ParticleDiagnostics.UpdateStage.DEPENETRATION,updateFrame,updateGeneration);boolean depenDone=false;try{
             if(StarfallGpuBuffers.INSTANCE.navigationReady()){
+                setIntUniform(programs.depenetration(),"uStormPartitions",partitions);
                 StormDepenetration.run(programs.depenetrationPrepare(),programs.depenetrationSchedule(),programs.depenetration(),
                     AllayStormRuntime.INSTANCE.timeSec(),StarfallGpuBuffers.INSTANCE,gpu.dispatchBufferId(),gpu.dispatchBufferId());
             }
@@ -916,7 +988,8 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         public void generate() {require(1);
             if(nativeStorm!=null){
                 try(var display=nativeStorm.display()){
-                    stormProjection.stage(gpu,slot,lastGoodSlot,AllayStormRuntime.INSTANCE.nativeProjectionEmitter(),display);
+                    stormProjection.stage(gpu,slot,lastGoodSlot,AllayStormRuntime.INSTANCE.nativeProjectionEmitter(),display,
+                            stormTraits.isEmpty() ? 0 : traitsStamp);
                 }
             }
             feathers.emit(slot,cap,ParticleRuntime.this.frameSeed);
@@ -944,6 +1017,8 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                 setUIntUniform(ParticleRuntime.this.programs.emit(), "uEmitCount", entryCount);
                 setUIntUniform(ParticleRuntime.this.programs.emit(), "uManaBeamCommands", manaBeamCommands);
                 setIntUniform(ParticleRuntime.this.programs.emit(),"uRecoverStorm",AllayStormRuntime.INSTANCE.glRecovery()?1:0);
+                gpu.bindCorrections();
+                setUIntUniform(programs.emit(), "uStormMotionStamp", stagedRestores.isEmpty() ? 0 : motionStamp);
                 setUIntUniform(ParticleRuntime.this.programs.emit(),"uHexParameterBase",entryCount*ParticleBuffers.EMIT_ENTRY_FLOATS);
 
                 // storm style 3 (analytic spawn): instance seed + the

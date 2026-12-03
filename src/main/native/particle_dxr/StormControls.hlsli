@@ -1,4 +1,5 @@
 void applyStormControlRow(StormTick tick,StormControl command,uint rank) {
+    if(command.op==CMI_RESOURCE_STORM_CONTROL_PARTITION)return;
     uint index=command.member+rank;
     uint id=uint(command.scope),slot=uint(command.scope>>32);
     if(command.op>=CMI_RESOURCE_STORM_CONTROL_GEODE_STATE&&command.op<=CMI_RESOURCE_STORM_CONTROL_GEODE_SEAT){
@@ -190,10 +191,34 @@ void applyStormControlRow(StormTick tick,StormControl command,uint rank) {
         }
         return;
     }
+    if(command.op==CMI_RESOURCE_STORM_CONTROL_MEMBER_TRAITS){
+        if(members[index].identity!=tick.identity){
+            members[index]=(StormStepMember)0;
+            members[index].identity=tick.identity;
+        }
+        members[index].spellTraits=command.a;
+        return;
+    }
     if(command.op==CMI_RESOURCE_STORM_CONTROL_INTERACTION_MOTION){
         if(members[index].identity!=tick.identity){
             members[index]=(StormStepMember)0;
             members[index].identity=tick.identity;
+        }
+        if(command.flags==2u){
+            members[index].state=StormDead;
+            assignments[index]=(StormDomeMember)0;
+            routes[index]=(StormRoute)0;
+            return;
+        }
+        if(command.flags==5u){
+            float4 traits=members[index].spellTraits;
+            members[index]=(StormStepMember)0;
+            members[index].identity=tick.identity;
+            members[index].state=StormAlive;
+            members[index].birthSequence=tick.sequence;
+            members[index].seed=cmiStormMemberSeed(float(tick.seed),index);
+            members[index].hp=20.f;
+            members[index].spellTraits=traits;
         }
         if(members[index].state==StormCorpse||members[index].state==StormDead)return;
         if(command.flags&1u){
@@ -216,6 +241,7 @@ void applyStormControlRow(StormTick tick,StormControl command,uint rank) {
         born.identity=tick.identity;born.birthSequence=tick.sequence;born.state=StormAlive;
         born.seed=cmiStormMemberSeed(float(tick.seed),index);born.hp=20.f;
         if(members[index].identity==tick.identity){
+            born.spellTraits=members[index].spellTraits;
             born.correctionPositionTime=members[index].correctionPositionTime;
             born.correctionVelocityStrength=members[index].correctionVelocityStrength;
             born.outerTarget=members[index].outerTarget;

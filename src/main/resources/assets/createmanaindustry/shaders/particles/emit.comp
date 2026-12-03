@@ -147,6 +147,9 @@ void sourceMetrics(uint srcIdx, out vec3 feet, out float width, out float height
 #pragma cmi_include chunks/feather_state.glsl
 #pragma cmi_include chunks/mana_beam_emit.glsl
 
+layout(std430, binding = BIND_CORRECTION) readonly buffer StormSpawnOverrides { vec4 rows[]; } stormSpawnOverrides;
+uniform uint uStormMotionStamp;
+
 void main() {
     uint workgroup = gl_WorkGroupID.x;
     if (workgroup < uManaBeamCommands) {
@@ -243,6 +246,15 @@ void main() {
         vec3 svel;
         cmiStormBirth(memberIdx, emitCmd.entries[eb + 11u] > 0.5, stormR, spMax,
                 anchor, home, homeVel, spos, svel);
+        uint overrideOffset = (131072u + memberIdx) * 2u;
+        if (uStormMotionStamp != 0u && overrideOffset + 1u < uint(stormSpawnOverrides.rows.length())) {
+            vec4 target = stormSpawnOverrides.rows[overrideOffset];
+            vec4 motion = stormSpawnOverrides.rows[overrideOffset + 1u];
+            if (floatBitsToUint(target.w) == uStormMotionStamp && motion.w > 1.5) {
+                spos = target.xyz;
+                svel = motion.xyz;
+            }
+        }
         uint slot = cmiReserveEmitterParticle(eid);
         if (slot >= uCapacity)
             return;
@@ -251,7 +263,7 @@ void main() {
         // from non-storm size multipliers by the header's storm mode slot)
         writeBuf.data[wb + 0u] = vec4(spos, float(memberIdx + 1u));
         writeBuf.data[wb + 1u] = vec4(svel, 0.0);
-        writeBuf.data[wb + 2u] = vec4(1.0, 1.0, 1.0, 0.0); // p2.w: hurt timer
+        writeBuf.data[wb + 2u] = vec4(1.0, 1.0, 1.0, 0.0); // scale, status flags + 1, reserved, hurt timer
         writeBuf.data[wb + 3u] = vec4(0.0, 20.0, mseed, uintBitsToFloat(eid));
         cmiRegisterModelSpawn(slot,spos,svel,mseed,true);
         return;

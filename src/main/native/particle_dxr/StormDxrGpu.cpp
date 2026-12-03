@@ -25,7 +25,7 @@ constexpr size_t maxRows = stormMaxTerrainIndexBytes;
 constexpr size_t maxCells = CMI_RESOURCE_STORM_TERRAIN_MAX_PAGES * CMI_RESOURCE_STORM_TERRAIN_PAGE_BYTES;
 // HLSL's structured buffers have natural scalar alignment. External
 // buffers instead use the shared ABI offsets and are checked by fixtures.
-constexpr std::array<unsigned, descriptorUavs> strides{184,128,112,320,1408,368,432,152,0,32,0,4,0,0,0,16,4,sizeof(StormGeode)};
+constexpr std::array<unsigned, descriptorUavs> strides{200,128,112,320,1408,368,432,152,0,32,0,4,0,0,0,16,4,sizeof(StormGeode)};
 constexpr std::array<unsigned, 11> inputStrides{sizeof(StormTick),sizeof(StormControl),16,16,4,4,4,4,0,4,4};
 
 unsigned groups(unsigned rows) { return (rows + threadCount - 1) / threadCount; }
@@ -368,7 +368,8 @@ void Gpu::dispatchControls(const StormTick& tick, const unsigned char* commands)
         std::memcpy(&row, commands+commandBytes(index), sizeof(row));
         return row;
     };
-    for (unsigned first=0; first<tick.controls;) {
+    unsigned liveControls=tick.controls-tick.partitionCount;
+    for (unsigned first=0; first<liveControls;) {
         auto op=read(first);
         unsigned end=first+1;
         if (op.identity!=tick.identity||op.op==CMI_RESOURCE_STORM_CONTROL_LIFECYCLE) { first=end; continue; }
@@ -378,7 +379,7 @@ void Gpu::dispatchControls(const StormTick& tick, const unsigned char* commands)
                 commandGroup=1;
             }
             commandMarks[op.member]=commandGroup;
-            for (;end<tick.controls;++end) {
+            for (;end<liveControls;++end) {
                 auto next=read(end);
                 if (next.identity!=tick.identity||next.op==CMI_RESOURCE_STORM_CONTROL_LIFECYCLE
                         ||!memberOnly(next)||commandMarks[next.member]==commandGroup) break;
@@ -386,7 +387,7 @@ void Gpu::dispatchControls(const StormTick& tick, const unsigned char* commands)
             }
         } else if (geodeBodyCommand(op)) {
             uint64_t seen=1ull<<(op.scope>>32);
-            for (;end<tick.controls;++end) {
+            for (;end<liveControls;++end) {
                 auto next=read(end);
                 if(next.identity!=tick.identity||next.op!=op.op)break;
                 auto bit=1ull<<(next.scope>>32);
@@ -396,7 +397,7 @@ void Gpu::dispatchControls(const StormTick& tick, const unsigned char* commands)
         } else if (payloadPart(op)) {
             std::array<uint64_t, 4> mask{};
             mask[op.member/64]=1ull<<(op.member&63u);
-            for (;end<tick.controls;++end) {
+            for (;end<liveControls;++end) {
                 auto next=read(end);
                 if (next.identity!=tick.identity||next.op!=op.op||next.scope!=op.scope) break;
                 auto bit=1ull<<(next.member&63u);

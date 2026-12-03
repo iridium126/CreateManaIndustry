@@ -40,6 +40,7 @@ struct StormCollision {
     uint cachedRow;
     bool hasPage;
     bool hitDown;
+    float bodyScale;
     float3 impactPoint;
 
 
@@ -112,8 +113,9 @@ struct StormCollision {
         return hash^cmiMovingStamp(origin-vec3(2.175f,2.f,2.175f),origin+7.f*stride+vec3(2.175f,2.6f,2.175f));
     }
     StormBody staticBody(float3 feet){
-        int3 lo=voxelBlock(feet+float3(-.17499f,.00001f,-.17499f));
-        int3 hi=voxelBlock(feet+float3(.17499f,.59999f,.17499f));
+        float scale=bodyScale>0.f?bodyScale:1.f;
+        int3 lo=voxelBlock(feet+float3(-.17499f,.00001f,-.17499f)*scale);
+        int3 hi=voxelBlock(feet+float3(.17499f,.59999f,.17499f)*scale);
         int3 key=voxelSection(lo);
         bool single=sameSection(key,voxelSection(hi));
         int pageSlot=single?lookup(key):-4;
@@ -135,8 +137,9 @@ struct StormCollision {
     bool staticAirSweep(float3 start,float3 end) {
         int3 key=voxelSection(voxelBlock(start));
         if(lookup(key)!=-2||stormEditPage(key)>=int(1u<<29u))return false;
-        int3 lo=voxelSection(voxelBlock(float3(min(start.x,end.x)-.175f,min(start.y,end.y),min(start.z,end.z)-.175f)));
-        int3 hi=voxelSection(voxelBlock(float3(max(start.x,end.x)+.175f,max(start.y,end.y)+.6f,max(start.z,end.z)+.175f)));
+        float scale=bodyScale>0.f?bodyScale:1.f;
+        int3 lo=voxelSection(voxelBlock(min(start,end)+float3(-.175f,0.f,-.175f)*scale));
+        int3 hi=voxelSection(voxelBlock(max(start,end)+float3(.175f,.6f,.175f)*scale));
         return sameSection(key,lo)&&sameSection(key,hi);
     }
     uint staticSweep(inout float3 position,inout float3 velocity,float dt){

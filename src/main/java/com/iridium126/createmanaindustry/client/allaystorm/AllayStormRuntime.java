@@ -219,6 +219,8 @@ public final class AllayStormRuntime {
      */
     private int stormAnalyticUpTo = 0;
     /** Server-decided dead members (this client's mirror of the truth). */
+    private final it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap motionRevisions = new it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap();
+    private final it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap traitRevisions = new it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap();
     private final BitSet stormDead = new BitSet();
     /** True while THIS client is the authority (runs the position readback). */
     private boolean stormAuthority = false;
@@ -272,6 +274,8 @@ public final class AllayStormRuntime {
         if(p.action()==ClientboundStormStatePacket.ACTION_STOP)
             com.iridium126.createmanaindustry.client.allaystorm.visual.StormCenterView.timeline().retire(p.identity());
         if (p.action() != ClientboundStormStatePacket.ACTION_UPDATE) {
+            motionRevisions.clear();
+            traitRevisions.clear();
             com.iridium126.createmanaindustry.client.particles.engine.ParticleRuntime.INSTANCE.resetStormInteractions();
             if (nativeInputs != null) nativeInputs.lifecycle(p.action() == ClientboundStormStatePacket.ACTION_ACTIVATE);
         }
@@ -412,6 +416,8 @@ public final class AllayStormRuntime {
 
     /** Full storm teardown (level clear/shutdown): forget the emitter id too. */
     public void resetStormState() {
+        motionRevisions.clear();
+        traitRevisions.clear();
         if(nativeInputs!=null&&stormActive)nativeInputs.lifecycle(false);
         centerClock.reset();
         this.stormIdentity = null;
@@ -666,7 +672,7 @@ public final class AllayStormRuntime {
     private boolean starfallDirty=true;private String lastHelixAbort="none";
     private int lastGatherId,lastGatherKind,lastGatherAbort;private int[] lastGatherCounts=new int[4];
 
-    boolean livingMember(int member){return member>=0&&member<stormCount&&!stormDead.get(member);}
+    public boolean livingMember(int member){return member>=0&&member<stormCount&&!stormDead.get(member);}
     public boolean anyWaveActive(){for(var w:waveSlots)if(w!=null&&w.alive&&!w.packet.abort())return true;return false;}
     public void outer(com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket packet){
         var identity=identity();if(identity==null||!identity.dimension().equals(packet.dimension())||identity.epoch()!=packet.epoch())return;
@@ -879,9 +885,33 @@ public final class AllayStormRuntime {
     }
     public boolean spawnedBeforeFrame(int member) { return member < candidateSpawnCursor; }
 
+    public void interactionStatus(com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Status status) {
+        if (!status.storm().equals(identity())) return;
+        if (status.revision() <= traitRevisions.get(status.member())) return;
+        traitRevisions.put(status.member(), status.revision());
+        if (nativeInputs != null) nativeInputs.interactionStatus(status);
+        com.iridium126.createmanaindustry.client.particles.engine.ParticleRuntime.INSTANCE.queueStormTraits(status);
+    }
+
     public void interactionMotion(com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion motion) {
         if (!motion.storm().equals(identity())) return;
         int member = motion.sample().member();
+        if (motion.revision() <= motionRevisions.get(member)) return;
+        motionRevisions.put(member, motion.revision());
+        if (motion.presence() != com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion.KEEP) {
+            boolean remove = motion.presence() == com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion.REMOVE;
+            if (member >= stormSpawnCursor && member < stormCount && stormDead.get(member) != remove)
+                pendingStormSpawns = Math.max(0, pendingStormSpawns + (remove ? -1 : 1));
+            this.stormDead.set(member, remove);
+            com.iridium126.createmanaindustry.client.allaystorm.lod.StormLodClient.presence(motion.storm(),member,remove);
+            memberLifeRevision++;
+            StormCollisionRuntime.dead(member);
+            if (stormDead.get(member))
+                com.iridium126.createmanaindustry.client.particles.engine.ParticleRuntime.INSTANCE.queueStormTraits(
+                        new com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Status(
+                                motion.storm(), 0, member,
+                                com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Traits.NORMAL));
+        }
         StormFeedback.INSTANCE.interactionMotion(member, motion.tick());
         StormRingClient.INSTANCE.detach(member);
         StormGeodeClient.INSTANCE.detach(member);
