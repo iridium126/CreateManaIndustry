@@ -1,0 +1,8 @@
+gradle.projectsEvaluated {
+    def p = gradle.rootProject
+    p.configurations.runtimeClasspath.exclude(group: 'maven.modrinth', module: 'UW0IjVT0')
+    p.neoForge.runs.gameTestServer.gameDirectory.set(p.file('build/gametest/allaystorm-without-biotech'))
+    p.tasks.named('runGameTestServer', JavaExec).configure {
+        systemProperty 'cmi.storm.expectBiotechAbsent', 'true'
+    }
+}

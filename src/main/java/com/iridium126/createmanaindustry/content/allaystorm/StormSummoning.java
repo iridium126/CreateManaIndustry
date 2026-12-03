@@ -8,6 +8,7 @@ import com.iridium126.createmanaindustry.content.burner.AllayBurnerBlockEntity;
 import com.iridium126.createmanaindustry.content.burner.BurnerCaptures;
 import com.iridium126.createmanaindustry.content.logistics.gpupackage.PackageAuthorityManager;
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
+import com.iridium126.createmanaindustry.infrastructure.loading.OptionalModVersions;
 import com.iridium126.createmanaindustry.mixin.allaystorm.StormLoadedChunks;
 import com.simibubi.create.content.contraptions.AbstractContraptionEntity;
 import com.simibubi.create.content.logistics.box.PackageEntity;
@@ -23,7 +24,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.fml.ModList;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -61,7 +61,7 @@ final class StormSummoning {
         var sources = new ArrayList<Source>();
         boolean vanilla = ServerConfig.stormSummonConvertVanillaAllays;
         boolean burners = ServerConfig.stormSummonConvertBurnerAllays;
-        boolean biotech = ServerConfig.stormSummonConvertBiotechAllays && ModList.get().isLoaded("create_biotech");
+        boolean biotech = ServerConfig.stormSummonConvertBiotechAllays && OptionalModVersions.active(OptionalModVersions.CREATE_BIOTECH);
         if (vanilla || burners || biotech) {
             var entities = new LinkedHashMap<UUID, Entity>();
             var blocks = new ArrayList<BlockEntity>();
@@ -97,7 +97,7 @@ final class StormSummoning {
             if (biotech) {
                 try {
                     StormBiotechConversions.collect(level, entities.values(), blocks, sources);
-                } catch (ReflectiveOperationException | LinkageError | RuntimeException exception) {
+                } catch (LinkageError | RuntimeException exception) {
                     CreateManaIndustry.LOGGER.error("Cannot prepare Create-Biotech allays for the storm ritual", exception);
                     return null;
                 }

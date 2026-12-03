@@ -185,6 +185,7 @@ allprojects {
             classpath = validationClasspath
             mainClass = 'scripts/particles/ParticleProgramLifecycleGpuValidation.java'
             if (project.hasProperty('xessTerrain')) systemProperty 'cmi.xess.history', 'true'
+            if (project.hasProperty('burnerModelsBenchmark')) systemProperty 'cmi.burner.benchmark', 'true'
         }
         def shaderStartupHarness = tasks.register('compileParticleShaderStartupHarness', JavaCompile) {
             dependsOn tasks.named('classes')
@@ -833,7 +834,7 @@ allprojects {
                 !it.name.startsWith('glsl-transformer-')
             } + files(packageIrisTransformer, layout.buildDirectory.file('package-iris-validation/jcpp-1.4.14.jar'))
             mainClass = 'scripts/particles/ModelShadowGpuValidation.java'
-            args '--iris-transform'
+            args(project.hasProperty('burnerIrisModelOnly') ? '--anchored-only' : '--iris-transform')
         }
         tasks.register('compilePackageIrisHarness', JavaCompile) {
             dependsOn tasks.named('classes')

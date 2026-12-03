@@ -101,6 +101,11 @@ class MixinRegistrationTest {
         assertFalse(MixinGroups.SABLE.enabled(false, server, legacySable));
         assertFalse(MixinGroups.PACKAGE_SABLE.enabled(true, client, legacySable));
         assertTrue(MixinGroups.SABLE.enabled(false, server, mods("2.0.6", "sable")));
+        assertTrue(MixinGroups.SABLE.enabled(false, server, mods("2.1.0", "sable")));
+        assertTrue(MixinGroups.BIOTECH.enabled(false, server, mods("2.0.1", "create_biotech")));
+        assertFalse(MixinGroups.BIOTECH.enabled(false, server, mods("2.0.0", "create_biotech")));
+        assertTrue(MixinGroups.BIOTECH.enabled(false, server, mods("2.1.0", "create_biotech")));
+        assertFalse(MixinGroups.BIOTECH.enabled(false, server, mods("2.0.1", "create")));
     }
 
     private static Function<String, IModFileInfo> mods(String version, String... ids) {

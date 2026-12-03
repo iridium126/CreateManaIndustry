@@ -101,7 +101,8 @@ public final class ShaderPackProgramCompiler {
      * inside Iris's sampler allocator by mixin/iris/MixinProgramSamplers,
      * so pack samplers can never collide with them; unbound after every draw. */
     public static final int MERGED_SAMPLER_UNIT_BASE = com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.SAMPLER_MERGED_GEOMETRY;
-    public static final int MERGED_SAMPLER_UNIT_COUNT = 8;
+    public static final int MERGED_SAMPLER_UNIT_COUNT =
+            com.iridium126.createmanaindustry.client.particles.engine.BurnerAllayGpu.TEXTURE_UNIT - MERGED_SAMPLER_UNIT_BASE + 1;
 
     private final java.util.function.Function<String,String> mergedSources;
     public ShaderPackProgramCompiler(){this(ParticlePrograms::loadParticlePlain);}
@@ -699,6 +700,7 @@ public final class ShaderPackProgramCompiler {
         GpuUniforms.sampler(program,"cmi_Emitters",base+2);
         GpuUniforms.sampler(program,"cmi_Sorted",base+3);
         GpuUniforms.sampler(program,"cmi_Starfall",base+4);
+        com.iridium126.createmanaindustry.client.particles.engine.BurnerAllayGpu.setSampler(program);
         org.lwjgl.opengl.GL41.glProgramUniform4fv(program,GpuUniforms.loc(program,"uHeldItemUV"),
                 com.iridium126.createmanaindustry.client.particles.engine.HeldItemGeometry.uvTable());
         if (shader.MODEL_VIEW_MATRIX == null){
@@ -769,6 +771,9 @@ public final class ShaderPackProgramCompiler {
         sb.append("uniform samplerBuffer cmi_Pool;\n");
         sb.append("uniform samplerBuffer cmi_Emitters;\n");
         sb.append("uniform usamplerBuffer cmi_Sorted;\n");
+        sb.append("uniform samplerBuffer cmi_AnchoredAllays;\n");
+        sb.append("layout(location = ").append(com.iridium126.createmanaindustry.client.particles.engine.BurnerAllayGpu.INSTANCE_ATTRIBUTE)
+                .append(") in uint cmi_ModelInstanceKind;\n");
         // held item (partId 7): the display transform constant (JOML-computed,
         // see HeldItemGeometry) as a plain const — #defines do not survive the
         // AST transplant — and the per-tier sword atlas rects. uWave /
@@ -926,6 +931,17 @@ public final class ShaderPackProgramCompiler {
                         cmiLodVertex(position,motion,local,sourceUv,part,axis,vertex,normal,uv);
                         cmi_VertexLevel=vec4(vertex,1);cmi_NormalLevel=normal;
                         cmi_TexCoord0v=vec4(uv,0,1);cmi_LightCoordv=vec4(240,240,0,1);cmi_Tint=vec4(1);
+                """);
+        if(withEntityColor)sb.append("entityColor=vec4(0);\n");
+        sb.append("""
+                    }else if(cmi_ModelInstanceKind!=0u){
+                        vec4 geoA=texelFetch(cmi_Geo,gl_VertexID*2);
+                        vec4 geoB=texelFetch(cmi_Geo,gl_VertexID*2+1);
+                        cmiAnchoredAllayVertex(cmi_AnchoredAllays,gl_InstanceID,geoA.xyz,int(geoB.y),int(geoB.z),
+                                cmi_VertexLevel,cmi_NormalLevel);
+                        cmi_TexCoord0v=vec4(geoA.w,geoB.x,0.,1.);
+                        cmi_LightCoordv=vec4(240.,240.,0.,1.);
+                        cmi_Tint=vec4(1.);
                 """);
         if(withEntityColor)sb.append("entityColor=vec4(0);\n");
         sb.append("""

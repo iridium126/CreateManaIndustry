@@ -2,16 +2,16 @@ package com.iridium126.createmanaindustry.mixin;
 
 import com.iridium126.createmanaindustry.infrastructure.config.ExperimentalStartup.Settings;
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig.HexJitMode;
+import com.iridium126.createmanaindustry.infrastructure.loading.OptionalModVersions;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import net.neoforged.neoforgespi.language.IModFileInfo;
-import org.apache.maven.artifact.versioning.ArtifactVersion;
-import org.apache.maven.artifact.versioning.DefaultArtifactVersion;
 
 /** Manifest packages own their default rule. Exact entries cover cross-feature hooks. */
 enum MixinGroups {
     CORE(false),
+    BIOTECH(false, OptionalModVersions.CREATE_BIOTECH.modId()),
     HEX(false, "hexcasting"),
     TRICKSTER(false, "trickster"),
     HEX_TRICKSTER(false, "hexcasting", "trickster"),
@@ -33,12 +33,10 @@ enum MixinGroups {
     PACKAGE_SABLE(true, "create", "sable");
 
     static final String ROOT = "com.iridium126.createmanaindustry.mixin.";
-    /** Mirrors each feature's runtime version gate; keep in sync with CreateManaIndustry.SABLE_ACTIVE. */
-    private static final Map<String, ArtifactVersion> MIN_VERSIONS = Map.of(
-            "sable", new DefaultArtifactVersion("2.0.6"));
     private static final Map<String, MixinGroups> PACKAGES = Map.ofEntries(
             Map.entry("", CORE),
             Map.entry("allaystorm", CORE),
+            Map.entry("allaystorm.biotech", BIOTECH),
             Map.entry("allaystorm.create", CORE),
             Map.entry("allaystorm.sable", SABLE),
             Map.entry("allvr", CORE),
@@ -120,10 +118,8 @@ enum MixinGroups {
         for (var mod : mods) {
             var file = modFile.apply(mod);
             if (file == null) return false;
-            var minVersion = MIN_VERSIONS.get(mod);
-            if (minVersion != null && file.getMods().stream()
-                    .filter(info -> info.getModId().equals(mod))
-                    .noneMatch(info -> info.getVersion().compareTo(minVersion) >= 0)) return false;
+            var requirement = OptionalModVersions.forModId(mod);
+            if (requirement != null && !OptionalModVersions.supports(requirement, file)) return false;
         }
         return switch (this) {
             case HEX_JIT -> settings.hexJitMode() != HexJitMode.OFF;

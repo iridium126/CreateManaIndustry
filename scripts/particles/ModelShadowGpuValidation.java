@@ -18,7 +18,13 @@ public class ModelShadowGpuValidation {
     static void put(int id,ByteBuffer data){GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,id);GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER,data,GL15.GL_DYNAMIC_DRAW);}
     static ByteBuffer read(int id,int length){GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,id);var out=bytes(length);GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER,0,out);return out;}
     static ByteBuffer headers(float material,float size,boolean carrier,boolean storm){var b=bytes(ParticleBuffers.VEC4_PER_EMITTER*16);b.putFloat(7*16,material).putFloat(5*16+8,size).putFloat(5*16+12,size).putFloat(6*16,1).putFloat(17*16+8,carrier?1:0).putFloat(18*16,storm?1:0);return b;}
-    static void particle(ByteBuffer b,int i,float x,float y,float z,float multiplier,float hp){int p=i*64;b.putFloat(p,x).putFloat(p+4,y).putFloat(p+8,z).putFloat(p+12,multiplier).putFloat(p+48,1).putFloat(p+52,1).putFloat(p+56,.123f).putInt(p+60,0);if(hp<=0)b.putFloat(p+52,hp);}
+    static void particle(ByteBuffer b,int i,float x,float y,float z,float multiplier,float hp){
+        int p=i*64;
+        b.putFloat(p,x).putFloat(p+4,y).putFloat(p+8,z).putFloat(p+12,multiplier);
+        b.putFloat(p+32,1).putFloat(p+36,1).putFloat(p+40,1); // Unit size and normal traits for storm records.
+        b.putFloat(p+48,1).putFloat(p+52,1).putFloat(p+56,.123f).putInt(p+60,0);
+        if(hp<=0)b.putFloat(p+52,hp);
+    }
     static void prepare(ModelShadowGpu gpu,int pool,int emit,int count,PackageDrawCulling cull){gpu.prepare(pool,emit,count,cull,0,0,0,.35f,.6f,1,0,new float[16],new float[16],new float[4]);}
     static int models(ModelShadowGpu gpu){return read(gpu.commands(),(ParticleBuffers.INDIRECT_UINTS+4)*4).getInt(ParticleBuffers.IDX_CNT_MODELOP*4);}
     static ByteBuffer sentinel(int n){var b=bytes(n);for(int i=0;i<n;i++)b.put(i,(byte)(i*31+17));return b;}
@@ -151,11 +157,11 @@ public class ModelShadowGpuValidation {
             check(GL20.glGetProgrami(program,GL20.GL_LINK_STATUS)!=0,"MODEL vertex link: "+GL20.glGetProgramInfoLog(program));return program;
         }catch(RuntimeException|AssertionError error){GL20.glDeleteProgram(program);throw error;}finally{GL20.glDeleteShader(shader);}
     }
-    static void mergedVertices()throws Exception {
+    static void mergedVertices(boolean anchorsOnly)throws Exception {
         var loads=new java.util.concurrent.atomic.AtomicInteger();
         var compiler=new com.iridium126.createmanaindustry.client.particles.shaderpack.ShaderPackProgramCompiler(name->{if(name.equals("chunks/allay_pose.glsl"))loads.incrementAndGet();return source(name);});
         for(int generation=0;generation<2;generation++){
-            for(boolean overlay:new boolean[]{false,true})mergedVertices(compiler,overlay);
+            for(boolean overlay:new boolean[]{false,true})mergedVertices(compiler,overlay,anchorsOnly);
             var cached=compiler.getClass().getDeclaredMethod("buildMergedSource",boolean.class);cached.setAccessible(true);
             Object main=cached.invoke(compiler,true),shadow=cached.invoke(compiler,false);
             check(main==cached.invoke(compiler,true)&&shadow==cached.invoke(compiler,false),"Main/shadow switching invalidated variant caches");
@@ -163,7 +169,8 @@ public class ModelShadowGpuValidation {
             compiler.reset();
         }
     }
-    static void mergedVertices(com.iridium126.createmanaindustry.client.particles.shaderpack.ShaderPackProgramCompiler compiler,boolean overlay)throws Exception {
+    static void mergedVertices(com.iridium126.createmanaindustry.client.particles.shaderpack.ShaderPackProgramCompiler compiler,
+                               boolean overlay, boolean anchorsOnly)throws Exception {
         var build=compiler.getClass().getDeclaredMethod("buildMergedSource",boolean.class);build.setAccessible(true);
         var injector=new com.iridium126.createmanaindustry.client.particles.shaderpack.ParticleVertexInjector();
         String pack="#version 120\nvarying vec4 probeColor;void main(){gl_Position=gl_Vertex;probeColor=gl_Color;}";
@@ -183,7 +190,10 @@ public class ModelShadowGpuValidation {
             int shader=GL20.glCreateShader(kind==net.irisshaders.iris.pipeline.transform.PatchShaderType.VERTEX?GL20.GL_VERTEX_SHADER:GL20.GL_FRAGMENT_SHADER);shaders.add(shader);
             String stage=nativeStages.get(kind);check(stage!=null,"Iris missing MODEL stage");GL20.glShaderSource(shader,stage);GL20.glCompileShader(shader);
             check(GL20.glGetShaderi(shader,GL20.GL_COMPILE_STATUS)!=0,"Iris MODEL compile: "+GL20.glGetShaderInfoLog(shader));GL20.glAttachShader(linked,shader);
-        }GL20.glLinkProgram(linked);check(GL20.glGetProgrami(linked,GL20.GL_LINK_STATUS)!=0,"Iris MODEL link: "+GL20.glGetProgramInfoLog(linked));}
+        }GL20.glLinkProgram(linked);check(GL20.glGetProgrami(linked,GL20.GL_LINK_STATUS)!=0,"Iris MODEL link: "+GL20.glGetProgramInfoLog(linked));
+        check(GL20.glGetAttribLocation(linked,"cmi_ModelInstanceKind") ==
+                com.iridium126.createmanaindustry.client.particles.engine.BurnerAllayGpu.INSTANCE_ATTRIBUTE,
+                "Iris vertex patch lost the anchored indirect instance attribute");}
         finally{for(int shader:shaders)GL20.glDeleteShader(shader);GL20.glDeleteProgram(linked);}
         int program=vertexProgram(patched),vao=GL30.glGenVertexArrays();GL30.glBindVertexArray(vao);
         var particle=bytes(64);particle(particle,0,150,0,0,5,1);
@@ -195,6 +205,42 @@ public class ModelShadowGpuValidation {
             for(int i=0;i<4;i++){textures[i]=GL11.glGenTextures();GL13.glActiveTexture(GL13.GL_TEXTURE0+10+i);GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER,textures[i]);GL31.glTexBuffer(GL31.GL_TEXTURE_BUFFER,formats[i],buffers[i]);GL20.glUniform1i(GL20.glGetUniformLocation(program,names[i]),10+i);}
             GL20.glUniform1i(GL20.glGetUniformLocation(program,"cmi_MetaSlot"),1);GL20.glUniform1f(GL20.glGetUniformLocation(program,"cmi_FadeDist"),10);
             GL30.glBindBufferBase(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,0,buffers[4]);
+            int anchorAttribute = com.iridium126.createmanaindustry.client.particles.engine.BurnerAllayGpu.INSTANCE_ATTRIBUTE;
+            int anchors = GL45.glCreateBuffers(), anchorTexture = GL45.glCreateTextures(GL31.GL_TEXTURE_BUFFER);
+            try {
+                var record = new float[20];
+                new org.joml.Matrix4f().translation(-.6f, .15f, 0).rotateY(.66f).get(record);
+                record[16] = 1f; record[17] = 10f; record[18] = .7f;
+                GL45.glNamedBufferData(anchors, record, GL15.GL_STATIC_DRAW);
+                GL45.glTextureBuffer(anchorTexture, GL30.GL_RGBA32F, anchors);
+                int anchorUnit = com.iridium126.createmanaindustry.client.particles.engine.BurnerAllayGpu.TEXTURE_UNIT;
+                GL45.glBindTextureUnit(anchorUnit, anchorTexture);
+                GL20.glUniform1i(GL20.glGetUniformLocation(program, "cmi_AnchoredAllays"), anchorUnit);
+                check(GL20.glGetAttribLocation(program, "cmi_ModelInstanceKind") == anchorAttribute,
+                        "CMI shader did not retain the anchored instance attribute");
+                GL30.glVertexAttribI1ui(anchorAttribute, 1);
+                var vertices = new float[2][4];
+                for (int frame = 0; frame < 2; frame++) {
+                    record[12] = -.6f + frame * .25f;
+                    record[13] = .15f + frame * .125f;
+                    GL45.glNamedBufferSubData(anchors, 0, record);
+                    GL11.glEnable(GL30.GL_RASTERIZER_DISCARD);
+                    GL30.glBeginTransformFeedback(GL11.GL_POINTS);
+                    GL31.glDrawArraysInstanced(GL11.GL_POINTS, 0, 1, 1);
+                    GL30.glEndTransformFeedback();
+                    GL11.glDisable(GL30.GL_RASTERIZER_DISCARD);
+                    read(buffers[4], 16).asFloatBuffer().get(vertices[frame]);
+                }
+                check(Math.abs(vertices[1][0] - vertices[0][0] - .25f) < 1e-5f
+                        && Math.abs(vertices[1][1] - vertices[0][1] - .125f) < 1e-5f
+                        && vertices[0][3] == 1 && vertices[1][3] == 1,
+                        "Iris MODEL did not resolve the rotated anchored instances: " + Arrays.deepToString(vertices));
+            } finally {
+                GL30.glVertexAttribI1ui(anchorAttribute, 0);
+                GL11.glDeleteTextures(anchorTexture);
+                GL15.glDeleteBuffers(anchors);
+            }
+            if (anchorsOnly) return;
             for(int shadow=0;shadow<2;shadow++){
                 GL20.glUniform1i(GL20.glGetUniformLocation(program,"cmi_ShadowPass"),shadow);GL11.glEnable(GL30.GL_RASTERIZER_DISCARD);GL30.glBeginTransformFeedback(GL11.GL_POINTS);GL31.glDrawArraysInstanced(GL11.GL_POINTS,0,1,1);GL30.glEndTransformFeedback();GL11.glDisable(GL30.GL_RASTERIZER_DISCARD);
                 var out=read(buffers[4],16);check(shadow==0?out.getFloat(8)>1e8:Math.abs(out.getFloat(0)-150)<5&&Math.abs(out.getFloat(8))<5,"shadow fade bypass/main fade changed");
@@ -202,7 +248,10 @@ public class ModelShadowGpuValidation {
             // Active starfall: the TBO-injected MODEL and native SSBO MODEL must produce the same pose.
             for(int attackKind:new int[]{0,1,2,3,4})try(var star=new com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers()){
                 GL13.glActiveTexture(GL13.GL_TEXTURE0);
-                var event=new com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormWavePacket(1,37,2,1,1,5,1,1,0,4,10,60,0,12,0,4,new int[]{0},new float[]{0,12,0,0,10,0},new float[]{0,.5f,0,3.5f});
+                var event=new com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormWavePacket(
+                        1,37,2,1,1,5,1,1,0,4,10,60,0,12,0,4,new int[]{0},
+                        new float[]{0,12,0,0,10,0},new float[]{0,.5f,0,3.5f},
+                        com.iridium126.createmanaindustry.content.allaystorm.StormAttack.NONE,3,new int[]{1},0,0,0,0,1,0,0);
                 if(attackKind==1){int[] roster=java.util.stream.IntStream.range(0,12288).toArray();
                     event=new com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormWavePacket(1,37,2,1,1,5,1,12288,0,4,10,120,0,40,0,32,roster,new float[]{0,40,0,0,8,0},new float[4],1,4,com.iridium126.createmanaindustry.content.allaystorm.AllayDome.groups(12288),0,0,0,0,1,10,0);
                 }
@@ -305,7 +354,24 @@ public class ModelShadowGpuValidation {
     }
     public static void main(String[] args)throws Exception {
         long window=GpuValidationSupport.open("Model shadow validation");check(window!=0,"GL context");
-        try{System.out.println(GL11.glGetString(GL11.GL_RENDERER)+" / "+GL11.glGetString(GL11.GL_VERSION));validation();sizeBoundaries();qualityGroups();stateBoundary();if(Arrays.asList(args).contains("--iris-transform"))mergedVertices();if(Arrays.asList(args).contains("--benchmark"))benchmark();if(Arrays.asList(args).contains("--index-probe"))indexProbe();check(GL11.glGetError()==GL11.GL_NO_ERROR,"shadow GL error");System.out.println("MODEL shadow GPU: "+checks+" assertions passed");}
+        try {
+            System.out.println(GL11.glGetString(GL11.GL_RENDERER) + " / " + GL11.glGetString(GL11.GL_VERSION));
+            if (Arrays.asList(args).contains("--anchored-only")) {
+                mergedVertices(true);
+                check(GL11.glGetError() == GL11.GL_NO_ERROR, "Anchored Iris MODEL GL error");
+                System.out.println("Anchored Iris MODEL: " + checks + " assertions passed");
+                return;
+            }
+            validation();
+            sizeBoundaries();
+            qualityGroups();
+            stateBoundary();
+            if (Arrays.asList(args).contains("--iris-transform")) mergedVertices(false);
+            if (Arrays.asList(args).contains("--benchmark")) benchmark();
+            if (Arrays.asList(args).contains("--index-probe")) indexProbe();
+            check(GL11.glGetError() == GL11.GL_NO_ERROR, "shadow GL error");
+            System.out.println("MODEL shadow GPU: " + checks + " assertions passed");
+        }
         finally{GpuValidationSupport.close(window);}
     }
 }

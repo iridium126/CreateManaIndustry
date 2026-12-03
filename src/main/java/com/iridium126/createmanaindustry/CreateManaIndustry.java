@@ -14,6 +14,7 @@ import com.iridium126.createmanaindustry.compat.trickster.CMITricks;
 import com.iridium126.createmanaindustry.infrastructure.config.ClientConfig;
 import com.iridium126.createmanaindustry.infrastructure.config.ExperimentalStartup;
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
+import com.iridium126.createmanaindustry.infrastructure.loading.OptionalModVersions;
 import com.iridium126.createmanaindustry.content.burner.AllayBurnerBlock;
 import com.iridium126.createmanaindustry.infrastructure.data.CMIRegistrate;
 import com.iridium126.createmanaindustry.content.kinetics.kineticmanagenerator.KineticManaGeneratorBlock;
@@ -103,10 +104,7 @@ public class CreateManaIndustry {
         ARS_ACTIVE = ModList.get().isLoaded("ars_nouveau");
         IRIS_ACTIVE = ModList.get().isLoaded("iris");
         IRISVEIL_ACTIVE = IRIS_ACTIVE && ModList.get().isLoaded("irisveil");
-        var minimumSable = new org.apache.maven.artifact.versioning.DefaultArtifactVersion("2.0.6");
-        SABLE_ACTIVE = ModList.get().getModContainerById("sable")
-                .map(sable -> sable.getModInfo().getVersion().compareTo(minimumSable) >= 0)
-                .orElse(false);
+        SABLE_ACTIVE = OptionalModVersions.active(OptionalModVersions.SABLE);
 
         REGISTRATE.registerEventListeners(modEventBus);
         com.iridium126.createmanaindustry.dimension.gen.markov.MarkovTreeFeature.register(modEventBus);

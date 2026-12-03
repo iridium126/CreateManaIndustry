@@ -47,6 +47,7 @@ public class AllayBurnerRenderer extends SafeBlockEntityRenderer<AllayBurnerBloc
 
     private static final ResourceLocation ALLAY_TEXTURE =
         ResourceLocation.withDefaultNamespace("textures/entity/allay/allay.png");
+    public static final RenderType ALLAY_RENDER_TYPE = RenderType.entityTranslucent(ALLAY_TEXTURE);
 
     // Shared across all burners and contraption renders: the vanilla
     // AllayRenderer uses a single model for every allay in the world, so a
@@ -111,11 +112,8 @@ public class AllayBurnerRenderer extends SafeBlockEntityRenderer<AllayBurnerBloc
         ms.scale(-1.0F, -1.0F, 1.0F);
         ms.translate(0, -1.501F, 0);
 
-        if (be.isVirtual() || !BurnerAllayGpu.submit(ms.last().pose(), ageInTicks,
-                allay.dancePhase(), allay.getSpinningProgress(partialTicks))) {
-            getAllayModel().setupAnim(allay, 0, 0, ageInTicks, 0, 0);
-            VertexConsumer allayBuffer = bufferSource.getBuffer(RenderType.entityTranslucent(ALLAY_TEXTURE));
-            getAllayModel().renderToBuffer(ms, allayBuffer, LightTexture.FULL_BRIGHT, overlay, 0xFFFFFFFF);
+        if (be.isVirtual() || !BurnerAllayGpu.submit(ms.last().pose(), allay, ageInTicks, partialTicks, overlay)) {
+            drawVanilla(ms, bufferSource.getBuffer(ALLAY_RENDER_TYPE), allay, ageInTicks, overlay);
         }
 
         ms.popPose();
@@ -165,12 +163,9 @@ public class AllayBurnerRenderer extends SafeBlockEntityRenderer<AllayBurnerBloc
         ms.scale(-1.0F, -1.0F, 1.0F);
         ms.translate(0, -1.501F, 0);
 
-        if (level != Minecraft.getInstance().level || !BurnerAllayGpu.submit(ms.last().pose(), ageInTicks,
-                data.allay.dancePhase(), data.allay.getSpinningProgress(partialTicks))) {
-            AllayModel model = getAllayModel();
-            model.setupAnim(data.allay, 0, 0, ageInTicks, 0, 0);
-            VertexConsumer allayBuffer = bufferSource.getBuffer(RenderType.entityTranslucent(ALLAY_TEXTURE));
-            model.renderToBuffer(ms, allayBuffer, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+        if (level != Minecraft.getInstance().level || !BurnerAllayGpu.submit(ms.last().pose(), data.allay,
+                ageInTicks, partialTicks, OverlayTexture.NO_OVERLAY)) {
+            drawVanilla(ms, bufferSource.getBuffer(ALLAY_RENDER_TYPE), data.allay, ageInTicks, OverlayTexture.NO_OVERLAY);
         }
 
         ms.popPose();
@@ -179,6 +174,12 @@ public class AllayBurnerRenderer extends SafeBlockEntityRenderer<AllayBurnerBloc
             renderRods(level, state, ms, bufferSource, context.hashCode(), matrices.getModel());
             renderFlame(level, state, ms, bufferSource, matrices.getModel());
         }
+    }
+
+    public static void drawVanilla(PoseStack pose, VertexConsumer vertices, RenderedAllay allay, float ageTicks, int overlay) {
+        AllayModel model = getAllayModel();
+        model.setupAnim(allay, 0, 0, ageTicks, 0, 0);
+        model.renderToBuffer(pose, vertices, LightTexture.FULL_BRIGHT, overlay, 0xFFFFFFFF);
     }
 
     /**

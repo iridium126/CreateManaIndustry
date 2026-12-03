@@ -2,203 +2,237 @@ package com.iridium126.createmanaindustry.client.particles.engine;
 
 import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.client.allaystorm.rift.RiftRenderFrame;
+import com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants;
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames;
-import com.iridium126.createmanaindustry.client.gpu.shader.GpuPrograms;
-import com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderCompiler;
-import com.iridium126.createmanaindustry.client.gpu.state.GpuTexture2DState;
+import com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms;
+import com.iridium126.createmanaindustry.client.gpu.state.GpuBindings;
+import com.iridium126.createmanaindustry.client.gpu.state.GpuObjectNames;
+import com.iridium126.createmanaindustry.client.gpu.state.GpuTextureBufferState;
 import com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene;
-import com.iridium126.createmanaindustry.infrastructure.config.ClientConfig;
+import com.iridium126.createmanaindustry.content.burner.AllayBurnerRenderer;
+import com.iridium126.createmanaindustry.content.burner.RenderedAllay;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Minecraft;
-import net.minecraft.resources.ResourceLocation;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
-import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
-import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
-import org.lwjgl.opengl.GL41;
+import org.lwjgl.opengl.GL40;
+import org.lwjgl.opengl.GL42;
+import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GL45;
 import org.lwjgl.system.MemoryStack;
 
 import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
+import java.util.ArrayList;
 
-/** Draws visible burner allays as one instanced body pass and one wing pass. */
-@EventBusSubscriber(modid = CreateManaIndustry.MODID, value = Dist.CLIENT)
+/** Render-only MODEL instances and their combined indirect draw commands. */
 public final class BurnerAllayGpu {
-    private static final BurnerAllayGpu INSTANCE = new BurnerAllayGpu();
-    private static final ResourceLocation TEXTURE = ResourceLocation.withDefaultNamespace("textures/entity/allay/allay.png");
-    private static final int FLOATS = 20;
+    public static final BurnerAllayGpu INSTANCE = new BurnerAllayGpu();
+    public static final int INSTANCE_ATTRIBUTE = 15;
+    // Java renderer only. Continue the Iris TBO reservation after dome poses.
+    public static final int TEXTURE_UNIT = GpuResourceConstants.SAMPLER_DOME_KEYS + 1;
+    public static final int INSTANCE_FLOATS = 20;
     private static final int LIMIT = 8192;
+    private static final int STRIDE = ParticleBuffers.INDIRECT_STRIDE;
+    private static final int COMMAND_COUNT = 5;
 
     private FloatBuffer rows;
+    private final ArrayList<RenderedAllay> fallbackModels = new ArrayList<>();
+    private final GpuTextureBufferState textureState = new GpuTextureBufferState(TEXTURE_UNIT, 1);
     private long frame = Long.MIN_VALUE;
     private int count;
-    private int program, vao, modelBuffer, indices, instances, texture;
-    private GpuShaderCompiler.Compilation compilation;
+    private int data, texture, indirect;
+    private int preparedSource = -1;
     private boolean failed;
 
     private BurnerAllayGpu() {}
 
-    public static boolean submit(Matrix4f model, float ageTicks, float dancePhase, float spin) {
+    public static boolean submit(Matrix4fc pose, RenderedAllay allay, float ageTicks, float partialTicks, int overlay) {
         var scene = ClientGpuScene.INSTANCE;
-        if (!scene.primaryLevelFrame() || RiftRenderFrame.auxiliary()
-                || CreateManaIndustry.IRIS_ACTIVE && net.irisshaders.iris.shadows.ShadowRenderingState.areShadowsCurrentlyBeingRendered()
-                || !ClientConfig.particleEnabled || !ParticleRuntime.INSTANCE.available()) return false;
-        var gpu = INSTANCE;
-        long frame = scene.renderFrameToken();
-        if (gpu.frame != frame) {
-            gpu.frame = frame;
-            gpu.count = 0;
-            if (gpu.rows != null) gpu.rows.clear();
-        }
-        if (gpu.count >= LIMIT || !gpu.ready()) return false;
-        if ((gpu.count + 1) * FLOATS > gpu.rows.capacity()) {
-            var larger = BufferUtils.createFloatBuffer(2 * gpu.rows.capacity());
-            gpu.rows.flip();
-            larger.put(gpu.rows);
-            gpu.rows = larger;
-        }
-        model.get(gpu.rows.position(), gpu.rows);
-        gpu.rows.position(gpu.rows.position() + 16);
-        gpu.rows.put(ageTicks / 20.0f).put(dancePhase).put(spin).put(0);
-        gpu.count++;
-        return true;
-    }
-
-    private boolean ready() {
-        if (failed) return false;
-        if (program != 0) return true;
+        if (!scene.acceptsBurnerModels() || RiftRenderFrame.auxiliary()
+                || CreateManaIndustry.IRIS_ACTIVE && net.irisshaders.iris.shadows.ShadowRenderingState.areShadowsCurrentlyBeingRendered())
+            return false;
+        var batch = INSTANCE;
+        batch.begin(scene.renderFrameToken());
+        if (batch.failed || batch.count == LIMIT) return false;
         try {
-            if (compilation == null) {
-                compilation = GpuShaderCompiler.beginGraphics("burner allay", source("burner_allay.vsh"), source("burner_allay.fsh"));
-            }
-            if (!compilation.poll()) return false;
-            program = compilation.take();
-            compilation.close();
-            compilation = null;
-            vao = GL45.glCreateVertexArrays();
-            modelBuffer = GL45.glCreateBuffers();
-            indices = GL45.glCreateBuffers();
-            instances = GL45.glCreateBuffers();
-            if (vao == 0 || modelBuffer == 0 || indices == 0 || instances == 0)
-                throw new IllegalStateException("GPU burner mesh allocation failed");
-            GL45.glNamedBufferData(modelBuffer, AllayModelGeometry.VERTICES, GL15.GL_STATIC_DRAW);
-            GL45.glNamedBufferData(indices, AllayModelGeometry.INDICES, GL15.GL_STATIC_DRAW);
-            GL45.glVertexArrayElementBuffer(vao, indices);
-            GL45.glVertexArrayVertexBuffer(vao, 0, modelBuffer, 0, AllayModelGeometry.VERTEX_FLOATS * Float.BYTES);
-            attribute(0, 0, 3, 0);
-            attribute(1, 0, 2, 3);
-            attribute(2, 0, 1, 5);
-            GL45.glVertexArrayVertexBuffer(vao, 1, instances, 0, FLOATS * Float.BYTES);
-            GL45.glVertexArrayBindingDivisor(vao, 1, 1);
-            for (int column = 0; column < 4; column++) attribute(3 + column, 1, 4, column * 4);
-            attribute(7, 1, 3, 16);
-            texture = Minecraft.getInstance().getTextureManager().getTexture(TEXTURE).getId();
-            rows = BufferUtils.createFloatBuffer(64 * FLOATS);
+            ParticleAtlas.ALLAY.ensureLoaded();
+            if (!ParticleAtlas.ALLAY.ready()) return false;
+            batch.ensureBuffers();
+            batch.add(pose, ageTicks / 20f, allay.dancePhase(), allay.getSpinningProgress(partialTicks));
+            batch.rows.put(batch.rows.position() - 1, Float.intBitsToFloat(overlay));
+            batch.fallbackModels.add(allay);
             return true;
         } catch (RuntimeException | LinkageError failure) {
-            close();
-            failed = true;
-            CreateManaIndustry.LOGGER.warn("GPU burner allay initialization failed", failure);
+            batch.disable(failure);
             return false;
         }
     }
 
-    private static String source(String name) {
-        return "#version 450 core\n" + ParticlePrograms.loadParticlePlain(name);
+    public void begin(long token) {
+        if (frame == token) return;
+        frame = token;
+        clearFrame();
     }
 
-    private void attribute(int index, int binding, int components, int floatOffset) {
-        GL45.glEnableVertexArrayAttrib(vao, index);
-        GL45.glVertexArrayAttribFormat(vao, index, components, GL11.GL_FLOAT, false, floatOffset * Float.BYTES);
-        GL45.glVertexArrayAttribBinding(vao, index, binding);
+    private void clearFrame() {
+        count = 0;
+        preparedSource = -1;
+        fallbackModels.clear();
+        if (rows != null) rows.clear();
     }
 
-    @SubscribeEvent
-    public static void render(RenderLevelStageEvent event) {
-        var gpu = INSTANCE;
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES || gpu.count == 0
-                || !ClientGpuScene.INSTANCE.primaryLevelFrame() || RiftRenderFrame.auxiliary()
-                || gpu.frame != ClientGpuScene.INSTANCE.renderFrameToken()) return;
-        try {
-            gpu.draw(event.getProjectionMatrix());
-        } catch (RuntimeException | LinkageError failure) {
-            gpu.close();
-            gpu.failed = true;
-            CreateManaIndustry.LOGGER.warn("GPU burner allay rendering failed", failure);
-        } finally {
-            gpu.count = 0;
-            if (gpu.rows != null) gpu.rows.clear();
-        }
+    public boolean pending(long token) {
+        return frame == token && count > 0 && !failed;
     }
 
-    private void draw(Matrix4f projection) {
-        var viewProjection = new Matrix4f(projection).mul(RenderSystem.getModelViewMatrix());
-        int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
-        int previousVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
-        boolean blend = GL11.glIsEnabled(GL11.GL_BLEND), depth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
-        boolean cull = GL11.glIsEnabled(GL11.GL_CULL_FACE), mask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
-        int srcRgb = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB), dstRgb = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
-        int srcAlpha = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA), dstAlpha = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
-        try (var stack = MemoryStack.stackPush(); var textureState = new GpuTexture2DState(0)) {
+    public void add(Matrix4fc pose, float age, float dancePhase, float spin) {
+        if (rows == null) rows = BufferUtils.createFloatBuffer(64 * INSTANCE_FLOATS);
+        if (rows.remaining() < INSTANCE_FLOATS) {
+            var larger = BufferUtils.createFloatBuffer(rows.capacity() * 2);
             rows.flip();
-            GL45.glNamedBufferData(instances, rows, GL15.GL_STREAM_DRAW);
-            GL20.glUseProgram(program);
-            GL30.glBindVertexArray(vao);
-            GpuTexture2DState.bind(0, texture);
-            GL41.glProgramUniform1i(program, GL20.glGetUniformLocation(program, "uAllay"), 0);
-            GL41.glProgramUniformMatrix4fv(program, GL20.glGetUniformLocation(program, "uViewProjection"),
-                    false, viewProjection.get(stack.mallocFloat(16)));
-            var fog = RenderSystem.getShaderFogColor();
-            GL41.glProgramUniform4f(program, GL20.glGetUniformLocation(program, "uFogColor"), fog[0], fog[1], fog[2], fog[3]);
-            GL41.glProgramUniform2f(program, GL20.glGetUniformLocation(program, "uFogRange"),
-                    RenderSystem.getShaderFogStart(), RenderSystem.getShaderFogEnd());
-            GL11.glEnable(GL11.GL_DEPTH_TEST);
-            GL11.glEnable(GL11.GL_CULL_FACE);
-            GL11.glDepthMask(true);
-            GL11.glDisable(GL11.GL_BLEND);
-            GL31.glDrawElementsInstanced(GL11.GL_TRIANGLES, AllayModelGeometry.BODY_OPAQUE_INDEX_COUNT,
-                    GL11.GL_UNSIGNED_INT, 0, count);
-            GL11.glEnable(GL11.GL_BLEND);
-            GL14.glBlendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
-            GL11.glDepthMask(false);
-            GL31.glDrawElementsInstanced(GL11.GL_TRIANGLES, AllayModelGeometry.INDICES.length - AllayModelGeometry.OPAQUE_INDEX_COUNT,
-                    GL11.GL_UNSIGNED_INT, (long) AllayModelGeometry.OPAQUE_INDEX_COUNT * Integer.BYTES, count);
-        } finally {
-            GL30.glBindVertexArray(previousVao);
-            GL20.glUseProgram(previousProgram);
-            GL11.glDepthMask(mask);
-            GL14.glBlendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha);
-            restore(GL11.GL_BLEND, blend);
-            restore(GL11.GL_DEPTH_TEST, depth);
-            restore(GL11.GL_CULL_FACE, cull);
+            larger.put(rows);
+            rows = larger;
+        }
+        pose.get(rows.position(), rows);
+        rows.position(rows.position() + 16);
+        rows.put(age).put(dancePhase).put(spin).put(0f);
+        count++;
+        preparedSource = -1;
+    }
+
+    private void ensureBuffers() {
+        if (indirect != 0) return;
+        data = GL45.glCreateBuffers();
+        indirect = GL45.glCreateBuffers();
+        texture = GL45.glCreateTextures(GL31.GL_TEXTURE_BUFFER);
+        if (data == 0 || indirect == 0 || texture == 0)
+            throw new IllegalStateException("Anchored MODEL buffer allocation failed");
+        GL45.glNamedBufferData(data, (long) INSTANCE_FLOATS * Float.BYTES, GL15.GL_STREAM_DRAW);
+        GL45.glTextureBuffer(texture, GL30.GL_RGBA32F, data);
+    }
+
+    /** Source is the displayed particle command buffer, or zero for a cage-only frame. */
+    public boolean prepare(long token, int source) {
+        if (!pending(token)) return false;
+        if (preparedSource == source) return true;
+        try (var stack = MemoryStack.stackPush()) {
+            ensureBuffers();
+            rows.flip();
+            try {
+                GL45.glNamedBufferData(data, rows, GL15.GL_STREAM_DRAW);
+            } finally {
+                rows.position(rows.limit()).limit(rows.capacity());
+            }
+            var commands = stack.callocInt(COMMAND_COUNT * STRIDE / Integer.BYTES);
+            writeCommand(commands, 1, AllayModelGeometry.BODY_OPAQUE_INDEX_COUNT, 0);
+            writeCommand(commands, 4, AllayModelGeometry.INDICES.length - AllayModelGeometry.OPAQUE_INDEX_COUNT,
+                    AllayModelGeometry.OPAQUE_INDEX_COUNT);
+            GL45.glNamedBufferData(indirect, commands, GL15.GL_STREAM_DRAW);
+            if (source > 0) {
+                GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+                copyCommand(source, 2, 0);
+                copyCommand(source, 3, 2);
+                copyCommand(source, 4, 3);
+            }
+            preparedSource = source;
+            return true;
+        } catch (RuntimeException | LinkageError failure) {
+            disable(failure);
+            return false;
         }
     }
 
-    private static void restore(int state, boolean enabled) {
-        if (enabled) GL11.glEnable(state);
-        else GL11.glDisable(state);
+    private void writeCommand(IntBuffer commands, int command, int indices, int firstIndex) {
+        int word = command * STRIDE / Integer.BYTES;
+        // Instanced attribute fetch includes baseInstance, whereas gl_InstanceID
+        // starts at zero. The ordinary particle commands all use baseInstance 0.
+        commands.put(word, indices).put(word + 1, count).put(word + 2, firstIndex).put(word + 4, 1);
+    }
+
+    private void copyCommand(int source, int from, int to) {
+        GL45.glCopyNamedBufferSubData(source, indirect, (long) from * STRIDE, (long) to * STRIDE, STRIDE);
+    }
+
+    public static void setSampler(int program) {
+        GpuUniforms.sampler(program, "cmi_AnchoredAllays", TEXTURE_UNIT);
+    }
+
+    public void captureTextureBinding() { textureState.capture(); }
+    public void restoreTextureBinding() { textureState.restore(); }
+
+    public void drawAll() { draw(0, COMMAND_COUNT); }
+    public void drawBody() { draw(0, 2); }
+    public void drawGhost() { draw(3, 2); }
+
+    private void draw(int offset, int commands) {
+        try {
+            GpuBindings.texture(TEXTURE_UNIT, GL31.GL_TEXTURE_BUFFER, texture);
+            GpuBindings.bind(GL40.GL_DRAW_INDIRECT_BUFFER, indirect);
+            GpuBindings.prepareStorage();
+            ParticleDiagnostics.INSTANCE.drawCall();
+            GL43.glMultiDrawElementsIndirect(GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT, (long) offset * STRIDE, commands, STRIDE);
+        } catch (RuntimeException | LinkageError failure) {
+            disable(failure);
+            throw failure;
+        }
+    }
+
+    public void finishFrame(long token, Matrix4fc view) {
+        if (frame != token) return;
+        try {
+            if (!failed || fallbackModels.isEmpty()) return;
+            var modelView = RenderSystem.getModelViewStack();
+            modelView.pushMatrix().set(view);
+            RenderSystem.applyModelViewMatrix();
+            try {
+                var buffers = Minecraft.getInstance().renderBuffers().bufferSource();
+                var vertices = buffers.getBuffer(AllayBurnerRenderer.ALLAY_RENDER_TYPE);
+                var pose = new PoseStack();
+                for (int i = 0; i < fallbackModels.size(); i++) {
+                    int row = i * INSTANCE_FLOATS;
+                    var transform = pose.last().pose().set(row, rows);
+                    float scale = (float) Math.sqrt(transform.m00() * transform.m00()
+                            + transform.m01() * transform.m01() + transform.m02() * transform.m02());
+                    pose.last().normal().set(transform).invert().transpose().scale(scale);
+                    AllayBurnerRenderer.drawVanilla(pose, vertices, fallbackModels.get(i), rows.get(row + 16) * 20f,
+                            Float.floatToRawIntBits(rows.get(row + 19)));
+                }
+                buffers.endBatch(AllayBurnerRenderer.ALLAY_RENDER_TYPE);
+            } finally {
+                modelView.popMatrix();
+                RenderSystem.applyModelViewMatrix();
+            }
+        } catch (RuntimeException | LinkageError failure) {
+            CreateManaIndustry.LOGGER.warn("Burner MODEL fallback drawing failed", failure);
+        } finally {
+            clearFrame();
+        }
+    }
+
+    private void disable(Throwable failure) {
+        freeBuffers();
+        failed = true;
+        CreateManaIndustry.LOGGER.warn("Anchored MODEL rendering unavailable", failure);
     }
 
     public static void reset() {
-        INSTANCE.close();
+        INSTANCE.freeBuffers();
+        INSTANCE.clearFrame();
+        INSTANCE.frame = Long.MIN_VALUE;
         INSTANCE.failed = false;
     }
 
-    private void close() {
-        if (compilation != null) compilation.close();
-        compilation = null;
-        if (vao != 0) GL30.glDeleteVertexArrays(vao);
-        for (int buffer : new int[] {modelBuffer, indices, instances}) if (buffer != 0) GpuBufferNames.delete(buffer);
-        if (program != 0) GpuPrograms.delete(program);
-        program = vao = modelBuffer = indices = instances = texture = count = 0;
-        rows = null;
+    private void freeBuffers() {
+        if (texture != 0) GpuObjectNames.deleteTexture(texture);
+        if (data != 0) GpuBufferNames.delete(data);
+        if (indirect != 0) GpuBufferNames.delete(indirect);
+        texture = data = indirect = 0;
+        preparedSource = -1;
     }
 }

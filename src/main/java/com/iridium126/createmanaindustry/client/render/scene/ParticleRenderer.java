@@ -29,9 +29,9 @@ import org.lwjgl.opengl.GL30;
 /** Actual generic particle GPU draw passes and Iris arbitration. */
 public final class ParticleRenderer {
         private final com.iridium126.createmanaindustry.client.gpu.state.GpuTextureBufferState poseTboState=
-                new com.iridium126.createmanaindustry.client.gpu.state.GpuTextureBufferState(15,1);
+                new com.iridium126.createmanaindustry.client.gpu.state.GpuTextureBufferState(15, 1);
         public void draw(ParticleRenderFrame frame,com.iridium126.createmanaindustry.client.gpu.frame.GpuFrameCoordinator.Publication publication,Camera camera, Matrix4fc view, Matrix4fc projectionMatrix,com.iridium126.createmanaindustry.client.gpu.profile.GpuTimestampRing drawTimer) {
-            if(frame.generation()!=publication.generation())throw new IllegalStateException("Stale particle draw input");
+            if(frame!=null && frame.generation()!=publication.generation())throw new IllegalStateException("Stale particle draw input");
             this.frame=frame;
             gpu.beginBindings();
             poseTboState.capture();
@@ -40,15 +40,17 @@ public final class ParticleRenderer {
                 if (drawTimer!=null&&drawTimer.begin(true,ClientGpuScene.INSTANCE.renderFrameToken(),publication.generation()))
                     queryActive = true;
 
-                ParticleDiagnostics.INSTANCE.mark("draw_storm_lod");
-                StormLodGpu.INSTANCE.fallback(publication.generation(),view,projectionMatrix);
-                gpu.beginBindings();
+                if (publication != null) {
+                    ParticleDiagnostics.INSTANCE.mark("draw_storm_lod");
+                    StormLodGpu.INSTANCE.fallback(publication.generation(),view,projectionMatrix);
+                    gpu.beginBindings();
+                }
 
                 // Repeat of the compute section's empty-guard from the handoff
                 // values: nothing alive and nothing spawned skips vertex work while
                 // keeping bindings correct for a valid buffer anyway.
-                if (frame.aliveEstimate() > 0 || frame.entryCount() > 0
-                        || PackageRuntime.INSTANCE.populated()) {
+                if (frame != null && (frame.aliveEstimate() > 0 || frame.entryCount() > 0
+                        || PackageRuntime.INSTANCE.populated())) {
                     ParticleDiagnostics.INSTANCE.mark("draw_opaque");
                     drawPass(1, view, projectionMatrix, camera);
                     AllayFeatherGpu.INSTANCE.draw(publication.generation(),view,projectionMatrix,camera);gpu.beginBindings();
@@ -60,7 +62,7 @@ public final class ParticleRenderer {
                         // this frame against the freshly promoted permutation;
                         // skipping ours prevents a double-draw (render arbitration).
                     } else {
-                        drawModels(view, projectionMatrix, camera);
+                        drawModels(view, projectionMatrix, camera, true);
                     }
                     if (frame.sorted()) {
                         ParticleDiagnostics.INSTANCE.mark("draw_alpha");
@@ -71,6 +73,8 @@ public final class ParticleRenderer {
                     ParticleDiagnostics.INSTANCE.mark("draw_additive");
                     drawPass(0, view, projectionMatrix, camera);
                     ParticleDiagnostics.INSTANCE.mark("draw_cleanup");
+                } else if (!hookModelsDrawn && BurnerAllayGpu.INSTANCE.pending(ClientGpuScene.INSTANCE.renderFrameToken())) {
+                    drawModels(view, projectionMatrix, camera, false);
                 }
 
                 // Clear the merge-hook arbitration latch at the DRAW TAIL: the hook
@@ -135,15 +139,21 @@ public final class ParticleRenderer {
          * occlusion semantics. Indexed MODEL geometry and package vertex attributes currently
          * use different programs/VAOs, so they require separate submissions.
          */
-        private void drawModels(Matrix4fc view, Matrix4fc projectionMatrix, Camera camera) {
+        private void drawModels(Matrix4fc view, Matrix4fc projectionMatrix, Camera camera, boolean ordinary) {
             int prog = programs.modelRender();
             if (prog == 0)
                 return;
+            var anchored = BurnerAllayGpu.INSTANCE;
+            long frameToken = ClientGpuScene.INSTANCE.renderFrameToken();
+            boolean combined = anchored.prepare(frameToken,
+                    ordinary ? gpu.drawIndirectBuffer() : 0);
+            if (!ordinary && !combined) return;
             com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(prog);
+            BurnerAllayGpu.setSampler(prog);
             com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE.bind(prog,false);
         com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE.bindRenderClock(prog,com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.displayTimeSec()-com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE.timeSec());
             setFloatUniform(prog,"uTimeSec",ClientGpuScene.INSTANCE.displayTimeSec());
-            gpu.bindModelDrawInputs(mainPermutation());
+            gpu.bindModelDrawInputs(ordinary ? mainPermutation() : gpu.sortBuffer(0));
             gpu.bindAllayAnimation(prog);
 
             setMat4Uniform(prog, "ModelViewMat", view);
@@ -168,9 +178,22 @@ public final class ParticleRenderer {
                     GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
             RenderSystem.depthMask(true);
 
-            gpu.bindDrawIndirect();
             com.iridium126.createmanaindustry.client.xessfg.XessFgRuntime.gpuParticleMotion(prog, gpu);
-            gpu.drawModelSegments();
+            if (combined) {
+                anchored.captureTextureBinding();
+                try {
+                    anchored.drawAll();
+                } catch (RuntimeException | LinkageError failure) {
+                    if (anchored.pending(frameToken)) throw failure;
+                    combined = false;
+                } finally {
+                    anchored.restoreTextureBinding();
+                }
+            }
+            if (!combined && ordinary) {
+                gpu.bindDrawIndirect();
+                gpu.drawModelSegments();
+            }
 
             RenderSystem.depthMask(true);
             RenderSystem.defaultBlendFunc();

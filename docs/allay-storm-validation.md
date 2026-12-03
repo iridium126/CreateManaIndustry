@@ -48,6 +48,8 @@ python scripts/benchmarks/run.py benchmarkStormLodGpu --offline
 python scripts/benchmarks/run.py validateJuliaProjectionGpu validateRiftSkyGpu validateRiftReplayGpu validateVanillaRiftHighLevel --offline
 ```
 
+燃烧室 MODEL 合批和 Iris 顶点路径使用 `validateParticleProgramsGpu` 与 `validateModelShadowIrisGpu -PburnerIrisModelOnly` 验证。`validateParticleProgramsGpu -PburnerModelsBenchmark` 另测 0、1、8、32、128 只燃烧室。报告为固定镜头和姿态下的离屏 CPU 提交耗时及提交次数，原模型对照执行原版网格写入和上传。
+
 LOD默认仅执行成员身份、种子／位置、死亡／覆盖位图、视锥／档位、当前MODEL／OPAQUE硬切、MRT／深度和GPU顶点投影回归，输出`storm-lod-projection.csv`。基准才输出compute／resident-keygen／render CSV及composite计时；已验收固定像素版本的源码对照、HEAD依赖和截图发布代码已移除。
 
 `validateStarfallGpu`还覆盖共享旧路径、圆环及未参战主体不漂向原点，与独立星柱工具不重复。Dome运动／反馈变化追加30／60／144／240Hz、不规则步长、延迟和时钟环绕任务；地形矩阵使用生产START及实际完成反馈，不能用预计时间冒充真实就绪。导航可用`-PnavigationQuick`定位；定位模式不替代完整矩阵。
@@ -59,7 +61,7 @@ Dome地形参数保留`-PdomeTerrainPlans=<生产START矩阵>`、`-PdomeFps`、`
 ```powershell
 .\gradlew.bat -I scripts/allaystorm/gametest.init.gradle runGameTestServer --offline --no-configuration-cache
 .\gradlew.bat -I scripts/allaystorm/gametest.init.gradle runGameTestServer -PstormWithoutHex --offline --no-configuration-cache
-.\gradlew.bat -I scripts/allaystorm/gametest.init.gradle runGameTestServer "-PstormBiotechJar=build/create_biotech-1.21.1-2.0.1.jar" --offline --no-configuration-cache
+.\gradlew.bat -I scripts/allaystorm/gametest.init.gradle -I scripts/allaystorm/without-biotech.init.gradle runGameTestServer --offline --no-configuration-cache
 .\gradlew.bat -I scripts/allaystorm/rift-gametest.init.gradle runGameTestServer --offline --no-configuration-cache
 .\scripts\allaystorm\validate-rift-restarts.ps1
 .\scripts\allaystorm\validate-rift-restarts.ps1 -Phases PREPARED,PARTIAL,COMMITTED,CHECKPOINTED -Sable
@@ -69,7 +71,7 @@ python -m unittest discover -s scripts/allaystorm -p test_dome_v4_tools.py
 python scripts/art/julia_verify.py
 ```
 
-GameTest只使用`build/gametest`独立目录，故障注入不读写`run/saves`。普通乘骑、Create、Sable／Simulated结构、库存／连接／离线乘客及各日志阶段的恢复检查保留；详见[裂口与传送](allay-storm-rift.md)。
+常规风暴 GameTest 通过开发运行时加载 Create-Biotech 2.0.1。叠加 `without-biotech.init.gradle` 会在单独目录启动同一套风暴测试，并验证模组缺席。GameTest 只使用 `build/gametest` 独立目录，故障注入不读写 `run/saves`。普通乘骑、Create、Sable／Simulated 结构、库存／连接／离线乘客及各日志阶段的恢复检查见[裂口与传送](allay-storm-rift.md)。
 
 紫晶洞上升过滤随 CMI 发布，在 Windows x64 和官方 Sable 2.0.6 NeoForge 上默认启用。负责物理模拟的实例使用官方 Sable JAR 和 CMI JAR。仍装有旧补丁版的实例应先换回官方 Sable 2.0.6。Linux、其他 Sable 版本或指纹不匹配的构建使用正常地形碰撞。需要手动回退时，可加 JVM 参数 `-Dcmi.geode.sableExtension=false` 并重启。
 

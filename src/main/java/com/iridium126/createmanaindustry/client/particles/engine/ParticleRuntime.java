@@ -26,6 +26,7 @@ import com.iridium126.createmanaindustry.client.greattrick.sharedfate.SharedFate
 import com.iridium126.createmanaindustry.client.greattrick.partition.PartitionGpu;
 import com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime;
 import com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers;
+import com.iridium126.createmanaindustry.client.allaystorm.StormWaveContactTarget;
 import com.iridium126.createmanaindustry.client.particles.emitter.EmitCommandWriter;
 import com.iridium126.createmanaindustry.client.particles.emitter.EmitterSpec;
 import com.iridium126.createmanaindustry.client.particles.emitter.ManaBeamEmission;
@@ -1674,10 +1675,6 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         allayAtlas.ensureLoaded();
         // Storm owns an independent complete collision atlas.
     }
-    public void collisionColumn(double x, double y, double z) { collisionBake.ensureColumn(x, y, z); }
-    public boolean collisionWindow(double x, double y, double z, boolean prefetch) {
-        return collisionBake.helixWindow(x, y, z, prefetch);
-    }
 
     public boolean capturePositions(int counterSlot, Vec3 anchor, int players) {
         int program = programs.stormPos();
@@ -1708,7 +1705,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         AllayStormRuntime.INSTANCE.invalidateNativeTargetEdge();
     }
     public boolean captureWaveContacts(int counterSlot, int localMask, Vec3 aim,Vec3 previous,float time, float dt,
-                                       StarfallGpuBuffers state) {
+                                       StormWaveContactTarget state) {
         int program = programs.waveContact();
         if (program == 0) return false;
         ParticleDiagnostics.INSTANCE.beginUpdate(ParticleDiagnostics.UpdateStage.FEEDBACK,com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.renderFrameToken(),committedGeneration+1);boolean completed=false;try{

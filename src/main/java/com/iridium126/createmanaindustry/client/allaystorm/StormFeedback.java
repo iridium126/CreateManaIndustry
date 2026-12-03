@@ -299,15 +299,16 @@ public final class StormFeedback {
 
     }
 
-    public static final StormFeedback INSTANCE=new StormFeedback(com.iridium126.createmanaindustry.client.particles.engine.ParticleRuntime.INSTANCE);
-    private final StormParticlePort particles;
+    public static final StormFeedback INSTANCE=new StormFeedback(
+            com.iridium126.createmanaindustry.client.particles.engine.StormParticlePorts.engine());
+    private final StormFeedbackPort particles;
     private final java.util.Map<AllayStormRuntime.ContactAuthority,Long> reported=new java.util.HashMap<>();
     private boolean acceptSample(AllayStormRuntime.ContactAuthority attack,long tick){
         if(tick<=reported.getOrDefault(attack,Long.MIN_VALUE))return false;
         reported.put(attack,tick);
         return true;
     }
-    public StormFeedback(StormParticlePort particles) {this.particles=java.util.Objects.requireNonNull(particles);}
+    public StormFeedback(StormFeedbackPort particles) {this.particles=java.util.Objects.requireNonNull(particles);}
     public void reset() {interactionMotionTicks.clear();outerReported.clear();stormPosPending=false;stormPosIdentity=null;correctionClock.reset();lastSnapshotGameTime=Long.MIN_VALUE;reported.clear();gathered.clear();flowRevisions.clear();completions.clear();completionTick=Long.MIN_VALUE;}
     public void retireWaves() {
         retireWaveReports();

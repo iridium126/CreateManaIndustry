@@ -18,7 +18,8 @@ import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
  * Per-member work uses this domain's state and performs no engine discovery.
  */
 public final class AllayStormRuntime {
-    public static final AllayStormRuntime INSTANCE=new AllayStormRuntime(com.iridium126.createmanaindustry.client.particles.engine.ParticleRuntime.INSTANCE);
+    public static final AllayStormRuntime INSTANCE=new AllayStormRuntime(
+            com.iridium126.createmanaindustry.client.particles.engine.StormParticlePorts.engine());
 
     private final StormParticlePort particles;
     private com.iridium126.createmanaindustry.client.particles.engine.spatial.StormNativeInputs nativeInputs;
@@ -303,7 +304,7 @@ public final class AllayStormRuntime {
             pendingRitual = null;
             motionRevisions.clear();
             traitRevisions.clear();
-            com.iridium126.createmanaindustry.client.particles.engine.ParticleRuntime.INSTANCE.resetStormInteractions();
+            particles.resetStormInteractions();
             if (nativeInputs != null) nativeInputs.lifecycle(p.action() == ClientboundStormStatePacket.ACTION_ACTIVATE);
         }
         applyStormState(p.action(), p.authority(), p.correctionHz(), Vec3.atLowerCornerOf(p.anchor()),
@@ -926,7 +927,7 @@ public final class AllayStormRuntime {
         if (status.revision() <= traitRevisions.get(status.member())) return;
         traitRevisions.put(status.member(), status.revision());
         if (nativeInputs != null) nativeInputs.interactionStatus(status);
-        com.iridium126.createmanaindustry.client.particles.engine.ParticleRuntime.INSTANCE.queueStormTraits(status);
+        particles.queueStormTraits(status);
     }
 
     public void interactionMotion(com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion motion) {
@@ -943,7 +944,7 @@ public final class AllayStormRuntime {
             memberLifeRevision++;
             StormCollisionRuntime.dead(member);
             if (stormDead.get(member))
-                com.iridium126.createmanaindustry.client.particles.engine.ParticleRuntime.INSTANCE.queueStormTraits(
+                particles.queueStormTraits(
                         new com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Status(
                                 motion.storm(), 0, member,
                                 com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Traits.NORMAL));
@@ -953,7 +954,7 @@ public final class AllayStormRuntime {
         StormGeodeClient.INSTANCE.detach(member);
         StormCollisionRuntime.detachReturn(member);
         if (nativeInputs != null) nativeInputs.interactionMotion(motion);
-        else com.iridium126.createmanaindustry.client.particles.engine.ParticleRuntime.INSTANCE.queueStormMotion(motion);
+        else particles.queueStormMotion(motion);
         if (motion.teleport()) {
             var point = motion.sample().position();
             StormCollisionRuntime.interactionDestination(point);
@@ -969,7 +970,7 @@ public final class AllayStormRuntime {
         pendingStormSpawns=stormCount;
         starfallGpu.restartGlState();
         starfallDirty=true;
-        if(nativeInputs!=null)nativeInputs.recoverMotions(com.iridium126.createmanaindustry.client.particles.engine.ParticleRuntime.INSTANCE::queueStormMotion);
+        if(nativeInputs!=null)nativeInputs.recoverMotions(particles::queueStormMotion);
         if(nativeInputs!=null)nativeInputs.recoverDamage(hit->
                 com.iridium126.createmanaindustry.client.particles.interaction.ModelInteractionRuntime.INSTANCE.enqueueDamageEntry(
                         hit.member(),hit.damage(),hit.kbX(),hit.kbZ(),hit.light(),

@@ -437,6 +437,7 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
     /** Static element indices for the MODEL sub-draws (bound into the VAO). */
     private int modelIndexBuffer = -1;
     private int vao = -1;
+    private int modelInstanceKinds;
 
     private int readIndex = 0;
     private int ringIndex = 0;
@@ -891,6 +892,16 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
         }
         GL30.glBindVertexArray(0);
 
+        modelInstanceKinds = GL45.glCreateBuffers();
+        GL45.glNamedBufferData(modelInstanceKinds, new int[] {0, 1}, GL15.GL_STATIC_DRAW);
+        int instanceKind = BurnerAllayGpu.INSTANCE_ATTRIBUTE;
+        GL45.glVertexArrayVertexBuffer(vao, 1, modelInstanceKinds, 0, Integer.BYTES);
+        // A command's baseInstance selects one flag for its whole instance range.
+        GL45.glVertexArrayBindingDivisor(vao, 1, Integer.MAX_VALUE);
+        GL45.glVertexArrayAttribIFormat(vao, instanceKind, 1, GL11.GL_UNSIGNED_INT, 0);
+        GL45.glVertexArrayAttribBinding(vao, instanceKind, 1);
+        GL45.glEnableVertexArrayAttrib(vao, instanceKind);
+
         // three full 20-byte element commands (indexCount, instanceCount=0,
         // firstIndex, baseVertex=0, baseInstance=0): cmd2 = body opaque
         // cutout from index 0, cmd3 = held-item carrier segment, cmd4 =
@@ -1300,7 +1311,11 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
     }
 
     public void bindDrawIndirect() {
-        GpuBindings.bind(GL40.GL_DRAW_INDIRECT_BUFFER, displayCommands!=0?displayCommands:this.indirectSSBO);
+        GpuBindings.bind(GL40.GL_DRAW_INDIRECT_BUFFER, drawIndirectBuffer());
+    }
+
+    public int drawIndirectBuffer() {
+        return displayCommands != 0 ? displayCommands : indirectSSBO;
     }
 
     /** Draws draw-command {@code cmd} (offset in the indirect buffer). */
@@ -1374,6 +1389,9 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
         }
         if (this.vao >= 0)
             com.iridium126.createmanaindustry.client.gpu.state.GpuObjectNames.deleteVertexArray(this.vao);
+        if (modelInstanceKinds != 0)
+            com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(modelInstanceKinds);
+        modelInstanceKinds = 0;
         for (int id : this.particleSSBOs)
             if (id > 0)
                 com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(id);
