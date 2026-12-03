@@ -51,6 +51,7 @@ layout(std430,binding=28) buffer StarStateWrite {uint words[];} starStateWrite;
 uniform uint uTotalSpawn;
 uniform uint uEmitCount;
 uniform uint uManaBeamCommands;
+uniform uint uRitualMode;
 uniform uint uDirectHexBatch;
 uniform uint uCapacity;
 uniform bool uRecoverStorm;
@@ -152,14 +153,16 @@ uniform uint uStormMotionStamp;
 
 void main() {
     uint workgroup = gl_WorkGroupID.x;
-    if (workgroup < uManaBeamCommands) {
+    bool ritualOnly = uRitualMode == 1u;
+    if (!ritualOnly && workgroup < uManaBeamCommands) {
         cmiEmitManaBeam(workgroup);
         return;
     }
-    uint firstOrdinary = uManaBeamCommands;
+    uint firstOrdinary = uManaBeamCommands + (uRitualMode == 2u ? 1u : 0u);
     if (firstOrdinary >= uEmitCount) return;
     uint offset = firstOrdinary == 0u ? 0u : uint(emitCmd.entries[firstOrdinary * 12u + 6u]);
-    uint g = (workgroup - firstOrdinary) * gl_WorkGroupSize.x + gl_LocalInvocationID.x + offset;
+    uint g = ritualOnly ? offset + gl_GlobalInvocationID.x
+            : (workgroup - uManaBeamCommands) * gl_WorkGroupSize.x + gl_LocalInvocationID.x + offset;
     if (g >= uTotalSpawn)
         return;
 
@@ -167,7 +170,7 @@ void main() {
     // prefix offsets (prefix[e] <= g < prefix[e] + count[e]). O(log N) per
     // thread instead of a linear scan over all entries.
     uint lo = firstOrdinary;
-    uint hi = uEmitCount;
+    uint hi = ritualOnly ? lo + 1u : uEmitCount;
     if(uDirectHexBatch!=0u){lo=g;hi=g+1u;}
     while (lo + 1u < hi) {
         uint mid = (lo + hi) >> 1u;

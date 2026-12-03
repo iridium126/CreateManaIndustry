@@ -15,6 +15,8 @@ import net.createmod.catnip.math.VecHelper;
 import net.createmod.catnip.registry.RegisteredObjectsHelper;
 import net.minecraft.MethodsReturnNonnullByDefault;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.sounds.SoundEvents;
@@ -24,6 +26,8 @@ import net.minecraft.util.random.WeightedEntry;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.animal.allay.Allay;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
@@ -133,7 +137,7 @@ public class AllayBurnerBlockItem extends BlockItem {
     @Override
     public InteractionResult interactLivingEntity(ItemStack heldItem, Player player, LivingEntity entity,
             InteractionHand hand) {
-        if (capturedAllay)
+        if (capturedAllay || heldItem.isEmpty() || player.isSpectator() || !entity.isAlive())
             return InteractionResult.PASS;
         if (!entity.getType()
             .is(ALLAY_BURNER_CAPTURABLE))
@@ -142,21 +146,30 @@ public class AllayBurnerBlockItem extends BlockItem {
         Level world = player.level();
         spawnCaptureEffects(world, entity.position());
         if (world.isClientSide)
-            return InteractionResult.FAIL;
+            return InteractionResult.SUCCESS;
 
         // Drop whatever the allay is holding before capturing it (mirrors
         // vanilla mob drops — spawnAtLocation sets a short pickup delay).
         ItemStack held = entity.getMainHandItem();
-        if (!held.isEmpty())
-            entity.spawnAtLocation(held);
+        if (!held.isEmpty()) {
+            entity.spawnAtLocation(held.copy());
+            entity.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+        }
 
-        giveBurnerItemTo(player, heldItem, hand);
+        ItemStack filled = CMIBlocks.ALLAY_BURNER.asStack();
+        if (entity instanceof Allay && world instanceof ServerLevel level)
+            BurnerCaptures.attach(filled, BurnerCaptures.get(level).add(entity.getUUID(),
+                    entity.saveWithoutId(new CompoundTag())));
+        giveBurnerItemTo(player, heldItem, hand, filled);
         entity.discard();
-        return InteractionResult.FAIL;
+        return InteractionResult.CONSUME;
     }
 
     protected void giveBurnerItemTo(Player player, ItemStack heldItem, InteractionHand hand) {
-        ItemStack filled = CMIBlocks.ALLAY_BURNER.asStack();
+        giveBurnerItemTo(player, heldItem, hand, CMIBlocks.ALLAY_BURNER.asStack());
+    }
+
+    public void giveBurnerItemTo(Player player, ItemStack heldItem, InteractionHand hand, ItemStack filled) {
         if (!player.isCreative())
             heldItem.shrink(1);
         if (heldItem.isEmpty()) {
@@ -167,7 +180,7 @@ public class AllayBurnerBlockItem extends BlockItem {
             .placeItemBackInInventory(filled);
     }
 
-    private void spawnCaptureEffects(Level world, Vec3 vec) {
+    public void spawnCaptureEffects(Level world, Vec3 vec) {
         if (world.isClientSide) {
             world.addParticle(ParticleTypes.SOUL_FIRE_FLAME, vec.x, vec.y + 0.3, vec.z, 0, 0.05, 0);
             return;

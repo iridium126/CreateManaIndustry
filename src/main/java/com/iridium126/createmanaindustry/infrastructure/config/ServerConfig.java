@@ -130,6 +130,7 @@ public final class ServerConfig {
 
     private static ModConfigSpec.DoubleValue STORM_CORRECTION_HZ;
     private static ModConfigSpec.IntValue STORM_MAX_COUNT;
+    private static ModConfigSpec.BooleanValue STORM_SUMMON_VANILLA, STORM_SUMMON_BURNERS, STORM_SUMMON_BIOTECH;
     private static ModConfigSpec.IntValue STORM_LOD_MAX_DISTANCE;
     private static ModConfigSpec.DoubleValue STORM_GROWTH_PER_SECOND;
     private static ModConfigSpec.DoubleValue STORM_HELIX_CHANCE;
@@ -275,7 +276,10 @@ public final class ServerConfig {
         STORM_LOD_MAX_DISTANCE = BUILDER.comment("Maximum storm visual-only LOD subscription distance. 0 disables LOD synchronization.").defineInRange("stormLodMaxDistance",4096,0,8192);
         STORM_MAX_COUNT = BUILDER
                 .comment("Maximum generated member population of a storm. The command's count argument is the INITIAL population; the storm then grows toward this ceiling (members killed along the way stay dead and keep consuming budget — the total number of members a storm ever generates is capped here). Also hard-clamps the command's initial count. Hard engine ceiling is 131072.")
-                .defineInRange("stormMaxCount", 65536, 1, 131072);
+                .defineInRange("stormMaxCount", 65536, 1024, 131072);
+        STORM_SUMMON_VANILLA = BUILDER.define("stormSummonConvertVanillaAllays", true);
+        STORM_SUMMON_BURNERS = BUILDER.define("stormSummonConvertBurnerAllays", true);
+        STORM_SUMMON_BIOTECH = BUILDER.define("stormSummonConvertBiotechAllays", true);
         STORM_GROWTH_PER_SECOND = BUILDER
                 .comment("Members the storm generates per second while below stormMaxCount (growth runs on the server tick regardless of whether any player is in range). New members spawn on a ring just outside the visible envelope and fly to their storm positions. 0 disables growth (storms spawn at their initial count and never grow).")
                 .defineInRange("stormGrowthPerSecond", 20.0, 0.0, 2048.0);
@@ -527,6 +531,9 @@ public final class ServerConfig {
     public static int allayBurnerMistPerTick = 1;
     public static double stormCorrectionHz = 5.0;
     public static int stormMaxCount = 65536;
+    public static boolean stormSummonConvertVanillaAllays = true;
+    public static boolean stormSummonConvertBurnerAllays = true;
+    public static boolean stormSummonConvertBiotechAllays = true;
     public static int stormLodMaxDistance=4096;
     public static double stormGrowthPerSecond = 20.0;
     public static double stormHelixChance=.5;
@@ -622,6 +629,9 @@ public final class ServerConfig {
             packageGpuAuthority = ExperimentalStartup.settings().serverPackages();
             packageMainThreadBudgetMs=PACKAGE_MAIN_THREAD_BUDGET_MS.get();
             stormMaxCount = STORM_MAX_COUNT.get();
+            stormSummonConvertVanillaAllays = STORM_SUMMON_VANILLA.get();
+            stormSummonConvertBurnerAllays = STORM_SUMMON_BURNERS.get();
+            stormSummonConvertBiotechAllays = STORM_SUMMON_BIOTECH.get();
             stormLodMaxDistance=STORM_LOD_MAX_DISTANCE.get();
             stormGrowthPerSecond = STORM_GROWTH_PER_SECOND.get();
             stormHelixIntervalMin=Math.min(STORM_HELIX_INTERVAL_MIN.get(),STORM_HELIX_INTERVAL_MAX.get());stormHelixIntervalMax=Math.max(STORM_HELIX_INTERVAL_MIN.get(),STORM_HELIX_INTERVAL_MAX.get());

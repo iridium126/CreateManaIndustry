@@ -50,6 +50,7 @@ public final class PackageAuthorityManager {
         final Set<PackageLease.Identity> restorationFailures=new HashSet<>();
         final Map<UUID,PackageEntity> nativePackages=new LinkedHashMap<>();
         final Set<UUID> nativeCapture=new LinkedHashSet<>();
+        final Set<UUID> stagedDrops = new HashSet<>();
         long migrationTick=Long.MIN_VALUE;
         int migrations;
         final Set<EntityTarget> changed=new LinkedHashSet<>();
@@ -142,6 +143,10 @@ public final class PackageAuthorityManager {
             if (access == null && ServerConfig.packageGpuAuthority) return;
             if (access != null && !access.cmi$validInitialEntity()) { event.setCanceled(true); return; }
             Runtime rt=runtime(level);
+            if (rt.stagedDrops.contains(entity.getUUID())) {
+                if (access != null) rt.nativePackages.put(entity.getUUID(), entity);
+                return;
+            }
             if(PackageLightRestoration.joining(level,entity,rt.light)){
                 if (access != null) rt.nativePackages.put(entity.getUUID(),entity);
                 return;
@@ -177,6 +182,23 @@ public final class PackageAuthorityManager {
                 activate(rt,entry);rt.changed.add(rt.identities.get(identity));
                 event.setCanceled(true);entity.discard();}
         }
+    }
+
+    public static boolean stageNativeDrop(ServerLevel level, PackageEntity entity) {
+        var rt = runtime(level);
+        var id = entity.getUUID();
+        rt.stagedDrops.add(id);
+        try {
+            return level.addFreshEntity(entity);
+        } finally {
+            rt.stagedDrops.remove(id);
+            if (!entity.isAddedToLevel()) rt.nativePackages.remove(id, entity);
+        }
+    }
+
+    public static void commitNativeDrop(ServerLevel level, PackageEntity entity) {
+        if (ServerConfig.packageGpuAuthority && entity instanceof PackageInitialEntityAccess)
+            runtime(level).nativeCapture.add(entity.getUUID());
     }
     @SubscribeEvent public static void onEntityLeave(EntityLeaveLevelEvent event) {
         if(event.getEntity() instanceof PackageEntity entity&&event.getLevel() instanceof ServerLevel level){

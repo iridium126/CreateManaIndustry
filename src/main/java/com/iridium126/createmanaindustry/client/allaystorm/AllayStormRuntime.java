@@ -126,6 +126,28 @@ public final class AllayStormRuntime {
     private boolean stormActive = false;
     private com.iridium126.createmanaindustry.content.allaystorm.StormIdentity stormIdentity;
     public com.iridium126.createmanaindustry.content.allaystorm.StormIdentity identity() { return stormIdentity; }
+    private static final int RITUAL_SIZE = 1024;
+    private com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Ritual pendingRitual;
+    private java.util.List<Vec3> ritualOrigins;
+
+    public void stageRitual(com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Ritual launch) {
+        var level = Minecraft.getInstance().level;
+        if (level != null && launch.storm().dimension().equals(level.dimension().location())
+                && !launch.storm().equals(stormIdentity)) pendingRitual = launch;
+    }
+
+    public java.util.List<Vec3> glRitualOrigins() {
+        return glRitualScheduled() ? ritualOrigins : java.util.List.of();
+    }
+
+    public boolean glRitualScheduled() {
+        return ritualOrigins != null && nativeInputs == null && candidateSpawnCursor == 0 && stormSpawnCursor >= RITUAL_SIZE;
+    }
+
+    public void retireCommittedRitual(boolean nativePublished) {
+        if (ritualOrigins != null && stormSpawnCursor >= RITUAL_SIZE && (nativeInputs == null || nativePublished))
+            ritualOrigins = null;
+    }
     private int stormEmitId = -1;
     private Vec3 stormAnchor = Vec3.ZERO;
 
@@ -274,6 +296,11 @@ public final class AllayStormRuntime {
         if(p.action()==ClientboundStormStatePacket.ACTION_STOP)
             com.iridium126.createmanaindustry.client.allaystorm.visual.StormCenterView.timeline().retire(p.identity());
         if (p.action() != ClientboundStormStatePacket.ACTION_UPDATE) {
+            ritualOrigins = p.action() == ClientboundStormStatePacket.ACTION_ACTIVATE
+                    && pendingRitual != null && p.identity().equals(pendingRitual.storm())
+                    && p.count() >= RITUAL_SIZE && (p.deadBitmap() == null || p.deadBitmap().length == 0)
+                    ? pendingRitual.origins() : null;
+            pendingRitual = null;
             motionRevisions.clear();
             traitRevisions.clear();
             com.iridium126.createmanaindustry.client.particles.engine.ParticleRuntime.INSTANCE.resetStormInteractions();
@@ -421,6 +448,8 @@ public final class AllayStormRuntime {
         if(nativeInputs!=null&&stormActive)nativeInputs.lifecycle(false);
         centerClock.reset();
         this.stormIdentity = null;
+        pendingRitual = null;
+        ritualOrigins = null;
         this.stormActive = false;
         glRecovery=false;
         this.pendingStormSpawns = 0;
@@ -605,6 +634,13 @@ public final class AllayStormRuntime {
     }
     @FunctionalInterface private interface SpawnRun {boolean write(int first,int count,boolean growth);}
     private void writeSpawnRuns(int capacity,SpawnRun sink){
+        if (ritualOrigins != null && stormSpawnCursor == 0 && stormDead.isEmpty()) {
+            if (capacity > 0 && sink.write(0, RITUAL_SIZE, true)) {
+                stormSpawnCursor = RITUAL_SIZE;
+                pendingStormSpawns -= RITUAL_SIZE;
+            }
+            return;
+        }
         int budget=Math.min(pendingStormSpawns,Math.max(capacity,(pendingStormSpawns+59)/60));
         int scheduled=0,runs=0;
         while(scheduled<budget&&runs<capacity&&stormSpawnCursor<stormCount){
@@ -966,7 +1002,10 @@ public final class AllayStormRuntime {
                 }
                 StormCollisionRuntime.refresh(true,center,(float)stormRadius,nativeCollisionWaves);
                 StormCollisionRuntime.captureForNativeTick();
+                boolean launch = ritualOrigins != null && stormSpawnCursor == 0 && stormDead.isEmpty();
                 writeSpawnRuns(EmitCommandWriter.LIMIT,inputs::spawn);
+                if (launch && stormSpawnCursor == RITUAL_SIZE)
+                    for (int i = 0; i < ritualOrigins.size(); i++) inputs.ritualOrigin(i, ritualOrigins.get(i));
                 StormGeodeClient.INSTANCE.captureNative(inputs);
             }
             boolean eligible=player!=null&&player.isAlive()&&!player.isSpectator();

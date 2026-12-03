@@ -106,7 +106,10 @@ Dome保留流线暂停和严格退出条件，排队、资源不足、路径容�
 
 | 配置 | 默认值 | 范围 |
 | --- | ---: | --- |
-| `stormMaxCount` | 65536 | 1–131072 |
+| `stormMaxCount` | 65536 | 1024–131072 |
+| `stormSummonConvertVanillaAllays` | 开 | 选取已加载区块内的原版悦灵 |
+| `stormSummonConvertBurnerAllays` | 开 | 选取已加载区块内的燃烧室悦灵 |
+| `stormSummonConvertBiotechAllays` | 开 | 选取已加载区块内的 Create-Biotech 物流悦灵 |
 | `stormGrowthPerSecond` | 20 | 0–2048；0关闭增长 |
 | `stormCorrectionHz` | 5 | 0.5–20 |
 | `stormHelixIntervalMin`／`stormHelixIntervalMax` | 30／60秒 | 每条玩家时钟5–600 |
@@ -122,7 +125,7 @@ Dome保留流线暂停和严格退出条件，排队、资源不足、路径容�
 
 旧共用 `stormWaveInterval`、`stormHelixThrustSpeed`、Starfall柱数阶梯／512人、Helix／Dome人数份额和上限配置已退出使用；固定参数不继承旧配置。保留存档、死亡／HP、增长及伤害配置。
 
-权限2命令：`/cmi particle allaystorm [count]`、`/cmi particle allaystorm stop`。初始count与增长上限分开，硬上限131072。
+权限 2 可执行 `/cmi particle allaystorm [count]`、`/cmi particle allaystorm status` 和 `/cmi particle allaystorm stop`。省略数量或指定 1024 时执行召唤仪式，同一维度已有风暴时拒绝启动。达到本场生成上限且存活数低于千分之一时，风暴消散并让幸存成员恢复为原版悦灵。
 
 代码入口：`content/allaystorm/` 管理数据、调度、规则与网络；`client/allaystorm/` 管理镜像、提交、反馈及专用碰撞；`shaders/particles/chunks/` 管理运动与姿态。
 
@@ -153,7 +156,7 @@ Dome就绪先确认近端跟随已捕获参考，复用已有0.04格捕获带。
 
 客户端由用户执行：
 
-1. 两端替换同一协议 27 模组并重启。默认服务端 `[allay_storm] stormMaxCount=65536`、`stormGrowthPerSecond=20`，在开阔位置运行 `/cmi particle allaystorm 65536` 即从满员状态验收。更低数量场景可先改服务端上限并重新创建风暴。
+1. 两端使用网络协议 36 的同版模组并重启。默认服务端 `[allay_storm] stormMaxCount=65536`、`stormGrowthPerSecond=20`，在开阔位置运行 `/cmi particle allaystorm 65536` 即从满员状态验收。更低数量场景可先改服务端上限并重新创建风暴。
 2. 让存活、非旁观玩家处于风暴攻击范围，等待攻击完成、受阻退出或超时；观察原成员依次飞向远环后飞回，人数不增加。等待成员应继续归队，不能悬停；出生环到达之前不参与下一次攻击。
 3. 攻击刚释放后观察下一轮 Starfall／圆环：新参战成员应优先抽取就近干净成员，尚未飞回的释放成员不能按理论位置被误判为已归位而导致集结晚到。
 4. 分别在开阔地和远处有山体的场景观察。外循环不追加远处碰撞数据，因此缓存之外可以穿过山体；回到已覆盖区域后应恢复碰撞。

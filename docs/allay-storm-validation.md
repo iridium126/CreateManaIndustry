@@ -59,6 +59,7 @@ Dome地形参数保留`-PdomeTerrainPlans=<生产START矩阵>`、`-PdomeFps`、`
 ```powershell
 .\gradlew.bat -I scripts/allaystorm/gametest.init.gradle runGameTestServer --offline --no-configuration-cache
 .\gradlew.bat -I scripts/allaystorm/gametest.init.gradle runGameTestServer -PstormWithoutHex --offline --no-configuration-cache
+.\gradlew.bat -I scripts/allaystorm/gametest.init.gradle runGameTestServer "-PstormBiotechJar=build/create_biotech-1.21.1-2.0.1.jar" --offline --no-configuration-cache
 .\gradlew.bat -I scripts/allaystorm/rift-gametest.init.gradle runGameTestServer --offline --no-configuration-cache
 .\scripts\allaystorm\validate-rift-restarts.ps1
 .\scripts\allaystorm\validate-rift-restarts.ps1 -Phases PREPARED,PARTIAL,COMMITTED,CHECKPOINTED -Sable

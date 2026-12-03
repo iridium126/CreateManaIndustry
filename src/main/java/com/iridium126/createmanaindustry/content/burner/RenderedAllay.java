@@ -52,6 +52,10 @@ public class RenderedAllay extends Allay {
         return dancing;
     }
 
+    public float dancePhase() {
+        return dancing ? dancingAnimationTicks % 55.0f : -1.0f;
+    }
+
     @Override
     public boolean isSpinning() {
         return dancingAnimationTicks % 55.0F < 15.0F;

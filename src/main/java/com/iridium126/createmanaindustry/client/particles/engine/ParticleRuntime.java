@@ -376,10 +376,11 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
 
     private ParticleRuntime() {
     }
-    public void reloadPrograms() { ClientFrameCapture.INSTANCE.invalidate("particle program reload");com.iridium126.createmanaindustry.client.particles.engine.spatial.SpatialQueryRuntime.INSTANCE.invalidate();this.programs.requestRebuild();interactionSamples.invalidateProgram(); }
+    public void reloadPrograms() { ClientFrameCapture.INSTANCE.invalidate("particle program reload");com.iridium126.createmanaindustry.client.particles.engine.spatial.SpatialQueryRuntime.INSTANCE.invalidate();this.programs.requestRebuild();interactionSamples.invalidateProgram();BurnerAllayGpu.reset(); }
 
     /** Frees all GPU resources on client shutdown. Safe when never initialised. */
     public void closeResources() {
+        BurnerAllayGpu.reset();
         var owner=com.iridium126.createmanaindustry.client.particles.engine.spatial.NativeStormSimulation.selected();
         if(owner!=null)owner.retire();
         stormProjection.close();
@@ -493,7 +494,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         public boolean committed(){return committed;}
         private com.iridium126.createmanaindustry.client.particles.engine.spatial.OpenGlStormScene spatial;
         private int slot;
-        private int cap;
+        private int cap, ritualBirths;
         private float dt;
         private int directHexCount;
         private int consumedSprays;
@@ -716,9 +717,10 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         ParticleRuntime.this.streamCount = ParticleRuntime.this.streams.size();
 
 
-        manaBeamCommands = emitCommands.limitParticles(cap, manaBeamCommands);
+        ritualBirths = AllayStormRuntime.INSTANCE.glRitualScheduled() ? 1024 : 0;
+        manaBeamCommands = emitCommands.limitParticles(cap, manaBeamCommands, ritualBirths);
         entryCount=ParticleRuntime.this.emitCommands.size();totalSpawn=ParticleRuntime.this.emitCommands.particles();
-        ordinarySpawn = totalSpawn - emitCommands.particlesBefore(manaBeamCommands);
+        ordinarySpawn = totalSpawn - emitCommands.particlesBefore(manaBeamCommands) - ritualBirths;
 
         feathers.prepare(dt,ParticleRuntime.this.scale,ParticleRuntime.this,0);
         // CPU limits submission work only; GPU allocation and dispatch determine the exact live set.
@@ -863,8 +865,14 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
             stagedMotions.clear();
             syncMotionIdentity();
             uploadStormTraits();
-            if (nativeStorm == null && !stormMotions.isEmpty()) {
+            var ritualOrigins = nativeStorm == null ? AllayStormRuntime.INSTANCE.glRitualOrigins() : List.<Vec3>of();
+            if (nativeStorm == null && (!stormMotions.isEmpty() || !ritualOrigins.isEmpty())) {
                 if (++motionStamp == 0) ++motionStamp;
+                for (int member = 0; member < ritualOrigins.size(); member++) {
+                    var sample = new StormInteractionPackets.Sample(member, ritualOrigins.get(member), Vec3.ZERO);
+                    gpu.writeStormMotion(new StormInteractionPackets.Motion(AllayStormRuntime.INSTANCE.identity(),
+                            0, simulationTick, sample, true, StormInteractionPackets.Motion.RESTORE), motionStamp);
+                }
                 for (var motion : stormMotions.values()) {
                     int member = motion.sample().member();
                     if (!AllayStormRuntime.INSTANCE.spawnedBeforeFrame(member)) continue;
@@ -874,6 +882,9 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                     stagedMotions.add(motion);
                 }
             }
+            // Reserve the entire ritual on the freshly reset output pool before
+            // ordinary survivors and emitters compete for the remaining slots.
+            if (ritualBirths != 0) dispatchEmits(true);
             int first=nativeStorm==null&&com.iridium126.createmanaindustry.client.allaystorm.ColumnSnapshotClient.INSTANCE.restoring()?0:1;
             for(int pass=first;pass<(nativeStorm==null?4:3);pass++){
                 int updateProgram=switch(pass){case 0 -> programs.columnRecovery();case 1 -> programs.ordinaryUpdate();case 2 -> programs.modelUpdate();default -> programs.update();};
@@ -985,6 +996,52 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
 
             step=1;
         }
+        private void dispatchEmits(boolean ritual) {
+            int program = programs.emit();
+            GpuBindings.program(program);
+            feathers.bind(program);
+            StarfallGpuBuffers.INSTANCE.bind(program, true);
+            gpu.bindIdentities(program);
+            gpu.bindPopulationRead(program);
+            gpu.bindParticleWrite(1);
+            // Tracked combat effects read their source from the committed pool.
+            gpu.bindParticleRead(0);
+            gpu.bindCounter(3, slot);
+            gpu.bindEmitBuffer(4, ringId);
+            gpu.bindEmitters(5);
+            gpu.bindMemberMap();
+            gpu.bindCorrections();
+
+            var storm = AllayStormRuntime.INSTANCE;
+            setUIntUniform(program, "uDirectHexBatch", 0);
+            setUIntUniform(program, "uHexCurrentTick", hexTick);
+            setIntUniform(program, "uHexTickReady", 1);
+            setUIntUniform(program, "uTotalSpawn", totalSpawn);
+            setUIntUniform(program, "uEmitCount", entryCount);
+            setUIntUniform(program, "uManaBeamCommands", manaBeamCommands);
+            setIntUniform(program, "uRecoverStorm", storm.glRecovery() ? 1 : 0);
+            setUIntUniform(program, "uStormMotionStamp",
+                    stagedRestores.isEmpty() && storm.glRitualOrigins().isEmpty() ? 0 : motionStamp);
+            setUIntUniform(program, "uHexParameterBase", entryCount * ParticleBuffers.EMIT_ENTRY_FLOATS);
+
+            setFloatUniform(program, "uTimeSec", storm.timeSec());
+            setFloatUniform(program, "uStormSeed", storm.seed());
+            setFloatUniform(program, "uStormOmegaNow", storm.omegaNow());
+            setFloatUniform(program, "uStormRotPhase", storm.rotPhase());
+            setFloatUniform(program, "uStormConvPhase", storm.convPhase());
+            setFloatUniform(program, "uStormConvRate", storm.convRate());
+
+            int groups = ritual ? (ritualBirths + 63) / 64 : manaBeamCommands + (ordinarySpawn + 63) / 64;
+            setUIntUniform(program, "uRitualMode", ritual ? 1 : ritualBirths == 0 ? 0 : 2);
+            try {
+                com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.dispatchCompute(groups, 1, 1);
+            } finally {
+                setUIntUniform(program, "uRitualMode", 0);
+            }
+            com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(
+                    GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_ATOMIC_COUNTER_BARRIER_BIT);
+        }
+
         public void generate() {require(1);
             if(nativeStorm!=null){
                 try(var display=nativeStorm.display()){
@@ -993,46 +1050,8 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                 }
             }
             feathers.emit(slot,cap,ParticleRuntime.this.frameSeed);
-
             ParticleDiagnostics.INSTANCE.mark("emit");
-            if (entryCount > 0) {
-
-                com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(ParticleRuntime.this.programs.emit());feathers.bind(ParticleRuntime.this.programs.emit());
-                com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE.bind(ParticleRuntime.this.programs.emit(),true);
-                setFloatUniform(ParticleRuntime.this.programs.emit(),"uTimeSec",AllayStormRuntime.INSTANCE.timeSec());
-            ParticleRuntime.this.gpu.bindIdentities(ParticleRuntime.this.programs.emit());
-                ParticleRuntime.this.gpu.bindPopulationRead(ParticleRuntime.this.programs.emit());
-                ParticleRuntime.this.gpu.bindParticleWrite(1);
-                // combat spawn styles resolve their originRef against the
-                // committed read pool (the target allay's live position)
-                ParticleRuntime.this.gpu.bindParticleRead(0);
-                ParticleRuntime.this.gpu.bindCounter(3, slot);
-                ParticleRuntime.this.gpu.bindEmitBuffer(4, ringId);
-                ParticleRuntime.this.gpu.bindEmitters(5);
-                ParticleRuntime.this.gpu.bindMemberMap(); // combat styles resolve member-keyed origins through it
-                setUIntUniform(ParticleRuntime.this.programs.emit(), "uDirectHexBatch", 0);
-                setUIntUniform(ParticleRuntime.this.programs.emit(),"uHexCurrentTick",hexTick);
-                setIntUniform(ParticleRuntime.this.programs.emit(),"uHexTickReady",1);
-                setUIntUniform(ParticleRuntime.this.programs.emit(), "uTotalSpawn", totalSpawn);
-                setUIntUniform(ParticleRuntime.this.programs.emit(), "uEmitCount", entryCount);
-                setUIntUniform(ParticleRuntime.this.programs.emit(), "uManaBeamCommands", manaBeamCommands);
-                setIntUniform(ParticleRuntime.this.programs.emit(),"uRecoverStorm",AllayStormRuntime.INSTANCE.glRecovery()?1:0);
-                gpu.bindCorrections();
-                setUIntUniform(programs.emit(), "uStormMotionStamp", stagedRestores.isEmpty() ? 0 : motionStamp);
-                setUIntUniform(ParticleRuntime.this.programs.emit(),"uHexParameterBase",entryCount*ParticleBuffers.EMIT_ENTRY_FLOATS);
-
-                // storm style 3 (analytic spawn): instance seed + the
-                // growth-law phases (the spawn state IS the servo's
-                // equilibrium at the current phase — see AllayStormRuntime)
-                setFloatUniform(ParticleRuntime.this.programs.emit(), "uStormSeed", AllayStormRuntime.INSTANCE.seed());
-                setFloatUniform(ParticleRuntime.this.programs.emit(), "uStormOmegaNow", AllayStormRuntime.INSTANCE.omegaNow());
-                setFloatUniform(ParticleRuntime.this.programs.emit(), "uStormRotPhase", AllayStormRuntime.INSTANCE.rotPhase());
-                setFloatUniform(ParticleRuntime.this.programs.emit(), "uStormConvPhase", AllayStormRuntime.INSTANCE.convPhase());
-                setFloatUniform(ParticleRuntime.this.programs.emit(), "uStormConvRate", AllayStormRuntime.INSTANCE.convRate());
-                int groups = manaBeamCommands + (ordinarySpawn + 63) / 64;
-                com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.dispatchCompute(groups, 1, 1);
-                com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_ATOMIC_COUNTER_BARRIER_BIT);
-            }
+            if (manaBeamCommands + ordinarySpawn > 0) dispatchEmits(false);
 
             if(directHexCount>0){
                 int program=programs.emit();
@@ -1303,6 +1322,8 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
             ParticleRuntime.this.gpu.commitPopulation(ParticleRuntime.this.committedGeneration);
             AllayStormRuntime.INSTANCE.commitWaves();
             if(nativeStorm!=null)stormProjection.commit(nativeStorm);
+            AllayStormRuntime.INSTANCE.retireCommittedRitual(nativeStorm != null
+                    && stormProjection.committedGameTime() != Long.MIN_VALUE);
             for (var motion : stagedMotions) {
                 stormMotions.remove(motion.sample().member(), motion);
                 glMotionRevision = Math.max(glMotionRevision, motion.revision());
