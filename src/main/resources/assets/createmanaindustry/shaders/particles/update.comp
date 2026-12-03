@@ -92,6 +92,7 @@ uniform int   uPlayerCount;
 // add spring acceleration and blend velocity -- positions keep moving
 // through the integrator, never teleport (see the design doc).
 layout(std430, binding = BIND_CORRECTION) readonly buffer CorrectionBuf { vec4 c[]; } correction;
+uniform uint uStormMotionStamp;
 // Storm member identity -> pool-slot map, rebuilt EVERY frame by this pass:
 // each member present in the input pool writes map[memberIdx] = its INPUT
 // slot + 1 (0 = absent). The input slot is exactly what emit.comp's combat
@@ -343,6 +344,26 @@ void main() {
 #pragma cmi_include chunks/model_damage.glsl
 
     bool corpse = isModel && hp <= 0.0;
+    vec4 interactionMotion = vec4(0.);
+    bool commanded = false;
+#if !defined(CMI_UPDATE_DOMAIN) || CMI_UPDATE_DOMAIN == 3
+    if (!corpse && stormA.x > .5 && uStormMotionStamp != 0u) {
+        uint member = cmiStarMember(p0.w);
+        uint offset = (131072u + member) * 2u;
+        if (member < 131072u && offset + 1u < uint(correction.c.length())) {
+            vec4 target = correction.c[offset];
+            commanded = floatBitsToUint(target.w) == uStormMotionStamp;
+            if (commanded) {
+                interactionMotion = correction.c[offset + 1u];
+                vel = interactionMotion.xyz;
+                if (interactionMotion.w > .5) {
+                    p0.xyz = pos = target.xyz;
+                    cmiHistorySource = 0xffffffffu;
+                }
+            }
+        }
+    }
+#endif
     uint cmiOuterMember=isModel&&stormA.x>.5?cmiStarMember(p0.w):131072u;
     uint cmiOuterCycle=uStormOuterEnabled&&cmiOuterMember<131072u?cmiStarWord(uStormOuterData+cmiOuterMember*4u):0u;
     bool cmiOuterFlight=!corpse&&cmiOuterCycle!=0u&&CMI_STATE(starStateRead,uStormOuterArrivals+cmiOuterMember)!=cmiOuterCycle;
@@ -352,6 +373,11 @@ void main() {
 #pragma cmi_include chunks/basic_motion.glsl
 
 #pragma cmi_include chunks/storm_motion.glsl
+
+    if (commanded) {
+        vel = interactionMotion.xyz;
+        cmiStormFrameCap = 32.0;
+    }
 
     bool cmiContactSweepValid=true,cmiTerrainClipped=false;
     vec3 cmiBeforeSweepVelocity=vel;

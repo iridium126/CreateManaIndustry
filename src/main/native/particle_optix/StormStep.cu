@@ -468,6 +468,21 @@ __device__ void applyStormControlRow(StormStepMember* members,StormTick tick,Sto
         return;
     }
     StormStepMember& member=members[index];
+    if(command.op==CMI_RESOURCE_STORM_CONTROL_INTERACTION_MOTION){
+        if(member.identity!=tick.identity){member={};member.identity=tick.identity;}
+        if(member.state==StormCorpse||member.state==StormDead)return;
+        if(command.flags&1u){
+            member.previous=member.position=command.a;
+            member.terrainState|=StormInteractionTeleport;
+            member.recoveryTick=0;
+        }
+        member.velocity=command.b;
+        member.terrainState|=StormInteractionMotion;
+        member.correctionVelocityStrength={};
+        member.outerState=outerArrived|outerPublished;
+        if(dome.assignments){dome.assignments[index]={};dome.routes[index]={};}
+        return;
+    }
     if(command.op==CMI_RESOURCE_STORM_CONTROL_SPAWN) {
         // A previously confirmed death can precede the local spawn budget.
         if(member.identity==tick.identity&&member.state!=StormAbsent)return;
@@ -487,6 +502,11 @@ __device__ void applyStormControlRow(StormStepMember* members,StormTick tick,Sto
             point,motion,position,velocity);
         born.previous=born.position=position.row(0.f);born.velocity=velocity.row(0.f);
         born.spatialSteering=velocity.row(tick.speed);
+        if(member.identity==tick.identity&&(member.terrainState&StormInteractionMotion)){
+            if(member.terrainState&StormInteractionTeleport)born.previous=born.position=member.position;
+            born.velocity=member.velocity;
+            born.terrainState=member.terrainState;
+        }
         member=born;
     } else if(command.op==CMI_RESOURCE_STORM_CONTROL_DAMAGE) {
         bool died=(command.flags&1u)!=0;
@@ -952,9 +972,12 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
     float speed=length(velocity);
     if(speed>cap)velocity=velocity*(cap/speed);
     velocity=correctedVelocity(member,tick,position,velocity,cap,false);
+    bool interactionTeleport=(member.terrainState&StormInteractionTeleport)!=0u;
+    if(member.terrainState&StormInteractionMotion)velocity=vec3(member.velocity);
     member.previous=member.position;
     auto motionBeforeSweep=velocity;
     member.terrainState=liveSweep(collision,view.featherCells,position,velocity);
+    if(interactionTeleport)member.terrainState|=StormDiscontinuity;
     if(recoverStormMember(collision,member,view.pathSearches,index,tick.tick,position,velocity,motionBeforeSweep)&&route)*route={};
     if(releasing&&length(velocity)>tick.speed)member.terrainState|=StormGeodeReleased;
     if(assignment&&helix&&helix->count&&elapsed>=0.f&&assignment->phase==DomeGather){

@@ -25,6 +25,9 @@ final class StormProjectionGpu implements AutoCloseable {
     private long ownerEpoch,candidateOwnerEpoch,shownOwnerEpoch;
     private long shownSequence, shownIdentity;
     private long candidateSequence, candidateIdentity, candidateEpoch;
+    private long candidateGameTime = Long.MIN_VALUE, committedGameTime = Long.MIN_VALUE;
+
+    long committedGameTime() { return committedGameTime; }
     private final int[] playback=new int[2];
     private final int[] playbackViews=new int[2];
     private final NativeStormDisplayClock clock=new NativeStormDisplayClock();
@@ -68,6 +71,7 @@ final class StormProjectionGpu implements AutoCloseable {
     }
     void stage(ParticleBuffers gpu,int current,int previous,int emitter,NativeStormSimulation.FrozenDisplay display){
         if(emitter<0)display=null;
+        candidateGameTime = display == null ? Long.MIN_VALUE : display.gameTime();
         if(display==null&&identity==0){candidateSequence=candidateIdentity=0;return;}
         ensure();
         if(++stamp==0){clearMap();stamp=1;}
@@ -154,6 +158,7 @@ final class StormProjectionGpu implements AutoCloseable {
         GpuUniforms.uniform2ui(program,GpuUniforms.loc(program,name),(int)value,(int)(value>>>32));
     }
     void commit(NativeStormSimulation owner){
+        committedGameTime = candidateGameTime;
         sequence=candidateSequence;identity=candidateIdentity;resourceEpoch=candidateEpoch;
         ownerEpoch=candidateOwnerEpoch;
         if(sequence==0)return;
@@ -173,5 +178,6 @@ final class StormProjectionGpu implements AutoCloseable {
         playbackOwnerEpoch=ownerEpoch=candidateOwnerEpoch=shownOwnerEpoch=0;
         program=map=args=stamp=0;sequence=identity=resourceEpoch=candidateSequence=candidateIdentity=candidateEpoch=0;
         shownSequence=shownIdentity=0;
+        candidateGameTime = committedGameTime = Long.MIN_VALUE;
     }
 }

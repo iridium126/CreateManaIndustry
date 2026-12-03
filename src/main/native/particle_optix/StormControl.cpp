@@ -348,7 +348,12 @@ class StormControlSession {
                 case CMI_RESOURCE_STORM_CONTROL_CORRECTION:
                     if(op.flags||op.span!=1||op.b.w<0.f)throw std::runtime_error("Invalid Storm correction");
                     break;
-                case CMI_RESOURCE_STORM_CONTROL_OUTER_START:
+                case CMI_RESOURCE_STORM_CONTROL_INTERACTION_MOTION:
+                if(op.flags>1||op.span!=1||!targetPointValid(op.a)
+                    ||op.b.x*op.b.x+op.b.y*op.b.y+op.b.z*op.b.z>1024.01f)
+                    throw std::runtime_error("Invalid Storm interaction motion");
+                break;
+            case CMI_RESOURCE_STORM_CONTROL_OUTER_START:
                 case CMI_RESOURCE_STORM_CONTROL_OUTER_RELEASE:
                     if(op.flags==0||op.flags>0x7fffffffu||op.span!=1||!targetPointValid(op.a))
                         throw std::runtime_error("Invalid Storm outer flight");

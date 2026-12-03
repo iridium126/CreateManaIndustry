@@ -1014,6 +1014,18 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
         this.stormIdentities.write(memberIdx, this.correctionTmp);
     }
 
+    void writeStormMotion(com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion motion,
+            int stamp) {
+        var position = motion.sample().position();
+        var velocity = motion.sample().velocity();
+        correctionTmp.clear();
+        correctionTmp.put((float) position.x).put((float) position.y).put((float) position.z).put(Float.intBitsToFloat(stamp));
+        correctionTmp.put((float) velocity.x).put((float) velocity.y).put((float) velocity.z).put(motion.teleport() ? 1 : 0);
+        correctionTmp.flip();
+        stormIdentities.writeMotion(motion.sample().member(), correctionTmp);
+        bound[CORRECTION_BB] = -1;
+    }
+
     /** Binds the authority readback staging buffer at its fixed binding. */
     public void bindStormPos() {
         bindBase(GL43.GL_SHADER_STORAGE_BUFFER, STORMPOS_BB, this.stormPosSSBO);

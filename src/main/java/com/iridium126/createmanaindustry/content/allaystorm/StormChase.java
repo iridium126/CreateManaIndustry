@@ -2,6 +2,7 @@ package com.iridium126.createmanaindustry.content.allaystorm;
 
 import at.petrak.hexcasting.api.HexAPI;
 import at.petrak.hexcasting.api.misc.DiscoveryHandlers;
+import com.iridium126.createmanaindustry.CreateManaIndustry;
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 import java.util.ArrayDeque;
 import java.util.Comparator;
@@ -123,7 +124,7 @@ final class StormChase {
         double distance = Double.POSITIVE_INFINITY;
         for (ServerPlayer player : players) {
             if (!eligible(player)) continue;
-            long media = media(player);
+            long media = CreateManaIndustry.HEX_ACTIVE ? media(player) : 0;
             double range = horizontalSquared(center, player.position());
             if (best == null || better(media, player.getUUID(), range, score, best.getUUID(), distance, current)) {
                 best = player;

@@ -179,4 +179,5 @@ static const uint StormEmbedded=4u;
 static const uint StormDiscontinuity=CMI_RESOURCE_STORM_DISPLAY_DISCONTINUITY;
 static const uint StormGeodeAttached=CMI_RESOURCE_STORM_DISPLAY_GEODE_ATTACHED;
 static const uint StormGeodeReleased=128u;
+static const uint StormInteractionMotion=256u, StormInteractionTeleport=512u;
 #endif

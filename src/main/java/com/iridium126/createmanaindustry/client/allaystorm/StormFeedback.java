@@ -15,6 +15,10 @@ public final class StormFeedback {
     /** gameTime (ticks) of the last dispatched position snapshot. */
     private long lastSnapshotGameTime = Long.MIN_VALUE;
     /** Set when the compute phase dispatched a readback; consumed at fence poll. */
+    private final it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap interactionMotionTicks = new it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap();
+
+    public void interactionMotion(int member, long tick) { interactionMotionTicks.put(member, tick); }
+
     private boolean stormPosPending = false;
     private long stormPosGameTime = 0;
     private com.iridium126.createmanaindustry.content.allaystorm.StormIdentity stormPosIdentity;
@@ -39,7 +43,7 @@ public final class StormFeedback {
         int cap = StormIdentityBuffers.LIMIT;
         for (int o = 0; o + 7 < entries.length; o += 8) {
             int memberIdx = (int) entries[o];
-            if (memberIdx < 0 || memberIdx >= cap)
+            if (memberIdx < 0 || memberIdx >= cap || gameTime <= interactionMotionTicks.getOrDefault(memberIdx, Long.MIN_VALUE))
                 continue; // no correction slot exists for this identity
             float mx = (float) state.center().x + entries[o + 2];
             float my = (float) state.center().y + entries[o + 3];
@@ -304,7 +308,7 @@ public final class StormFeedback {
         return true;
     }
     public StormFeedback(StormParticlePort particles) {this.particles=java.util.Objects.requireNonNull(particles);}
-    public void reset() {outerReported.clear();stormPosPending=false;stormPosIdentity=null;correctionClock.reset();lastSnapshotGameTime=Long.MIN_VALUE;reported.clear();gathered.clear();flowRevisions.clear();completions.clear();completionTick=Long.MIN_VALUE;}
+    public void reset() {interactionMotionTicks.clear();outerReported.clear();stormPosPending=false;stormPosIdentity=null;correctionClock.reset();lastSnapshotGameTime=Long.MIN_VALUE;reported.clear();gathered.clear();flowRevisions.clear();completions.clear();completionTick=Long.MIN_VALUE;}
     public void retireWaves() {
         retireWaveReports();
     }

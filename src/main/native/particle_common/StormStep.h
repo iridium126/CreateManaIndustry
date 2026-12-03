@@ -243,5 +243,6 @@ enum StormMemberState : uint32_t { StormAbsent, StormAlive, StormCorpse, StormDe
 enum StormTerrainState : uint32_t {
     StormCoverageUnknown=1u, StormTerrainClipped=CMI_RESOURCE_STORM_DISPLAY_TERRAIN_CLIPPED,
     StormEmbedded=4u, StormDiscontinuity=CMI_RESOURCE_STORM_DISPLAY_DISCONTINUITY,
-    StormGeodeAttached=CMI_RESOURCE_STORM_DISPLAY_GEODE_ATTACHED, StormGeodeReleased=128u
+    StormGeodeAttached=CMI_RESOURCE_STORM_DISPLAY_GEODE_ATTACHED, StormGeodeReleased=128u,
+    StormInteractionMotion=256u, StormInteractionTeleport=512u
 };

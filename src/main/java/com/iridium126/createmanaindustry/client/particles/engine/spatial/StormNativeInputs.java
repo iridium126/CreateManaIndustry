@@ -61,11 +61,32 @@ public final class StormNativeInputs {
     StormControlJournal journal(){return journal;}
     /** Client tick phase in the native input timeline, independent of server world-time corrections and GPU receipts. */
     public double displayTick(float partialTick){return journal.nextLogicalTick()-1+(double)Math.clamp(partialTick,0,1);}
+    private record MotionReceipt(long sequence,
+            com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion motion) {}
+    private final java.util.ArrayDeque<MotionReceipt> interactionMotions = new java.util.ArrayDeque<>();
+    private long committedMotionRevision;
+
+    long committedMotionRevision() { return committedMotionRevision; }
+
+    public void interactionMotion(com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion motion) {
+        if (!active) return;
+        var sample = motion.sample();
+        add(new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION, sample.member(), 1,
+                motion.teleport() ? 1 : 0, 0, vector(sample.position(), 0), vector(sample.velocity(), 0)));
+        interactionMotions.addLast(new MotionReceipt(journal.nextSequence(), motion));
+    }
+
+    public void recoverMotions(java.util.function.Consumer<com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion> sink) {
+        while (!interactionMotions.isEmpty()) sink.accept(interactionMotions.removeFirst().motion());
+    }
+
     long generation(){return generation;}
     String failure(){return failure;}
     void displayCommitted(long identity,long sequence){
         if(identity!=generation)return;
         projectedSequence=Math.max(projectedSequence,sequence);
+        while (!interactionMotions.isEmpty() && interactionMotions.getFirst().sequence() <= projectedSequence)
+            committedMotionRevision = interactionMotions.removeFirst().motion().revision();
         while(!recoveryDamage.isEmpty()&&recoveryDamage.getFirst().sequence()<=projectedSequence)
             recoveryDamage.removeFirst();
     }
@@ -75,6 +96,8 @@ public final class StormNativeInputs {
         this.active=active;
         projectedSequence=0;
         recoveryDamage.clear();
+        interactionMotions.clear();
+        committedMotionRevision = 0;
         lastPositionSnapshot=Long.MIN_VALUE;
         needsDome=false;
         invalidateTargetEdge();

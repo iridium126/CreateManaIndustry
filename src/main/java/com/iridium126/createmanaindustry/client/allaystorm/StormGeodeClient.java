@@ -132,6 +132,15 @@ public final class StormGeodeClient {
         return List.copyOf(lanes.values());
     }
 
+    void detach(int member) {
+        for (var site : sites) {
+            if (site == null || site.seats.stream().noneMatch(seat -> seat.member() == member)) continue;
+            site.seats = site.seats.stream().filter(seat -> seat.member() != member).toList();
+            site.frame = site.frame.withSeats(false, 0, 1, site.seats);
+            dirty = true;
+        }
+    }
+
     public boolean active() { return slots > 0; }
 
     static Vec3 bodyCenter(UUID body, float partial) {

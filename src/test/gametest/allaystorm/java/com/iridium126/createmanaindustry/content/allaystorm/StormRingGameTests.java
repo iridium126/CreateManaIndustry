@@ -494,8 +494,9 @@ public final class StormRingGameTests {
             var more = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.AMETHYST_SHARD,8);
             near.getInventory().items.set(0,one);
             far.getInventory().offhand.set(0,more);
-            helper.assertTrue(StormChase.pick(List.of(near,far),near.getUUID(),center) == far,
-                    "Higher offhand media did not beat the current nearby target");
+            var expected = net.neoforged.fml.ModList.get().isLoaded("hexcasting") ? far : near;
+            helper.assertTrue(StormChase.pick(List.of(near,far),near.getUUID(),center) == expected,
+                    "Storm pursuit did not use the expected media or distance score");
             helper.assertTrue(one.getCount() == 1 && more.getCount() == 8, "Media scoring consumed a stack");
             far.setGameMode(GameType.CREATIVE);
             helper.assertTrue(StormChase.pick(List.of(near,far),far.getUUID(),center) == near,

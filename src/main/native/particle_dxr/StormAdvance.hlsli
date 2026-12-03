@@ -190,9 +190,12 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     float speed=length(velocity);
     if(speed>cap)velocity=velocity*(cap/speed);
     velocity=correctedVelocity(member,tick,position,velocity,cap,false);
+    bool interactionTeleport=(member.terrainState&StormInteractionTeleport)!=0u;
+    if(member.terrainState&StormInteractionMotion)velocity=member.velocity.xyz;
     member.previous=member.position;
     vec3 motionBeforeSweep=velocity;
     member.terrainState=liveSweep(collision,position,velocity);
+    if(interactionTeleport)member.terrainState|=StormDiscontinuity;
     requestStormRecovery(member,index,velocity,motionBeforeSweep);
     if(releasing&&length(velocity)>tick.speed)member.terrainState|=StormGeodeReleased;
     if(assigned&&hasHelix&&helixData.count&&elapsed>=0.f&&assignment.phase==DomeGather){
