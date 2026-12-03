@@ -11,6 +11,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import com.iridium126.createmanaindustry.CMIBlocks;
+import com.iridium126.createmanaindustry.client.render.shaderpack.AmethystThrusterMaterial;
 import com.iridium126.createmanaindustry.client.render.shaderpack.BlockIdMapContext;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
@@ -44,6 +46,6 @@ public class IrisIdMapMixin {
 		BlockIdMapContext ctx = com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession.current()
                 .apply(new BlockIdMapContext(blockPropertiesMap, itemIdMap));
         blockPropertiesMap=ctx.blockProperties();
-        itemIdMap=ctx.itemIds();
+        itemIdMap=CMIBlocks.AMETHYST_THRUSTER == null ? ctx.itemIds() : AmethystThrusterMaterial.inheritItem(ctx.itemIds());
 	}
 }

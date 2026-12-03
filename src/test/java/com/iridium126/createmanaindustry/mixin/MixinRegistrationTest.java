@@ -93,6 +93,9 @@ class MixinRegistrationTest {
         assertFalse(MixinGroups.HEX_JIT.enabled(true, off, all));
         assertTrue(MixinGroups.HEX_JIT.enabled(false, server, all));
         assertFalse(MixinGroups.HEX_JIT.enabled(false, server, mods("99.0", "hexal")));
+        assertTrue(MixinGroups.HEX_SABLE.enabled(true, off, all));
+        assertFalse(MixinGroups.HEX_SABLE.enabled(false, off, all));
+        assertFalse(MixinGroups.HEX_SABLE.enabled(true, off, mods("99.0", "hexcasting")));
         assertTrue(MixinGroups.IRIS_HEX.enabled(true, off, all));
         assertFalse(MixinGroups.IRIS_HEX.enabled(true, off, mods("99.0", "iris")));
         assertFalse(MixinGroups.IRIS_VEIL.enabled(true, off, mods("99.0", "irisveil")));

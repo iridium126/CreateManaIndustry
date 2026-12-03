@@ -15,6 +15,8 @@ import org.lwjgl.opengl.*;
 public final class HexGpuBackend implements AutoCloseable {
     private final com.iridium126.createmanaindustry.client.gpu.shader.GpuUniformCache uniforms = new com.iridium126.createmanaindustry.client.gpu.shader.GpuUniformCache();
     public static final int MAX_INSTANCES=4096,VERTEX_STRIDE=262144,INSTANCE_BYTES=208,JOB_BYTES=80;
+    public static final int POINT_SAMPLER_UNIT = 10;
+    public static final int INSTANCE_SAMPLER_UNIT = POINT_SAMPLER_UNIT + 1;
     public static final class Draw {
         public HexShape shape;
         public double seed;
@@ -125,9 +127,9 @@ public final class HexGpuBackend implements AutoCloseable {
         public int pointBase(int instance){return bank.data.getInt(instance*INSTANCE_BYTES+64);}
         public void disable(int index){bank.draws.putInt(index*16+4,0);}
         public void uploadCommands(){GpuBindings.bind(GL40.GL_DRAW_INDIRECT_BUFFER,bank.commands);com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL40.GL_DRAW_INDIRECT_BUFFER,0,bank.draws);transferred+=bank.draws.remaining();}
-        public void bind(int program){GL13.glActiveTexture(GL13.GL_TEXTURE10);GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER,pointTexture);GL31.glTexBuffer(GL31.GL_TEXTURE_BUFFER,GL30.GL_RGBA32F,points);
-            GL13.glActiveTexture(GL13.GL_TEXTURE11);GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER,instanceTexture);GL31.glTexBuffer(GL31.GL_TEXTURE_BUFFER,GL30.GL_RGBA32F,bank.instances);
-            com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.current1i(uniforms.location(program,"cmi_HexPoints"),10);com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.current1i(uniforms.location(program,"cmi_HexInstances"),11);
+        public void bind(int program){GL13.glActiveTexture(GL13.GL_TEXTURE0 + POINT_SAMPLER_UNIT);GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER,pointTexture);GL31.glTexBuffer(GL31.GL_TEXTURE_BUFFER,GL30.GL_RGBA32F,points);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + INSTANCE_SAMPLER_UNIT);GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER,instanceTexture);GL31.glTexBuffer(GL31.GL_TEXTURE_BUFFER,GL30.GL_RGBA32F,bank.instances);
+            com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.current1i(uniforms.location(program,"cmi_HexPoints"),POINT_SAMPLER_UNIT);com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.current1i(uniforms.location(program,"cmi_HexInstances"),INSTANCE_SAMPLER_UNIT);
             GL30.glBindVertexArray(vao);GpuBindings.bind(GL40.GL_DRAW_INDIRECT_BUFFER,bank.commands);
         }
         public void draw(){draw(false);}

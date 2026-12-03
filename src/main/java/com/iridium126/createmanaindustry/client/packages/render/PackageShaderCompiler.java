@@ -93,8 +93,9 @@ public final class PackageShaderCompiler implements AutoCloseable {
         var properties=((CMIPackageProgramSet)set).cmi$packageProperties();
         var source=new ProgramSource(name,patched,ref.getGeometrySource().orElse(null),ref.getTessControlSource().orElse(null),
                 ref.getTessEvalSource().orElse(null),fragment,set,properties,null).withDirectiveOverride(ref.getDirectives());
+        String[] samplerNames = {"cmi_PackagePool", "cmi_PackageAttachment", "cmi_PackageLight"};
         ShaderInstance shader;
-        try(var reservation=PackageSamplerReservation.open()) {
+        try (var reservation = IrisSamplerReservation.open(SAMPLER_BASE, samplerNames.length)) {
             shader=shadow
                 ?bridge.cmi$createPackageShadowShader(name,source,id,key.getAlphaTest(),key.getVertexFormat(),false,false,false,false)
                 :bridge.cmi$createPackageShader(name,source,id,key.getAlphaTest(),key.getVertexFormat(),key.getFogMode(),false,false,false,false,false);
@@ -105,8 +106,7 @@ public final class PackageShaderCompiler implements AutoCloseable {
             // The placeholder is not in ShaderInstance.uniforms, so Iris cannot
             // release its native buffer. Keep ownership in the program bundle.
             if(shader.MODEL_VIEW_MATRIX==null)shader.MODEL_VIEW_MATRIX=placeholder=new Uniform("ModelViewMat",10,16,shader);
-            String[] names={"cmi_PackagePool","cmi_PackageAttachment","cmi_PackageLight"};
-            for(int i=0;i<names.length;i++)com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1i(shader.getId(),GL20.glGetUniformLocation(shader.getId(),names[i]),SAMPLER_BASE+i);
+            for(int i=0;i<samplerNames.length;i++)com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1i(shader.getId(),GL20.glGetUniformLocation(shader.getId(),samplerNames[i]),SAMPLER_BASE+i);
             int atlas=-1;
             for(String uniform:new String[]{"gtexture","tex","texture0"}) {
                 int location=GL20.glGetUniformLocation(shader.getId(),uniform);

@@ -169,16 +169,20 @@ public final class AmethystPlumeGpuValidation implements AutoCloseable {
         check(!gpu.copySceneDepth(framebuffer, depth, width + 1, height), "accepted a depth texture with incorrect dimensions");
 
         for (int n = 31; n >= 0; n--) {
-            batch.add(n, 0, 0, X, Z, ZERO, n * n, n, 1.8f);
+            int distance = 3 * n;
+            batch.add(distance, 0, 0, X, Z, ZERO, distance * distance, n, 1.8f);
         }
         check(batch.size() == 24, "incorrect visible source cap");
         var records = batch.write(upload.clear(), 16, 4);
         for (int n = 0; n < 24; n++) {
             int offset = n * AmethystPlumeGpu.WORDS_PER_PLUME;
-            check(records.get(offset) == 23 - n, "nearest nozzles were not drawn back to front");
-            check(records.get(offset + 3) == 16 && records.get(offset + 7) == (n < 11 ? 2 : 4), "quality cap or LOD");
+            int distance = 3 * (23 - n);
+            check(records.get(offset) == distance, "nearest nozzles were not drawn back to front");
+            int steps = distance <= 64 ? 16 : 12;
+            int sparks = distance <= 32 ? 4 : distance <= 64 ? 2 : 1;
+            check(records.get(offset + 3) == steps && records.get(offset + 7) == sparks, "quality cap or LOD");
         }
-        check(!batch.admits(29 * 29, 29), "accepted farther emitter into full batch");
+        check(!batch.admits(87 * 87, 29), "accepted farther emitter into full batch");
         System.out.println("PASS six orientations and rotated mounts, scene depth, GPU sparks, shutoff, nearest-nozzle cap and LOD");
     }
 

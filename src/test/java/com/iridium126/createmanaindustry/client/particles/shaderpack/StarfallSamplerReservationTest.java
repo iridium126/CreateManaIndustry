@@ -1,24 +1,28 @@
 package com.iridium126.createmanaindustry.client.particles.shaderpack;
+
 import com.iridium126.createmanaindustry.client.particles.engine.BurnerAllayGpu;
+import com.iridium126.createmanaindustry.client.packages.render.PackageShaderCompiler;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
+
 class StarfallSamplerReservationTest {
- @Test void mergedSamplersReserveTheAnchoredModelUnitAndNestedScopesRestore(){
-    int units=ShaderPackProgramCompiler.MERGED_SAMPLER_UNIT_COUNT;
-    assertEquals(9,units);
-    assertEquals(BurnerAllayGpu.TEXTURE_UNIT, ShaderPackProgramCompiler.MERGED_SAMPLER_UNIT_BASE + units - 1);
-    assertFalse(PackageSamplerReservation.active());
-    try(var outer=PackageSamplerReservation.open()){
-        assertEquals(3,PackageSamplerReservation.units());
-        try(var inner=PackageSamplerReservation.open(units)){
-            assertEquals(units,PackageSamplerReservation.units());
-            try(var nested=PackageSamplerReservation.open(4)){
-                assertEquals(units,PackageSamplerReservation.units());
+    @Test
+    void mergedSamplersReserveTheAnchoredModelUnitAndNestedScopesRestore() {
+        int base = ShaderPackProgramCompiler.MERGED_SAMPLER_UNIT_BASE;
+        int count = ShaderPackProgramCompiler.MERGED_SAMPLER_UNIT_COUNT;
+        assertEquals(9, count);
+        assertEquals(BurnerAllayGpu.TEXTURE_UNIT, base + count - 1);
+
+        var irisUnits = Set.of(0, 1, 2);
+        try (var packages = IrisSamplerReservation.open(PackageShaderCompiler.SAMPLER_BASE, 3)) {
+            try (var model = IrisSamplerReservation.open(base, count)) {
+                var modelUnits = IrisSamplerReservation.reserveIn(irisUnits);
+                assertEquals(irisUnits.size() + count, modelUnits.size());
+                assertTrue(modelUnits.contains(BurnerAllayGpu.TEXTURE_UNIT));
             }
+            assertEquals(Set.of(0, 1, 2, 10, 11, 12), IrisSamplerReservation.reserveIn(irisUnits));
         }
-        assertEquals(3,PackageSamplerReservation.units());
+        assertSame(irisUnits, IrisSamplerReservation.reserveIn(irisUnits));
     }
-    assertFalse(PackageSamplerReservation.active());
-    assertThrows(IllegalArgumentException.class,()->PackageSamplerReservation.open(units+1));
- }
 }
