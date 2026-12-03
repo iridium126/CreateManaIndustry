@@ -1,0 +1,36 @@
+// One row per living storm member in the committed pool. Region slots reserve separate budgets.
+layout(local_size_x = 64) in;
+#pragma cmi_include chunks/population_read.glsl
+
+layout(std430, binding = BIND_POOL_READ) readonly buffer Pool { vec4 data[]; } pool;
+layout(std430, binding = BIND_COUNTER) readonly buffer Counter { uint live; } counter;
+layout(std430, binding = BIND_EMITTER) readonly buffer Emitters { vec4 header[]; } emitters;
+struct Sample { uint member; float x, y, z, vx, vy, vz, pad; };
+layout(std430, binding = BIND_STORMPOS) buffer Samples { uint count[16]; Sample rows[]; } result;
+
+uniform int uRegions, uPerRegion;
+uniform vec3 uMin[16], uMax[16];
+
+void main() {
+    uint live = min(counter.live, uint(pool.data.length()) / VEC4_PER_PARTICLE);
+    uint rank = gl_GlobalInvocationID.x;
+    if (rank >= cmiPopulationCount(live, true)) return;
+    uint slot = cmiPopulationSlot(rank, live, true);
+    if (slot >= live) return;
+    uint base = slot * VEC4_PER_PARTICLE;
+    vec4 state = pool.data[base + 3u];
+    if (state.y <= 0.0) return;
+    uint emitter = floatBitsToUint(state.w) * VEC4_PER_EMITTER;
+    if (emitters.header[emitter + 18u].x < 0.5) return;
+    vec4 p = pool.data[base];
+    uint member = (uint(p.w + 0.5) & MEMBER_IDX_MASK) - 1u;
+    if (member >= 131072u) return;
+    for (int i = 0; i < uRegions; i++) {
+        if (any(lessThan(p.xyz, uMin[i])) || any(greaterThanEqual(p.xyz, uMax[i]))) continue;
+        uint row = atomicAdd(result.count[i], 1u);
+        if (row >= uint(uPerRegion)) continue;
+        vec3 v = pool.data[base + 1u].xyz;
+        result.rows[uint(i * uPerRegion) + row] = Sample(member, p.x, p.y, p.z, v.x, v.y, v.z, 0.0);
+        return;
+    }
+}

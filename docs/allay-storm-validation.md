@@ -16,6 +16,7 @@
 | 定义、增长、调度 | Persistence／CommandTree／StormAttackDraw／StormRingOrbit及三种攻击规则测试；外循环5秒上限、新offer来源与返程有效距离由StormOuterLoop／StormMemberReturns／StormNearbyRoster覆盖 |
 | 网络、身份与回收 | Packet／WaveSlots／StreamClock／GatherRules／ColumnSnapshotSync；旧维度、旧epoch、旧订阅和迟到完成不能复活状态 |
 | GPU布局与交互 | StormClientContract的布局／字节码行为、动画存储、当前帧发布和MODEL交互 |
+| GPU 悦灵采样与互动 | StormInteractionSamplesTest 验证每维度预算、来源回退及旧帧过滤。风暴 GameTest 覆盖弹射物原版结算和已注册的 Hexcasting 图案 |
 | 裂口与时钟 | RiftRules／Payload／ClientState／RenderFrame、真实Mixin ABI和原版天空时钟查询；Julia资源与投影共用JuliaProjectionMathTest |
 | 运输与恢复 | RiftTransaction／Journal／PlotCoordinates／PlotVerification及独立服务端故障／重启矩阵 |
 | LOD | StormLodTest的有界编码、双采样、冻结定义、订阅高水位和配置滞回，以及生产GPU验证 |
@@ -36,6 +37,7 @@
 | 原生／MODEL动画与存储 | `validateAllayAnimationGpu`、`validateModelAnimationStorageGpu`、`validateModelPopulationGpu` |
 | 主绘制／独立阴影／重载 | `validateModelShadowGpu`、`validateModelShadowIrisGpu`、`validateParticleProgramsGpu` |
 | 运动与专用碰撞 | `validateStormMotionGpu`、`validateStormCollisionGpu`、`validateStormDepenetrationGpu`、`validateStormNavigationGpu` |
+| 已提交帧互动采样与位移 | `validateStormDisplayTransferGpu -PstormInteractionOnly`（OpenGL、OptiX），加 `-PstormDxr` 验证 DXR |
 | Starfall、Helix、Dome | `validateStarfallColumnGpu`、`validateStarfallGpu`、`validateHelixGpu`、`validateDomeGpu`、`validateDomePoseGpu` |
 | 圆环分组与暂停地形上传时的破坏／恢复 | `validateStormCollisionGpu -PstormRingOnly`（OpenGL）、`validateStormDisplayTransferGpu -PstormRingOnly`（OptiX）、同一任务加 `-PstormDxr`（DXR） |
 | Dome真实集结／路径／地形／退出 | `validateDomeGatherGpu`、`validateDomePathGpu`、`validateDomeTerrainGpu`、`validateDomeExitGpu` |
@@ -56,6 +58,7 @@ Dome地形参数保留`-PdomeTerrainPlans=<生产START矩阵>`、`-PdomeFps`、`
 
 ```powershell
 .\gradlew.bat -I scripts/allaystorm/gametest.init.gradle runGameTestServer --offline --no-configuration-cache
+.\gradlew.bat -I scripts/allaystorm/gametest.init.gradle runGameTestServer -PstormWithoutHex --offline --no-configuration-cache
 .\gradlew.bat -I scripts/allaystorm/rift-gametest.init.gradle runGameTestServer --offline --no-configuration-cache
 .\scripts\allaystorm\validate-rift-restarts.ps1
 .\scripts\allaystorm\validate-rift-restarts.ps1 -Phases PREPARED,PARTIAL,COMMITTED,CHECKPOINTED -Sable

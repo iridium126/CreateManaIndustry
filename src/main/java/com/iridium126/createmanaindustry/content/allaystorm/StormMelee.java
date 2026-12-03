@@ -85,11 +85,9 @@ public final class StormMelee {
         if (!Float.isFinite(damage) || damage <= 0 || !Float.isFinite(strength) || strength < 0) return null;
         float yaw = player.getYRot() * Mth.DEG_TO_RAD;
         float kbX = Mth.sin(yaw) * strength, kbZ = -Mth.cos(yaw) * strength;
-        float before = data.hpOf(member), after = before - damage;
-        boolean died = after <= 0;
-        if (died) { data.dead.set(member); data.hp.remove(member); }
-        else data.hp.put(member, after);
-        proxy.setHealth(Math.max(0, after));
+        float dealt = AllayStormManager.applyMemberDamage(data, member, damage);
+        boolean died = data.dead.get(member);
+        proxy.setHealth(died ? 0 : data.hpOf(member));
         if (strength > 0) {
             player.setDeltaMovement(player.getDeltaMovement().multiply(.6, 1, .6));
             player.setSprinting(false);
@@ -105,7 +103,6 @@ public final class StormMelee {
                 player.setItemInHand(hand, ItemStack.EMPTY);
             }
         }
-        float dealt = Math.min(before, damage);
         player.awardStat(Stats.DAMAGE_DEALT, Math.round(dealt * 10));
         player.causeFoodExhaustion(.1f);
         player.resetAttackStrengthTicker();

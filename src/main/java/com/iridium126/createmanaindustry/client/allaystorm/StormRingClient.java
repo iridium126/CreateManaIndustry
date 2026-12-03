@@ -128,6 +128,12 @@ public final class StormRingClient {
                 new ManaBeamEmission(frame.center(), frame.axis(), shot.distance(), shot.face(), age));
     }
 
+    void detach(int member) {
+        if (assignments[member] == 0) return;
+        assignments[member] = 0;
+        dirtyMembers.set(member);
+    }
+
     private void remove(int at, Slot slot) {
         for (int member : slot.roster) {
             if ((assignments[member] & 255) != at + 1) continue;

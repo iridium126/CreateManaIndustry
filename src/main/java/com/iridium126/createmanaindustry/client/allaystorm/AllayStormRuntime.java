@@ -271,8 +271,10 @@ public final class AllayStormRuntime {
         }
         if(p.action()==ClientboundStormStatePacket.ACTION_STOP)
             com.iridium126.createmanaindustry.client.allaystorm.visual.StormCenterView.timeline().retire(p.identity());
-        if(nativeInputs!=null&&p.action()!=ClientboundStormStatePacket.ACTION_UPDATE)
-            nativeInputs.lifecycle(p.action()==ClientboundStormStatePacket.ACTION_ACTIVATE);
+        if (p.action() != ClientboundStormStatePacket.ACTION_UPDATE) {
+            com.iridium126.createmanaindustry.client.particles.engine.ParticleRuntime.INSTANCE.resetStormInteractions();
+            if (nativeInputs != null) nativeInputs.lifecycle(p.action() == ClientboundStormStatePacket.ACTION_ACTIVATE);
+        }
         applyStormState(p.action(), p.authority(), p.correctionHz(), Vec3.atLowerCornerOf(p.anchor()),
                 p.count(), p.stormSeed(), p.creationRadius(), p.finalRadius(), p.growthPerSecond(), p.createdAt(), p.deadBitmap());
     }
@@ -875,6 +877,23 @@ public final class AllayStormRuntime {
     public void detachNativeInputs(com.iridium126.createmanaindustry.client.particles.engine.spatial.StormNativeInputs inputs){
         if(nativeInputs==inputs)nativeInputs=null;
     }
+    public boolean spawnedBeforeFrame(int member) { return member < candidateSpawnCursor; }
+
+    public void interactionMotion(com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion motion) {
+        if (!motion.storm().equals(identity())) return;
+        int member = motion.sample().member();
+        StormFeedback.INSTANCE.interactionMotion(member, motion.tick());
+        StormRingClient.INSTANCE.detach(member);
+        StormGeodeClient.INSTANCE.detach(member);
+        StormCollisionRuntime.detachReturn(member);
+        if (nativeInputs != null) nativeInputs.interactionMotion(motion);
+        else com.iridium126.createmanaindustry.client.particles.engine.ParticleRuntime.INSTANCE.queueStormMotion(motion);
+        if (motion.teleport()) {
+            var point = motion.sample().position();
+            StormCollisionRuntime.interactionDestination(point);
+        }
+    }
+
     public boolean nativeInputOwned(){return nativeInputs!=null;}
     public boolean glRecovery(){return glRecovery;}
     public void recoverOpenGlSimulation(){
@@ -884,6 +903,7 @@ public final class AllayStormRuntime {
         pendingStormSpawns=stormCount;
         starfallGpu.restartGlState();
         starfallDirty=true;
+        if(nativeInputs!=null)nativeInputs.recoverMotions(com.iridium126.createmanaindustry.client.particles.engine.ParticleRuntime.INSTANCE::queueStormMotion);
         if(nativeInputs!=null)nativeInputs.recoverDamage(hit->
                 com.iridium126.createmanaindustry.client.particles.interaction.ModelInteractionRuntime.INSTANCE.enqueueDamageEntry(
                         hit.member(),hit.damage(),hit.kbX(),hit.kbZ(),hit.light(),

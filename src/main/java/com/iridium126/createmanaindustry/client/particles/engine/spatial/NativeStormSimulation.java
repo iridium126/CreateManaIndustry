@@ -115,6 +115,7 @@ public final class NativeStormSimulation {
         service();
         control.drainDisplays(inputs.generation(),sink);
     }
+    public long committedMotionRevision() { return inputs.committedMotionRevision(); }
     public void displayCommitted(long identity,long sequence){inputs.displayCommitted(identity,sequence);}
     public String failure(){return inputs.failure().isEmpty()&&control!=null?control.failure():inputs.failure();}
     boolean running(){return control!=null&&failure().isEmpty()&&!control.simulationGpu().isEmpty();}

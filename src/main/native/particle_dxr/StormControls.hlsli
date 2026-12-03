@@ -190,6 +190,25 @@ void applyStormControlRow(StormTick tick,StormControl command,uint rank) {
         }
         return;
     }
+    if(command.op==CMI_RESOURCE_STORM_CONTROL_INTERACTION_MOTION){
+        if(members[index].identity!=tick.identity){
+            members[index]=(StormStepMember)0;
+            members[index].identity=tick.identity;
+        }
+        if(members[index].state==StormCorpse||members[index].state==StormDead)return;
+        if(command.flags&1u){
+            members[index].previous=members[index].position=command.a;
+            members[index].terrainState|=StormInteractionTeleport;
+            members[index].recoveryTick=0;
+        }
+        members[index].velocity=command.b;
+        members[index].terrainState|=StormInteractionMotion;
+        members[index].correctionVelocityStrength=0;
+        members[index].outerState=outerArrived|outerPublished;
+        assignments[index]=(StormDomeMember)0;
+        routes[index]=(StormRoute)0;
+        return;
+    }
     if(command.op==CMI_RESOURCE_STORM_CONTROL_SPAWN) {
         // A previously confirmed death can precede the local spawn budget.
         if(members[index].identity==tick.identity&&members[index].state!=StormAbsent)return;
@@ -209,6 +228,11 @@ void applyStormControlRow(StormTick tick,StormControl command,uint rank) {
             pointOnOrbit,motion,position,velocity);
         born.previous=born.position=float4(position,0.f);born.velocity=float4(velocity,0.f);
         born.spatialSteering=float4(velocity,tick.speed);
+        if(members[index].identity==tick.identity&&(members[index].terrainState&StormInteractionMotion)){
+            if(members[index].terrainState&StormInteractionTeleport)born.previous=born.position=members[index].position;
+            born.velocity=members[index].velocity;
+            born.terrainState=members[index].terrainState;
+        }
         members[index]=born;
     } else if(command.op==CMI_RESOURCE_STORM_CONTROL_DAMAGE) {
         bool died=(command.flags&1u)!=0;

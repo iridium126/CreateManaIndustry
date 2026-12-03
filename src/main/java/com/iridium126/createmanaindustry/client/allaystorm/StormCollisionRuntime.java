@@ -52,6 +52,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
     private long nativeCaptureTick=Long.MIN_VALUE;
     private StormCollisionCache.Cursor gpuCursor;
     private final Map<Section,Long> featherDemand=new HashMap<>();
+    private final Map<Section,Long> motionDemand=new HashMap<>();
     private long featherExpiry=Long.MAX_VALUE;
     private final Map<Section,Integer> impactDemand=new HashMap<>();
     private int[] bounds;
@@ -74,7 +75,9 @@ public final class StormCollisionRuntime implements AutoCloseable {
             if(current.featherDemand.entrySet().removeIf(e->e.getValue()<=level.getGameTime()))current.bounds=null;
             current.featherExpiry=current.featherDemand.values().stream().mapToLong(Long::longValue).min().orElse(Long.MAX_VALUE);
         }
-        if(!active&&(current==null||current.featherDemand.isEmpty()&&current.impactDemand.isEmpty())){if(current!=null&&level.getGameTime()-current.lastActive>20)reset();return;}
+        if (current != null && !current.motionDemand.isEmpty()
+                && current.motionDemand.values().removeIf(expiry -> expiry <= level.getGameTime())) current.bounds = null;
+        if(!active&&(current==null||current.featherDemand.isEmpty()&&current.motionDemand.isEmpty()&&current.impactDemand.isEmpty())){if(current!=null&&level.getGameTime()-current.lastActive>20)reset();return;}
         if(current==null)current=new StormCollisionRuntime(level);
         current.lastActive=level.getGameTime();current.demand(active,center,radius,attacks);
     }
@@ -97,6 +100,19 @@ public final class StormCollisionRuntime implements AutoCloseable {
         long expiry=level.getGameTime()+ticks;boolean changed=false;
         for(var section:sections)changed|=current.featherDemand.put(section,expiry)==null;
         current.featherExpiry=Math.min(current.featherExpiry,expiry);if(changed)current.bounds=null;
+    }
+    public static void interactionDestination(Vec3 point) {
+        int x = net.minecraft.core.SectionPos.blockToSectionCoord(point.x);
+        int y = net.minecraft.core.SectionPos.blockToSectionCoord(point.y);
+        int z = net.minecraft.core.SectionPos.blockToSectionCoord(point.z);
+        var level = Minecraft.getInstance().level;
+        if (level == null) return;
+        if (current != null && current.level != level) reset();
+        if (current == null) current = new StormCollisionRuntime(level);
+        long expiry = level.getGameTime() + 40;
+        for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++)
+            current.motionDemand.put(new Section(x + i, y + j, z + k), expiry);
+        current.bounds = null;
     }
     public static void releaseFeathers(){
         if(current==null||current.featherDemand.isEmpty())return;
@@ -156,7 +172,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
             bounds=next;var keys=new LinkedHashSet<Section>();
             // A whole swept envelope also covers every member's return to the moving body.
             for(int y=next[1];y<=next[4];y++)for(int z=next[2];z<=next[5];z++)for(int x=next[0];x<=next[3];x++)keys.add(new Section(x,y,z));
-            keys.addAll(featherDemand.keySet());keys.addAll(impactDemand.keySet());activeDemand=keys;
+            keys.addAll(featherDemand.keySet());keys.addAll(motionDemand.keySet());keys.addAll(impactDemand.keySet());activeDemand=keys;
         }
         List<Section> requested=new ArrayList<>(leases.update(activeDemand,tick));
         Vec3 eye=Minecraft.getInstance().player==null?center:Minecraft.getInstance().player.getEyePosition();

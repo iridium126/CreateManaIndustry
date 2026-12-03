@@ -1,8 +1,14 @@
 gradle.projectsEvaluated {
     def p = gradle.rootProject
+    def withoutHex = p.hasProperty('stormWithoutHex')
+    if (withoutHex) {
+        p.configurations.hexalLocalRuntime.dependencies.clear()
+        p.configurations.hexcastingLocalRuntime.dependencies.clear()
+    }
     p.apply from: p.file('scripts/testing/common.gradle')
     p.configureCmiGameTests(name: 'allaystorm', sources: 'src/test/gametest/allaystorm/java',
-            structure: 'storm_combat_test', size: 8, trickster: false)
+            structure: 'storm_combat_test', size: 8, trickster: false,
+            runDir: withoutHex ? 'build/gametest/allaystorm-without-hex' : null)
     p.neoForge.runs.gameTestServer.logLevel = org.slf4j.event.Level.INFO
     def unverified = p.providers.gradleProperty('geodeUnverifiedSableJar')
     def legacy = p.hasProperty('geodeLegacySable')

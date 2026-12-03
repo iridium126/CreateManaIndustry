@@ -81,6 +81,7 @@ allprojects {
             if (project.hasProperty('stormGeodeOnly')) args '--geode-only'
             if (project.hasProperty('stormGeodePressure')) args '--geode-pressure'
             if (project.hasProperty('stormMovingOnly')) args '--moving-only'
+            if (project.hasProperty('stormInteractionOnly')) args '--interaction-only'
             if (project.hasProperty('stormDxrBirth')) args '--dxr-birth'
             if (project.hasProperty('stormDxrAdapter')) args "--dxr-adapter=${project.property('stormDxrAdapter')}"
         }

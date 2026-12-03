@@ -10,6 +10,7 @@ import org.lwjgl.opengl.*;
 public final class StormIdentityBuffers implements AutoCloseable {
     public static final int LIMIT = 131072;
     private int corrections, members, capacity;
+    private boolean motionStorage;
 
     public void initialize() {
         if (capacity != 0) return;
@@ -63,6 +64,22 @@ public final class StormIdentityBuffers implements AutoCloseable {
         com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER, identity * 32L, values);
     }
 
+    public void writeMotion(int identity, FloatBuffer values) {
+        if (identity < 0 || identity >= LIMIT) throw new IllegalArgumentException("Storm identity range");
+        ensureMembers();
+        if (!motionStorage) {
+            long length = LIMIT * 32L;
+            int grown = allocate(length * 2);
+            org.lwjgl.opengl.GL45.glCopyNamedBufferSubData(corrections, grown, 0, 0, length);
+            com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(corrections);
+            corrections = grown;
+            motionStorage = true;
+        }
+        GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER, corrections);
+        com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(
+                GL43.GL_SHADER_STORAGE_BUFFER, (LIMIT + identity) * 32L, values);
+    }
+
     public void clearMembers() {
         if (members == 0) return;
         com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
@@ -75,5 +92,6 @@ public final class StormIdentityBuffers implements AutoCloseable {
         if (corrections != 0) com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(corrections);
         if (members != 0) com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(members);
         corrections = members = capacity = 0;
+        motionStorage = false;
     }
 }
