@@ -32,6 +32,7 @@ class StormAttackKindTest {
         assertEquals(16, StormAttackKind.RING.minMembers());
         assertEquals(16384, StormAttackKind.HELIX.minMembers());
         assertEquals(AllayDome.MIN_MEMBERS, StormAttackKind.DOME.minMembers());
+        assertEquals(16384, StormAttackKind.GEODE.minMembers());
         assertTrue(StormAttackKind.COLUMNS.immediateFirstDraw());
         assertTrue(StormAttackKind.RING.immediateFirstDraw());
         assertFalse(StormAttackKind.HELIX.immediateFirstDraw());

@@ -9,6 +9,8 @@ import com.iridium126.createmanaindustry.client.particles.emitter.EmitterPresets
 import com.iridium126.createmanaindustry.client.particles.engine.AllayModelGeometry;
 import com.iridium126.createmanaindustry.client.particles.engine.BurnerAllayGpu;
 import com.iridium126.createmanaindustry.client.particles.engine.ParticleBuffers;
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleAtlas;
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleAtlasLayout;
 import org.joml.Matrix4f;
 import com.iridium126.createmanaindustry.client.particles.engine.ParticlePrograms;
 import com.iridium126.createmanaindustry.client.particles.engine.ParticleShaderSource;
@@ -125,6 +127,53 @@ public final class ParticleProgramLifecycleGpuValidation {
             programs.delete();
             check(GL11.glGetError() == GL11.GL_NO_ERROR, "Program lifecycle caused GL errors");
         } finally { programs.delete(); }
+    }
+
+    private static void coldAtlasUpload() throws Exception {
+        int hostTexture = GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
+        int hostUnpack = GL45.glCreateBuffers();
+        int atlas = 0;
+        try {
+            GL13.glActiveTexture(GL13.GL_TEXTURE3);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, hostTexture);
+            GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, hostUnpack);
+            GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 128);
+            var upload = ParticleAtlas.class.getDeclaredMethod("upload", int.class, int.class, java.nio.ByteBuffer.class, int.class);
+            upload.setAccessible(true);
+            int size = ParticleAtlasLayout.ALLAY_WIDTH;
+            var colors = org.lwjgl.BufferUtils.createByteBuffer(size * size * 4);
+            for (int i = 0; i < size * size; i++) colors.putInt(-1);
+            colors.flip();
+            int maxMip = ParticleAtlasLayout.ALLAY_MAX_MIP;
+            atlas = (int) upload.invoke(null, size, size, colors, maxMip);
+            check(GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE) == GL13.GL_TEXTURE3, "Cold atlas upload changed the active unit");
+            check(GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D) == hostTexture, "Cold atlas upload replaced the host binding");
+            check(GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING) == hostUnpack
+                    && GL11.glGetInteger(GL11.GL_UNPACK_ROW_LENGTH) == 128, "Cold atlas upload leaked unpack state");
+            // The next foreign draw changes its own texture filter using the existing binding.
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+            check(GL45.glGetTextureParameteri(atlas, GL11.GL_TEXTURE_MIN_FILTER) == GL11.GL_NEAREST_MIPMAP_LINEAR
+                    && GL45.glGetTextureParameteri(atlas, GL11.GL_TEXTURE_MAG_FILTER) == GL11.GL_NEAREST,
+                    "Foreign draw changed the allay atlas filtering");
+            for (int i = 0; i <= maxMip; i++) {
+                int levelSize = size >> i;
+                check(GL45.glGetTextureLevelParameteri(atlas, i, GL11.GL_TEXTURE_WIDTH) == levelSize,
+                        "Missing allay mip " + i);
+                var texels = org.lwjgl.BufferUtils.createByteBuffer(levelSize * levelSize * 4);
+                GL45.glGetTextureImage(atlas, i, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, texels);
+                check(texels.getInt(0) == -1, "Wrong texel in allay mip " + i);
+            }
+            check(GL45.glGetTextureParameteri(atlas, GL12.GL_TEXTURE_MAX_LEVEL) == maxMip,
+                    "Allay atlas can sample past its last aligned mip");
+            check(GL11.glGetError() == GL11.GL_NO_ERROR, "Cold atlas upload caused GL errors");
+        } finally {
+            GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
+            GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
+            GL11.glDeleteTextures(atlas);
+            GL11.glDeleteTextures(hostTexture);
+            GL15.glDeleteBuffers(hostUnpack);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        }
     }
 
     private static void burnerAllay() throws Exception {
@@ -334,6 +383,7 @@ public final class ParticleProgramLifecycleGpuValidation {
                 GL.createCapabilities();
                 System.out.println(GL11.glGetString(GL11.GL_RENDERER) + " / " + GL11.glGetString(GL11.GL_VERSION));
                 lifecycle();
+                coldAtlasUpload();
                 burnerAllay();
                 System.out.println("Particle program lifecycle GPU: " + checks + " assertions passed");
             } finally { GpuValidationSupport.close(window); }

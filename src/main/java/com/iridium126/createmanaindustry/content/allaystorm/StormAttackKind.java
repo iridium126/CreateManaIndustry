@@ -27,7 +27,7 @@ public enum StormAttackKind {
             case RING -> StormRingGeometry.MEMBERS;
             case HELIX -> 16384;
             case DOME -> AllayDome.MIN_MEMBERS;
-            case GEODE -> 1;
+            case GEODE -> 16384;
         };
     }
 

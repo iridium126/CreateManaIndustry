@@ -13,7 +13,6 @@ import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -33,7 +32,8 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
  * population ({@link AllayStormData#vortexRadius}) and the angular velocity
  * follows the current radius ({@link AllayStormData#vortexOmega}); neither is a
  * command argument. Feedback reports the CANONICAL attachment values, never
- * the raw argument, and is rendered through {@link CMICommandOutput}.
+ * the raw argument, and is rendered in English through {@link CMICommandOutput}
+ * with the shared CMI heading and badge.
  */
 @EventBusSubscriber(modid = com.iridium126.createmanaindustry.CreateManaIndustry.MODID)
 public final class AllayStormCommand {
@@ -61,19 +61,21 @@ public final class AllayStormCommand {
         CommandSourceStack src = ctx.getSource();
         ServerLevel level = src.getLevel();
         if (level.getData(CMIAttachments.STORM_DATA.get()).active) {
-            src.sendFailure(Component.translatable("commands.createmanaindustry.allaystorm.active"));
+            fail(src, "This dimension already has an Allay Storm. Stop it before summoning another.");
             return 0;
         }
         BlockPos anchor = BlockPos.containing(src.getPosition().add(0.0, 1.0, 0.0));
         if (count == StormSummoning.POPULATION) {
             var result = StormSummoning.summon(level, anchor, src.getPosition());
             if (result == null) {
-                src.sendFailure(Component.translatable("commands.createmanaindustry.allaystorm.ritual_failed"));
+                fail(src, "The Allay Storm ritual could not commit its conversions.");
                 return 0;
             }
-            src.sendSuccess(() -> Component.translatable("commands.createmanaindustry.allaystorm.ritual",
-                    result.vanilla(), result.burners(), result.couriers(),
-                    StormSummoning.POPULATION - result.converted()), true);
+            CMICommandOutput.send(src, CMICommandOutput.STORM, CMICommandOutput.Outcome.OK,
+                    "Allay Storm ritual converted " + result.vanilla() + " vanilla allays, "
+                            + result.burners() + " burner allays, and " + result.couriers()
+                            + " courier allays. " + (StormSummoning.POPULATION - result.converted())
+                            + " members spawned at the growth ring.");
         } else {
             AllayStormManager.setStorm(level, anchor, count);
         }
@@ -116,5 +118,10 @@ public final class AllayStormCommand {
         CMICommandOutput.send(ctx.getSource(), CMICommandOutput.STORM, CMICommandOutput.Outcome.OK,
                 "Allay Storm dispersed; persisted state cleared.");
         return Command.SINGLE_SUCCESS;
+    }
+
+    /** Failure feedback in the shared CMI layout; command text stays English-only. */
+    private static void fail(CommandSourceStack src, String message) {
+        CMICommandOutput.send(src, CMICommandOutput.STORM, CMICommandOutput.Outcome.FAIL, message);
     }
 }

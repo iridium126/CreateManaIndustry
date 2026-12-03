@@ -394,6 +394,19 @@ public final class StormDisplayTransferGpuValidation {
                         new StormControlJournal.Float4(5, 65, 1, 0), StormControlJournal.Float4.ZERO)));
                 row = interactionDisplay(api, worker, journal, staged, deadline, 1);
                 check(row.getInt(STORM_DISPLAY_KEY_OFFSET) == 0 && row.getFloat(0) == 5, "Native restore changed identity or position");
+                // The server can send member controls between its 1 Hz population snapshots.
+                var earlyOuter = StormControlJournal.Command.outer(1, 1, new StormControlJournal.Float4(50, 65, 1, 0));
+                var earlyMotion = new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION, 1, 1, 1, 0,
+                        new StormControlJournal.Float4(12, 65, 1, 0), StormControlJournal.Float4.ZERO);
+                journal.append(6, state, List.of(earlyOuter, earlyMotion));
+                interactionDisplay(api, worker, journal, staged, deadline, 1);
+                var grown = new StormControlJournal.Parameters(1, true, 2, 19, 0, 64, 0, 8, 0, 0, 0, 1, 1, 6, false);
+                journal.append(7, grown, List.of(StormControlJournal.Command.spawn(1, 1, true)));
+                row = interactionDisplay(api, worker, journal, staged, deadline, 2);
+                int grownRow = row.getInt(STORM_DISPLAY_KEY_OFFSET) == 1 ? 0 : STORM_DISPLAY_RECORD_BYTES;
+                check(row.getInt(grownRow + STORM_DISPLAY_KEY_OFFSET) == 1 && row.getFloat(grownRow) == 12,
+                        "Native growth lost the motion received before the population snapshot");
+                System.out.println((api.dxr() ? "DXR" : "OptiX") + " accepted controls ahead of the population snapshot");
                 System.out.println((api.dxr() ? "DXR" : "OptiX") + " committed motion, scaled partition collision and member restoration passed");
             } finally {
                 while (!api.closeStormControl(worker)) {
@@ -461,8 +474,13 @@ public final class StormDisplayTransferGpuValidation {
             check(System.nanoTime() < deadline, "Interaction tick timeout");
             Thread.sleep(1);
         }
-        check(api.consumeStormTick(worker, tick.sequence()) == 2, api.stormControlDiagnostics(worker));
-        journal.receive(tick.sequence(), true);
+        boolean completed = api.consumeStormTick(worker, tick.sequence()) == 2;
+        journal.receive(tick.sequence(), completed);
+        if (!completed) {
+            String reason = api.stormControlDiagnostics(worker);
+            api.recycleStormDisplay(worker, 0, tick.sequence(), 0);
+            throw new AssertionError(reason);
+        }
         long[] meta = new long[2];
         while (api.stagedStormDisplayTime(worker, 0, tick.sequence(), meta) < 0) {
             check(System.nanoTime() < deadline, "Interaction motion display timeout");
