@@ -13,6 +13,7 @@ enum MixinGroups {
     CORE(false),
     BIOTECH(false, OptionalModVersions.CREATE_BIOTECH.modId()),
     HEX(false, "hexcasting"),
+    HEX_SABLE(true, "hexcasting", "sable"),
     TRICKSTER(false, "trickster"),
     HEX_TRICKSTER(false, "hexcasting", "trickster"),
     BITS_AND_BOBS(false, "bits_n_bobs", "trickster"),
@@ -62,6 +63,7 @@ enum MixinGroups {
             Map.entry("voxy", VOXY));
 
     private static final Map<String, MixinGroups> EXCEPTIONS = Map.ofEntries(
+            Map.entry("hexcasting.HexAmbientBlockParticleMixin", HEX_SABLE),
             Map.entry("packages.sable.PackageSableCollisionPlotMixin", SABLE_COLLISION_CLIENT),
             Map.entry("packages.ChainPackageIdentityMixin", PACKAGE_SHARED),
             Map.entry("packages.ChainIdentityLifecycleMixin", PACKAGE_SHARED),

@@ -342,6 +342,9 @@ public class CreateManaIndustryClient {
         // (no dimension), so without a clear on dimension switch they'd linger at
         // the same absolute coordinates in the new dimension.
         if (event.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel clientLevel) {
+            if (CreateManaIndustry.SABLE_ACTIVE) {
+                com.iridium126.createmanaindustry.client.render.amethystthruster.AmethystThrusterWorldIndex.unload(clientLevel);
+            }
             com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactRuntime.INSTANCE.unload(clientLevel);
             BlockParticleEmitterClient.clear();
             if (CreateManaIndustry.VEIL_ACTIVE) {

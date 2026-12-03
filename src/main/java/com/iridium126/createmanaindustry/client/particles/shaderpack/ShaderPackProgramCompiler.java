@@ -603,8 +603,10 @@ public final class ShaderPackProgramCompiler {
                     .withDirectiveOverride(refProgram.getDirectives());
             AlphaTest shadowFallback = shadowVariant == ProgramId.ShadowEntities
                     ? FALLBACK_ALPHA_TEST_SHADOW_ENTITIES : FALLBACK_ALPHA_TEST_SHADOW_PLAIN;
-            this.shadowShader = accessor.invokeCreateShadowShader(SHADOW_SHADER_NAME, source, shadowVariant,
-                    shadowFallback, IrisVertexFormats.TERRAIN, false, false, false, false);
+            try (var reservation = IrisSamplerReservation.open(MERGED_SAMPLER_UNIT_BASE, MERGED_SAMPLER_UNIT_COUNT)) {
+                this.shadowShader = accessor.invokeCreateShadowShader(SHADOW_SHADER_NAME, source, shadowVariant,
+                        shadowFallback, IrisVertexFormats.TERRAIN, false, false, false, false);
+            }
             if (this.shadowShader == null)
                 { shadowDown("Iris returned no shadow shader instance"); return; }
             seedDummyModelViewUniform(this.shadowShader);
@@ -653,9 +655,12 @@ public final class ShaderPackProgramCompiler {
                         CMILog.PARTICLES + "blend-pin mixin inactive; ghost falls back to inherited entity blend");
             }
         }
-        ShaderInstance shader = accessor.invokeCreateShader(name, source, ProgramId.Entities,
-                FALLBACK_ALPHA_TEST, IrisVertexFormats.TERRAIN, FogMode.OFF,
-                false, false, false, false, false);
+        ShaderInstance shader;
+        try (var reservation = IrisSamplerReservation.open(MERGED_SAMPLER_UNIT_BASE, MERGED_SAMPLER_UNIT_COUNT)) {
+            shader = accessor.invokeCreateShader(name, source, ProgramId.Entities,
+                    FALLBACK_ALPHA_TEST, IrisVertexFormats.TERRAIN, FogMode.OFF,
+                    false, false, false, false, false);
+        }
         if (shader != null)
             seedDummyModelViewUniform(shader);
         CreateManaIndustry.LOGGER.info(CMILog.PARTICLES + "invokeCreateShader({}) -> ShaderInstance#{}",

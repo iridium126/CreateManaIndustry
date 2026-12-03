@@ -66,7 +66,11 @@ public final class HexIrisHook {
             patched=JcppProcessor.glslPreprocessSource(patched,StandardMacros.createStandardEnvironmentDefines());
             var properties=((CMIPackageProgramSet)set).cmi$packageProperties();
             var source=new ProgramSource("cmi_hex_shadow",patched,ref.getGeometrySource().orElse(null),ref.getTessControlSource().orElse(null),ref.getTessEvalSource().orElse(null),ref.getFragmentSource().orElseThrow(),set,properties,null).withDirectiveOverride(ref.getDirectives());
-            try(var reservation=PackageSamplerReservation.open(2)){shader=bridge.cmi$createPackageShadowShader("cmi_hex_shadow",source,ProgramId.Shadow,ShaderKey.SHADOW_TEX_COLOR.getAlphaTest(),ShaderKey.SHADOW_TEX_COLOR.getVertexFormat(),false,false,false,false);}
+            try (var reservation = IrisSamplerReservation.open(HexGpuBackend.POINT_SAMPLER_UNIT,
+                    HexGpuBackend.INSTANCE_SAMPLER_UNIT - HexGpuBackend.POINT_SAMPLER_UNIT + 1)) {
+                shader = bridge.cmi$createPackageShadowShader("cmi_hex_shadow", source, ProgramId.Shadow,
+                        ShaderKey.SHADOW_TEX_COLOR.getAlphaTest(), ShaderKey.SHADOW_TEX_COLOR.getVertexFormat(), false, false, false, false);
+            }
             if(shader==null)throw new IllegalStateException("Missing Hex shadow shader");owner=bridge;
             if(shader.MODEL_VIEW_MATRIX==null)shader.MODEL_VIEW_MATRIX=placeholder=new Uniform("ModelViewMat",10,16,shader);
             tessellation=ref.getTessControlSource().isPresent();return true;
