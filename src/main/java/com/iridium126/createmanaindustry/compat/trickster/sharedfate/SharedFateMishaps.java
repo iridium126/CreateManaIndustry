@@ -14,6 +14,7 @@ import at.petrak.hexcasting.xplat.IXplatAbstractions;
 import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.compat.trickster.casting.CastChain;
 import com.iridium126.createmanaindustry.compat.trickster.casting.CastChains;
+import com.iridium126.createmanaindustry.content.allaystorm.StormMemberProxy;
 import java.util.*;
 import net.minecraft.Util;
 import net.minecraft.server.level.*;
@@ -73,7 +74,13 @@ public final class SharedFateMishaps {
                 List<Edge> next=SharedFateManager.outgoing(caster.getServer(),id).stream()
                 .map(child -> new Edge(id,child,SharedFateManager.target(caster.getServer(),id,child))).toList();
                 try {
-                    replay(target,mishap,error);
+                    if (target instanceof StormMemberProxy member) {
+                        var sampled = StormMemberProxy.resolve((ServerLevel) member.level(), edge.caster(), member.getUUID());
+                        if (sampled != null) sampled.changeMember(edge.caster(), () -> {
+                            replay(sampled,mishap,error);
+                            return null;
+                        });
+                    } else replay(target,mishap,error);
                 }catch(RuntimeException|LinkageError failure) {
                     CreateManaIndustry.LOGGER.warn(CMILog.TRICKSTER + "Shared-fate mishap replay failed for {}",id,failure);
                 }
@@ -119,7 +126,8 @@ public final class SharedFateMishaps {
             if(target instanceof ServerPlayer player) {
                 if(stored)IXplatAbstractions.INSTANCE.setStaffcastImage(player,stack.isEmpty()?null:changed);
                 var view=new ExecutionClientView(stack.isEmpty(),mishap.resolutionType(environment),new ArrayList<>(stack),null);
-                IXplatAbstractions.INSTANCE.sendPacketToPlayer(player,new MsgNewSpellPatternS2C(view,-1));
+                if (player.connection != null && player.connection.getConnection().channel() != null)
+                    IXplatAbstractions.INSTANCE.sendPacketToPlayer(player,new MsgNewSpellPatternS2C(view,-1));
                 var message=mishap.errorMessageWithName(environment,error);
                 if(message!=null)player.sendSystemMessage(
                         CMICommandOutput.prefixed(CMICommandOutput.TRICKSTER, CMICommandOutput.Outcome.FAIL, message));

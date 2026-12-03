@@ -118,6 +118,11 @@ public final class AllayStormData {
 
     /** Dead members; alive population = count - cardinality. */
     public final BitSet dead = new BitSet();
+    /** Occupied by a sealed item. The unavailable bitmap also contains these indices. */
+    final BitSet paused = new BitSet();
+    /** Saved vanilla state of members touched by a spell. */
+    final it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<CompoundTag> spellState =
+            new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
     /** HP of damaged-but-alive members; absent = full HP. */
     public final Int2FloatOpenHashMap hp = new Int2FloatOpenHashMap();
     {
@@ -253,12 +258,22 @@ public final class AllayStormData {
             for (int i : deadIdx)
                 if (i >= 0 && i < d.count)
                     d.dead.set(i);
+            for (int i : tag.getIntArray("Paused"))
+                if (i >= 0 && i < d.count) {
+                    d.dead.set(i);
+                    d.paused.set(i);
+                }
             int[] hpIdx = tag.getIntArray("HpIdx");
             int[] hpBits = tag.getIntArray("HpBits");
             int n = Math.min(hpIdx.length, hpBits.length);
             for (int i = 0; i < n; i++)
                 if (hpIdx[i] >= 0 && hpIdx[i] < d.count && !d.dead.get(hpIdx[i]))
                     d.hp.put(hpIdx[i], Float.intBitsToFloat(hpBits[i]));
+            for (var entry : tag.getList("SpellState", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
+                var row = (CompoundTag) entry;
+                int i = row.getInt("Member");
+                if (i >= 0 && i < d.count && !d.dead.get(i)) d.spellState.put(i, row.getCompound("Entity"));
+            }
             return d;
         }
 
@@ -283,6 +298,7 @@ public final class AllayStormData {
                     idx[o++] = i;
                 tag.putIntArray("Dead", idx);
             }
+            if (!d.paused.isEmpty()) tag.putIntArray("Paused", d.paused.stream().toArray());
             if (!d.hp.isEmpty()) {
                 int[] hpIdx = new int[d.hp.size()];
                 int[] hpBits = new int[d.hp.size()];
@@ -294,6 +310,16 @@ public final class AllayStormData {
                 }
                 tag.putIntArray("HpIdx", hpIdx);
                 tag.putIntArray("HpBits", hpBits);
+            }
+            if (!d.spellState.isEmpty()) {
+                var rows = new net.minecraft.nbt.ListTag();
+                for (var entry : d.spellState.int2ObjectEntrySet()) {
+                    var row = new CompoundTag();
+                    row.putInt("Member", entry.getIntKey());
+                    row.put("Entity", entry.getValue());
+                    rows.add(row);
+                }
+                tag.put("SpellState", rows);
             }
             return tag;
         }

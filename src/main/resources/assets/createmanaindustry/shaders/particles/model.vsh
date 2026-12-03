@@ -59,6 +59,7 @@ out float vDist;
 flat out float vSeg; // 0 = opaque cutout segment, 1 = translucent blended (from partId)
 flat out vec3 vNormalView; // view-space surface normal for vanilla-style diffuse
 flat out float vOverlay; // 1.0 = vanilla hurt overlay active (hurt timer or corpse)
+flat out int vStormTraits;
 
 void main() {
     // The held-item segment (partId 7) is a SEPARATE draw command (cmd3) whose
@@ -114,8 +115,14 @@ void main() {
     float sizeEase = max(emitters.u[hb + 6u].x, 0.001);
     // STORM members carry their identity (memberIdx+1) in p0.w, not a size
     // multiplier -- the header's storm slot 18.x selects the constant 1.0.
-    float pmul = emitters.u[hb + 18u].x > 0.5 ? 1.0 : p0.w;
-    float size = cmiModelSize(p0,p3,sizeStart,sizeEnd,sizeEase,emitters.u[hb+18u].x>.5);
+    bool stormMember = emitters.u[hb + 18u].x > .5;
+    int traits = stormMember ? max(0, int(p2.y) - 1) : 0;
+    vStormTraits = traits;
+    if ((traits & 1) != 0 && (traits & 2) == 0) {
+        gl_Position = vec4(0., 0., 2., 1.);
+        return;
+    }
+    float size = cmiModelSize(p0,p3,sizeStart,sizeEnd,sizeEase,stormMember) * (stormMember ? p2.x : 1.);
     // above-feet body height = 2*size blocks exactly: MODEL_ABOVE_FEET is the
     // rest-pose model's above-feet height in blocks, derived from the bake
     // (AllayModelGeometry) -- the old hardcoded 0.625 was ~5.5% too tall.
@@ -229,7 +236,7 @@ void main() {
         vec4 c1 = emitters.u[hb + 8u + uint(min(cc - 1, i + 1))];
         tint = mix(c0, c1, f);
     }
-    vColor = tint.rgb * p2.rgb;
+    vColor = tint.rgb * (stormMember ? vec3(1.) : p2.rgb);
     // vanilla hurt overlay flag (model.fsh applies the exact post-diffuse mix):
     // active while the hurt timer runs (p2.w, set to 1 per hit, decays over
     // 0.5 s = vanilla hurtTime 10 ticks) or the corpse countdown runs (hp <= 0

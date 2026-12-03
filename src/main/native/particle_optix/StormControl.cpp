@@ -293,7 +293,7 @@ class StormControlSession {
             ||input.playerCount>CMI_RESOURCE_STORM_PLAYER_LIMIT||input.positionSnapshot>1u
             ||input.columnCaptureCount>CMI_RESOURCE_STORM_COLUMN_CAPTURE_LIMIT
             ||input.featherImpacts>1u
-            ||input.terrainEditBytes>CMI_RESOURCE_STORM_TERRAIN_EDIT_MAX_BYTES||input.editReserved
+            ||input.terrainEditBytes>CMI_RESOURCE_STORM_TERRAIN_EDIT_MAX_BYTES||input.partitionCount>input.controls
             ||input.movingBytes>CMI_RESOURCE_STORM_MOVING_PATCH_BYTES||input.movingActive>1u
             ||(!input.movingActive&&input.movingBytes)
             ||(input.positionSnapshot&&!input.playerCount)||(!(input.active&1u)&&(input.playerCount||input.columnCaptureCount))
@@ -319,6 +319,12 @@ class StormControlSession {
             StormControl op;std::memcpy(&op,commands+i*sizeof(op),sizeof(op));
             if(!op.identity||op.identity>input.identity||op.span==0||!vectorFinite(op.a)||!vectorFinite(op.b))
                 throw std::runtime_error("Storm command has invalid identity or range");
+            if(i>=input.controls-input.partitionCount){
+                if(op.op!=CMI_RESOURCE_STORM_CONTROL_PARTITION||!(input.active&1u)||op.identity!=input.identity
+                    ||!targetPointValid(op.a)||!targetPointValid(op.b)||op.a.x>op.b.x||op.a.y>op.b.y||op.a.z>op.b.z)
+                    throw std::runtime_error("Invalid Storm partition");
+                continue;
+            }
             if(op.op==CMI_RESOURCE_STORM_CONTROL_LIFECYCLE){
                 if(op.member||op.span!=1||op.scope||op.flags>1
                     ||(op.identity==input.identity&&op.flags!=(input.active&1u)))
@@ -349,10 +355,15 @@ class StormControlSession {
                     if(op.flags||op.span!=1||op.b.w<0.f)throw std::runtime_error("Invalid Storm correction");
                     break;
                 case CMI_RESOURCE_STORM_CONTROL_INTERACTION_MOTION:
-                if(op.flags>1||op.span!=1||!targetPointValid(op.a)
+                if((op.flags>2&&op.flags!=5)||op.span!=1||!targetPointValid(op.a)
                     ||op.b.x*op.b.x+op.b.y*op.b.y+op.b.z*op.b.z>1024.01f)
                     throw std::runtime_error("Invalid Storm interaction motion");
                 break;
+                case CMI_RESOURCE_STORM_CONTROL_MEMBER_TRAITS:
+                    if(op.span!=1||op.a.x<.0625f||op.a.x>8.f||op.a.y<0.f||op.a.y>1.f
+                        ||op.a.z<0.f||op.a.z>4.f||op.a.w<0.f||op.a.w>32.f)
+                        throw std::runtime_error("Invalid Storm member traits");
+                    break;
             case CMI_RESOURCE_STORM_CONTROL_OUTER_START:
                 case CMI_RESOURCE_STORM_CONTROL_OUTER_RELEASE:
                     if(op.flags==0||op.flags>0x7fffffffu||op.span!=1||!targetPointValid(op.a))
@@ -457,12 +468,23 @@ class StormControlSession {
     }
     void applyControls(TickSlot& slot,StormTick& input,const unsigned char* commands){
         bool uploaded=false;
+        auto upload=[&]{
+            if(uploaded)return;
+            if(!deviceControls)allocate(deviceControls,commandBytes(CMI_RESOURCE_STORM_MAX_CONTROLS));
+            if(!slot.controlUpload)checked(cuMemAllocHost(&slot.controlUpload,commandBytes(CMI_RESOURCE_STORM_MAX_CONTROLS)));
+            auto size=commandBytes(input.controls);
+            std::memcpy(slot.controlUpload,commands,size);
+            checked(cuMemcpyHtoDAsync(deviceControls,slot.controlUpload,size,stream));
+            uploaded=true;
+        };
+        if(input.partitionCount)upload();
+        unsigned liveControls=input.controls-input.partitionCount;
         auto read=[commands](unsigned index){
             StormControl result;
             std::memcpy(&result,commands+size_t(index)*sizeof(result),sizeof(result));
             return result;
         };
-        for(unsigned first=0;first<input.controls;){
+        for(unsigned first=0;first<liveControls;){
             auto op=read(first);
             unsigned end=first+1;
             if(op.identity!=input.identity||op.op==CMI_RESOURCE_STORM_CONTROL_LIFECYCLE){first=end;continue;}
@@ -475,7 +497,7 @@ class StormControlSession {
                     std::fill(memberMarks.begin(),memberMarks.end(),0u);controlGroup=1;
                 }
                 memberMarks[op.member]=controlGroup;
-                for(;end<input.controls;end++){
+                for(;end<liveControls;end++){
                     auto next=read(end);
                     if(next.identity!=input.identity||next.op==CMI_RESOURCE_STORM_CONTROL_LIFECYCLE
                         ||!memberOnly(next)||memberMarks[next.member]==controlGroup)break;
@@ -487,7 +509,7 @@ class StormControlSession {
                 }
             }else if(geodeBodyCommand(op)){
                 uint64_t seen=1ull<<(op.scope>>32);
-                for(;end<input.controls;end++){
+                for(;end<liveControls;end++){
                     auto next=read(end);
                     if(next.identity!=input.identity||next.op!=op.op)break;
                     auto bit=1ull<<(next.scope>>32);
@@ -497,7 +519,7 @@ class StormControlSession {
             }else if(payloadPart(op)){
                 std::array<uint64_t,4> mask{};
                 mask[op.member/64]=1ull<<(op.member&63u);
-                for(;end<input.controls;end++){
+                for(;end<liveControls;end++){
                     auto next=read(end);
                     if(next.identity!=input.identity||next.op!=op.op||next.scope!=op.scope)break;
                     auto& seen=mask[next.member/64];
@@ -516,14 +538,7 @@ class StormControlSession {
                 void* args[]={&members,&input,&op,&view};
                 launch(control,op.span,args);
             }else{
-                if(!uploaded){
-                    if(!deviceControls)allocate(deviceControls,commandBytes(CMI_RESOURCE_STORM_MAX_CONTROLS));
-                    if(!slot.controlUpload)checked(cuMemAllocHost(&slot.controlUpload,commandBytes(CMI_RESOURCE_STORM_MAX_CONTROLS)));
-                    auto size=commandBytes(input.controls);
-                    std::memcpy(slot.controlUpload,commands,size);
-                    checked(cuMemcpyHtoDAsync(deviceControls,slot.controlUpload,size,stream));
-                    uploaded=true;
-                }
+                upload();
                 void* args[]={&members,&input,&deviceControls,&first,&count,&view};
                 launch(controlBatch,count,args);
             }
@@ -865,7 +880,7 @@ public:
                     s.geometry?s.geometry.get():workerGeometry.get(),terrain,timed?s.marks.data()+2:nullptr);
                 stage="Storm member advance";
                 unsigned geodePass=0;
-                void* args[]={&members,&input,&terrain,&view,&devicePlayers,&hints,&geodePass};
+                void* args[]={&members,&input,&terrain,&view,&devicePlayers,&hints,&geodePass,&deviceControls};
                 launch(advance,input.population,args);
                 if(input.active&CMI_RESOURCE_STORM_GEODE_WORK){
                     geodePass=1;

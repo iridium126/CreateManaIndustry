@@ -122,7 +122,7 @@ An entity receives each original mishap once, even when several paths reach it. 
 
 <|great-trick@createmanaindustry:book_components|trick-id=createmanaindustry:tincture_shaping|>
 
-Takes an Entity fragment and a [Potion fragment](^createmanaindustry:mana_industry/potion_fragments), in that order, and returns its input.
+Takes an Entity fragment and a [Potion fragment](^createmanaindustry:mana_industry/potion_fragments), in that order, and returns the entity. Query the member's effects with the ordinary potion-reading trick.
 
 It applies a fresh copy of the complete stored effect to a living creature. The caster may target themselves.
 
@@ -162,7 +162,7 @@ Invalid arguments, coordinates, range, boundaries or balance return {#aa3355}Fal
 
 <|page-title@lavender:book_components|title=Note: Inside and Outside|>
 
-The cuboid's six outer faces separate space. Casting between its inside and outside requires infinite distance. Ordinary finite ambits and sentinel extensions cannot cross. Two points both outside retain their ordinary distance, even if the line between them passes through the cuboid. Nested partitions each contribute their own distinction.
+The cuboid's six outer faces separate space. Casting between its inside and outside requires infinite distance. Ordinary finite ambits and sentinel extensions cannot cross. Two points both outside retain their ordinary distance, even if the line between them passes through the cuboid. Nested partitions each contribute their own distinction. Allay Storm members also collide with these faces, including during attacks and return flights.
 
 Configured player true-name exemptions still apply; Ectoplasmic Inversion still complements the resulting ambit. Distance-priced tricks fail across a partition before spending anything; exchanging resources cannot pay an infinite cost. Pure distance calculations and operations with no distance restriction or price remain unchanged.
 
@@ -191,3 +191,11 @@ The server's entity-ID movement exemption list defaults to Create contraptions, 
 Pale blue edges and translucent particle membranes mark the boundary for nearby observers. It ends with its casting chain, cancellation, or its caster's death or logout; the wall disappears immediately, followed by a purely visual dissolution.
 
 Running this trick alone in a mirror ends its domain as soon as execution finishes. Keep the chain running or delayed, or retain it in a staff session. Saved long spells restore their partition without charging again; a conflicting saved partition is dropped while the rest of the spell continues.
+
+;;;;;
+
+<|page-title@lavender:book_components|title=Allay Storm Members|>
+
+Use Trickster's entity ray, block selection or range search to select a storm member. Spells use the caster's GPU sample, with the storm authority supplying samples when the caster has no active simulation.
+
+An entity storage item can seal a storm member. Releasing it into the same storm restores the same member. Releasing it after that storm ends, or moving it across dimensions, produces a regular Allay with its saved health and effects.

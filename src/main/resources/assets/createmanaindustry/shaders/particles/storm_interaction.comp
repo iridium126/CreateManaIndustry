@@ -8,7 +8,8 @@ layout(std430, binding = BIND_EMITTER) readonly buffer Emitters { vec4 header[];
 struct Sample { uint member; float x, y, z, vx, vy, vz, pad; };
 layout(std430, binding = BIND_STORMPOS) buffer Samples { uint count[16]; Sample rows[]; } result;
 
-uniform int uRegions, uPerRegion;
+uniform int uRegions, uPerRegion, uMembers;
+uniform int uMember[16];
 uniform vec3 uMin[16], uMax[16];
 
 void main() {
@@ -25,6 +26,14 @@ void main() {
     vec4 p = pool.data[base];
     uint member = (uint(p.w + 0.5) & MEMBER_IDX_MASK) - 1u;
     if (member >= 131072u) return;
+    for (int i = 0; i < uMembers; i++) {
+        if (member != uint(uMember[i])) continue;
+        vec3 v = pool.data[base + 1u].xyz;
+        int query = uRegions + i;
+        result.rows[query * uPerRegion] = Sample(member, p.x, p.y, p.z, v.x, v.y, v.z, 0.0);
+        result.count[query] = 1u;
+        return;
+    }
     for (int i = 0; i < uRegions; i++) {
         if (any(lessThan(p.xyz, uMin[i])) || any(greaterThanEqual(p.xyz, uMax[i]))) continue;
         uint row = atomicAdd(result.count[i], 1u);

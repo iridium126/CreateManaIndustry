@@ -3,6 +3,8 @@
 layout(local_size_x=64) in;
 layout(std430,binding=0) readonly buffer Before {vec4 data[];} beforePool;
 layout(std430,binding=1) buffer Pool {vec4 data[];} pool;
+layout(std430,binding=BIND_CORRECTION) readonly buffer StormPartitions {vec4 c[];} correction;
+#pragma cmi_include chunks/storm_partition_table.glsl
 layout(std430,binding=3) readonly buffer Counter {uint live,spare,models,storms;} counter;
 layout(std430,binding=5) readonly buffer Emitters {vec4 u[];} emitters;
 layout(std430,binding=13) readonly buffer Grid {int heads[GRID_TABLE];int next[];} grid;
@@ -151,6 +153,10 @@ void main(){
   // because a full-pool application pass happens to visit it.
   if(fraction==1.&&(CMI_STATE(state,record+3u)&0x80000000u)==0u)return;
   vec3 destination=old+motion*fraction,correction=destination-p.xyz;if(length(correction)<.00001)return;
+  if(uStormPartitions!=0){
+   destination=cmiPartitionMove(p.xyz,destination,max(.0625,pool.data[at+2u].x),uStormPartitions);
+   correction=destination-p.xyz;
+  }
   float maximum=speedBudget*uDt;
   if(uStormCollisionEnabled){
    CmiStormBody body=cmiStormBody(destination);if(!body.complete)return;

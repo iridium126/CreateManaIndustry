@@ -31,7 +31,10 @@ void main(){
     if(header+18u>=uint(headers.length()))return;
     float material=headers[header+7u].x;if(material<1.5||material>=2.5)return;
     bool storm=headers[header+18u].x>.5;
-    float size=cmiModelSize(p0,p3,headers[header+5u].z,headers[header+5u].w,headers[header+6u].x,storm);
+    vec4 traits = particles[4u*i+2u];
+    if(storm && ((max(0,int(traits.y)-1))&1)!=0)return;
+    float size=cmiModelSize(p0,p3,headers[header+5u].z,headers[header+5u].w,headers[header+6u].x,storm)
+            *(storm?traits.x:1.);
     float scale=2.0*size/MODEL_ABOVE_FEET;vec2 dimensions=uNativeSize*scale;
     if(!(dimensions.x>0.0&&dimensions.y>0.0))return;
     vec3 center=p0.xyz-uCamera;float distance=max(dimensions.x,dimensions.y)*64.0*uEntityViewScale;

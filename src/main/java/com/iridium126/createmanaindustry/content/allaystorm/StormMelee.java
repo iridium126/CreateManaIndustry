@@ -61,7 +61,8 @@ public final class StormMelee {
         Vec3 contact = packet.contact();
         if (!Double.isFinite(contact.x) || !Double.isFinite(contact.y) || !Double.isFinite(contact.z)) return null;
         if (!attempts.claim(level.getGameTime(), packet.attackSeq())) return null;
-        Allay proxy = attempts.proxy(player, contact, data.hpOf(member));
+        var spellMember = AllayStormManager.meleeSpellMember(level, data, member, contact);
+        Allay proxy = spellMember == null ? attempts.proxy(player, contact, data.hpOf(member)) : spellMember;
         if (!CommonHooks.onPlayerAttackTarget(player, proxy) || !proxy.isAttackable() || proxy.skipAttackInteraction(player)) return null;
         ItemStack weapon = player.getWeaponItem();
         var source = player.damageSources().playerAttack(player);
@@ -85,9 +86,14 @@ public final class StormMelee {
         if (!Float.isFinite(damage) || damage <= 0 || !Float.isFinite(strength) || strength < 0) return null;
         float yaw = player.getYRot() * Mth.DEG_TO_RAD;
         float kbX = Mth.sin(yaw) * strength, kbZ = -Mth.cos(yaw) * strength;
+        if (spellMember != null) {
+            damage = spellMember.hurtFromMelee(source, damage);
+            if (damage <= 0) { player.resetAttackStrengthTicker(); return null; }
+        }
         float dealt = AllayStormManager.applyMemberDamage(data, member, damage);
         boolean died = data.dead.get(member);
         proxy.setHealth(died ? 0 : data.hpOf(member));
+        if (died && spellMember != null) spellMember.finishDeathReactions();
         if (strength > 0) {
             player.setDeltaMovement(player.getDeltaMovement().multiply(.6, 1, .6));
             player.setSprinting(false);

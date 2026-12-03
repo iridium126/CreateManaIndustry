@@ -3,6 +3,8 @@ layout(std430,binding=1) buffer Pool {vec4 data[];} pool;
 layout(std430,binding=3) readonly buffer Counter {uint live;} counter;
 layout(std430,binding=5) readonly buffer Emitters {vec4 u[];} emitters;
 layout(std430,binding=28) buffer State {uint words[];} state;
+layout(std430,binding=BIND_CORRECTION) readonly buffer StormPartitions {vec4 c[];} correction;
+#pragma cmi_include chunks/storm_partition_table.glsl
 uniform float uTimeSec;
 uniform uint uStormFrame;
 uniform bool uStarfallEnabled;
@@ -22,7 +24,11 @@ float cmiExitDistance(vec3 origin,vec3 direction,float limit){
  for(int step=1;step<=steps;step++){
   float distance=min(float(step)*.25,limit);CmiStormBody body=cmiStormBody(origin+direction*distance);
   if(!body.complete){unknownExit=true;return 0.;}
-  if(!body.occupied)return distance;
+  if(!body.occupied){
+   vec3 candidate=origin+direction*distance;
+   if(uStormPartitions!=0&&length(cmiPartitionMove(origin,candidate,cmiStormBodyScale,uStormPartitions)-candidate)>.0001)return 0.;
+   return distance;
+  }
  }
  return 0.;
 }
@@ -42,6 +48,7 @@ void main(){
    if(row>0u&&row<=min(counter.live,uint(pool.data.length())/4u)&&(CMI_STATE(state,extra+15u)&0x7fffffffu)==uStormFrame){
     uint at=(row-1u)*4u;vec4 particle=pool.data[at],life=pool.data[at+3u];uint emitter=floatBitsToUint(life.w);
     if(cmiStarMember(particle.w)==member&&life.y>0.&&emitter*VEC4_PER_EMITTER+18u<uint(emitters.u.length())&&emitters.u[emitter*VEC4_PER_EMITTER+18u].x>.5){
+     cmiStormBodyScale=max(.0625,pool.data[at+2u].x);
      CmiStormBody initial=cmiStormBody(particle.xyz);
      if(initial.occupied){jobValid=1u;bodyComplete=initial.complete?1u:0u;hasUnknown=initial.complete?0u:1u;memberIndex=member;outputIndex=at;origin=particle.xyz;CMI_STATE(state,extra+3u)=floatBitsToUint(uTimeSec+.1);}
      else cmiDepenClear(member);
@@ -50,14 +57,16 @@ void main(){
   }
  }
  memoryBarrierBuffer();barrier();if(jobValid==0u)return;
+ cmiStormBodyScale=max(.0625,pool.data[outputIndex+2u].x);
  float distance=0.;vec3 direction=vec3(0);
  if(bodyComplete!=0u&&lane<6u){
   int axis=int(lane/2u);float sign=(lane&1u)==0u?-1.:1.;direction[axis]=sign;
-  ivec3 lo=ivec3(floor(origin+vec3(-.17499,.00001,-.17499))),hi=ivec3(floor(origin+vec3(.17499,.59999,.17499)));
+  ivec3 lo=ivec3(floor(origin+vec3(-.17499,.00001,-.17499)*cmiStormBodyScale)),
+        hi=ivec3(floor(origin+vec3(.17499,.59999,.17499)*cmiStormBodyScale));
   float push=0.;
   for(int x=lo.x;x<=hi.x;x++)for(int y=lo.y;y<=hi.y;y++)for(int z=lo.z;z<=hi.z;z++){
    ivec3 cell=ivec3(x,y,z);int page=cmiStormLookupPage(cell>>4);if(!cmiStormSolidInPage(cell,page))continue;
-   float lower=axis==1?0.:-.175,upper=axis==1?.6:.175;
+   float lower=(axis==1?0.:-.175)*cmiStormBodyScale,upper=(axis==1?.6:.175)*cmiStormBodyScale;
    float candidate=sign>0.?float(cell[axis]+1)-origin[axis]-lower+.00002:origin[axis]+upper-float(cell[axis])+.00002;
    push=max(push,candidate);
   }

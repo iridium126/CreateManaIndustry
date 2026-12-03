@@ -7,6 +7,7 @@ import com.iridium126.createmanaindustry.compat.trickster.blunder.PotionBlunder;
 import com.iridium126.createmanaindustry.compat.trickster.casting.CastChains;
 import com.iridium126.createmanaindustry.compat.trickster.casting.ChainState;
 import com.iridium126.createmanaindustry.compat.trickster.fragment.PotionFragment;
+import com.iridium126.createmanaindustry.content.allaystorm.StormMemberProxy;
 import dev.enjarai.trickster.spell.*;
 import dev.enjarai.trickster.spell.exception.blunder.*;
 import dev.enjarai.trickster.spell.fragment.*;
@@ -36,9 +37,14 @@ public final class TinctureShapingTrick extends GreatTrick {
         PotionFragment before = original == null ? null : PotionFragment.fromEffect(original);
         try (var receipt = BatteryAnima.reserve(player, animaCost()).orElseThrow(() -> new GreatTricks.AnimaBlunder(animaCost()))) {
             // Do not interpret false as unchanged: vanilla can alter only the hidden effect chain.
-            living.addEffect(effect, player);
-            var applied = living.getEffect(effect.getEffect());
-            if (applied == null || Objects.equals(before, PotionFragment.fromEffect(applied)))
+            java.util.function.Supplier<Boolean> apply = () -> {
+                living.addEffect(effect, player);
+                var applied = living.getEffect(effect.getEffect());
+                return applied != null && !Objects.equals(before, PotionFragment.fromEffect(applied));
+            };
+            boolean changed = living instanceof StormMemberProxy member
+                    ? member.changeMember(player.getUUID(), apply) : apply.get();
+            if (!changed)
                 throw new PotionBlunder("unchanged");
             receipt.commit();
         }

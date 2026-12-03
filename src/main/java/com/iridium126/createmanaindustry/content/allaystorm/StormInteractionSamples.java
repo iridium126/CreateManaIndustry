@@ -26,7 +26,7 @@ import java.util.function.IntPredicate;
 
 /** Per-dimension, server-thread interaction snapshots and request budget. */
 final class StormInteractionSamples {
-    static final int EXACT = 0, PROJECTILE = 1, WARM = 2;
+    static final int EXACT = 0, PROJECTILE = 1, TRACKED = 2, WARM = 3;
     static final int MAX_AGE = 6;
     private static final int MAX_QUEUED = 256;
     private static final int MEMBER_BITS = 17;
@@ -51,7 +51,18 @@ final class StormInteractionSamples {
     }
 
     private record Entry(Sample sample, long tick) {}
-    private record Demand(UUID user, AABB bounds, int priority) {}
+    private record Demand(UUID user, AABB bounds, int member, int priority) {}
+    private record Batch(List<AABB> regions, List<Integer> members) {
+        Batch() { this(new ArrayList<>(), new ArrayList<>()); }
+        boolean add(Demand demand) {
+            if (demand.bounds == null) {
+                if (members.contains(demand.member)) return false;
+                return members.add(demand.member);
+            }
+            if (regions.contains(demand.bounds)) return false;
+            return regions.add(demand.bounds);
+        }
+    }
     private record Pending(Request request, long issuedAt, long motionRevision) {}
 
     private static final class Source {
@@ -138,8 +149,20 @@ final class StormInteractionSamples {
     }
 
     void demand(UUID user, AABB bounds, int priority) {
-        if (!finite(bounds) || demands.size() >= MAX_QUEUED && priority != EXACT) return;
-        var demand = new Demand(user, bounds, priority);
+        if (finite(bounds)) queue(new Demand(user, bounds, -1, priority));
+    }
+
+    void demand(UUID user, int member) {
+        demand(user, member, EXACT);
+    }
+
+    void demand(UUID user, int member, int priority) {
+        queue(new Demand(user, null, member, priority));
+    }
+
+    private void queue(Demand demand) {
+        int priority = demand.priority;
+        if (demands.size() >= MAX_QUEUED && priority != EXACT) return;
         if (demands.contains(demand)) return;
         if (demands.size() >= MAX_QUEUED) {
             Demand evict = null;
@@ -154,7 +177,7 @@ final class StormInteractionSamples {
         if (identity == null || lastBatch != Long.MIN_VALUE && now - lastBatch < 2) return;
         lastBatch = now;
         sources.values().forEach(s -> s.expire(now));
-        var groups = new java.util.LinkedHashMap<UUID, List<AABB>>();
+        var groups = new java.util.LinkedHashMap<UUID, Batch>();
         int count = 0;
         var ordered = demands.stream().sorted(Comparator.comparingInt(Demand::priority)).toList();
         for (var demand : ordered) {
@@ -162,17 +185,14 @@ final class StormInteractionSamples {
             UUID id = source(demand.user);
             if (id == null) continue;
             demands.remove(demand);
-            var regions = groups.computeIfAbsent(id, ignored -> new ArrayList<>());
-            if (!regions.contains(demand.bounds)) {
-                regions.add(demand.bounds);
-                count++;
-            }
+            if (groups.computeIfAbsent(id, ignored -> new Batch()).add(demand)) count++;
         }
-        demands.removeIf(demand -> demand.priority != EXACT);
+        demands.removeIf(demand -> demand.priority == WARM || demand.priority == PROJECTILE);
         if (count == 0) return;
         int perRegion = StormInteractionPackets.MAX_RECORDS / count;
         for (var group : groups.entrySet()) {
-            var request = new Request(identity, ++sequence, perRegion, List.copyOf(group.getValue()));
+            var batch = group.getValue();
+            var request = new Request(identity, ++sequence, perRegion, List.copyOf(batch.regions), List.copyOf(batch.members));
             sources.get(group.getKey()).pending.put(request.sequence(), new Pending(request, now, motionRevision));
             send.accept(group.getKey(), request);
         }
@@ -191,7 +211,8 @@ final class StormInteractionSamples {
         for (var sample : response.records()) {
             if (!alive.test(sample.member()) || !finite(sample.position()) || !finite(sample.velocity())
                     || sample.velocity().lengthSqr() > 256 * 256
-                    || pending.request.regions().stream().noneMatch(box -> box.contains(sample.position()))) continue;
+                    || !pending.request.members().contains(sample.member())
+                        && pending.request.regions().stream().noneMatch(box -> box.contains(sample.position()))) continue;
             if (memberRevisions.get(sample.member()) > revision || !seen.add(sample.member())) continue;
             var existing = source.members.get(sample.member());
             if (existing == null || existing.tick <= response.tick()) source.put(sample, response.tick());
@@ -264,6 +285,15 @@ final class StormInteractionSamples {
     void death(int member) {
         for (var source : sources.values()) source.remove(member);
         memberRevisions.remove(member);
+        demands.removeIf(demand -> demand.member == member);
+    }
+
+    long deactivate(int member) {
+        for (var source : sources.values()) source.remove(member);
+        long revision = ++motionRevision;
+        memberRevisions.put(member, revision);
+        demands.removeIf(demand -> demand.member == member);
+        return revision;
     }
 
     private static void collect(Entry entry, AABB bounds, long now, List<Sample> out) {

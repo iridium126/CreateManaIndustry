@@ -14,9 +14,13 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 /** Visual-only subscription. Optional sample and death fields avoid idle/per-member traffic. */
 public record StormLodPacket(StormIdentity identity, long subscription, int action, int limit, StormVisualDefinition definition,
-        StormCenterSample previous, StormCenterSample current, BitSet deaths) implements CustomPacketPayload {
+        StormCenterSample previous, StormCenterSample current, BitSet deaths, BitSet restored) implements CustomPacketPayload {
     public static final int INIT=0, UPDATE=1, REMOVE=2;
-    public StormLodPacket { deaths=(BitSet)deaths.clone(); }
+    public StormLodPacket { deaths=(BitSet)deaths.clone(); restored=(BitSet)restored.clone(); }
+    public StormLodPacket(StormIdentity identity, long subscription, int action, int limit, StormVisualDefinition definition,
+            StormCenterSample previous, StormCenterSample current, BitSet deaths) {
+        this(identity, subscription, action, limit, definition, previous, current, deaths, new BitSet());
+    }
     public static final Type<StormLodPacket> TYPE=new Type<>(ResourceLocation.fromNamespaceAndPath("createmanaindustry","storm_lod"));
     public static final StreamCodec<RegistryFriendlyByteBuf,StormLodPacket> STREAM_CODEC=StreamCodec.of(StormLodPacket::write,StormLodPacket::read);
     private static final ClientPayloadHandler<StormLodPacket> CLIENT=new ClientPayloadHandler<>();
@@ -26,6 +30,7 @@ public record StormLodPacket(StormIdentity identity, long subscription, int acti
         if(p.action==INIT){b.writeVarInt(p.limit);p.definition.write(b);p.previous.write(b);}
         b.writeBoolean(p.current!=null);if(p.current!=null)p.current.write(b);
         StormLodMask.write(b,p.deaths);
+        StormLodMask.write(b,p.restored);
     }
     private static StormLodPacket read(RegistryFriendlyByteBuf b){
         var id=new StormIdentity(b.readResourceLocation(),b.readLong());long subscription=b.readVarLong();
@@ -38,7 +43,7 @@ public record StormLodPacket(StormIdentity identity, long subscription, int acti
         var current=b.readBoolean()?StormCenterSample.read(b):null;
         if(previous!=null&&!previous.valid()||current!=null&&!current.valid())throw new IllegalArgumentException("Invalid LOD sample");
         if(action==INIT&&(current==null||previous.tick()>current.tick()))throw new IllegalArgumentException("Invalid LOD initialization");
-        return new StormLodPacket(id,subscription,action,limit,definition,previous,current,StormLodMask.read(b));
+        return new StormLodPacket(id,subscription,action,limit,definition,previous,current,StormLodMask.read(b),StormLodMask.read(b));
     }
     public Type<? extends CustomPacketPayload> type(){return TYPE;}
     public static void installClientHandler(Consumer<StormLodPacket> handler){CLIENT.install(handler);}

@@ -83,7 +83,7 @@ inline void validateHeader(const StormTick& input,size_t bytes,unsigned capacity
         ||input.playerCount>CMI_RESOURCE_STORM_PLAYER_LIMIT||input.positionSnapshot>1u
         ||input.columnCaptureCount>CMI_RESOURCE_STORM_COLUMN_CAPTURE_LIMIT
         ||input.featherImpacts>1u
-        ||input.terrainEditBytes>CMI_RESOURCE_STORM_TERRAIN_EDIT_MAX_BYTES||input.editReserved
+        ||input.terrainEditBytes>CMI_RESOURCE_STORM_TERRAIN_EDIT_MAX_BYTES||input.partitionCount>input.controls
         ||input.movingBytes>CMI_RESOURCE_STORM_MOVING_PATCH_BYTES||input.movingActive>1u
         ||(!input.movingActive&&input.movingBytes)
         ||(input.positionSnapshot&&!input.playerCount)||(!(input.active&1u)&&(input.playerCount||input.columnCaptureCount))
@@ -109,6 +109,12 @@ inline void validatePayload(const StormTick& input,const unsigned char* commands
         StormControl op;std::memcpy(&op,commands+i*sizeof(op),sizeof(op));
         if(!op.identity||op.identity>input.identity||op.span==0||!vectorFinite(op.a)||!vectorFinite(op.b))
             throw std::runtime_error("Storm command has invalid identity or range");
+        if(i>=input.controls-input.partitionCount){
+            if(op.op!=CMI_RESOURCE_STORM_CONTROL_PARTITION||!(input.active&1u)||op.identity!=input.identity
+                ||!targetPointValid(op.a)||!targetPointValid(op.b)||op.a.x>op.b.x||op.a.y>op.b.y||op.a.z>op.b.z)
+                throw std::runtime_error("Invalid Storm partition");
+            continue;
+        }
         if(op.op==CMI_RESOURCE_STORM_CONTROL_LIFECYCLE){
             if(op.member||op.span!=1||op.scope||op.flags>1
                 ||(op.identity==input.identity&&op.flags!=(input.active&1u)))
@@ -139,9 +145,14 @@ inline void validatePayload(const StormTick& input,const unsigned char* commands
                 if(op.flags||op.span!=1||op.b.w<0.f)throw std::runtime_error("Invalid Storm correction");
                 break;
             case CMI_RESOURCE_STORM_CONTROL_INTERACTION_MOTION:
-                if(op.flags>1||op.span!=1||!targetPointValid(op.a)
+                if((op.flags>2&&op.flags!=5)||op.span!=1||!targetPointValid(op.a)
                     ||op.b.x*op.b.x+op.b.y*op.b.y+op.b.z*op.b.z>1024.01f)
                     throw std::runtime_error("Invalid Storm interaction motion");
+                break;
+            case CMI_RESOURCE_STORM_CONTROL_MEMBER_TRAITS:
+                if(op.span!=1||op.a.x<.0625f||op.a.x>8.f||op.a.y<0.f||op.a.y>1.f
+                    ||op.a.z<0.f||op.a.z>4.f||op.a.w<0.f||op.a.w>32.f)
+                    throw std::runtime_error("Invalid Storm member traits");
                 break;
             case CMI_RESOURCE_STORM_CONTROL_OUTER_START:
             case CMI_RESOURCE_STORM_CONTROL_OUTER_RELEASE:

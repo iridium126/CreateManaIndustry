@@ -27,6 +27,10 @@ public final class PartitionCollision {
     public static void put(Level level,Barrier barrier){LEVELS.computeIfAbsent(level,k->new LinkedHashMap<>()).put(barrier.id,barrier);}
     public static void remove(Level level,UUID id){var map=LEVELS.get(level);if(map!=null)map.remove(id);}
     public static void clear(Level level){LEVELS.remove(level);}
+    public static List<PartitionBounds> stormBounds(Level level) {
+        if (level == null || ServerConfig.partitionMovementExemptEntities.contains("minecraft:allay")) return List.of();
+        return barriers(level).stream().map(barrier -> barrier.bounds).toList();
+    }
     public static void joined(Entity entity){for(var b:barriers(entity.level()))if(straddles(b.bounds,groupBox(entity)))b.escaping.add(entity.getUUID());}
     public static boolean exempt(Entity e) {
         if(e.noPhysics||e instanceof Player p&&p.isSpectator())return true;

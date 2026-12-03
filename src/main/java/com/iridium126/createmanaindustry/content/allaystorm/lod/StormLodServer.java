@@ -27,6 +27,7 @@ public final class StormLodServer {
         final StormCenterTimeline centers=new StormCenterTimeline();
         final Map<UUID,Observer> recipients=new HashMap<>();
         final BitSet deaths=new BitSet();
+        final BitSet restored=new BitSet();
         StormIdentity identity;
         long delivered=Long.MIN_VALUE;
     }
@@ -37,7 +38,20 @@ public final class StormLodServer {
         if(s.identity!=null&&!s.identity.equals(packet.identity())){stop(level);s=LEVELS.computeIfAbsent(level,k->new State());}
         s.identity=packet.identity();s.centers.offer(s.identity,packet.sample());
     }
-    public static void death(ServerLevel level,int member){var s=LEVELS.get(level);if(s!=null&&member>=0&&member<AllayStormData.MAX_COUNT)s.deaths.set(member);}
+    public static void death(ServerLevel level,int member){
+        var s=LEVELS.get(level);
+        if(s!=null&&member>=0&&member<AllayStormData.MAX_COUNT){
+            s.deaths.set(member);
+            s.restored.clear(member);
+        }
+    }
+    public static void restored(ServerLevel level,int member){
+        var s=LEVELS.get(level);
+        if(s!=null&&member>=0&&member<AllayStormData.MAX_COUNT){
+            s.deaths.clear(member);
+            s.restored.set(member);
+        }
+    }
     @SubscribeEvent(priority=EventPriority.LOWEST)
     public static void tick(LevelTickEvent.Post e){
         if(!(e.getLevel() instanceof ServerLevel level))return;
@@ -61,12 +75,12 @@ public final class StormLodServer {
                 PacketDistributor.sendToPlayer(p,new StormLodPacket(s.identity,observer.subscription(),StormLodPacket.INIT,limit,StormVisualDefinition.of(data),s.centers.previous(),current,data.dead));
             }else if(!AllayStormManager.fullObserver(level,id)){
                 boolean supplied=com.iridium126.createmanaindustry.content.allaystorm.rift.StormRiftServer.centerObserver(level,id);
-                if(update&&!supplied||!s.deaths.isEmpty())
-                    PacketDistributor.sendToPlayer(p,new StormLodPacket(s.identity,observer.subscription(),StormLodPacket.UPDATE,0,null,null,update&&!supplied?current:null,s.deaths));
+                if(update&&!supplied||!s.deaths.isEmpty()||!s.restored.isEmpty())
+                    PacketDistributor.sendToPlayer(p,new StormLodPacket(s.identity,observer.subscription(),StormLodPacket.UPDATE,0,null,null,update&&!supplied?current:null,s.deaths,s.restored));
             }
             s.recipients.put(id,observer);
         }
-        s.recipients.keySet().retainAll(present);s.deaths.clear();s.delivered=current.tick();
+        s.recipients.keySet().retainAll(present);s.deaths.clear();s.restored.clear();s.delivered=current.tick();
     }
     private static StormLodPacket remove(StormIdentity id,long subscription){return new StormLodPacket(id,subscription,StormLodPacket.REMOVE,0,null,null,null,new BitSet());}
     public static void stop(ServerLevel level){

@@ -19,7 +19,7 @@ struct StormTick {
     uint32_t playerCount, positionSnapshot, columnCaptureCount, featherImpacts;
     uint4 columnCaptures[CMI_RESOURCE_STORM_COLUMN_CAPTURE_LIMIT];
     uint64_t terrainBaseRevision, terrainRevision;
-    uint32_t terrainEditBytes, movingBytes, movingActive, editReserved;
+    uint32_t terrainEditBytes, movingBytes, movingActive, partitionCount;
 };
 struct StormControl {
     uint32_t op, member, span, flags;
@@ -199,6 +199,7 @@ struct StormStepMember {
     float damageLight;
     float4 outerTarget, spatialSteering;
     uint32_t outerCycle, outerState;
+    float4 spellTraits;
 };
 static_assert(offsetof(StormTick,terrainBaseRevision)==CMI_RESOURCE_STORM_TERRAIN_REVISION_OFFSET);
 static_assert(sizeof(StormTick) == CMI_RESOURCE_STORM_TICK_HEADER_BYTES);

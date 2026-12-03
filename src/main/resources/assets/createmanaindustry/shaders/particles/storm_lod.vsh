@@ -11,6 +11,7 @@ flat out float vHex;
 flat out float vSeg;
 flat out vec3 vNormalView;
 flat out float vOverlay;
+flat out int vStormTraits;
 void main(){
     uint id=order[(cmi_LodPass==1?0u:131072u)+uint(gl_InstanceID)].x;
     uint vb=uint(gl_VertexID)*MODEL_VERTEX_FLOATS;
@@ -19,5 +20,5 @@ void main(){
     vec3 vertex,normal;
     cmiLodVertex(records[id*2u],records[id*2u+1u],local,uv,part,axis,vertex,normal,vUv);
     gl_Position=ProjMat*ModelViewMat*vec4(vertex,1);
-    vNormalView=mat3(ModelViewMat)*normal;vColor=vec3(1);vDist=length(records[id*2u].xyz);vSeg=0.;vOverlay=0.;vAlpha=1.;vHex=0.;
+    vNormalView=mat3(ModelViewMat)*normal;vColor=vec3(1);vDist=length(records[id*2u].xyz);vSeg=0.;vOverlay=0.;vAlpha=1.;vHex=0.;vStormTraits=0;
 }

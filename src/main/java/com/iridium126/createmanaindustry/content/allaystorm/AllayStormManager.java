@@ -192,6 +192,13 @@ public final class AllayStormManager {
         double growthAcc;
         final Map<UUID, Track> tracks = new HashMap<>();
         final StormInteractionSamples interactions = new StormInteractionSamples();
+        final it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<StormMemberProxy> spellMembers =
+                new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
+        long traitRevision;
+        final it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<StormInteractionPackets.Status> memberTraits =
+                new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
+        final it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<StormInteractionPackets.Motion> recentRestores =
+                new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
         /** Live major attacks (<= MAX_WAVES, one per kind and target). */
         final List<Wave> waves = new ArrayList<>();
         final StormAttackDraw draw=new StormAttackDraw();
@@ -290,6 +297,9 @@ public final class AllayStormManager {
         Runtime rt = runtime(level);
         if (!data.active) {
             rt.interactions.reset(null);
+            rt.spellMembers.clear();
+            rt.memberTraits.clear();
+            rt.recentRestores.clear();
             rt.geodes.tick(data, Vec3.ZERO, List.of(), Set.of(), rt.waveReserved, (member, point, margin) -> {},
                     rt.rings, () -> nextAttackId(rt), frame -> broadcastGeode(level, frame));
             com.iridium126.createmanaindustry.content.allaystorm.rift.StormRiftServer.stop(level);
@@ -332,6 +342,8 @@ public final class AllayStormManager {
             if (track.gpuReadyUntil >= interactionTick) gpuClients.add(player.getUUID());
         }
         rt.interactions.active(gpuClients, authority);
+        if (!rt.recentRestores.isEmpty()) rt.recentRestores.values().removeIf(command -> interactionTick - command.tick() > 40);
+        tickSpellMembers(level, rt, data);
         for (var player : columnPlayers) if (gpuClients.contains(player.getUUID()) && player.isAlive() && !player.isSpectator())
             rt.interactions.demand(player.getUUID(), new AABB(player.position(), player.position()).inflate(32), StormInteractionSamples.WARM);
         rt.interactions.dispatch(level.getGameTime(), (id, request) -> {
@@ -726,15 +738,23 @@ public final class AllayStormManager {
         if (data.hp.isEmpty())
             return;
         boolean changed = false;
+        var state = runtime(level).spellMembers;
         var it = data.hp.int2FloatEntrySet().iterator();
         while (it.hasNext()) {
             var e = it.next();
             float hp = e.getFloatValue() + 0.1f;
-            if (hp >= AllayStormData.MAX_HP) {
+            if (data.dead.get(e.getIntKey())) {
+                it.remove();
+                changed = true;
+                continue;
+            }
+            var carrier = state.get(e.getIntKey());
+            float maxHealth = carrier == null ? AllayStormData.MAX_HP : carrier.getMaxHealth();
+            if (hp >= maxHealth && maxHealth == AllayStormData.MAX_HP) {
                 it.remove();
                 changed = true;
             } else if (e.getFloatValue() != hp) {
-                e.setValue(hp);
+                e.setValue(Math.min(hp, maxHealth));
                 changed = true;
             }
         }
@@ -837,6 +857,8 @@ public final class AllayStormManager {
                 data.creationRadius, data.finalRadius, (float) data.growthPerSecond,
                 data.createdAtGameTime));
         var outerFlights=new java.util.ArrayList<>(rt.outer.flights());
+        for (var status : rt.memberTraits.values()) PacketDistributor.sendToPlayer(player, status);
+        for (var restore : rt.recentRestores.values()) PacketDistributor.sendToPlayer(player, restore);
         for(int offset=0;offset<outerFlights.size();offset+=1024)PacketDistributor.sendToPlayer(player,com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket.batch(level.dimension().location(),StormIdentity.of(level,data).epoch(),0,outerFlights.subList(offset,Math.min(offset+1024,outerFlights.size()))));
         for(var packet:rt.columns.snapshots()){rt.columnSnapshots.observe(packet.id(),player.getUUID());PacketDistributor.sendToPlayer(player,packet.resuming());PacketDistributor.sendToPlayer(player,new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(packet.dimension(),packet.epoch(),packet.id(),rt.columns.completed(packet.id())));}
         var rings=rt.rings.snapshot(StormIdentity.of(level,data),level.getGameTime());
@@ -1014,19 +1036,50 @@ public final class AllayStormManager {
         var data = interactionData(level);
         if (data == null || !live(data, sample.member())) return null;
         var member = new StormInteractionSamples.Member(StormIdentity.of(level, data), sample.member());
-        return new StormMemberProxy(level, member, sample, data.hpOf(sample.member()), combat);
+        var proxy = runtime(level).spellMembers.get(sample.member());
+        if (proxy != null && !proxy.member().equals(member)) {
+            runtime(level).spellMembers.remove(sample.member());
+            proxy = null;
+        }
+        if (proxy == null) {
+            proxy = new StormMemberProxy(level, member, sample, data.hpOf(sample.member()), combat);
+            var saved = data.spellState.get(sample.member());
+            if (saved == null) return proxy;
+            proxy.load(saved);
+            runtime(level).spellMembers.put(sample.member(), proxy);
+        }
+        proxy.updateSample(sample, data.hpOf(sample.member()), combat);
+        return proxy;
     }
 
     static StormMemberProxy resolveInteractionMember(ServerLevel level, UUID source, UUID id) {
+        return resolveInteractionMember(level, source, id, StormInteractionSamples.EXACT);
+    }
+
+    static StormMemberProxy resolveInteractionMember(ServerLevel level, UUID source, UUID id, int priority) {
+        var member = interactionMember(level, id);
+        if (member == null) return null;
+        var rt = runtime(level);
+        rt.interactions.demand(source, member.index(), priority);
+        var sample = rt.interactions.get(source, member.index(), level.getGameTime());
+        if (sample == null) return null;
+        var proxy = interactionProxy(level, sample, false);
+        proxy.rememberSource(source);
+        return proxy;
+    }
+
+    static StormInteractionSamples.Member interactionMember(ServerLevel level, UUID id) {
         var data = interactionData(level);
         if (data == null) return null;
         var member = StormInteractionSamples.Member.decode(StormIdentity.of(level, data), id);
-        if (member == null || !live(data, member.index())) return null;
-        var sample = runtime(level).interactions.get(source, member.index(), level.getGameTime());
-        return sample == null ? null : new StormMemberProxy(level, member, sample, data.hpOf(member.index()), false);
+        return member != null && live(data, member.index()) ? member : null;
     }
 
     static void interactionDamage(StormMemberProxy proxy, float damage, DamageSource source) {
+        interactionDamage(proxy, damage, source, true);
+    }
+
+    private static void interactionDamage(StormMemberProxy proxy, float damage, DamageSource source, boolean reactions) {
         if (!(damage > 0) || !Float.isFinite(damage)) return;
         var level = (ServerLevel) proxy.level();
         var member = proxy.member();
@@ -1038,8 +1091,87 @@ public final class AllayStormManager {
         var block = BlockPos.containing(position);
         float light = level.getBrightness(LightLayer.BLOCK, block) + 16 * level.getBrightness(LightLayer.SKY, block);
         var attacker = source.getEntity();
+        boolean died = data.dead.get(member.index());
         publishMemberDamage(level, runtime(level), member.storm(), member.index(), dealt, 0, 0, light,
-                data.dead.get(member.index()), attacker == null ? -1 : attacker.getId(), false, false, 0, position);
+                died, attacker == null ? -1 : attacker.getId(), false, false, 0, position);
+        if (died && reactions) proxy.finishDeathReactions();
+    }
+
+    static void commitSpellState(StormMemberProxy proxy, DamageSource source) {
+        var level = (ServerLevel) proxy.level();
+        var member = proxy.member();
+        if (!live(level, member)) return;
+        var data = level.getData(CMIAttachments.STORM_DATA.get());
+        int index = member.index();
+        float oldHealth = data.hpOf(index);
+        float health = proxy.getHealth();
+        if (health < oldHealth) {
+            interactionDamage(proxy, oldHealth - health, source == null ? proxy.damageSources().magic() : source);
+            if (!live(level, member)) return;
+        } else if (health != oldHealth) {
+            if (health == AllayStormData.MAX_HP) data.hp.remove(index);
+            else data.hp.put(index, health);
+        }
+        runtime(level).spellMembers.put(index, proxy);
+        data.spellState.put(index, proxy.spellState());
+        level.setData(CMIAttachments.STORM_DATA.get(), data);
+        syncTraits(level, proxy);
+    }
+
+    private static void syncTraits(ServerLevel level, StormMemberProxy proxy) {
+        var rt = runtime(level);
+        int index = proxy.member().index();
+        var traits = proxy.traits();
+        var previous = rt.memberTraits.get(index);
+        if (traits.equals(previous == null ? StormInteractionPackets.Traits.NORMAL : previous.traits())) return;
+        var packet = new StormInteractionPackets.Status(proxy.member().storm(), ++rt.traitRevision, index, traits);
+        if (traits.equals(StormInteractionPackets.Traits.NORMAL)) rt.memberTraits.remove(index);
+        else rt.memberTraits.put(index, packet);
+        for (var player : level.players()) {
+            var track = rt.tracks.get(player.getUUID());
+            if (track != null && track.active) PacketDistributor.sendToPlayer(player, packet);
+        }
+    }
+
+    static float interactionScale(ServerLevel level, int member) {
+        var traits = runtime(level).memberTraits.get(member);
+        return traits == null ? 1 : traits.traits().scale();
+    }
+
+    static boolean hasModifiedMembers(ServerLevel level) {
+        var rt = RUNTIMES.get(level.dimension());
+        return rt != null && !rt.memberTraits.isEmpty();
+    }
+
+    private static void tickSpellMembers(ServerLevel level, Runtime rt, AllayStormData data) {
+        if (data.spellState.isEmpty()) return;
+        long now = level.getGameTime();
+        for (int index : data.spellState.keySet().toIntArray()) {
+            var proxy = rt.spellMembers.get(index);
+            UUID source = proxy == null ? null : proxy.stateSource();
+            rt.interactions.demand(source, index, StormInteractionSamples.TRACKED);
+            var sample = rt.interactions.get(source, index, now);
+            if (sample != null) proxy = interactionProxy(level, sample, false);
+            else if (proxy == null) {
+                var pose = data.spellState.get(index).getList("Pos", net.minecraft.nbt.Tag.TAG_DOUBLE);
+                if (pose.size() != 3) continue;
+                proxy = interactionProxy(level, new StormInteractionPackets.Sample(index,
+                        new Vec3(pose.getDouble(0), pose.getDouble(1), pose.getDouble(2)), Vec3.ZERO), false);
+            }
+            if (proxy != null) {
+                proxy.setHealth(data.hpOf(index));
+                proxy.tickMemberEffects(sample != null);
+                if (proxy.memberAlive() && !proxy.hasSpellState()) {
+                    rt.spellMembers.remove(index);
+                    data.spellState.remove(index);
+                }
+            }
+        }
+    }
+
+    static StormMemberProxy meleeSpellMember(ServerLevel level, AllayStormData data, int index, Vec3 contact) {
+        if (!data.spellState.containsKey(index)) return null;
+        return interactionProxy(level, new StormInteractionPackets.Sample(index, contact, Vec3.ZERO), true);
     }
 
     static boolean consumeInteractionMember(StormMemberProxy proxy, BooleanSupplier replace) {
@@ -1050,7 +1182,7 @@ public final class AllayStormManager {
         try {
             if (!replace.getAsBoolean()) return false;
             var data = level.getData(CMIAttachments.STORM_DATA.get());
-            interactionDamage(proxy, data.hpOf(member), proxy.damageSources().generic());
+            interactionDamage(proxy, data.hpOf(member), proxy.damageSources().generic(), false);
             return true;
         } finally {
             samples.endConsumption(member);
@@ -1061,6 +1193,8 @@ public final class AllayStormManager {
         var level = (ServerLevel) proxy.level();
         var member = proxy.member();
         if (!live(level, member) || !StormInteractionSamples.finite(position) || !StormInteractionSamples.finite(velocity))
+            return false;
+        if (teleport && !com.iridium126.createmanaindustry.compat.trickster.partition.PartitionCollision.teleportAllowed(proxy, position))
             return false;
         var rt = runtime(level);
         if (!teleport) {
@@ -1075,17 +1209,111 @@ public final class AllayStormManager {
         long revision = rt.interactions.override(sample, level.getGameTime(), teleport);
         rt.interactions.demand(source, new AABB(position, position).inflate(2), StormInteractionSamples.EXACT);
         var command = new StormInteractionPackets.Motion(member.storm(), revision, level.getGameTime(), sample, teleport);
+        var restore = rt.recentRestores.get(member.index());
+        if (restore != null) {
+            var restored = teleport ? sample : new StormInteractionPackets.Sample(member.index(), restore.sample().position(), velocity);
+            rt.recentRestores.put(member.index(), new StormInteractionPackets.Motion(member.storm(), revision, restore.tick(),
+                    restored, true, StormInteractionPackets.Motion.RESTORE));
+        }
+        broadcastInteractionMotion(level, rt, command);
+        return true;
+    }
+
+    private static void broadcastInteractionMotion(ServerLevel level, Runtime rt, StormInteractionPackets.Motion command) {
         for (var player : level.players()) {
             var track = rt.tracks.get(player.getUUID());
             if (track != null && track.active) PacketDistributor.sendToPlayer(player, command);
         }
+    }
+
+    static boolean removeInteractionMember(StormMemberProxy proxy, boolean paused) {
+        var level = (ServerLevel) proxy.level();
+        var member = proxy.member();
+        var data = interactionData(level);
+        if (data == null || !live(level, member)) return false;
+        var rt = runtime(level);
+        int index = member.index();
+        data.dead.set(index);
+        data.paused.set(index, paused);
+        data.hp.remove(index);
+        retireDeadMember(level, rt, index);
+        long revision = rt.interactions.deactivate(index);
+        var sample = new StormInteractionPackets.Sample(index, proxy.position(), Vec3.ZERO);
+        broadcastInteractionMotion(level, rt, new StormInteractionPackets.Motion(member.storm(), revision,
+                level.getGameTime(), sample, false, StormInteractionPackets.Motion.REMOVE));
+        level.setData(CMIAttachments.STORM_DATA.get(), data);
         return true;
+    }
+
+    static boolean pausedInteractionMember(ServerLevel level, UUID id) {
+        var data = interactionData(level);
+        if (data == null) return false;
+        var member = StormInteractionSamples.Member.decode(StormIdentity.of(level, data), id);
+        return member != null && member.index() < data.count && data.paused.get(member.index());
+    }
+
+    static void finishStorageTransfer(ServerLevel level, UUID id) {
+        if (!pausedInteractionMember(level, id)) return;
+        var data = interactionData(level);
+        var member = StormInteractionSamples.Member.decode(StormIdentity.of(level, data), id);
+        data.paused.clear(member.index());
+        level.setData(CMIAttachments.STORM_DATA.get(), data);
+    }
+
+    static boolean restoreInteractionMember(ServerLevel level, UUID id, Vec3 position, net.minecraft.nbt.CompoundTag state) {
+        if (!pausedInteractionMember(level, id)) return false;
+        var data = interactionData(level);
+        var identity = StormIdentity.of(level, data);
+        var member = StormInteractionSamples.Member.decode(identity, id);
+        int index = member.index();
+        var sample = new StormInteractionPackets.Sample(index, position, Vec3.ZERO);
+        var proxy = new StormMemberProxy(level, member, sample, AllayStormData.MAX_HP, false);
+        proxy.load(state.copy());
+        proxy.setPos(position);
+        proxy.setDeltaMovement(Vec3.ZERO);
+        if (proxy.getHealth() <= 0) return false;
+        data.paused.clear(index);
+        data.dead.clear(index);
+        com.iridium126.createmanaindustry.content.allaystorm.lod.StormLodServer.restored(level,index);
+        data.hp.put(index, proxy.getHealth());
+        commitSpellState(proxy, null);
+        var rt = runtime(level);
+        long revision = rt.interactions.override(sample, level.getGameTime(), true);
+        var restore = new StormInteractionPackets.Motion(identity, revision, level.getGameTime(), sample, true,
+                StormInteractionPackets.Motion.RESTORE);
+        rt.recentRestores.put(index, restore);
+        broadcastInteractionMotion(level, rt, restore);
+        return true;
+    }
+
+    static boolean transferInteractionMember(StormMemberProxy proxy, ServerLevel destination, Vec3 position) {
+        var source = (ServerLevel) proxy.level();
+        var rt = runtime(source);
+        int index = proxy.member().index();
+        if (!StormInteractionSamples.finite(position) || !proxy.memberAlive() || !rt.interactions.beginConsumption(index)) return false;
+        try {
+            var block = BlockPos.containing(position);
+            if (destination.isOutsideBuildHeight(block) || !destination.hasChunkAt(block)
+                    || !destination.getWorldBorder().isWithinBounds(block)) return false;
+            var entity = StormMemberProxy.actualAllay(destination, proxy.getUUID(), position, proxy.capturedState());
+            if (!destination.noCollision(entity, entity.getBoundingBox())) return false;
+            if (!destination.addFreshEntity(entity)) return false;
+            if (removeInteractionMember(proxy, false)) return true;
+            entity.discard();
+            return false;
+        } finally {
+            rt.interactions.endConsumption(index);
+        }
     }
 
     private static void broadcastCompletion(ServerLevel level,Runtime rt,com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket packet){
         for(var entry:rt.tracks.entrySet())if(entry.getValue().active){var observer=level.getServer().getPlayerList().getPlayer(entry.getKey());if(observer!=null&&observer.serverLevel()==level)PacketDistributor.sendToPlayer(observer,packet);}
     }
     private static void retireDeadMember(ServerLevel level,Runtime rt,int member){
+        rt.spellMembers.remove(member);
+        rt.memberTraits.remove(member);
+        rt.recentRestores.remove(member);
+        level.getData(CMIAttachments.STORM_DATA.get()).spellState.remove(member);
         com.iridium126.createmanaindustry.content.allaystorm.lod.StormLodServer.death(level,member);
         releaseInteractionMember(level, rt, member);
     }
@@ -1437,11 +1665,16 @@ public final class AllayStormManager {
         if (data.active || !data.dead.isEmpty() || !data.hp.isEmpty()) {
             data.active = false;
             data.dead.clear();
+            data.paused.clear();
             data.hp.clear();
+            data.spellState.clear();
             level.setData(CMIAttachments.STORM_DATA.get(), data);
         }
         Runtime rt = runtime(level);
         rt.interactions.reset(null);
+        rt.spellMembers.clear();
+        rt.memberTraits.clear();
+        rt.recentRestores.clear();
         rt.navigation.reset();
         rt.terrain.clear();
         rt.columns.clear();
@@ -1499,7 +1732,9 @@ public final class AllayStormManager {
         dst.createdAtGameTime = src.createdAtGameTime;
         dst.riftOpenedAt=src.riftOpenedAt;
         dst.dead.clear();
+        dst.paused.clear();
         dst.hp.clear();
+        dst.spellState.clear();
     }
 
     private static Runtime runtime(ServerLevel level) {

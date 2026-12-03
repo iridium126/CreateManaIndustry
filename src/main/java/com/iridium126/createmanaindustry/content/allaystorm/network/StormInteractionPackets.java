@@ -22,6 +22,7 @@ public final class StormInteractionPackets {
     public static final int MAX_REGIONS = 16, MAX_RECORDS = 512;
     private static final ClientPayloadHandler<Request> REQUESTS = new ClientPayloadHandler<>();
     private static final ClientPayloadHandler<Motion> MOTION = new ClientPayloadHandler<>();
+    private static final ClientPayloadHandler<Status> STATUS = new ClientPayloadHandler<>();
 
     private StormInteractionPackets() {}
 
@@ -34,14 +35,19 @@ public final class StormInteractionPackets {
             if (ctx.player() instanceof ServerPlayer player) AllayStormManager.acceptInteractionSamples(player, p);
         }));
         registrar.playToClient(Motion.TYPE, Motion.CODEC, (p, ctx) -> ctx.enqueueWork(() -> MOTION.dispatch(p)));
+        registrar.playToClient(Status.TYPE, Status.CODEC, (p, ctx) -> ctx.enqueueWork(() -> STATUS.dispatch(p)));
     }
 
-    public static void installClient(Consumer<Request> requests, Consumer<Motion> motion) {
+    public static void installClient(Consumer<Request> requests, Consumer<Motion> motion, Consumer<Status> status) {
         REQUESTS.install(requests);
         MOTION.install(motion);
+        STATUS.install(status);
     }
 
-    public record Request(StormIdentity storm, long sequence, int perRegion, List<AABB> regions) implements CustomPacketPayload {
+    public record Request(StormIdentity storm, long sequence, int perRegion, List<AABB> regions, List<Integer> members) implements CustomPacketPayload {
+        public Request(StormIdentity storm, long sequence, int perRegion, List<AABB> regions) {
+            this(storm, sequence, perRegion, regions, List.of());
+        }
         public static final Type<Request> TYPE = typeOf("storm_interaction_request");
         public static final StreamCodec<RegistryFriendlyByteBuf, Request> CODEC = StreamCodec.of((b, p) -> {
             writeStorm(b, p.storm);
@@ -52,17 +58,24 @@ public final class StormInteractionPackets {
                 writeVec(b, new Vec3(region.minX, region.minY, region.minZ));
                 writeVec(b, new Vec3(region.maxX, region.maxY, region.maxZ));
             }
+            b.writeVarInt(p.members.size());
+            for (int member : p.members) b.writeVarInt(member);
         }, b -> {
             var storm = readStorm(b);
             long sequence = b.readVarLong();
             int perRegion = bounded(b, 1, MAX_RECORDS);
-            int size = bounded(b, 1, MAX_REGIONS);
-            if (size * perRegion > MAX_RECORDS) throw new DecoderException("Storm interaction request over budget");
+            int size = bounded(b, 0, MAX_REGIONS);
             var regions = new ArrayList<AABB>(size);
             for (int i = 0; i < size; i++) regions.add(new AABB(readVec(b), readVec(b)));
-            return new Request(storm, sequence, perRegion, List.copyOf(regions));
+            int memberCount = bounded(b, 0, MAX_REGIONS - size);
+            if (size + memberCount == 0 || (size + memberCount) * perRegion > MAX_RECORDS)
+                throw new DecoderException("Storm interaction request over budget");
+            var members = new ArrayList<Integer>(memberCount);
+            for (int i = 0; i < memberCount; i++) members.add(bounded(b, 0, 131071));
+            return new Request(storm, sequence, perRegion, List.copyOf(regions), List.copyOf(members));
         });
-        public int limit() { return perRegion * regions.size(); }
+        public int slots() { return regions.size() + members.size(); }
+        public int limit() { return perRegion * regions.size() + members.size(); }
         @Override public Type<Request> type() { return TYPE; }
     }
 
@@ -74,6 +87,35 @@ public final class StormInteractionPackets {
     }
 
     public record Sample(int member, Vec3 position, Vec3 velocity) {}
+
+    public record Traits(float scale, float weight, float speed, float lift, int flags) {
+        public static final Traits NORMAL = new Traits(1, 1, 1, 0, 0);
+        public static final int INVISIBLE = 1, GLOWING = 2;
+    }
+
+    public record Status(StormIdentity storm, long revision, int member, Traits traits) implements CustomPacketPayload {
+        public static final Type<Status> TYPE = typeOf("storm_member_status");
+        public static final StreamCodec<RegistryFriendlyByteBuf, Status> CODEC = StreamCodec.of((b, p) -> {
+            writeStorm(b, p.storm);
+            b.writeVarLong(p.revision);
+            b.writeVarInt(p.member);
+            b.writeFloat(p.traits.scale);
+            b.writeFloat(p.traits.weight);
+            b.writeFloat(p.traits.speed);
+            b.writeFloat(p.traits.lift);
+            b.writeByte(p.traits.flags);
+        }, b -> {
+            var storm = readStorm(b);
+            long revision = b.readVarLong();
+            int member = bounded(b, 0, 131071);
+            var traits = new Traits(b.readFloat(), b.readFloat(), b.readFloat(), b.readFloat(), b.readUnsignedByte());
+            if (!Float.isFinite(traits.scale) || !Float.isFinite(traits.weight)
+                    || !Float.isFinite(traits.speed) || !Float.isFinite(traits.lift))
+                throw new DecoderException("Non-finite storm member status");
+            return new Status(storm, revision, member, traits);
+        });
+        @Override public Type<Status> type() { return TYPE; }
+    }
 
     public record Samples(StormIdentity storm, long sequence, long tick, long motionRevision, int completeRegions, List<Sample> records)
             implements CustomPacketPayload {
@@ -98,7 +140,12 @@ public final class StormInteractionPackets {
         @Override public Type<Samples> type() { return TYPE; }
     }
 
-    public record Motion(StormIdentity storm, long revision, long tick, Sample sample, boolean teleport) implements CustomPacketPayload {
+    public record Motion(StormIdentity storm, long revision, long tick, Sample sample, boolean teleport, int presence) implements CustomPacketPayload {
+        public static final int KEEP = 0, REMOVE = 1, RESTORE = 2;
+
+        public Motion(StormIdentity storm, long revision, long tick, Sample sample, boolean teleport) {
+            this(storm, revision, tick, sample, teleport, KEEP);
+        }
         public static final Type<Motion> TYPE = typeOf("storm_interaction_motion");
         public static final StreamCodec<RegistryFriendlyByteBuf, Motion> CODEC = StreamCodec.of((b, p) -> {
             writeStorm(b, p.storm);
@@ -106,7 +153,8 @@ public final class StormInteractionPackets {
             b.writeLong(p.tick);
             writeSample(b, p.sample);
             b.writeBoolean(p.teleport);
-        }, b -> new Motion(readStorm(b), b.readVarLong(), b.readLong(), readSample(b), b.readBoolean()));
+            b.writeVarInt(p.presence);
+        }, b -> new Motion(readStorm(b), b.readVarLong(), b.readLong(), readSample(b), b.readBoolean(), bounded(b, KEEP, RESTORE)));
         @Override public Type<Motion> type() { return TYPE; }
     }
 

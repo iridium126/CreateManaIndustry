@@ -21,6 +21,8 @@ layout(std430,binding=CMI_RESOURCE_STORM_PROJECTION_INPUT_BINDING) readonly buff
 layout(std430,binding=CMI_RESOURCE_STORM_PROJECTION_DISPATCH_BINDING) buffer NativeDispatch {uint groups,y,z;} nativeDispatch;
 layout(std430,binding=CMI_RESOURCE_STORM_PROJECTION_MAP_BINDING) buffer ProjectionMap {uvec4 rows[];} mapping;
 layout(std430,binding=BIND_MEMBERMAP) buffer Members {float rows[];} memberMap;
+layout(std430,binding=BIND_CORRECTION) readonly buffer StormTraits {vec4 c[];} correction;
+#pragma cmi_include chunks/storm_traits.glsl
 layout(std430,binding=CMI_RESOURCE_STORM_PROJECTION_STATE_READ_BINDING) readonly buffer PriorStormPose {uint words[];} priorPose;
 layout(std430,binding=CMI_RESOURCE_STORM_PROJECTION_STATE_WRITE_BINDING) writeonly buffer NextStormPose {uint words[];} nextPose;
 struct PlaybackRow {vec4 oldest,previous,current,anchor;};
@@ -209,7 +211,9 @@ void main(){
     uint base=slot*4u;
     writeBuf.data[base]=vec4(record.position.xyz,float(member+1u));
     writeBuf.data[base+1u]=record.velocity;
-    writeBuf.data[base+2u]=vec4(1.,1.,1.,record.appearance.z);
+    float traitFlags;
+    vec4 traits=cmiReadStormTraits(member,traitFlags);
+    writeBuf.data[base+2u]=vec4(traits.x,traitFlags+1.,1.,record.appearance.z);
     writeBuf.data[base+3u]=vec4(record.appearance.y,record.appearance.x,record.appearance.w,uintBitsToFloat(uEmitter));
     cmiModelAppend(slot,animation,true);
 }

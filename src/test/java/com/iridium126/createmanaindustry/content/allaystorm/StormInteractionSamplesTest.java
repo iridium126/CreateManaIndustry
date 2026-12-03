@@ -107,6 +107,30 @@ class StormInteractionSamplesTest {
         assertNull(index.get(a, 0, 14));
     }
 
+    @Test void explicitMembersShareTheDimensionBudgetAndIgnoreOldSuspensionFeedback() {
+        index.demand(a, 99);
+        for (int i = 0; i < 9; i++) index.demand(a, around(i), StormInteractionSamples.EXACT);
+        for (int i = 0; i < 9; i++) index.demand(b, i, StormInteractionSamples.TRACKED);
+        var requests = new HashMap<UUID, Request>();
+        index.dispatch(10, requests::put);
+        assertEquals(16, requests.values().stream().mapToInt(Request::slots).sum());
+        assertTrue(requests.values().stream().mapToInt(Request::limit).sum() <= 512);
+        assertEquals(List.of(99), requests.get(a).members());
+        var exact = new Sample(99, new Vec3(10000, 63, 10000), Vec3.ZERO);
+        var foreign = new Sample(98, exact.position(), Vec3.ZERO);
+        accept(a, requests.get(a), 10, 0, 0, exact, foreign);
+        assertEquals(exact, index.get(a, 99, 10));
+        assertNull(index.get(a, 98, 10));
+
+        index.demand(a, 99);
+        index.dispatch(12, requests::put);
+        long sealed = index.deactivate(99);
+        var released = new Sample(99, new Vec3(5, 75, 4), Vec3.ZERO);
+        assertTrue(index.override(released, 12, true) > sealed);
+        accept(a, requests.get(a), 12, 0, 0, exact);
+        assertEquals(released, index.get(a, 99, 12));
+    }
+
     @Test void memberIdentityBindsDimensionGenerationAndFullIndex() {
         var member = new StormInteractionSamples.Member(storm, 131071);
         assertEquals(member, StormInteractionSamples.Member.decode(storm, member.uuid()));

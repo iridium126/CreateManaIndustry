@@ -48,7 +48,8 @@ public final class StormLodClient {
             CENTERS.offer(identity,p.previous(),p.current());
         }else if(!STREAM.accepts(p.subscription())||!p.identity().equals(identity))return;
         if(p.current()!=null)CENTERS.offer(identity,p.current());
-        DEAD.or(p.deaths());if(p.action()==StormLodPacket.INIT||!p.deaths().isEmpty())revision++;
+        DEAD.or(p.deaths());DEAD.andNot(p.restored());
+        if(p.action()==StormLodPacket.INIT||!p.deaths().isEmpty()||!p.restored().isEmpty())revision++;
     }
     /** Full-range activation may contain deaths that happened before this observer became active. */
     public static void state(ClientboundStormStatePacket p){
@@ -62,6 +63,9 @@ public final class StormLodClient {
     public static void center(ClientboundStormCenterPacket p){if(p.identity().equals(identity))CENTERS.offer(identity,p.sample());}
     public static void damage(ClientboundStormDamagePacket p){
         if(p.died()&&new StormIdentity(p.dimension(),p.epoch()).equals(identity)){DEAD.set(p.memberIdx());revision++;}
+    }
+    public static void presence(StormIdentity storm,int member,boolean removed){
+        if(storm.equals(identity)&&DEAD.get(member)!=removed){DEAD.set(member,removed);revision++;}
     }
     public static boolean active(){return identity!=null&&definition!=null&&ClientConfig.particleEnabled&&ClientConfig.stormLodDistance>0&&serverLimit>0;}
     public static void clear(){STREAM.clear();identity=null;definition=null;serverLimit=0;DEAD.clear();CENTERS.clear();revision++;}

@@ -209,7 +209,10 @@ final class StormControlJournal {
                 }else out.putLong(0).putLong(0);
             }
             out.putLong(terrain==null?0:terrain.baseRevision()).putLong(terrain==null?0:terrain.revision());
-            out.putInt(edits==null?0:edits.bytes()).putInt(moving.bytes()).putInt(movingActive?1:0).putInt(0);
+            int partitions = 0;
+            for (int i = commands.size() - 1; i >= 0 && commands.get(i).operation() == STORM_CONTROL_PARTITION; i--)
+                partitions++;
+            out.putInt(edits==null?0:edits.bytes()).putInt(moving.bytes()).putInt(movingActive?1:0).putInt(partitions);
             for(var command:commands)command.write(out,p.identity());
             if(terrain!=null)terrain.write(out);
             for(var player:players)player.write(out);

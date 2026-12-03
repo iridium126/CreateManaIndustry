@@ -10,6 +10,7 @@ uniform uint uStormCollisionMask;
 uniform uint uStormCollisionOverflow;
 uniform uint uStormCollisionRevision;
 bool cmiStormVoxel=false,cmiStormMissing=false,cmiStormEmbedded=false;
+float cmiStormBodyScale=1.;
 ivec3 cmiStormCached=ivec3(2147483647);int cmiStormCachedPage=-1;
 uint cmiStormMix(uint v){v=(v^(v>>16u))*0x7feb352du;v=(v^(v>>15u))*0x846ca68bu;return v^(v>>16u);}
 uint cmiStormSectionHash(ivec3 key){uint y=cmiStormMix(uint(key.y)+0x85ebca6bu),z=cmiStormMix(uint(key.z)+0xc2b2ae35u);return cmiStormMix(cmiStormMix(uint(key.x)+0x9e3779b9u)^((y<<11u)|(y>>21u))^((z<<22u)|(z>>10u)));}
@@ -97,7 +98,8 @@ struct CmiStormBody {bool occupied;bool complete;};
 // full query below. Conservative bounds keep touching faces on that path.
 bool cmiStormStaticAirSweep(vec3 start,vec3 end){
  ivec3 section=ivec3(floor(start/16.));if(cmiStormPage(section)!=-2||cmiStormEditPage(section)>=int(1u<<29u))return false;
- vec3 origin=vec3(section*16),lo=min(start,end)-origin+vec3(-.175,0.,-.175),hi=max(start,end)-origin+vec3(.175,.6,.175);
+ vec3 origin=vec3(section*16),lo=min(start,end)-origin+vec3(-.175,0.,-.175)*cmiStormBodyScale,
+      hi=max(start,end)-origin+vec3(.175,.6,.175)*cmiStormBodyScale;
  return all(greaterThanEqual(lo,vec3(0)))&&all(lessThan(hi,vec3(16)));
 }
 bool cmiStormAirSweep(vec3 start,vec3 end){
@@ -105,7 +107,8 @@ bool cmiStormAirSweep(vec3 start,vec3 end){
     cmiMovingMax(start,end)+vec3(.175,.6,.175));
 }
 CmiStormBody cmiStormStaticBody(vec3 feet){
- ivec3 lo=ivec3(floor(feet+vec3(-.17499,.00001,-.17499))),hi=ivec3(floor(feet+vec3(.17499,.59999,.17499)));
+ ivec3 lo=ivec3(floor(feet+vec3(-.17499,.00001,-.17499)*cmiStormBodyScale)),
+       hi=ivec3(floor(feet+vec3(.17499,.59999,.17499)*cmiStormBodyScale));
  bool same=all(equal(lo>>4,hi>>4));int sharedPage=same?cmiStormPage(lo>>4):-4;
  if(same&&sharedPage<0&&(sharedPage==-1||cmiStormEditPage(lo>>4)<0))return CmiStormBody(sharedPage==-3,sharedPage!=-1);
  bool occupied=false,complete=true;

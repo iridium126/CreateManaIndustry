@@ -42,6 +42,11 @@ abstract class StormProjectileMixin implements StormInteractions.ProjectileAcces
         return cmi$ownerSet ? cmi$player : StormInteractions.player(((Projectile) (Object) this).getOwner());
     }
 
+    @Override public void cmi$spellPlayer(UUID player) {
+        cmi$ownerSet = true;
+        cmi$player = player;
+    }
+
     @Inject(method = "setOwner", at = @At("HEAD"))
     private void cmi$recordOwner(Entity owner, CallbackInfo ci) {
         if (!cmi$ownerSet && owner != null) {

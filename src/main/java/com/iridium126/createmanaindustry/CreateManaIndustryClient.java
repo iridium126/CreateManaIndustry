@@ -64,7 +64,8 @@ public class CreateManaIndustryClient {
         // linking client-only implementations into classes loaded on servers.
         com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.installClient(
                 com.iridium126.createmanaindustry.client.particles.engine.ParticleRuntime.INSTANCE::requestStormInteraction,
-                com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE::interactionMotion);
+                com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE::interactionMotion,
+                com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE::interactionStatus);
         ClientboundStormStatePacket.installClientHandler(AllayStormClientHandler::onState);
         com.iridium126.createmanaindustry.content.allaystorm.rift.RiftSnapshotPacket.install(com.iridium126.createmanaindustry.client.allaystorm.rift.AllaySkyProvider::snapshot);
         com.iridium126.createmanaindustry.content.allaystorm.rift.AllaySkyPacket.install(com.iridium126.createmanaindustry.client.allaystorm.rift.AllaySkyProvider::context);

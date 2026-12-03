@@ -69,7 +69,7 @@ final class StormProjectionGpu implements AutoCloseable {
     private void clearMap(){
         GpuReplayCommands.clearNamedBufferData(map,GL30.GL_R32UI,GL30.GL_RED_INTEGER,GL11.GL_UNSIGNED_INT,(java.nio.IntBuffer)null);
     }
-    void stage(ParticleBuffers gpu,int current,int previous,int emitter,NativeStormSimulation.FrozenDisplay display){
+    void stage(ParticleBuffers gpu,int current,int previous,int emitter,NativeStormSimulation.FrozenDisplay display,int traitsStamp){
         if(emitter<0)display=null;
         candidateGameTime = display == null ? Long.MIN_VALUE : display.gameTime();
         if(display==null&&identity==0){candidateSequence=candidateIdentity=0;return;}
@@ -90,6 +90,8 @@ final class StormProjectionGpu implements AutoCloseable {
         gpu.bindCounter(ParticleBuffers.COUNTER_BB,current);
         gpu.bindPrevCounter(ParticleBuffers.PREVCOUNTER_BINDING,previous);
         gpu.bindMemberMap();gpu.bindIdentities(program);gpu.bindUpdateCapacity(program);
+        gpu.bindCorrections();
+        com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.setUIntUniform(program,"uStormTraitsStamp",traitsStamp);
         gpu.bindEmitters(ParticleBuffers.EMITTER_BB);
         boolean poseReady=starfall.nativeProjectionReady();
         if(poseReady){

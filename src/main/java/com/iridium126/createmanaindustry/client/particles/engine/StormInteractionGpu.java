@@ -51,11 +51,25 @@ final class StormInteractionGpu implements AutoCloseable {
     private StormIdentity presence;
     private long lastPresence;
     private long activation;
+    private final java.util.LinkedHashSet<Integer> localWanted = new java.util.LinkedHashSet<>();
+    private final it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<LocalPose> localPoses =
+            new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
+    private record LocalPose(Sample sample, long tick) {}
+    private long localTick = Long.MIN_VALUE;
+
+    Sample localPose(int member, long now) {
+        if (localWanted.size() < MAX_RECORDS) localWanted.add(member);
+        var pose = localPoses.get(member);
+        return pose != null && now - pose.tick <= 6 ? pose.sample : null;
+    }
 
     void invalidateActivation() {
         activation++;
         presence = null;
         requested.clear();
+        localWanted.clear();
+        localPoses.clear();
+        localTick = Long.MIN_VALUE;
     }
 
     void invalidateProgram() {
@@ -85,6 +99,16 @@ final class StormInteractionGpu implements AutoCloseable {
                 continue;
             dispatch(gpu, counter, generation, tick, revision, request);
         }
+        if (localTick != tick && !localWanted.isEmpty() && submitted.size() < MAX_IN_FLIGHT) {
+            localTick = tick;
+            localPoses.values().removeIf(pose -> now - pose.tick > 6);
+            var members = new ArrayList<Integer>(MAX_REGIONS);
+            for (var it = localWanted.iterator(); it.hasNext() && members.size() < MAX_REGIONS;) {
+                members.add(it.next());
+                it.remove();
+            }
+            dispatch(gpu, counter, generation, tick, revision, new Request(identity, 0, 1, java.util.List.of(), members));
+        }
     }
 
     private void dispatch(ParticleBuffers gpu, int counter, long generation, long tick, long revision, Request request) {
@@ -102,7 +126,10 @@ final class StormInteractionGpu implements AutoCloseable {
             gpu.bindPopulationRead(program, false, generation);
             GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER, ParticleBuffers.STORMPOS_BB, target);
             GpuUniforms.setIntUniform(program, "uRegions", request.regions().size());
+            GpuUniforms.setIntUniform(program, "uMembers", request.members().size());
             GpuUniforms.setIntUniform(program, "uPerRegion", request.perRegion());
+            for (int i = 0; i < request.members().size(); i++)
+                GpuUniforms.setIntUniform(program, "uMember[" + i + "]", request.members().get(i));
             for (int i = 0; i < request.regions().size(); i++) {
                 var b = request.regions().get(i);
                 GpuUniforms.setFloatUniform(program, "uMin[" + i + "]", (float) b.minX, (float) b.minY, (float) b.minZ);
@@ -152,7 +179,7 @@ final class StormInteractionGpu implements AutoCloseable {
         var samples = new ArrayList<Sample>();
         var seen = new IntOpenHashSet();
         int complete = 0;
-        for (int i = 0; i < slot.request.regions().size(); i++) {
+        for (int i = 0; i < slot.request.slots(); i++) {
             int reported = data.getInt(i * Integer.BYTES);
             if (reported <= cap) complete |= 1 << i;
             int count = Math.clamp(reported, 0, cap);
@@ -165,7 +192,11 @@ final class StormInteractionGpu implements AutoCloseable {
                 if (seen.add(member)) samples.add(new Sample(member, vec(offset + 4), vec(offset + 16)));
             }
         }
-        PacketDistributor.sendToServer(new Samples(slot.request.storm(), slot.request.sequence(), slot.tick, slot.revision, complete, samples));
+        if (slot.request.sequence() == 0) {
+            for (var sample : samples) localPoses.put(sample.member(), new LocalPose(sample, slot.tick));
+        } else {
+            PacketDistributor.sendToServer(new Samples(slot.request.storm(), slot.request.sequence(), slot.tick, slot.revision, complete, samples));
+        }
     }
 
     private Vec3 vec(int offset) {

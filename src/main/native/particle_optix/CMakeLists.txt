@@ -15,7 +15,7 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/spatial.optixir"
  DEPENDS OptixSpatial.cu Spatial.h "${PARTICLE_COMMON}/StormStep.h" ${SPATIAL_LAYOUT} OcclusionProof.h VERBATIM)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/storm_step.fatbin"
  COMMAND "${NVCC}" --fatbin -std=c++17 --fmad=false --generate-code=arch=compute_75,code=compute_75 --generate-code=arch=compute_89,code=sm_89 ${DEVICE_INCLUDES} "-I${STORM_MATH_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/StormStep.cu" -o "${CMAKE_CURRENT_BINARY_DIR}/storm_step.fatbin"
-  DEPENDS StormStep.cu "${PARTICLE_COMMON}/StormStep.h" "${PARTICLE_COMMON}/StormNavigationQueue.h" Spatial.h "${PARTICLE_COMMON}/StormTerrain.h" StormVector.cuh StormCollision.cuh StormNavigation.cuh StormDome.cuh StormHelix.cuh StormContact.cuh StormColumn.cuh ${SPATIAL_LAYOUT} "${STORM_MATH_DIR}/storm_home.glsl" "${STORM_MATH_DIR}/storm_geode_target.glsl" "${STORM_MATH_DIR}/storm_moving_collision.glsl" VERBATIM)
+  DEPENDS StormStep.cu "${PARTICLE_COMMON}/StormStep.h" "${PARTICLE_COMMON}/StormNavigationQueue.h" Spatial.h "${PARTICLE_COMMON}/StormTerrain.h" StormVector.cuh StormCollision.cuh StormNavigation.cuh StormDome.cuh StormHelix.cuh StormContact.cuh StormColumn.cuh ${SPATIAL_LAYOUT} "${STORM_MATH_DIR}/storm_home.glsl" "${STORM_MATH_DIR}/storm_geode_target.glsl" "${STORM_MATH_DIR}/storm_moving_collision.glsl" "${STORM_MATH_DIR}/storm_partition.glsl" VERBATIM)
 add_custom_target(particle_device ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/spatial.fatbin" "${CMAKE_CURRENT_BINARY_DIR}/spatial.optixir" "${CMAKE_CURRENT_BINARY_DIR}/storm_step.fatbin")
 set(CMI_OPTIX_FATBIN "${CMAKE_CURRENT_BINARY_DIR}/spatial.fatbin")
 set(CMI_OPTIX_OPTIXIR "${CMAKE_CURRENT_BINARY_DIR}/spatial.optixir")
