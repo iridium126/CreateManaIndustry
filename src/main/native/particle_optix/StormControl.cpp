@@ -333,9 +333,13 @@ class StormControlSession {
             }
             if(op.identity<input.identity)continue; // The containing tick still acknowledges this retired generation.
             if(!(input.active&1u))throw std::runtime_error("Active command on an inactive Storm");
-            unsigned memberLimit=op.op==CMI_RESOURCE_STORM_CONTROL_CORRECTION?capacity:input.population;
+            // Member controls can arrive before the next population snapshot. The
+            // slot already exists; only birth consumes the advertised population.
+            unsigned memberLimit=op.op==CMI_RESOURCE_STORM_CONTROL_SPAWN?input.population:capacity;
             if(!attackWide(op)&&(op.member>=memberLimit||op.span>memberLimit-op.member))
-                throw std::runtime_error("Storm command exceeds member range");
+                throw std::runtime_error("Storm command exceeds member range (op="+std::to_string(op.op)
+                    +", first="+std::to_string(op.member)+", span="+std::to_string(op.span)
+                    +", limit="+std::to_string(memberLimit)+")");
             if(regionalCommand(op)){
                 unsigned limit=geodeCommand(op)?CMI_RESOURCE_STORM_GEODE_SLOTS:
                     ringCommand(op)?CMI_RESOURCE_STORM_RING_SLOTS:columnCommand(op)?columnSlots:domeSlots;

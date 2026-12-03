@@ -13,7 +13,8 @@ import net.minecraft.resources.ResourceLocation;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
-import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL45;
+import com.iridium126.createmanaindustry.client.gpu.state.GpuGlErrors;
 import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
 
 /**
@@ -124,24 +125,8 @@ public final class ParticleAtlas {
                     pixels.putInt(v);
                 pixels.flip();
 
-                textureId = GL11.glGenTextures();
+                textureId = upload(texW, texH, pixels, mipmap ? ParticleAtlasLayout.ALLAY_MAX_MIP : 0);
                 width=texW;height=texH;
-                GL11.glBindTexture(GL11.GL_TEXTURE_2D, textureId);
-                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
-                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
-                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
-                ParticleGLUtil.prepareClientUpload(); // guard PBO / unpack-state leftovers
-                GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, texW, texH, 0,
-                        GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
-                if (this.mipmap) {
-                    // Stop before the aligned 16x16 sword/body/feather regions mix.
-                    GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL12.GL_TEXTURE_MAX_LEVEL,ParticleAtlasLayout.ALLAY_MAX_MIP);
-                    GL30.glGenerateMipmap(GL11.GL_TEXTURE_2D);
-                    GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER,
-                            GL30.GL_NEAREST_MIPMAP_LINEAR);
-                } else {
-                    GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
-                }
 
                 CreateManaIndustry.LOGGER.info(CMILog.PARTICLES + "sprite atlas {} ready: {}x{}",
                         name, texW, texH);
@@ -154,11 +139,34 @@ public final class ParticleAtlas {
                     img.close();
             }
         } catch (RuntimeException | LinkageError e) {
-            // A failure after glGenTextures leaves a half-built texture bound to
-            // textureId: recycle it and reset the id so later frames retry the
-            // upload instead of treating a storage-less texture as loaded.
             free();
             CreateManaIndustry.LOGGER.error(CMILog.PARTICLES + "failed to build sprite atlas {}", name, e);
+        }
+    }
+
+    private static int upload(int width, int height, ByteBuffer pixels, int maxMip) {
+        // A burner can first load this atlas inside the block-entity pass, while
+        // vanilla/Iris still expect their cached texture on the active unit.
+        GpuGlErrors.begin("Creating particle atlas");
+        int texture = GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
+        try {
+            GL45.glTextureStorage2D(texture, maxMip + 1, GL11.GL_RGBA8, width, height);
+            GL45.glTextureParameteri(texture, GL12.GL_TEXTURE_MAX_LEVEL, maxMip);
+            GL45.glTextureParameteri(texture, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+            GL45.glTextureParameteri(texture, GL11.GL_TEXTURE_MIN_FILTER,
+                    maxMip > 0 ? GL11.GL_NEAREST_MIPMAP_LINEAR : GL11.GL_NEAREST);
+            GL45.glTextureParameteri(texture, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+            GL45.glTextureParameteri(texture, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+            try (var unpack = ParticleGLUtil.clientUploadScope()) {
+                GL45.glTextureSubImage2D(texture, 0, 0, 0, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+            }
+            // Stop before aligned 16x16 sword/body regions can blend together.
+            if (maxMip > 0) GL45.glGenerateTextureMipmap(texture);
+            GpuGlErrors.check("Creating particle atlas");
+            return texture;
+        } catch (RuntimeException | LinkageError failure) {
+            GL11.glDeleteTextures(texture);
+            throw failure;
         }
     }
 

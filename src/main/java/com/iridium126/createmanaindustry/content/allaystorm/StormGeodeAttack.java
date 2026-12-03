@@ -160,8 +160,12 @@ final class StormGeodeAttack {
         var identity = StormIdentity.of(level, storm);
         boolean enabled = available();
         if (enabled && now % 20 == 0) {
-            restore(center, now, ids, storm.active);
-            if (storm.active && data().free(ServerConfig.stormGeodeMaxSublevels, work().reserved) > 0) {
+            // Only new geode attacks need the alive-member threshold; flights already in
+            // progress keep advancing through the site loop below.
+            boolean recruiting = storm.active
+                    && storm.aliveCount() >= StormAttackKind.GEODE.minMembers();
+            restore(center, now, ids, recruiting);
+            if (recruiting && data().free(ServerConfig.stormGeodeMaxSublevels, work().reserved) > 0) {
                 search(center);
                 openSites(center, now, ids);
             }

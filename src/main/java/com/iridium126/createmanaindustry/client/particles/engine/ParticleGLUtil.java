@@ -58,4 +58,28 @@ public final class ParticleGLUtil {
         GL12.glPixelStorei(GL12.GL_UNPACK_IMAGE_HEIGHT, 0);
         GL12.glPixelStorei(GL12.GL_UNPACK_SKIP_IMAGES, 0);
     }
+
+    static ClientUploadScope clientUploadScope() {
+        var scope = new ClientUploadScope();
+        prepareClientUpload();
+        return scope;
+    }
+
+    /** Restores the caller's unpack state when uploading outside an engine pass. */
+    static final class ClientUploadScope implements AutoCloseable {
+        private static final int[] PARAMETERS = {GL11.GL_UNPACK_ALIGNMENT, GL11.GL_UNPACK_ROW_LENGTH,
+                GL11.GL_UNPACK_SKIP_ROWS, GL11.GL_UNPACK_SKIP_PIXELS, GL12.GL_UNPACK_IMAGE_HEIGHT, GL12.GL_UNPACK_SKIP_IMAGES};
+        private final int buffer = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
+        private final int[] values = new int[PARAMETERS.length];
+
+        private ClientUploadScope() {
+            for (int i = 0; i < PARAMETERS.length; i++) values[i] = GL11.glGetInteger(PARAMETERS[i]);
+        }
+
+        @Override
+        public void close() {
+            GpuBindings.bind(GL21.GL_PIXEL_UNPACK_BUFFER, buffer);
+            for (int i = 0; i < PARAMETERS.length; i++) GL11.glPixelStorei(PARAMETERS[i], values[i]);
+        }
+    }
 }
