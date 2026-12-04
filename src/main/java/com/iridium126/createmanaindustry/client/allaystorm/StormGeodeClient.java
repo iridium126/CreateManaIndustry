@@ -106,20 +106,18 @@ public final class StormGeodeClient {
             if (site.frame.id() != frame.id()) continue;
             if (frame.revision() < site.frame.revision()) return;
             if (frame.phase() == END || frame.phase() == LAUNCH) {
-                var shaft = new Shaft(site.frame.entrance(), site.frame.shaftRadius());
-                if (!site.seats.isEmpty()) StormCollisionRuntime.retainShaft(shaft, site.frame.center().y - site.frame.radius() - 1);
-                for (var seat : site.seats) beginReturn(seat.member(), shaft);
+                if (frame.phase() == END && frame.shaftRadius() > 0 && site.frame.phase() < CARRY) {
+                    var shaft = new Shaft(frame.entrance(), frame.shaftRadius());
+                    if (!site.seats.isEmpty()) StormCollisionRuntime.retainShaft(shaft, site.frame.center().y - site.frame.radius() - 1);
+                    for (var seat : site.seats) beginReturn(seat.member(), shaft);
+                } else {
+                    for (var seat : site.seats) cancelReturn(seat.member());
+                }
                 sites[i] = null;
                 slots--;
                 dirty = true;
             } else {
-                var shaft = new Shaft(frame.entrance(), frame.shaftRadius());
-                if (frame.seats().stream().anyMatch(seat -> seat.state() == RELEASED))
-                    StormCollisionRuntime.retainShaft(shaft, frame.center().y - frame.radius() - 1);
-                for (var seat : frame.seats()) {
-                    if (seat.state() == RELEASED) beginReturn(seat.member(), shaft);
-                    else cancelReturn(seat.member());
-                }
+                for (var seat : frame.seats()) cancelReturn(seat.member());
                 var seats = frame.delta() ? applyDelta(site.seats, frame.seats()) : frame.seats();
                 if (!seats.equals(site.seats)) {
                     site.seats = seats;

@@ -41,6 +41,13 @@ void requestStormRecovery(inout StormStepMember member,uint index,inout vec3 vel
     if(member.recoveryTick!=waitingForTerrain()&&requestStormSearch(CMI_NAV_ESCAPE,index))velocity=beforeSweep;
 }
 
+vec3 shaftTurnVelocity(inout StormStepMember member,vec3 prior,vec3 desired,float cap) {
+    vec3 motion=gatherVelocity(prior,desired,cap,dt);
+    member.shaftGuide.x+=dt;
+    if(cmiGeodeHandoffDone(motion,desired,cap,member.shaftGuide.x))member.shaftReturn=0;
+    return motion;
+}
+
 void stepMember(uint index, StormTick tick, inout StormStepMember member,
         inout StormDomeMember assignment, inout StormRoute route) {
     vec3 position=member.position.xyz,velocity=member.velocity.xyz;
@@ -66,16 +73,22 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     }
     member.age+=dt;member.hurt=max(0.f,member.hurt-2.f*dt);
     member.hp=min(20.f,member.hp+2.f*dt);
+    bool shaftHandoff=false;
     if(member.shaftReturn.w>0.f){
         uint next;
+        uint phase=uint(member.shaftGuide.w);
         uint seed=index^asuint(member.seed)^asuint(tick.seconds);
         vec3 target=cmiGeodeReturnTarget(position,member.shaftReturn.xyz,member.shaftReturn.w,
-                collision.bodyScale,seed,member.shaftGuide.xyz,uint(member.shaftGuide.w),next);
-        if(next==3u)member.shaftReturn=0;
-        else{
+                collision.bodyScale,seed,member.shaftGuide.xyz,phase,next);
+        if(next==4u)member.shaftReturn=0;
+        else if(next==3u){
+            shaftHandoff=true;
+            if(phase!=3u)member.shaftGuide=float4(0.f,0.f,0.f,3.f);
+        }else{
             member.shaftGuide=float4(target,float(next));
             float cap;
-            vec3 desired=cmiGeodeDesired(position,target,vec3(0.f),next==2u,cap);
+            vec3 desired=next==2u?cmiGeodeAscent(position,target,cap)
+                    :cmiGeodeDesired(position,target,vec3(0.f),false,cap);
             vec3 motion=cmiGeodeVelocity(velocity,desired,dt);
             velocity=motion;
             if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
@@ -92,10 +105,12 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
             publishOuterArrival(member,index);
         }else{
             vec3 destination=vec3(member.outerTarget);
+            vec3 prior=velocity;
             velocity=velocity+((destination-position)*24.f-velocity*6.f+repelPlayers(position,tick.playerCount))*dt;
             float speed=length(velocity);
             if(speed>tick.speed)velocity=velocity*(tick.speed/speed);
             velocity=correctedVelocity(member,tick,position,velocity,tick.speed,false);
+            if(shaftHandoff)velocity=shaftTurnVelocity(member,prior,velocity,tick.speed);
             member.previous=member.position;
             vec3 end=position+velocity*dt;
             if(collision.body(position).complete&&collision.body(end).complete){
@@ -236,7 +251,8 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
         }else if(elapsed>=0.f)batches.InterlockedAdd(CMI_RESOURCE_STORM_DOME_UNKNOWN_OFFSET+assignment.slot*4u,1u);
     }else assigned=false;
     if(ordinary)proposed=proposed+(separation+repelPlayers(position,tick.playerCount))*dt;
-    bool releasing=(member.terrainState&(StormGeodeAttached|StormGeodeReleased))!=0u&&length(velocity)>cap;
+    vec3 prior=velocity;
+    bool releasing=!shaftHandoff&&(member.terrainState&(StormGeodeAttached|StormGeodeReleased))!=0u&&length(velocity)>cap;
     if(releasing){
         cap=max(cap,length(velocity)-24.f*dt);
         vec3 correction=proposed-velocity;
@@ -246,6 +262,7 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     float speed=length(velocity);
     if(speed>cap)velocity=velocity*(cap/speed);
     velocity=correctedVelocity(member,tick,position,velocity,cap,false);
+    if(shaftHandoff)velocity=shaftTurnVelocity(member,prior,velocity,cap);
     bool interactionTeleport=(member.terrainState&StormInteractionTeleport)!=0u;
     if(member.terrainState&StormInteractionMotion)velocity=member.velocity.xyz;
     member.previous=member.position;

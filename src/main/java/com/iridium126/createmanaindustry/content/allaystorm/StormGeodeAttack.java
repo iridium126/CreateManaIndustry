@@ -1077,9 +1077,11 @@ final class StormGeodeAttack {
                             generations[rank], RELEASED, List.of()));
                 }
             }
+            // Terminal frames after CARRY release directly into normal storm flight.
+            float guideRadius = (phase == END && this.phase >= CARRY) || phase >= LAUNCH ? 0 : (float) shaftRadius;
             return new Frame(identity, id, phase, body == null ? null : body.id(), point,
                     approach == null ? point : approach, Vec3.atLowerCornerOf(origin),
-                    (float) Math.min(96, radius), (float) shaftRadius, power, revision, initial, delta, 0, 1,
+                    (float) Math.min(96, radius), guideRadius, power, revision, initial, delta, 0, 1,
                     List.copyOf(assignments));
         }
 

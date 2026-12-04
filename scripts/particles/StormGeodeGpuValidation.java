@@ -385,7 +385,8 @@ public final class StormGeodeGpuValidation {
             String prelude="#version 450 core\n"+ParticlePrograms.commonPrelude();
             movingTerrain(prelude);
             String test="#define CMI_RING_REPORT\nuniform float uTimeSec;\n"
-                    +source("chunks/storm_ring.glsl")+source("chunks/storm_geode.glsl")+"""
+                    +source("chunks/storm_ring.glsl")+source("chunks/storm_geode.glsl")
+                    +source("chunks/dome_pose_math.glsl")+source("chunks/gather_motion.glsl")+"""
                 layout(local_size_x=1) in;
                 bool catchMovingSeat(float seatSpeed,float worldCap){
                     const float dt=.05;
@@ -400,6 +401,34 @@ public final class StormGeodeGpuValidation {
                         velocity=cmiGeodeVelocity(velocity,desired,dt);
                         position+=velocity*dt;
                         seat+=reference*dt;
+                    }
+                    return false;
+                }
+                bool smoothMouthFlight(){
+                    const float dt=.05;
+                    vec3 mouth=vec3(0.,4.,0.),position=vec3(1.5,0.,0.),velocity=vec3(7.,0.,0.),waypoint=vec3(0.);
+                    uint phase=0u;
+                    for(int i=0;i<80&&position.y<mouth.y;i++){
+                        float cap;
+                        uint nextPhase;
+                        waypoint=cmiGeodeReturnTarget(position,mouth,2.,1.,uint(i)+42u,waypoint,phase,nextPhase);
+                        phase=nextPhase;
+                        vec3 desired=phase==2u?cmiGeodeAscent(position,waypoint,cap)
+                            :cmiGeodeDesired(position,waypoint,vec3(0.),false,cap);
+                        vec3 next=cmiGeodeVelocity(velocity,desired,dt);
+                        if(length(next-velocity)>.901)return false;
+                        velocity=next;
+                        position+=velocity*dt;
+                    }
+                    if(position.y<mouth.y||velocity.y<2.||length(position.xz)>1.75)return false;
+                    vec3 desired=vec3(6.,0.,0.);
+                    for(int i=0;i<25;i++){
+                        vec3 next=cmiGatherVelocity(velocity,desired,6.,dt);
+                        if(length(next-velocity)>.901)return false;
+                        float alignment=dot(normalize(velocity),normalize(next));
+                        if(alignment<cos(3.141592654*dt)-.0001)return false;
+                        if(cmiGeodeHandoffDone(next,desired,6.,0.))return i>0;
+                        velocity=next;
                     }
                     return false;
                 }
@@ -462,7 +491,11 @@ public final class StormGeodeGpuValidation {
                     another=cmiGeodeReturnTarget(vec3(15.1,25.,8.),shaft,4.,2.,47u,guide,2u,next);
                     returns=returns&&next==2u&&another==guide;
                     cmiGeodeReturnTarget(vec3(15.,30.,8.),shaft,4.,2.,48u,guide,2u,next);
-                    imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+7u),uvec4(returns&&next==3u?1u:0u));
+                    returns=returns&&next==3u;
+                    cmiGeodeReturnTarget(vec3(20.,25.,8.),shaft,4.,2.,49u,guide,3u,next);
+                    returns=returns&&next==3u;
+                    cmiGeodeReturnTarget(vec3(20.,31.,8.),shaft,4.,2.,50u,guide,0u,next);
+                    imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+7u),uvec4(returns&&next==4u&&smoothMouthFlight()?1u:0u));
                     vec3 axis;
                     uint phase=0u;
                     uint assignment=cmiRingSample(4u,target,reference,axis,phase);
@@ -526,7 +559,8 @@ public final class StormGeodeGpuValidation {
             GL45.glGetNamedBufferSubData(report,ready+24,read);
             if(read.getInt(0)!=1)throw new AssertionError("Swept docking missed a moving seat or accepted an out-of-range snap");
             GL45.glGetNamedBufferSubData(report,ready+28,read);
-            if(read.getInt(0)!=1)throw new AssertionError("Shaft return failed to sample and retain a mouth waypoint after radial reentry");
+            if(read.getInt(0)!=1)throw new AssertionError("Shaft return failed to keep its waypoint or steer smoothly through the mouth");
+            System.out.println("PASS shaft return waypoint and bounded exit turn");
             System.out.println("PASS geode readiness aggregation");
             System.out.println("PASS descent switches at the aligned shaft mouth");
             System.out.println("PASS pre-lift routes and packed 3D detour knots");
