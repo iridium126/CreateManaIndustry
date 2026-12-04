@@ -20,6 +20,7 @@
     bool cmiCarryingGeode=false;
     bool cmiGeodeChaseCapture=false;
     bool cmiShaftReturning=false;
+    bool cmiShaftHandoff=false;
     float cmiGeodeCarryBlend=0.;
     bool cmiGeodeReleased=false;
     vec3 cmiCarryingSeat=vec3(0),cmiCarryingVelocity=vec3(0);
@@ -387,18 +388,27 @@
             if(token!=0u){
                 uint stage=CMI_GEODE_STAGE_BASE+cmiOuterMember*4u;
                 uint phase=CMI_STATE(starStateRead,stage+3u);
-                phase=CMI_STATE(starStateRead,stage)==token&&phase>=4u&&phase<=7u?phase-4u:0u;
-                uint next=3u;
-                if(phase!=3u){
+                phase=CMI_STATE(starStateRead,stage)==token&&phase>=4u&&phase<=8u?phase-4u:0u;
+                uint next=4u;
+                if(phase!=4u){
                     vec4 shaft=cmiGeodeRow(memberAt+8u);
                     float x=uintBitsToFloat(CMI_STATE(starStateRead,stage+1u));
                     float zOrY=uintBitsToFloat(CMI_STATE(starStateRead,stage+2u));
                     vec3 guide=phase==1u?vec3(0.,zOrY,0.):vec3(x,shaft.y,zOrY);
                     uint seed=cmiOuterMember^floatBitsToUint(p3.z)^floatBitsToUint(uTimeSec);
                     vec3 waypoint=cmiGeodeReturnTarget(pos,shaft.xyz,shaft.w,cmiStormBodyScale,seed,guide,phase,next);
-                    if(next!=3u){
+                    if(next==3u){
+                        float elapsed=(phase==3u?x:0.)+uDt;
+                        vec3 desired=vel;
+                        vel=cmiGatherVelocity(cmiManaPrior,desired,spMaxV,uDt);
+                        if(cmiGeodeHandoffDone(vel,desired,spMaxV,elapsed))next=4u;
+                        cmiShaftHandoff=true;
+                        spMaxV=max(spMaxV,length(vel));
+                        CMI_STATE(starStateWrite,stage+1u)=floatBitsToUint(elapsed);
+                    }else if(next<3u){
                         float cap;
-                        vec3 desired=cmiGeodeDesired(pos,waypoint,vec3(0.),next==2u,cap);
+                        vec3 desired=next==2u?cmiGeodeAscent(pos,waypoint,cap)
+                                :cmiGeodeDesired(pos,waypoint,vec3(0.),false,cap);
                         vel=cmiGeodeVelocity(cmiManaPrior,desired,uDt);
                         spMaxV=max(cap,length(vel));
                         cmiShaftReturning=true;
@@ -411,7 +421,7 @@
             }
         }
 #endif
-        if(!cmiCarryingGeode&&!cmiShaftReturning&&!corpse&&uDomePoseStorageEnabled&&cmiOuterMember<131072u
+        if(!cmiCarryingGeode&&!cmiShaftReturning&&!cmiShaftHandoff&&!corpse&&uDomePoseStorageEnabled&&cmiOuterMember<131072u
                &&(CMI_STATE(starStateRead,cmiNavigationExtra(cmiOuterMember)+7u)&0x80000000u)!=0u){
             float priorSpeed=length(p1.xyz);
             if(priorSpeed>spMaxV){
@@ -454,7 +464,7 @@
                 bool hitC = cB.w > 2.5;
                 float window = hitC ? 0.25 : 1.5;
                 uint assignment=cmiStarAssignment(p0.w);
-                if (cage <= window && (hitC||(!cmiShaftReturning&&cmiManaRing==0u&&!cmiColumnAssignment(assignment)))) {
+                if (cage <= window && (hitC||(!cmiShaftReturning&&!cmiShaftHandoff&&cmiManaRing==0u&&!cmiColumnAssignment(assignment)))) {
                     vec3 target = cA.xyz + cB.xyz * cage; // velocity extrapolation
                     float ramp = hitC ? 1.0 : (0.25 + 0.75 * clamp(cage / window, 0.0, 1.0));
                     float k = (hitC ? 24.0 : 8.0) * ramp;

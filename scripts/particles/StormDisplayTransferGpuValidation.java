@@ -420,26 +420,45 @@ public final class StormDisplayTransferGpuValidation {
                         new StormControlJournal.Float4(7, 65, 1, 0), StormControlJournal.Float4.ZERO);
                 var shaft = new StormControlJournal.Command(STORM_CONTROL_SHAFT_RETURN, 0, 1, 0, 0,
                         new StormControlJournal.Float4(1, 69, 1, 4), StormControlJournal.Float4.ZERO);
+                var destination = StormControlJournal.Command.outer(0, 2, new StormControlJournal.Float4(35, 69, 1, 0));
                 float climbX = Float.NaN;
+                float lastVx = 0, lastVy = 0, lastVz = 0;
                 boolean exited = false;
+                boolean resumed = false;
+                int turnSteps = 0;
                 for (int tick = 9; tick < 80; tick++) {
-                    journal.append(tick, grown, tick == 9 ? List.of(outside, shaft) : List.of());
+                    journal.append(tick, grown, tick == 9 ? List.of(outside, destination, shaft) : List.of());
                     row = interactionDisplay(api, worker, journal, staged, deadline, 2);
                     sample = row.getInt(STORM_DISPLAY_KEY_OFFSET) == 0 ? 0 : STORM_DISPLAY_RECORD_BYTES;
                     float x = row.getFloat(sample), y = row.getFloat(sample + 4), z = row.getFloat(sample + 8);
+                    float vx = row.getFloat(sample + 32), vy = row.getFloat(sample + 36), vz = row.getFloat(sample + 40);
+                    if (exited) {
+                        if (++turnSteps <= 4) {
+                            check(Math.hypot(Math.hypot(vx - lastVx, vy - lastVy), vz - lastVz) <= .91,
+                                    "Shaft exit exceeded the gather acceleration budget");
+                            double dot = vx * lastVx + vy * lastVy + vz * lastVz;
+                            double speeds = Math.hypot(Math.hypot(vx, vy), vz) * Math.hypot(Math.hypot(lastVx, lastVy), lastVz);
+                            check(dot + .001 >= Math.cos(Math.PI / 20) * speeds, "Shaft exit turned more than nine degrees in one tick");
+                        }
+                        if (x > 8) { resumed = true; break; }
+                        lastVx = vx; lastVy = vy; lastVz = vz;
+                        continue;
+                    }
                     if (y < 65.01f) continue;
                     if (Float.isNaN(climbX)) {
                         climbX = x;
                         check(x <= 4.51f && Math.abs(z - 1) < .1f, "Returning member ascended before radial reentry");
                     }
-                    check(Math.hypot(x - 1, z - 1) <= 4, "Returning member steered outside the shaft while ascending");
+                    check(Math.hypot(x - 1, z - 1) <= 4, "Returning member steered outside the shaft while ascending at tick "
+                            + tick + " position " + x + ", " + y + ", " + z + " velocity " + vx + ", " + vy + ", " + vz);
                     if (y >= 69) {
                         check(Math.hypot(x - climbX, z - 1) > .1, "Returning member kept the reentry XZ instead of steering to a mouth waypoint");
+                        check(vy > 2, "Returning member braked to a hover at the shaft mouth");
                         exited = true;
-                        break;
+                        lastVx = vx; lastVy = vy; lastVz = vz;
                     }
                 }
-                check(exited, "Returning member never reached the shaft mouth");
+                check(exited && resumed, "Returning member did not clear the shaft and resume ordinary return flight");
                 System.out.println((api.dxr() ? "DXR" : "OptiX") + " accepted controls ahead of the population snapshot");
                 System.out.println((api.dxr() ? "DXR" : "OptiX") + " committed motion, scaled partition collision and member restoration passed");
             } finally {

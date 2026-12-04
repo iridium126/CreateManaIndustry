@@ -361,8 +361,10 @@ public final class StormGeodeSableGameTests {
                     helper.assertTrue(slots.isEmpty() && released.cardinality() == 4,
                             "The first server update after contact did not release the full crew");
                     helper.assertTrue(chaseBudget(geodes).occupied() == startBudget, "CARRY impact leaked a chase permit");
-                    helper.assertTrue(events.stream().anyMatch(frame -> frame.phase() == StormGeodePackets.END),
-                            "The client crew remained assigned while the blast was pending");
+                    var release = events.stream().filter(frame -> frame.phase() == StormGeodePackets.END).findFirst();
+                    helper.assertTrue(release.isPresent(), "The client crew remained assigned while the blast was pending");
+                    helper.assertTrue(release.orElseThrow().shaftRadius() == 0,
+                            "The CARRY impact sent the crew back through the excavation shaft");
                 }
                 StormBlast.drain(level);
                 long impacts = events.stream().filter(frame -> frame.phase() == StormGeodePackets.IMPACT).count();

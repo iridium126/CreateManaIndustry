@@ -30,11 +30,12 @@ CMI_GEODE_FN bool cmiGeodeSweptArrival(vec3 before,vec3 after,vec3 seat,vec3 ref
 }
 
 // 0 starts the return, 1 moves radially inward, 2 follows the sampled mouth point,
-// and 3 retires the waypoint. The terrain sweep still owns the position.
+// 3 turns into normal flight, and 4 retires the guide.
 CMI_GEODE_FN vec3 cmiGeodeReturnTarget(vec3 position,vec3 mouth,float radius,float scale,uint seed,vec3 guide,uint phase,
         CMI_GEODE_OUT(uint) next) {
-    next=3u;
-    if(phase==3u||(phase==0u&&position.y>=mouth.y))return position;
+    next=4u;
+    if(phase==4u||(phase==0u&&position.y>=mouth.y))return position;
+    if(phase==3u||position.y>=mouth.y){next=3u;return position;}
     next=2u;
     vec3 radial=vec3(position.x-mouth.x,0.f,position.z-mouth.z);
     float halfWidth=.2475f*scale;
@@ -44,7 +45,6 @@ CMI_GEODE_FN vec3 cmiGeodeReturnTarget(vec3 position,vec3 mouth,float radius,flo
         vec3 inside=mouth+radial*(max(.025f,limit-.25f)/span);
         return vec3(inside.x,phase==1u?guide.y:position.y,inside.z);
     }
-    if(position.y>=mouth.y){next=3u;return position;}
     if(phase==2u)return guide;
     seed=(seed^(seed>>16u))*0x7feb352du;
     seed=(seed^(seed>>15u))*0x846ca68bu;
@@ -107,6 +107,21 @@ CMI_GEODE_FN vec3 cmiGeodeDesired(vec3 position,vec3 target,vec3 reference,bool 
 CMI_GEODE_FN vec3 cmiGeodeVelocity(vec3 velocity,vec3 desired,float dt) {
     vec3 change=desired-velocity;
     return velocity+change*min(1.f,18.f*dt/max(length(change),.000001f));
+}
+
+CMI_GEODE_FN vec3 cmiGeodeAscent(vec3 position,vec3 waypoint,CMI_GEODE_OUT(float) cap) {
+    vec3 offset=waypoint-position;
+    float remaining=length(offset),u=min(1.f,remaining);
+    // Ease into the upward exit tangent and keep speed through the mouth.
+    offset.y+=.65f*(1.f-u*u*(3.f-2.f*u));
+    cap=min(13.f,sqrt(16.f+36.f*remaining));
+    float speed=min(cap,4.f+3.2f*remaining);
+    return offset*(speed/max(length(offset),.000001f));
+}
+
+CMI_GEODE_FN bool cmiGeodeHandoffDone(vec3 motion,vec3 desired,float cap,float elapsed) {
+    vec3 error=motion-desired*min(1.f,cap/max(length(desired),.000001f));
+    return dot(error,error)<.000001f||elapsed>=1.25f;
 }
 
 #ifdef CMI_GEODE_OWN
