@@ -27,7 +27,7 @@ public final class ModelShadowGroups implements AutoCloseable {
     public static boolean requested(){
         return ShadowQualityFrame.current().groupsStorm() && ClientConfig.shaderPackIntegration
                 && AllayStormRuntime.INSTANCE.active()
-                && CreateManaIndustry.IRISVEIL_ACTIVE && top.leonx.irisveil.IrisVeilCompat.isShaderPackInUse();
+                && com.iridium126.createmanaindustry.client.render.shaderpack.IrisWorldEffects.shaderPackActive();
     }
     public void begin(int program,int bank,int modelCapacity,long generation,StormShadowSnapshot snapshot,float[] planes,net.minecraft.world.phys.Vec3 camera){
         boolean enabled=requested()&&snapshot!=null&&snapshot.matches(generation);

@@ -3,7 +3,7 @@ package com.iridium126.createmanaindustry.client.render.geodeimpact;
 import com.iridium126.createmanaindustry.client.gpu.state.GpuBindings;
 import com.iridium126.createmanaindustry.client.render.shaderpack.IrisWorldEffects;
 import com.iridium126.createmanaindustry.client.render.shaderpack.WorldEffectPass;
-import foundry.veil.api.client.render.shader.program.UniformAccess;
+import com.iridium126.createmanaindustry.client.render.shaderpack.WorldEffectProgram;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL33;
@@ -24,15 +24,11 @@ public final class GeodeImpactIrisHook {
         registered = true;
         IrisWorldEffects.register(new WorldEffectPass(PASS_ID, "geode_impact_iris",
                 GeodeImpactRuntime.INSTANCE::irisEnabled,
-                GeodeImpactRuntime.INSTANCE::irisPrepare,
+                () -> {},
                 GeodeImpactIrisHook::uniforms, false, false, true));
     }
 
-    static boolean drawn(long token) {
-        return IrisWorldEffects.drawn(PASS_ID, token);
-    }
-
-    private static void uniforms(UniformAccess shader) {
+    private static void uniforms(WorldEffectProgram shader) {
         var runtime = GeodeImpactRuntime.INSTANCE;
         int volume = runtime.irisVolume();
         setInt(shader, "CmiVolumeReady", volume == 0 ? 0 : 1);
@@ -48,7 +44,7 @@ public final class GeodeImpactIrisHook {
         lightPlacement(shader, 1, runtime.lightFrame(1));
     }
 
-    private static void lightPlacement(UniformAccess shader, int index, GeodeImpactRuntime.LightFrame light) {
+    private static void lightPlacement(WorldEffectProgram shader, int index, GeodeImpactRuntime.LightFrame light) {
         var origin = shader.getUniform(index == 0 ? "CmiOriginGain[0]" : "CmiOriginGain[1]");
         if (origin == null) return;
         if (light == null) {
@@ -62,12 +58,12 @@ public final class GeodeImpactIrisHook {
         setVector(shader, index == 0 ? "CmiBlast[0]" : "CmiBlast[1]", light.blastX(), light.blastY(), light.blastZ());
     }
 
-    private static void setInt(UniformAccess shader, String name, int value) {
+    private static void setInt(WorldEffectProgram shader, String name, int value) {
         var uniform = shader.getUniform(name);
         if (uniform != null) uniform.setInt(value);
     }
 
-    private static void setVector(UniformAccess shader, String name, double x, double y, double z) {
+    private static void setVector(WorldEffectProgram shader, String name, double x, double y, double z) {
         var uniform = shader.getUniform(name);
         if (uniform != null) uniform.setVector((float) x, (float) y, (float) z);
     }

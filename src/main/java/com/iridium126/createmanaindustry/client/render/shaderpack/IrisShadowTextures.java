@@ -17,7 +17,7 @@ package com.iridium126.createmanaindustry.client.render.shaderpack;
  * The captured scalars are plain values, so this class stays safe to load in
  * any environment; the {@code targets} handle is kept as an opaque
  * {@code Object} and must only be resolved under an active iris (the mist hook
- * runs only when IRISVEIL_ACTIVE implies iris).
+ * runs only on the active Iris path).
  */
 public final class IrisShadowTextures {
 

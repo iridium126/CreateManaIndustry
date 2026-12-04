@@ -1,4 +1,4 @@
-package com.iridium126.createmanaindustry.mixin.iris;
+package com.iridium126.createmanaindustry.mixin.render;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;

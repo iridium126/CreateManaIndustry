@@ -14,8 +14,8 @@ public final class WorldEffectsGpuValidation {
     static void check(boolean b,String reason){checks++;if(!b)throw new AssertionError(reason);}
     static String resource(String name)throws Exception{try(var stream=WorldEffectsGpuValidation.class.getClassLoader().getResourceAsStream(name)){if(stream==null)throw new IllegalStateException(name);return new String(stream.readAllBytes(),StandardCharsets.UTF_8);}}
     static String fragment(String name)throws Exception{
-        String helper=resource("assets/createmanaindustry/pinwheel/shaders/include/world_effect_space.glsl");
-        return "#version 450 core\n"+resource("assets/createmanaindustry/pinwheel/shaders/program/"+name+".fsh").replace("#include createmanaindustry:world_effect_space",helper);
+        String root="assets/createmanaindustry/shaders/worldeffects/";
+        return resource(root+name+".fsh").replace("#pragma cmi_include world_effect_space.glsl",resource(root+"world_effect_space.glsl"));
     }
     static int program(String name)throws Exception{
         String vertex="#version 450 core\nout vec2 texCoord;void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);texCoord=p;gl_Position=vec4(p*2.0-1.0,0,1);}";
@@ -91,6 +91,7 @@ public final class WorldEffectsGpuValidation {
             matrix(program,"CmiWorldCamera.IViewMat",new Matrix4f().lookAt(0,0,0,0,1,0,0,0,-1).invert());
             GL20.glUniform3f(GL20.glGetUniformLocation(program,"CmiWorldCamera.CameraPosition"),0,0,0);
             bind(program,"DiffuseSampler0",0,snapshot);bind(program,"DiffuseDepthSampler",1,depth);
+            bind(program,"CmiMistTiles",6,0);
             GL20.glUniform1i(GL20.glGetUniformLocation(program,"AtomizerCount"),1);GL20.glUniform1i(GL20.glGetUniformLocation(program,"PaletteCount"),1);
             GL20.glUniform1fv(GL20.glGetUniformLocation(program,"AtomizerData"),new float[]{0,5,0,1f/49,0,1});
             GL20.glUniform4fv(GL20.glGetUniformLocation(program,"MistPalette"),new float[]{1,1,1,0});
@@ -103,6 +104,22 @@ public final class WorldEffectsGpuValidation {
                 sample++;
             }
             check(energy[1]>energy[0]*1.05,"daytime scattering must respond to the uploaded sun direction");
+            mistShadowTransmission(program,size,copy);
+            // Sample a central region where the field is smooth, under different integration step lengths.
+            GL20.glUniform3f(GL20.glGetUniformLocation(program,"SunDirection"),0,1,0);
+            GL20.glUniform1f(GL20.glGetUniformLocation(program,"MistStepScale"),.5f);
+            float[] fine = mistImage(program,size,copy,0,1), fineWhite = mistImage(program,size,copy,1,1);
+            GL20.glUniform1f(GL20.glGetUniformLocation(program,"MistStepScale"),1.15f);
+            float[] coarse = mistImage(program,size,copy,0,1), coarseWhite = mistImage(program,size,copy,1,1);
+            double fineLight=0,coarseLight=0,fineTransmission=0,coarseTransmission=0;
+            for(int y=13;y<19;y++)for(int x=13;x<19;x++){
+                int pixel=(y*size+x)*4;
+                fineLight+=fine[pixel];coarseLight+=coarse[pixel];
+                fineTransmission+=fineWhite[pixel]-fine[pixel];coarseTransmission+=coarseWhite[pixel]-coarse[pixel];
+            }
+            check(Math.abs(fineLight-coarseLight)/fineLight<.05,"mist radiance converges when changing step size");
+            check(Math.abs(fineTransmission-coarseTransmission)/fineTransmission<.05,"mist absorption converges when changing step size");
+            GL20.glUniform1f(GL20.glGetUniformLocation(program,"MistStepScale"),.8f);
             GL20.glUniform3f(GL20.glGetUniformLocation(program,"SunDirection"),0,1,0);
             float[] radiance=mistImage(program,size,copy,0,1),white=mistImage(program,size,copy,1,1);
             for(float gamma:new float[]{1,2,2.2f})for(float background:new float[]{0,.02f,.18f,.5f,.9f}){
@@ -140,6 +157,37 @@ public final class WorldEffectsGpuValidation {
             for(float value:empty)check(Math.abs(value-.18)<.001,"empty encoded native scene stays untouched");
         }finally{GL20.glUseProgram(0);GL30.glBindVertexArray(0);GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER,0);GL30.glDeleteFramebuffers(fbo);GL30.glDeleteVertexArrays(vao);GL11.glDeleteTextures(color);GL11.glDeleteTextures(depth);}
     }
+    static void mistShadowTransmission(int program,int size,SceneColorCopy copy){
+        int blocked=texture(8,GL30.GL_R32F,.2f),lit=texture(8,GL30.GL_R32F,.85f);
+        int stained=texture(8,GL30.GL_RGBA16F,0);
+        GL44.glClearTexImage(stained,0,GL11.GL_RGBA,GL11.GL_FLOAT,new float[]{.9f,.32f,.08f,.5f});
+        try{
+            GL20.glUniform3f(GL20.glGetUniformLocation(program,"SunDirection"),0,1,0);
+            matrix(program,"ShadowModelView",new Matrix4f());
+            matrix(program,"ShadowProjection",new Matrix4f().scaling(.08f));
+            GL20.glUniform1f(GL20.glGetUniformLocation(program,"ShadowMapResolution"),8);
+            GL20.glUniform1f(GL20.glGetUniformLocation(program,"ShadowDepthScale"),1);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program,"ShadowMapBound"),1);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program,"ShadowMap1Bound"),1);
+            bind(program,"ShadowMap0",2,blocked);
+            bind(program,"ShadowMap1",4,blocked);
+            bind(program,"ShadowColor0",5,stained);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program,"ColoredShadows"),2);
+            int center=(size/2*size+size/2)*4;
+            var dark=mistImage(program,size,copy,0,1);
+            bind(program,"ShadowMap1",4,lit);
+            var tinted=mistImage(program,size,copy,0,1);
+            bind(program,"ShadowMap0",2,lit);
+            var sun=mistImage(program,size,copy,0,1);
+            check(sun[center]>dark[center]*1.15,"opaque geometry occludes direct volume light");
+            check(tinted[center]>dark[center]+.01f,"translucent RTWSM tint transmits red light");
+            check(tinted[center+2]-dark[center+2]<(tinted[center]-dark[center])*.15f,"stained blue channel attenuates independently");
+        }finally{
+            for(int id:new int[]{blocked,lit,stained})GL11.glDeleteTextures(id);
+            for(String name:new String[]{"ShadowMapBound","ShadowMap1Bound","ColoredShadows"})
+                GL20.glUniform1i(GL20.glGetUniformLocation(program,name),0);
+        }
+    }
     static float[] mistImage(int program,int size,SceneColorCopy copy,float background,float gamma){
         GL30.glClearBufferfv(GL11.GL_COLOR,0,new float[]{background,background,background,background});
         GL13.glActiveTexture(GL13.GL_TEXTURE0);int scene=copy.capture(size,size);bind(program,"DiffuseSampler0",0,scene);
@@ -150,7 +198,7 @@ public final class WorldEffectsGpuValidation {
         long window=GpuValidationSupport.open("CMI world effects validation");check(window!=0,"OpenGL context");
         try{
             RenderSystem.initRenderThread();System.out.println(GL11.glGetString(GL11.GL_RENDERER));
-            for(String name:new String[]{"mist_volumetric_iris","storm_visual_probe"}){int p=program(name);try{check(p!=0,"production fragment "+name);try(var copy=new SceneColorCopy()){if(name.equals("storm_visual_probe")){probe(p,32,copy);probe(p,64,copy);}if(name.equals("mist_volumetric_iris"))mistLighting(p,copy);}}finally{GL20.glDeleteProgram(p);}}
+            for(String name:new String[]{"mist_volumetric_iris","storm_visual_probe","geode_impact_iris","geode_impact_bloom"}){int p=program(name);try{check(p!=0,"production fragment "+name);try(var copy=new SceneColorCopy()){if(name.equals("storm_visual_probe")){probe(p,32,copy);probe(p,64,copy);}if(name.equals("mist_volumetric_iris"))mistLighting(p,copy);}}finally{GL20.glDeleteProgram(p);}}
             check(GL11.glGetError()==GL11.GL_NO_ERROR,"GL errors");System.out.println("World effects GPU: "+checks+" assertions passed");
         }finally{GpuValidationSupport.close(window);}
     }

@@ -26,7 +26,7 @@ public final class ShaderPackPatchValidation {
     public static void main(String[] args)throws Exception{
         List<Path> packs;try(var files=Files.list(Path.of("run/shaderpacks"))){packs=files.filter(p->p.toString().endsWith(".zip")).sorted().toList();}
         check(packs.size()>=8,"eight local packs required");
-        int patched=0,nativeScenes=0;
+        int patched=0,nativeScenes=0,linearScenes=0;
         for(Path pack:packs){
             var inventory=ShaderPackInventory.readPack(pack);var plan=ShaderPatchPlan.prepare(inventory);checks++;
             var caps=PackCapabilities.detect(inventory,plan);check(caps.worldPath()!=PackCapabilities.WorldPath.BASELINE,"native candidate required: "+pack.getFileName());
@@ -45,7 +45,17 @@ public final class ShaderPackPatchValidation {
                     check(!original.equals(changed),"alpha blend option fixture changed");Files.writeString(settings,changed);
                     try{String alternate=preprocess(folder,entry);parse(alternate);check(scene.acceptsActiveSource(alternate),"alternate effective ALPHA_BLEND contract");check(scene.gammaForAlphaBlend(1)==1,"alternate scene is linear");}finally{Files.writeString(settings,original);}
                 }
-                nativeScenes++;System.out.println(pack.getFileName()+": native "+caps.worldPath()+" colortex"+scene.buffer()+" effective source confirmed");
+                if(scene.writesLinearRadiance()){
+                    linearScenes++;
+                    Path alias=Path.of("build/shaderpack-patch-validation/renamed-compatibility-fixture.zip");
+                    Files.copy(pack,alias,StandardCopyOption.REPLACE_EXISTING);
+                    var renamed=ShaderPackInventory.readPack(alias);
+                    check(inventory.digest().equals(renamed.digest()),"renamed archive has identical effective sources");
+                    var renamedScene=PackCapabilities.detect(renamed,ShaderPatchPlan.prepare(renamed)).nativeScene();
+                    check(scene.equals(renamedScene),"linear scene recognition is independent of the archive name");
+                }
+                else nativeScenes++;
+                System.out.println(pack.getFileName()+": native "+caps.worldPath()+" colortex"+scene.buffer()+" effective source confirmed");
             }
             if(!plan.rawLayers())continue;
             parse(preprocess(folder,"composite.fsh"));
@@ -65,7 +75,8 @@ public final class ShaderPackPatchValidation {
             patched++;System.out.println(pack.getFileName()+": original + patched composite parsed with Iris runtime libraries");
         }
         check(patched>0,"curve layer sample must be exercised");
-        check(nativeScenes==6,"all six migrated native scene contracts exercised");
+        check(nativeScenes==6,"all six previous native scene contracts exercised");
+        check(linearScenes==1,"IterationRP linear scene contract exercised");
         System.out.println("Shaderpack patch parser: "+checks+" assertions passed");
     }
 }

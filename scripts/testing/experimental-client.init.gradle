@@ -18,9 +18,7 @@ gradle.projectsEvaluated {
     p.neoForge.runs.client.systemProperty('cmi.experimentClientSide', side)
     if (diagnostic) p.neoForge.runs.client.systemProperty('cmi.testDiagnosticCommands', 'true')
     def iris = p.configurations.detachedConfiguration(p.dependencies.create(p.cmiCoordinates.iris))
-    def irisVeil = p.configurations.detachedConfiguration(p.dependencies.create(p.cmiCoordinates.irisVeil))
     iris.transitive = false
-    irisVeil.transitive = false
     def shaderPack = p.findProperty('experimentDiagnosticShaderPack')
     if (shaderPack != null && (!diagnostic || !withIris || !p.file(shaderPack).isFile()))
         throw new GradleException('A diagnostic shader pack requires -PexperimentDiagnostics, Iris, and a readable pack')
@@ -40,7 +38,6 @@ gradle.projectsEvaluated {
             project.copy {
                 from(project.configurations.sodiumDistribution)
                 if (withIris) from(iris)
-                if (shaderPack != null) from(irisVeil)
                 into(new File(runDir, 'mods'))
             }
             new File(runDir, 'config').mkdirs()

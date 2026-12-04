@@ -59,14 +59,16 @@ public final class GeodeThrusterPlacement {
         double momentX = 0;
         double momentY = 0;
         double momentZ = 0;
-        var massProperty = PhysicsBlockPropertyTypes.MASS.get();
+        // Use Sable's public property lookup without linking its registry-provider type.
+        var massProperty = PhysicsBlockPropertyTypes.getPropertyType(dev.ryanhcode.sable.Sable.sablePath("mass"));
+        if(massProperty==null)return;
         var shellIterator = shell.iterator();
         while (shellIterator.hasNext()) {
             var pos = BlockPos.of(shellIterator.nextLong());
             var state = level.getBlockState(pos);
             if (terrain.geodeOverlay(pos) != null) continue;
             // The tracked materials are full cubes. Read their Sable mass without its shared shape cache.
-            double mass = ((BlockStateExtension) state).sable$getProperty(massProperty);
+            double mass = ((Number)((BlockStateExtension) state).sable$getProperty(massProperty)).doubleValue();
             massSum += mass;
             momentX += mass * pos.getX();
             momentY += mass * pos.getY();

@@ -21,10 +21,9 @@ class PackageIrisContractTest {
         var f=node.fields.stream().filter(v->v.name.equals(name)).findFirst().orElseThrow();
         assertEquals(descriptor,f.desc);assertEquals(immutable,(f.access&Opcodes.ACC_FINAL)!=0);
     }
-    @Test void lateWorldEffectsUseThePublishedIrisVeilFramebufferApi() throws IOException {
-        var accessor = read("top/leonx/irisveil/accessors/IrisRenderingPipelineAccessor");
-        assertTrue(accessor.methods.stream().anyMatch(m -> m.name.equals("irisveil$bindCompatGbufferFramebuffer")
-                && m.desc.equals("([I)V")));
+    @Test void lateWorldEffectsUseIrisFlipsAndCmiColorFramebuffer() throws IOException {
+        var pipeline=read(IRIS+"pipeline/IrisRenderingPipeline");
+        assertTrue(pipeline.methods.stream().anyMatch(m -> m.name.equals("getFlippedAfterTranslucent")));
         var level = read("net/minecraft/client/renderer/LevelRenderer");
         var render = level.methods.stream().filter(m -> m.name.equals("renderLevel")).findFirst().orElseThrow();
         // Fabulous and normal transparency branches each contain one call; only one branch executes per frame.
@@ -33,8 +32,8 @@ class PackageIrisContractTest {
                 && call.desc.equals("(Lnet/minecraft/client/Camera;)V")).count());
         var effects = read("com/iridium126/createmanaindustry/client/render/shaderpack/IrisWorldEffects");
         assertTrue(effects.methods.stream().flatMap(m -> java.util.Arrays.stream(m.instructions.toArray()))
-                .anyMatch(i -> i instanceof MethodInsnNode call && call.owner.equals(accessor.name)
-                        && call.name.equals("irisveil$bindCompatGbufferFramebuffer") && call.desc.equals("([I)V")));
+                .anyMatch(i -> i instanceof MethodInsnNode call && call.owner.equals(pipeline.name)
+                        && call.name.equals("getFlippedAfterTranslucent")));
     }
     @Test void shadowHookRunsAfterTheEntityFrustumHasBeenPrepared() throws IOException {
         var shadow=read(IRIS+"shadows/ShadowRenderer");
@@ -85,7 +84,7 @@ class PackageIrisContractTest {
         var pipeline=read(IRIS+"pipeline/IrisRenderingPipeline");var shadows=pipeline.methods.stream().filter(m->m.name.equals("renderShadows")).findFirst().orElseThrow();
         assertEquals("(L"+IRIS+"mixin/LevelRendererAccessor;Lnet/minecraft/client/Camera;)V",shadows.desc);
         assertTrue(java.util.Arrays.stream(shadows.instructions.toArray()).anyMatch(i->i instanceof MethodInsnNode call&&call.owner.equals(IRIS+"shadows/ShadowRenderer")&&call.name.equals("renderShadows")));
-        var callback=read("com/iridium126/createmanaindustry/mixin/irisveil/MixinIrisShadowRenderer");
+        var callback=read("com/iridium126/createmanaindustry/mixin/iris/MixinIrisShadowRenderer");
         assertTrue(callback.methods.stream().anyMatch(m->m.name.equals("createmanaindustry$drawShadowModels")&&m.desc.equals("(L"+IRIS+"mixin/LevelRendererAccessor;Lnet/minecraft/client/Camera;Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;)V")));
     }
 

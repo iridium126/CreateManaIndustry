@@ -31,7 +31,7 @@ python scripts/testing/validate_gradle.py
 ## 依赖范围
 
 - `implementation`：生产实现依赖；不等于把第三方JAR嵌入模组。
-- `compileOnly` 声明外部 API 和可选适配。Veil、Hexcasting、Hexal、Ars Nouveau、Bits 'n' Bobs 及 JEI 同时进入开发运行类路径。
+- `compileOnly` 声明外部 API 和可选适配。Hexcasting、Hexal、Ars Nouveau、Bits 'n' Bobs 及 JEI 同时进入开发运行类路径。
 - `localRuntime`：仅开发／验证运行环境需要的模组；不进入发布依赖。
 - `testImplementation`／`testRuntimeOnly`：JUnit、参考实现、字节码和API验证所需项。
 - `additionalRuntimeClasspath`：Connector与bootstrap的早期加载路径，不能随意合并到普通模组类路径。

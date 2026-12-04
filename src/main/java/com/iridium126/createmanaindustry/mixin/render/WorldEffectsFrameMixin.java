@@ -11,5 +11,5 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class WorldEffectsFrameMixin {
     /** Executes even when hand rendering is disabled; AFTER_LEVEL is already dispatched here. */
     @Inject(method="renderLevel",at=@At(value="FIELD",target="Lnet/minecraft/client/renderer/GameRenderer;renderHand:Z",opcode=Opcodes.GETFIELD))
-    private void cmi$worldEffects(CallbackInfo ci){if(com.iridium126.createmanaindustry.CreateManaIndustry.VEIL_ACTIVE)IrisWorldEffects.renderBaseline();}
+    private void cmi$worldEffects(CallbackInfo ci){IrisWorldEffects.renderBaseline();}
 }

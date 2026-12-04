@@ -2,7 +2,7 @@ package com.iridium126.createmanaindustry.client.allaystorm.visual;
 
 import com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime;
 import com.iridium126.createmanaindustry.client.render.shaderpack.*;
-import foundry.veil.api.client.render.shader.program.UniformAccess;
+import com.iridium126.createmanaindustry.client.render.shaderpack.WorldEffectProgram;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
@@ -41,7 +41,7 @@ public final class StormVisualProbe {
         return new ShaderPackStatusReport.Section("Probe",active?ShaderPackStatusReport.State.ACTIVE:ShaderPackStatusReport.State.OFF,
                 baseline?"baseline":"auto","",ShaderPackStatusReport.field("anchor",active?String.format(java.util.Locale.ROOT,"%.2f, %.2f, %.2f",anchor.x,anchor.y,anchor.z):""));
     }
-    private static void uniforms(UniformAccess shader){
+    private static void uniforms(WorldEffectProgram shader){
         var a=shader.getUniform("ProbeAnchor");if(a!=null)a.setVector((float)anchor.x,(float)anchor.y,(float)anchor.z,24);
         var mc=Minecraft.getInstance();float time=0;
         if(mc.level!=null){if(!mc.isPaused())lastTime=(mc.level.getGameTime()&0xFFFFF)/20f+mc.getTimer().getGameTimeDeltaPartialTick(false)/20f;time=lastTime;}

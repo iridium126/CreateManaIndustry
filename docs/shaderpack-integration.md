@@ -8,7 +8,7 @@
 
 `ActivePackOptions`读取Iris已解析的有效选项与默认值，不把未保存的选项直接当作关闭。MODEL、包裹、Hex原生编译器同时检查会话代次，保留已有program解析、fragment、混合指令、geometry／tessellation路径。
 
-`PackCapabilities`按源码契约确认能力，`WorldEffectPass`分离条件、更新和绘制，`IrisWorldEffects`统一调度雾与探针。同一主帧每项至多更新、绘制一次；阴影和Veil辅助视角不推进它们。
+`PackCapabilities`按源码契约确认能力，`WorldEffectPass`分离条件、更新和绘制，`IrisWorldEffects`统一调度雾、晶洞冲击和探针。同一主帧每项至多更新和合成一次，阴影与 CMI 天空目标视角跳过这些效果。
 
 ## 合成与失败恢复
 
@@ -18,10 +18,10 @@
 | 原生透明层 | 校验覆盖率／存储比例及曝光texel后使用对应层 |
 | 原生HDR | 校验场景格式、曝光公式及LUT覆盖后，只转换新增发光 |
 | 原生curve/raw | 整组合成补丁成立，且额外附件未占用时使用独立层 |
-| 基础显示 | 原生契约不明、iris-veil-compat缺席或强制baseline时，在AFTER_LEVEL后、可选手持物前使用主画面与深度 |
-| 无光影 | 雾保留原Veil post路径；探针使用公共世界末尾路径 |
+| 基础显示 | 原生契约不明或强制 baseline 时，在 AFTER_LEVEL 后、手部之前使用主画面与有效深度 |
+| 无光影 | 使用 CMI 自有的世界合成和局部晶洞 Bloom |
 
-场景颜色通过CMI拥有的 `SceneColorCopy` 复制，再由shader采样副本与有效深度，避免采样正在写入的颜色附件。绘制保存／恢复framebuffer、program、VAO、viewport、混合／深度／裁剪、颜色／深度写入、纹理和sampler状态；各附件独立的混合开关、函数、方程与颜色写入掩码也逐项恢复。使用自有sampler，不修改包拥有的深度纹理比较状态。相机参数取自主视角已捕获矩阵并通过专用uniform上传；局部绑定program，避免Veil通用bind／unbind清除外部shader block与sampler。
+线性场景使用预乘混合，其他编码只在效果覆盖区域通过 `SceneColorCopy` 复制场景色。绘制保存／恢复framebuffer、program、VAO、viewport、混合／深度／裁剪、颜色／深度写入、纹理和sampler状态；各附件独立的混合开关、函数、方程与颜色写入掩码也逐项恢复。使用自有sampler，不修改包拥有的深度纹理比较状态。相机参数取自主视角已捕获矩阵并通过专用uniform上传。世界效果使用 CMI 自有着色器、全屏三角形和 sampler。
 
 低分辨率目标不被冒充为完整场景，原生目标不可用时本帧尝试基础路径。未知／歧义阴影畸变与确认无畸变分开处理；缺少必要参数时不猜系数。彩色透明阴影只在相应契约、选项和资源均成立时启用。
 
@@ -118,7 +118,7 @@ Photon同名colortex0另有3D噪声绑定，必须区分sampler2D场景与sample
 首轮用户确认八包实体合并、阴影与主细环正常，但探针在头顶时地平线仍串色、雾普遍偏暗。当时日志记录Bliss `mist=TRANSLUCENT`，iterationT `mist=BASELINE` 且 `colored-light=unmodified retry`；其余六款当时选择基础合成。后续用户已验收地平线修复和两款原生雾亮度，六款现已恢复原生路径，且本轮用户确认八包原生雾通过。
 
 - 探针：地平线处平面交点导数过大，造成抗锯齿宽度扩散；限制世界线宽和有限圆盘范围，保留真正的环与方向线。
-- 雾：`SunDirection`是vec3，原上传使用四分量，Veil会忽略该调用；修正为三分量，恢复白天散射响应。修复后的八包原生雾亮度已由用户确认，不通过统一倍增颜色替代曝光契约。
+- 雾：`SunDirection`是vec3，原上传使用四分量，着色器将忽略该调用；修正为三分量，恢复白天散射响应。修复后的八包原生雾亮度已由用户确认，不通过统一倍增颜色替代曝光契约。
 - iterationT：结构匹配吞掉末尾换行，补丁行注释遮住main闭括号，触发Iris解析EOF并恢复原包。修复匹配边界，额外层显式使用RGBA16F与透明清屏，并通过运行库解析验证；RAW路径的真实客户端雾表现已由用户验收。
 - 阴影资源：切包／销毁时清理所属句柄，每次阴影绘制后刷新当前renderer资源，采样前确认GL纹理有效；避免使用已删除包资源。旧日志中另有纹理对象错误，不能仅凭此修改断言全部GL错误已解决。
 

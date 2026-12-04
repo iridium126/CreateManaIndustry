@@ -110,8 +110,6 @@ The following mods are optional. Their integration is enabled when the mod is in
 |---|---:|---|
 | [Hexcasting](https://modrinth.com/mod/hexcasting) | 0.12.0-devel-pre-64 | Casting-item automation, media storage, and custom patterns |
 | [Trickster](https://modrinth.com/mod/trickster) | 2.0.0-beta.56 | Knots, spells, constructs, and kinetic links |
-| [Veil](https://modrinth.com/mod/veil) | 4.1.4 | Volumetric mist |
-| [Iris Veil Compat](https://github.com/leon-o/iris-veil-compat) | 0.4.0 | Shaderpack integration for mist |
 | [Ars Nouveau](https://modrinth.com/mod/ars-nouveau) | 5.13.0 | Liquid Source |
 | [Create: Bits 'n' Bobs](https://modrinth.com/mod/create-bits-n-bobs) | 2.1.9-beta | Kinetics Spell Core |
 

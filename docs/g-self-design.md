@@ -50,4 +50,4 @@ Iris 的 shadow track 早于 `AFTER_SKY`，因此 shadow 读取上一 generation
 
 ## 7. 代码入口
 
-`client/particles/shaderpack/{ShaderPackProgramCompiler,ParticleVertexInjector,CMIPackEntityMergeHook}`；Iris mixin 位于 `mixin/irisveil/`；GPU 主流程和 generation 定义见 [particle-engine-dev.md](particle-engine-dev.md)。
+`client/particles/shaderpack/{ShaderPackProgramCompiler,ParticleVertexInjector,CMIPackEntityMergeHook}`；Iris mixin 位于 `mixin/iris/`；GPU 主流程和 generation 定义见 [particle-engine-dev.md](particle-engine-dev.md)。

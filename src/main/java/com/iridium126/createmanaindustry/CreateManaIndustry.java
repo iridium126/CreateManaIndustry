@@ -66,9 +66,7 @@ public class CreateManaIndustry {
     public static boolean TRICKSTER_ACTIVE = false;
     public static boolean BNB_ACTIVE = false;
     public static boolean HEX_ACTIVE = false;
-    public static boolean VEIL_ACTIVE = false;
     public static boolean ARS_ACTIVE = false;
-    public static boolean IRISVEIL_ACTIVE = false;
     public static boolean IRIS_ACTIVE = false;
     public static boolean SABLE_ACTIVE = false;
 
@@ -100,10 +98,8 @@ public class CreateManaIndustry {
         TRICKSTER_ACTIVE = ModList.get().isLoaded("trickster");
         BNB_ACTIVE = ModList.get().isLoaded("bits_n_bobs") && ModList.get().isLoaded("trickster");
         HEX_ACTIVE = ModList.get().isLoaded("hexcasting");
-        VEIL_ACTIVE = ModList.get().isLoaded("veil");
         ARS_ACTIVE = ModList.get().isLoaded("ars_nouveau");
         IRIS_ACTIVE = ModList.get().isLoaded("iris");
-        IRISVEIL_ACTIVE = IRIS_ACTIVE && ModList.get().isLoaded("irisveil");
         SABLE_ACTIVE = OptionalModVersions.active(OptionalModVersions.SABLE);
 
         REGISTRATE.registerEventListeners(modEventBus);

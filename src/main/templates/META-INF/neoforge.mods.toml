@@ -140,23 +140,9 @@ requiredMods=["hexcasting"]
     side="BOTH"
 
 [[dependencies.${mod_id}]]
-    modId="irisveil"
-    type="optional"
-    versionRange="[0.4.0,)"
-    ordering="AFTER"
-    side="CLIENT"
-
-[[dependencies.${mod_id}]]
     modId="hexparse"
     type="optional"
     versionRange="[1.21.1-1.11.2.pre53,)"
-    ordering="AFTER"
-    side="BOTH"
-
-[[dependencies.${mod_id}]]
-    modId="veil"
-    type="optional"
-    versionRange="[4.1.4,)"
     ordering="AFTER"
     side="BOTH"
 

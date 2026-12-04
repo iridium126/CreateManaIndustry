@@ -1,4 +1,5 @@
-#include createmanaindustry:world_effect_space
+#version 450 core
+#pragma cmi_include world_effect_space.glsl
 uniform sampler2D DiffuseSampler0;
 uniform sampler2D DiffuseDepthSampler;
 uniform sampler2D ExposureSampler;

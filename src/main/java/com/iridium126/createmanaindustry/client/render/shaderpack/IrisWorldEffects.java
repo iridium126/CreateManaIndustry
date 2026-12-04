@@ -4,11 +4,12 @@ import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.client.allaystorm.visual.StormVisualProbe;
 import com.iridium126.createmanaindustry.client.dlss.DlssRuntime;
 import com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene;
-import foundry.veil.api.client.render.VeilLevelPerspectiveRenderer;
+import com.iridium126.createmanaindustry.client.allaystorm.rift.RiftRenderFrame;
+import com.iridium126.createmanaindustry.accessor.CMIPackageIrisPipeline;
+import com.iridium126.createmanaindustry.mixin.iris.NativeSkyPipelineAccess;
 import net.minecraft.client.Minecraft;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.shadows.ShadowRenderingState;
-import top.leonx.irisveil.accessors.IrisRenderingPipelineAccessor;
 import java.util.*;
 import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
 
@@ -25,23 +26,19 @@ public final class IrisWorldEffects {
     private static long lastLog;
     private IrisWorldEffects(){}
     public static void register(WorldEffectPass pass){passes.putIfAbsent(pass.id(),new Entry(pass));}
-    public static boolean drawn(String id,long frame){
-        Entry entry=passes.get(id);
-        return entry!=null&&entry.drawn==frame;
-    }
     public static boolean shaderPackActive(){
         return CreateManaIndustry.IRIS_ACTIVE&&Iris.getCurrentPack().isPresent()
                 &&Iris.getPipelineManager().getPipelineNullable() instanceof net.irisshaders.iris.pipeline.IrisRenderingPipeline;
     }
     public static void render(){render(false,0);}
-    public static void renderBaseline(){if(CreateManaIndustry.VEIL_ACTIVE){StormVisualProbe.init();render(true,0);}}
+    public static void renderBaseline(){render(true,0);}
     /** The active composite has already written the chosen main/alt colortex6. Its FBO stays bound. */
     public static void renderLinearComposite(int depth){
-        if(depth!=0&&CreateManaIndustry.IRISVEIL_ACTIVE&&CreateManaIndustry.VEIL_ACTIVE)render(false,depth);
+        if(depth!=0)render(false,depth);
     }
     private static void render(boolean baselineStage,int compositeDepth){
         var mc=Minecraft.getInstance();
-        if(mc.level==null||VeilLevelPerspectiveRenderer.isRenderingPerspective())return;
+        if(mc.level==null || !ClientGpuScene.INSTANCE.primaryLevelFrame() || RiftRenderFrame.auxiliary())return;
         if(CreateManaIndustry.IRIS_ACTIVE&&ShadowRenderingState.areShadowsCurrentlyBeingRendered())return;
         long frame=ClientGpuScene.INSTANCE.renderFrameToken();
         if(frame<=0)return;
@@ -50,15 +47,14 @@ public final class IrisWorldEffects {
         var sceneTarget = DlssRuntime.irisSceneTarget();
         var size = sceneTarget != null ? sceneTarget : mc.getMainRenderTarget();
         ShaderPackSession.current().observe(pipeline, size.width, size.height);
-        if(pipeline instanceof IrisRenderingPipelineAccessor bridge)ShaderPackSession.current().verifyNativePrograms(bridge.getProgramSet());
+        if(pipeline instanceof CMIPackageIrisPipeline bridge)ShaderPackSession.current().verifyNativePrograms(bridge.cmi$packageProgramSet());
         var capability=ShaderPackSession.current().capabilities();
         for(Entry entry:passes.values()){
             if(entry.session!=ShaderPackSession.current().generation()){entry.session=ShaderPackSession.current().generation();entry.updated=entry.drawn=entry.failed=-1;entry.path="pending";entry.error="";entry.reason="";}
             var pass=entry.pass;
             if(!pass.enabled().getAsBoolean()){entry.path="inactive";entry.reason="effect disabled/no sources";continue;}
-            if(!iris&&!pass.probe())continue; // Vanilla mist/glow retain their existing Veil post pipelines.
-            var path=iris&&CreateManaIndustry.IRISVEIL_ACTIVE&&!StormVisualProbe.baseline()?capability.worldPath():PackCapabilities.WorldPath.BASELINE;
-            String reason=StormVisualProbe.baseline()?"forced baseline":!CreateManaIndustry.IRISVEIL_ACTIVE?"Iris/Veil native bridge unavailable":capability.evidence();
+            var path=iris&&!StormVisualProbe.baseline()?capability.worldPath():PackCapabilities.WorldPath.BASELINE;
+            String reason=StormVisualProbe.baseline()?"forced baseline":!iris?"vanilla":capability.evidence();
             if(path!=PackCapabilities.WorldPath.BASELINE&&!ShaderPackSession.current().nativeReady()){path=PackCapabilities.WorldPath.BASELINE;reason=ShaderPackSession.current().nativeReason();}
             else if(path!=PackCapabilities.WorldPath.BASELINE&&capability.nativeScene()!=null)reason=ShaderPackSession.current().nativeReason();
             if(baselineStage&&path!=PackCapabilities.WorldPath.BASELINE&&entry.drawn!=frame){
@@ -70,15 +66,29 @@ public final class IrisWorldEffects {
             if(baselineStage!=(path==PackCapabilities.WorldPath.BASELINE)
                     || (path==PackCapabilities.WorldPath.LINEAR_BLEND)!=(compositeDepth!=0)
                     ||entry.drawn==frame)continue;
-            if(entry.updated!=frame){long start=System.nanoTime();pass.update().run();entry.prepareNanos=System.nanoTime()-start;entry.updated=frame;}
-            try(var ignored=path==PackCapabilities.WorldPath.LINEAR_BLEND?null:new WorldEffectState()){
-                if(path==PackCapabilities.WorldPath.BASELINE)mc.getMainRenderTarget().bindWrite(false);
-                else if(path!=PackCapabilities.WorldPath.LINEAR_BLEND){
-                    if(!(pipeline instanceof IrisRenderingPipelineAccessor bridge)){entry.failed=frame;entry.error="native framebuffer bridge unavailable";continue;}
-                    int attachment=path==PackCapabilities.WorldPath.RAW?(pass.mist()?capability.mistBuffer():capability.glowBuffer()):capability.sceneBuffer();
-                    bridge.irisveil$bindCompatGbufferFramebuffer(new int[]{attachment});
+            try {
+                if(entry.updated!=frame){
+                    entry.updated=frame;
+                    long start=System.nanoTime();
+                    pass.update().run();
+                    entry.prepareNanos=System.nanoTime()-start;
                 }
-                if(WorldEffectRenderer.draw(pass,path,compositeDepth)){
+                if(!pass.enabled().getAsBoolean())continue;
+                int color=0, depth=compositeDepth, width=size.width, height=size.height;
+                if(path==PackCapabilities.WorldPath.BASELINE){
+                    var main=mc.getMainRenderTarget();
+                    color=main.getColorTextureId();depth=main.getDepthTextureId();width=main.width;height=main.height;
+                }else if(path!=PackCapabilities.WorldPath.LINEAR_BLEND){
+                    if(!(pipeline instanceof NativeSkyPipelineAccess bridge)
+                            || !(pipeline instanceof net.irisshaders.iris.pipeline.IrisRenderingPipeline nativePipeline)){
+                        entry.failed=frame;entry.error="native framebuffer bridge unavailable";continue;
+                    }
+                    int attachment=path==PackCapabilities.WorldPath.RAW?(pass.mist()?capability.mistBuffer():capability.glowBuffer()):capability.sceneBuffer();
+                    var target=bridge.cmi$targets().getOrCreate(attachment);
+                    color=nativePipeline.getFlippedAfterTranslucent().contains(attachment)?target.getAltTexture():target.getMainTexture();
+                    depth=bridge.cmi$targets().getDepthTexture();width=target.getWidth();height=target.getHeight();
+                }
+                if(WorldEffectRenderer.draw(pass,path,color,depth,width,height,iris)){
                     entry.drawn=frame;entry.path=path.name();entry.reason=reason;
                     if(entry.failed!=frame&&!reason.startsWith("native window unavailable"))entry.error="";
                     String report=entry.session+"/"+entry.path+"/"+reason+"/"+entry.error;
@@ -100,7 +110,7 @@ public final class IrisWorldEffects {
             String path=current?e.path:"pending";
             paths.add(e.pass.id()+"="+path);
             boolean running=current&&e.drawn>=0&&!path.equals("inactive");active|=running;pending|=path.equals("pending");
-            if(current&&!path.equals("inactive")&&(!e.error.isEmpty()||running&&path.equals("BASELINE"))){fallback=true;reasons.add(e.pass.id()+": "+(e.error.isEmpty()?e.reason:e.error));}
+            if(current&&!path.equals("inactive")&&(!e.error.isEmpty()||running&&path.equals("BASELINE")&&!e.reason.equals("vanilla"))){fallback=true;reasons.add(e.pass.id()+": "+(e.error.isEmpty()?e.reason:e.error));}
             fields.add(ShaderPackStatusReport.field(e.pass.id()+" reason",current?e.reason:"awaiting current session"));
             fields.add(ShaderPackStatusReport.field(e.pass.id()+" CPU prepare",ShaderPackStatusReport.milliseconds(current&&e.updated>=0,e.prepareNanos/1e6)));
             fields.add(ShaderPackStatusReport.field(e.pass.id()+" GPU copy+draw",ShaderPackStatusReport.milliseconds(current&&WorldEffectRenderer.gpuSampled(e.pass.id()),WorldEffectRenderer.gpuMs(e.pass.id()))));

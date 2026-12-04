@@ -76,13 +76,13 @@ public final class ClientGpuScene {
         }
         if(frameThrottle!=throttle) {
             profiler.reset();
-            if(CreateManaIndustry.IRISVEIL_ACTIVE)
+            if(CreateManaIndustry.IRIS_ACTIVE)
                 com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook.discardPendingMeasurements();
             if(CreateManaIndustry.IRIS_ACTIVE)
                 com.iridium126.createmanaindustry.client.packages.render.PackageShaderHook.discardPendingMeasurements();
         }
         frameTiming=timing;frameDetails=details;frameThrottle=throttle;
-        if(CreateManaIndustry.IRISVEIL_ACTIVE)
+        if(CreateManaIndustry.IRIS_ACTIVE)
             com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook.measurementMode(timing,details);
         if(CreateManaIndustry.IRIS_ACTIVE)
             com.iridium126.createmanaindustry.client.packages.render.PackageShaderHook.measurementMode(timing,details);
@@ -152,13 +152,19 @@ public final class ClientGpuScene {
         return levelFrame.primary() && frameAttempted && frameLevel == Minecraft.getInstance().level
                 && ClientConfig.particleEnabled && particles.available() && !ParticlePrograms.INSTANCE.needsRebuild();
     }
-    public boolean applyWorldEffectCamera(foundry.veil.api.client.render.shader.program.UniformAccess shader){
+    public boolean applyWorldEffectCamera(com.iridium126.createmanaindustry.client.render.shaderpack.WorldEffectProgram shader){
         if(!levelFrame.primary()||levelCamera==null||frameLevel!=Minecraft.getInstance().level)return false;
         var projection=shader.getUniform("CmiWorldCamera.IProjMat");if(projection!=null)projection.setMatrix(new org.joml.Matrix4f(levelProjection).invert());
         var view=shader.getUniform("CmiWorldCamera.IViewMat");if(view!=null)view.setMatrix(new org.joml.Matrix4f(levelView).invert());
         var camera=shader.getUniform("CmiWorldCamera.CameraPosition");var p=levelCamera.getPosition();if(camera!=null)camera.setVector((float)p.x,(float)p.y,(float)p.z);
         return true;
     }
+    public boolean worldEffectViewProjection(org.joml.Matrix4f destination) {
+        if(!levelFrame.primary()||levelCamera==null||frameLevel!=Minecraft.getInstance().level)return false;
+        destination.set(levelProjection).mul(levelView);
+        return true;
+    }
+
     private boolean preparedFrameReady(){return levelFrame.ready()&&frameCoordinator.publication()!=null&&frameLevel==Minecraft.getInstance().level;}
     public boolean currentFrameReady(){return preparedFrameReady();}
     public void breakStormDisplayHistory(){modelDisplay.breakHistory();}
@@ -341,12 +347,13 @@ public final class ClientGpuScene {
     public void requestProgramRebuild() {
         thrusterPlumes.close();
         simulationClock.reset();lastSimulation=previousSimulation=null;modelDisplay.close();ParticleBuffers.INSTANCE.clearDisplayResources();
+        com.iridium126.createmanaindustry.client.render.mist.MistClientHandler.refreshPalette();
         com.iridium126.createmanaindustry.client.render.shaderpack.IrisWorldEffects.reload();
         frameCoordinator.abort();frameArmed=false;
         com.iridium126.createmanaindustry.client.greattrick.sharedfate.SharedFateGpu.INSTANCE.close();
         com.iridium126.createmanaindustry.client.greattrick.partition.PartitionGpu.INSTANCE.close();
         if(CreateManaIndustry.HEX_ACTIVE)com.iridium126.createmanaindustry.client.hex.pattern.HexPatternService.requestReload();
-        if(CreateManaIndustry.IRISVEIL_ACTIVE)com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook.invalidatePrograms();
+        if(CreateManaIndustry.IRIS_ACTIVE)com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook.invalidatePrograms();
         if(CreateManaIndustry.IRIS_ACTIVE)com.iridium126.createmanaindustry.client.packages.render.PackageShaderHook.reload();
         com.iridium126.createmanaindustry.client.packages.render.PackageRuntime.INSTANCE.reload();
         particles.reloadPrograms();
@@ -354,7 +361,7 @@ public final class ClientGpuScene {
     public void onLevelChanged() {
         thrusterPlumes.resetWorld();
         simulationClock.reset();lastSimulation=previousSimulation=null;modelDisplay.close();ParticleBuffers.INSTANCE.clearDisplayResources();
-        if(CreateManaIndustry.IRISVEIL_ACTIVE)com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook.invalidatePrograms();
+        if(CreateManaIndustry.IRIS_ACTIVE)com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook.invalidatePrograms();
         com.iridium126.createmanaindustry.client.render.shaderpack.IrisWorldEffects.clear();
         com.iridium126.createmanaindustry.client.allaystorm.visual.StormVisualFrame.clear();
         com.iridium126.createmanaindustry.client.allaystorm.visual.StormVisualProbe.clear();
@@ -382,7 +389,7 @@ public final class ClientGpuScene {
         if(CreateManaIndustry.HEX_ACTIVE)com.iridium126.createmanaindustry.client.hex.pattern.HexPatternService.close();
         com.iridium126.createmanaindustry.client.packages.authority.PackageAuthorityClient.closeAll("Particle engine closed",false);
             if(CreateManaIndustry.IRIS_ACTIVE)com.iridium126.createmanaindustry.client.packages.render.PackageShaderHook.close();
-            if(CreateManaIndustry.IRISVEIL_ACTIVE)com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook.invalidatePrograms();
+            if(CreateManaIndustry.IRIS_ACTIVE)com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook.invalidatePrograms();
             com.iridium126.createmanaindustry.client.packages.render.PackageRuntime.INSTANCE.close();
         try { particles.closeResources(); } finally { computeTimer.close();drawTimer.close(); }
 
@@ -398,7 +405,7 @@ public final class ClientGpuScene {
         com.iridium126.createmanaindustry.client.gpu.profile.GpuQueueAccounting.collecting(ParticleDiagnostics.INSTANCE.enabled());
         com.iridium126.createmanaindustry.client.packages.feedback.PackageCpuDiagnostics.reset();
         if(CreateManaIndustry.HEX_ACTIVE)com.iridium126.createmanaindustry.client.hex.pattern.HexMetrics.close();
-        if(CreateManaIndustry.IRISVEIL_ACTIVE)
+        if(CreateManaIndustry.IRIS_ACTIVE)
             com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook.resetMeasurements();
         if(CreateManaIndustry.IRIS_ACTIVE)
             com.iridium126.createmanaindustry.client.packages.render.PackageShaderHook.resetMeasurements();

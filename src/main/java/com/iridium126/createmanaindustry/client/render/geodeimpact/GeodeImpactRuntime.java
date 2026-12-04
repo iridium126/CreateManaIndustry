@@ -45,7 +45,7 @@ public final class GeodeImpactRuntime {
     private boolean failed;
     private ClientLevel level;
     private long nextId = 1, lastPrepareToken = -1, frame;
-    private long cameraToken = -1, vanillaToken = -1;
+    private long cameraToken = -1;
     private long lastNanos;
     private Vec3 camera = Vec3.ZERO, previousCamera, previousForward;
     private Frustum frustum;
@@ -101,42 +101,12 @@ public final class GeodeImpactRuntime {
             lastNanos = 0;
             return;
         }
+        // Advance off-screen simulations as well, so their queues and fixed-step clocks remain bounded.
         long token = ClientGpuScene.INSTANCE.renderFrameToken();
-        if (token <= 0 || token != cameraToken || !prepareFrame(token)) return;
-        boolean irisDrawn = CreateManaIndustry.IRISVEIL_ACTIVE && CreateManaIndustry.VEIL_ACTIVE
-                && GeodeImpactIrisHook.drawn(token);
-        int volume = volumeTexture(token);
-        if (irisDrawn || volume == 0) return;
-        vanillaToken = token;
-        bindings.capture();
-        try (var ignored = new WorldEffectState()) {
-            var target = mc.getMainRenderTarget();
-            target.bindWrite(true);
-            drawVolume(volume);
-            if (CreateManaIndustry.VEIL_ACTIVE
-                    && !dev.engine_room.flywheel.lib.util.ShadersModHelper.isShaderPackInUse()) {
-                GeodeImpactBloom.draw(volume);
-            }
-        } catch (RuntimeException | LinkageError failure) {
-            disable(failure);
-        } finally {
-            bindings.restore();
-        }
+        if (token > 0 && token == cameraToken && !anyVisible() && pending.isEmpty()) prepareFrame(token, 0, 0, 0, 1, 1, 0, 0);
     }
 
-    private void drawVolume(int volume) {
-        RenderSystem.disableDepthTest();
-        RenderSystem.depthMask(false);
-        RenderSystem.disableCull();
-        RenderSystem.enableBlend();
-        RenderSystem.colorMask(true, true, true, true);
-        GL11.glDisable(GL11.GL_SCISSOR_TEST);
-        GL20.glBlendEquationSeparate(GL14.GL_FUNC_ADD, GL14.GL_FUNC_ADD);
-        RenderSystem.blendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ZERO, GL11.GL_ONE);
-        gpu.composite(volume, inverseViewProjection, lightFrame(0), lightFrame(1));
-    }
-
-    private void drawSparks() {
+    private void drawSparks(int depth, float sx, float sy, float jx, float jy) {
         try (var ignored = new WorldEffectState()) {
             gpu.beginSparkLayer(combined);
             try {
@@ -152,7 +122,7 @@ public final class GeodeImpactRuntime {
                 for (GeodeImpactState state : impacts) {
                     if (!hasSparks(state)) continue;
                     gpu.sparksDraw(state.sim, viewProjection, state.look.sparkCount(), combinedWidth, combinedHeight,
-                            camera.x, camera.y, camera.z, state.visibility());
+                            camera.x, camera.y, camera.z, state.visibility(), depth, sx, sy, jx, jy);
                 }
             } finally {
                 gpu.endSparkLayer();
@@ -168,14 +138,14 @@ public final class GeodeImpactRuntime {
         return mc.level != null && ClientConfig.stormGeodeImpactEnabled;
     }
 
-    private boolean prepareFrame(long token) {
+    private boolean prepareFrame(long token, int depthTexture, int width, int height, float sx, float sy, float jx, float jy) {
         if (token == lastPrepareToken) return !failed;
         if (!GpuCapabilities.current().openGl45()) return false;
         if (bindings == null) bindings = new GpuComputeState(false, true);
         bindings.capture();
         try {
             if (gpu == null) gpu = new GeodeImpactGpu();
-            prepare(token);
+            prepare(token,depthTexture,width,height,sx,sy,jx,jy);
             return true;
         } catch (RuntimeException | LinkageError failure) {
             disable(failure);
@@ -191,7 +161,7 @@ public final class GeodeImpactRuntime {
         CreateManaIndustry.LOGGER.warn("Geode impact volume unavailable", failure);
     }
 
-    private void prepare(long token) {
+    private void prepare(long token, int depthTexture, int width, int height, float sx, float sy, float jx, float jy) {
         lastPrepareToken = token;
         var scope = ParticleFrameStages.begin("geode.impact");
         boolean ok = false;
@@ -202,8 +172,7 @@ public final class GeodeImpactRuntime {
             lastNanos = now;
             boolean paused = frozen(mc.isPaused(), mc.level.tickRateManager().runsNormally());
             if (!paused) drainPending(mc);
-            var target = mc.getMainRenderTarget();
-            boolean depth = anyVisible() && gpu.copyDepth();
+            boolean depth = width > 0 && height > 0 && anyVisible() && GL11.glIsTexture(depthTexture);
             for (GeodeImpactState state : impacts) {
                 var sim = state.sim;
                 int steps = paused ? 0 : state.clock.advance(Math.min(dt, .25));
@@ -220,8 +189,8 @@ public final class GeodeImpactRuntime {
                 if (state.simTime < state.endTime && steps > 0) gpu.lights(sim, state);
                 state.prepared = depth && state.simTime > 0 && state.simTime < state.endTime && visible(state);
                 if (state.prepared) {
-                    sim.resize(target.width, target.height);
-                    gpu.march(sim, state, inverseViewProjection, camera.x, camera.y, camera.z, frame);
+                    sim.resize(width, height);
+                    gpu.march(sim, state, inverseViewProjection, camera.x, camera.y, camera.z, frame, depthTexture, sx, sy, jx, jy);
                     gpu.temporal(sim, cameraCut);
                 } else {
                     sim.historyValid = false;
@@ -230,7 +199,7 @@ public final class GeodeImpactRuntime {
             cleanupFinished();
             if (!paused) frame++;
             cameraCut = false;
-            combineIfNeeded(token);
+            combineIfNeeded(token,depthTexture,sx,sy,jx,jy);
             ok = true;
         } finally {
             if (scope != null) scope.end(ok);
@@ -302,7 +271,7 @@ public final class GeodeImpactRuntime {
         return nearest;
     }
 
-    private void combineIfNeeded(long token) {
+    private void combineIfNeeded(long token,int depth,float sx,float sy,float jx,float jy) {
         GeodeImpactState first = null, second = null;
         boolean sparks = false;
         for (GeodeImpactState state : impacts) {
@@ -327,7 +296,7 @@ public final class GeodeImpactRuntime {
         ensureCombined(width, height);
         if (combined != 0) {
             gpu.combine(first.sim, second == null ? null : second.sim, combined, width, height);
-            if (sparks) drawSparks();
+            if (sparks) drawSparks(depth,sx,sy,jx,jy);
             combinedToken = token;
         }
     }
@@ -397,7 +366,7 @@ public final class GeodeImpactRuntime {
         slots.clear();
         releaseCombined();
         lastPrepareToken = -1;
-        cameraToken = vanillaToken = -1;
+        cameraToken = -1;
         lastNanos = 0;
         cameraCut = false;
         previousCamera = null;
@@ -410,14 +379,15 @@ public final class GeodeImpactRuntime {
     public boolean irisEnabled() {
         var mc = Minecraft.getInstance();
         long token = ClientGpuScene.INSTANCE.renderFrameToken();
-        return enabled(mc) && !failed && token > 0 && cameraToken == token && vanillaToken != token
+        return enabled(mc) && !failed && token > 0 && cameraToken == token
                 && (lastPrepareToken == token ? volumeTexture(token) != 0
                 : !pending.isEmpty() || anyVisible());
     }
 
-    public void irisPrepare() {
+    public boolean prepareForComposition(int depth,int width,int height,float sx,float sy,float jx,float jy) {
         long token = ClientGpuScene.INSTANCE.renderFrameToken();
-        if (token > 0 && token == cameraToken && !failed) prepareFrame(token);
+        return token > 0 && token == cameraToken && !failed
+                && prepareFrame(token,depth,width,height,sx,sy,jx,jy);
     }
 
     /** Camera-relative placement of one impact's light diffusion field. */
@@ -434,7 +404,25 @@ public final class GeodeImpactRuntime {
                 sim.blastX - camera.x, sim.blastY - camera.y, sim.blastZ - camera.z, gain);
     }
 
-    int irisVolume() {
+    public com.iridium126.createmanaindustry.client.render.shaderpack.ScreenEffectBounds.Rect screenBounds(
+            org.joml.Matrix4fc clip, int width, int height) {
+        com.iridium126.createmanaindustry.client.render.shaderpack.ScreenEffectBounds.Rect bounds = null;
+        var corner = new org.joml.Vector4f();
+        for (var impact : impacts) {
+            if (!impact.prepared) continue;
+            var box = impact.sim.bounds;
+            // Light spill is sampled outside the simulated volume as well.
+            double padding = GeodeImpactPreset.BOX_SIZE * .75;
+            var projected = com.iridium126.createmanaindustry.client.render.shaderpack.ScreenEffectBounds.project(
+                    clip, corner, width, height, box.minX - camera.x - padding, box.minY - camera.y - padding,
+                    box.minZ - camera.z - padding, box.maxX - camera.x + padding, box.maxY - camera.y + padding,
+                    box.maxZ - camera.z + padding);
+            if (projected != null) bounds = bounds == null ? projected : bounds.union(projected);
+        }
+        return bounds;
+    }
+
+    public int irisVolume() {
         return lastPrepareToken == ClientGpuScene.INSTANCE.renderFrameToken() ? volumeTexture(lastPrepareToken) : 0;
     }
 }
