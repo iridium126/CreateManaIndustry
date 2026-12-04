@@ -407,8 +407,7 @@
                         CMI_STATE(starStateWrite,stage+1u)=floatBitsToUint(elapsed);
                     }else if(next<3u){
                         float cap;
-                        vec3 desired=next==2u?cmiGeodeAscent(pos,waypoint,cap)
-                                :cmiGeodeDesired(pos,waypoint,vec3(0.),false,cap);
+                        vec3 desired=cmiGeodeReturnDesired(pos,waypoint,next==2u,ordinaryCap,cap);
                         vel=cmiGeodeVelocity(cmiManaPrior,desired,uDt);
                         spMaxV=max(cap,length(vel));
                         cmiShaftReturning=true;

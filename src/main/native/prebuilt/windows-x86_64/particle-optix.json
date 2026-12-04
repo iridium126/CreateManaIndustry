@@ -1,8 +1,8 @@
 {
   "dll": "CmiParticleOptix.dll",
   "platform": "windows-x86_64",
-  "version": "20.0.0.4",
+  "version": "20.0.0.5",
   "abi": 20,
-  "dll_sha256": "29cbcd9c87742fe5b985ef093b6077ac2ed984ded7aa7196caf134cb1f2980bc",
+  "dll_sha256": "380140e19c56804b5dcc16f40d97c0f7b5be729935707ffce040fba8c2620758",
   "embedded_device_programs": true
 }
