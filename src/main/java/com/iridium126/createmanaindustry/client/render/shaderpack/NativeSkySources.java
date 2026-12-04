@@ -28,6 +28,11 @@ public final class NativeSkySources {
                 isolate(source.getFragmentSource().orElseThrow(),family),source.getDirectives(),source.getParent());
     }
     public static String isolate(String source,String family) {
+        if(family.equals("iteration-rp")){
+            // The stock textured fallback also publishes into the source depth image.
+            // Target clouds already use the private hardware depth attachment.
+            source=source.replaceAll("(?m)^\\s*imageAtomicMin\\(img_depthtexS,\\s*ivec2\\(gl_FragCoord.xy\\),\\s*floatBitsToUint\\(gl_FragCoord.z\\)\\)\\s*;", "");
+        }
         String next=readOnly(source);
         if(family.equals("complementary")&&source.contains("cmiRiftMain_complementary"))next=clipTerminal(next);
         next=body(next,"cmiStormCloudActive","return false;");
@@ -45,6 +50,13 @@ public final class NativeSkySources {
             next=next.substring(0,anchor.end())+"\ngl_FragData[0]=vec4(1.0); gl_FragData[1]=vec4(clamp(color,0.0,68000.0),1.0); return;\n"+next.substring(anchor.end());
         }
         if(family.equals("iteration"))next=next.replaceAll("\\bLinearToCurve\\s*\\(\\s*finalComposite\\s*\\)","finalComposite");
+        if(family.equals("iteration-rp")&&source.contains("cmiRiftMain_iterationRp")) {
+            // The main pack's depthtexS is a custom image. Replay reads its own cleared depth.
+            next=next.replaceAll("uintBitsToFloat\\s*\\(\\s*texelFetch\\(depthtexS,\\s*texelCoord,\\s*0\\)\\.x\\)",
+                    "texelFetch(depthtex0, texelCoord, 0).x");
+            if(!Pattern.compile("\\buniform\\s+sampler2D\\s+depthtex0\\s*;").matcher(ShaderPackInventory.code(next)).find())
+                next=next.replaceFirst("\\bvoid\\s+main\\s*\\(", "uniform sampler2D depthtex0;\nvoid main(");
+        }
         return next;
     }
     public static String clipTerminal(String source){
@@ -75,7 +87,8 @@ void main(){
     public static String readOnly(String source) {
         String code=ShaderPackInventory.code(source);
         // Selected native sky programs may read the pack's resources but must never publish into them.
-        ShaderPatchPlan.require(!Pattern.compile("\\b(?:imageAtomic\\w*|atomicCounter\\w*|buffer)\\b").matcher(code).find(),"target sky has unsupported shared storage writes");
+        String writableCode=code.replaceAll("\\breadonly\\s+buffer\\b", "");
+        ShaderPatchPlan.require(!Pattern.compile("\\b(?:imageAtomic\\w*|atomicCounter\\w*|buffer)\\b").matcher(writableCode).find(),"target sky has unsupported shared storage writes");
         var matcher=Pattern.compile("\\bimageStore\\s*\\(").matcher(code);var edits=new ArrayList<int[]>();
         while(matcher.find())edits.add(new int[]{matcher.start(),balanced(code,matcher.end()-1,'(',')')+1});
         var next=new StringBuilder(source);for(int i=edits.size()-1;i>=0;i--)next.delete(edits.get(i)[0],edits.get(i)[1]);

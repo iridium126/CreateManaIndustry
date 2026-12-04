@@ -114,6 +114,27 @@ public final class WorldEffectsGpuValidation {
                     check(Math.abs(pixels[i+channel]-expected)<.004,"native scene transfer gamma="+gamma+" background="+background);
                 }
             }
+            GL30.glClearBufferfv(GL11.GL_COLOR,0,new float[]{.2f,.2f,.2f,.75f});
+            bind(program,"DiffuseSampler0",0,0);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program,"MistTargetMode"),4);
+            GL20.glUniform1f(GL20.glGetUniformLocation(program,"CmiRadianceScale"),.125f);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL20.glBlendEquationSeparate(GL14.GL_FUNC_ADD,GL14.GL_FUNC_ADD);
+            GL14.glBlendFuncSeparate(GL11.GL_ONE,GL11.GL_ONE_MINUS_SRC_ALPHA,GL11.GL_ZERO,GL11.GL_ONE);
+            GL11.glDrawArrays(GL11.GL_TRIANGLES,0,3);
+            float[] blended=new float[size*size*4];
+            GL11.glReadPixels(0,0,size,size,GL11.GL_RGBA,GL11.GL_FLOAT,blended);
+            for(int i=0;i<blended.length;i+=4){
+                for(int channel=0;channel<3;channel++){
+                    float fog=radiance[i+channel];
+                    float trans=Math.clamp(white[i+channel]-fog,0,1);
+                    check(Math.abs(blended[i+channel]-(.2f*trans+fog*.125f))<.001,
+                            "IterationRP blends linear radiance without sampling the destination");
+                }
+                check(blended[i+3]==.75f,"IterationRP preserves packed scene alpha");
+            }
+            GL11.glDisable(GL11.GL_BLEND);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program,"MistTargetMode"),0);
             GL20.glUniform1i(GL20.glGetUniformLocation(program,"AtomizerCount"),0);
             var empty=mistImage(program,size,copy,.18f,2.2f);
             for(float value:empty)check(Math.abs(value-.18)<.001,"empty encoded native scene stays untouched");

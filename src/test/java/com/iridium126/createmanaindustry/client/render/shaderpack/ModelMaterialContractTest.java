@@ -21,7 +21,10 @@ class ModelMaterialContractTest {
         var list=net.irisshaders.iris.shaderpack.properties.ProgramDirectives.class.getDeclaredField("bufferBlendInformations");list.setAccessible(true);
         list.set(directives,java.util.List.of(new BufferBlendInformation(0,new BlendMode(770,771,0,1)),new BufferBlendInformation(5,null)));
         var copy=directives.withOverriddenDrawBuffers(directives.getDrawBuffers());
-        assertTrue(ModelBlendPlan.resolve(copy).nativeAttachments());assertArrayEquals(new int[]{0,3,5},copy.getDrawBuffers());assertSame(directives.getBlendModeOverride().orElseThrow(),copy.getBlendModeOverride().orElseThrow());assertEquals(directives.getBufferBlendOverrides(),copy.getBufferBlendOverrides());
+        var plan=ModelBlendPlan.resolve(copy);
+        assertTrue(plan.nativeAttachments());assertArrayEquals(new int[]{0,3,5},copy.getDrawBuffers());assertSame(directives.getBlendModeOverride().orElseThrow(),copy.getBlendModeOverride().orElseThrow());assertEquals(directives.getBufferBlendOverrides(),copy.getBufferBlendOverrides());
+        assertEquals(java.util.List.of(new BufferBlendInformation(0,new BlendMode(770,771,0,1)),
+                new BufferBlendInformation(1,null),new BufferBlendInformation(2,null)),plan.drawSlots());
     }
     @Test void irisBlendLockAccessorsMatchInstalledStaticFields()throws Exception{
         var type=ShaderPackIntegrationAbiTest.read("net/irisshaders/iris/gl/blending/BlendModeStorage");var accessor=ShaderPackIntegrationAbiTest.read("com/iridium126/createmanaindustry/mixin/iris/ModelBlendStorageAccessor");int hooks=0;

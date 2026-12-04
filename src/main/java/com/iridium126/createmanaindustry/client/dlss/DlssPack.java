@@ -33,6 +33,7 @@ public record DlssPack(String pass, int color, Encoding encoding, Map<String, St
             case BSL -> new DlssPack("composite7", 1, Encoding.SDR, edits);
             case COMPLEMENTARY -> new DlssPack("composite6", 3, Encoding.SDR, edits);
             case ITERATION -> new DlssPack("composite7", 1, Encoding.SDR, edits);
+            case ITERATION_RP -> new DlssPack("composite65", 6, Encoding.HDR, edits);
             case PHOTON -> new DlssPack("composite4", 0, Encoding.HDR, edits);
             case SILDUR -> new DlssPack("composite2", 4, Encoding.SILDUR, edits);
             case SOLAS -> new DlssPack("composite15", 1, Encoding.SDR, edits);
@@ -58,6 +59,7 @@ public record DlssPack(String pass, int color, Encoding encoding, Map<String, St
                     "taa = TemporalReprojection(texCoord, velocity, depth, referenceDepth);",
                     "if (cmi_DlssResolve) { taa = texelFetch(colortex1, texelCoord, 0); referenceDepth = taa.a; }"
                             + " else taa = TemporalReprojection(texCoord, velocity, depth, referenceDepth);"));
+            case ITERATION_RP -> edit(inventory, edits, "Lib/Programs/Composite/TAA.glsl", DlssPack::iterationRp);
             case PHOTON -> edit(inventory, edits, "program/c4_taa_exposure.fsh", DlssPack::photon)
                     && editBefore(inventory, edits, "program/c4_taa_exposure.vsh", "void build_histogram(", source -> replace(replace(source,
                     "coord * taau_render_scale, lod", "coord * (cmi_DlssResolve ? 1.0 : taau_render_scale), lod"),
@@ -106,6 +108,23 @@ public record DlssPack(String pass, int color, Encoding encoding, Map<String, St
 
     private static String sildur(String source) {
         return replace(source, "buffer7.rgb = funTAA(sky);", "if (!cmi_DlssResolve) buffer7.rgb = funTAA(sky);");
+    }
+
+    private static String iterationRp(String source) {
+        String start = "void main(){";
+        if (!source.contains("framebuffer_mainTemporal = taa;")
+                || !source.contains("vec4 taa = texelFetch(FBTEX_MAIN_OUTPUT, texelCoord, 0);")) return null;
+        return replace(source, start, start + """
+
+                if (cmi_DlssResolve) {
+                    vec4 resolved = texelFetch(FBTEX_MAIN_OUTPUT, texelCoord, 0);
+                    #ifdef DIMENSION_NETHER
+                    resolved.a = Pack2xU16_to_F32(saturate(vec2(resolved.a / 1024.0, 0.0)));
+                    #endif
+                    framebuffer_mainTemporal = resolved;
+                    return;
+                }
+                """);
     }
 
     private static String photon(String source) {

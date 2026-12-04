@@ -37,7 +37,7 @@ public final class NativeRiftPackValidation {
             case "complementary" -> Map.of("CLOUD_STYLE_DEFINE",off?"0":"3");
             case "bsl" -> Map.of("CLOUDS",off?"0":"1");
             case "bliss" -> off?Map.of("VOLUMETRIC_CLOUDS","-"):Map.of("CLOUDS_QUALITY","1.0");
-            case "iteration","solas" -> off?Map.of("VOLUMETRIC_CLOUDS","-","PLANAR_CLOUDS","-"):Map.of("VOLUMETRIC_CLOUDS","-");
+            case "iteration","iteration-rp","solas" -> off?Map.of("VOLUMETRIC_CLOUDS","-","PLANAR_CLOUDS","-"):Map.of("VOLUMETRIC_CLOUDS","-");
             case "sildur" -> Map.of("Clouds",off?"0":"4");
             case "sundial-lite" -> off?Map.of("CLOUD_TYPE","0","PLANE_CLOUD","-"):Map.of("CLOUD_TYPE","1");
             case "photon" -> Map.of("CLOUDS_CUMULUS","-","CLOUDS_CUMULUS_CONGESTUS","-","CLOUDS_ALTOCUMULUS","-","CLOUDS_CIRRUS","-","BLOCKY_CLOUDS",off?"-":"");
@@ -50,7 +50,7 @@ public final class NativeRiftPackValidation {
             case "complementary" -> Map.of("CLOUD_ALT1",high?"640":"192","CLOUD_ALT2",high?"700":"256","CLOUD_STYLE_DEFINE","1");
             case "bsl" -> Map.of("CLOUD_HEIGHT",high?"640":"192");
             case "bliss" -> Map.of("CloudLayer0_height",high?"640":"192","CloudLayer1_height",high?"800":"256","CloudLayer2_height",high?"2000":"320");
-            case "iteration" -> Map.of("VOLUMETRIC_CLOUDS","","PLANAR_CLOUDS","","CLOUD_CLEAR_ALTITUDE",y,"CLOUD_RAIN_ALTITUDE",y,"PC_ALTITUDE",y);
+            case "iteration","iteration-rp" -> Map.of("VOLUMETRIC_CLOUDS","","PLANAR_CLOUDS","","CLOUD_CLEAR_ALTITUDE",y,"CLOUD_RAIN_ALTITUDE",y,"PC_ALTITUDE",y);
             case "solas" -> Map.of("VOLUMETRIC_CLOUDS","","PLANAR_CLOUDS","","VC_HEIGHT",y,"PLANAR_CLOUDS_HEIGHT",high?"640":"192");
             case "sildur" -> Map.of("Clouds","4","cloud_height",y);
             case "sundial-lite" -> Map.of("CLOUD_TYPE","2","PLANE_CLOUD","","CLOUD_BLOCKY_HEIGHT",y,"CLOUD_REALISTIC_HEIGHT",y,"PLANE_CLOUD_HEIGHT",y);
@@ -106,7 +106,7 @@ public final class NativeRiftPackValidation {
     /** Compile the transitive consumers, including prepare/cloud shadows, not just rift outputs. */
     static void affectedPrograms(Path root,Map<String,String> sources,Set<String> changed,String label)throws Exception{
         var entries=new TreeMap<String,String>();
-        for(String path:sources.keySet())if(path.matches("(?:world0/)?(?:begin|prepare|shadowcomp|deferred|composite|final|shadow|gbuffers_\\w+)[0-9]*[a-z]?\\.(?:fsh|csh)")){
+        for(String path:sources.keySet())if(path.matches("(?:world(?:0|1|-1)/)?(?:begin|prepare|shadowcomp|deferred|composite|final|shadow|gbuffers_\\w+)[0-9]*(?:_?[a-z])?\\.(?:fsh|csh)")){
             String name=path.startsWith("world0/")?path.substring(7):path;
             if(!entries.containsKey(name)||path.startsWith("world0/"))entries.put(name,path);
         }
@@ -149,6 +149,7 @@ public final class NativeRiftPackValidation {
         List<Path> samples;try(var files=Files.list(Path.of("run/shaderpacks"))){samples=files.filter(p->p.toString().endsWith(".zip")).sorted().toList();}
         check(samples.size()>=8,"eight shader samples required");
         for(Path sample:samples) {
+            if(!selected(sample))continue;
             var inventory=ShaderPackInventory.readPack(sample);var colored=ShaderPatchPlan.prepare(inventory);var combined=new TreeMap<>(inventory.sources());combined.putAll(colored.edits());
             var rift=NativeRiftPatchPlan.prepare(ShaderPackInventory.of(combined));check(rift.enabled(),sample.getFileName()+": "+rift.reason());combined.putAll(rift.edits());
             var density=StormCloudDensityPatchPlan.prepare(ShaderPackInventory.of(combined),rift.family());check(density.enabled(),sample.getFileName()+": density "+density.reason());combined.putAll(density.edits());
@@ -214,6 +215,7 @@ public final class NativeRiftPackValidation {
         }
         var families = EnumSet.noneOf(com.iridium126.createmanaindustry.client.xessfg.XessFgPack.class);
         for (Path archive : archives) {
+            if (!selected(archive)) continue;
             var pack = ShaderPackInventory.readPack(archive);
             var color = ShaderPatchPlan.prepare(pack);
             var sources = new TreeMap<>(pack.sources());
@@ -278,12 +280,13 @@ public final class NativeRiftPackValidation {
                 linked++;
             }
             check(opaqueLinked, family + " did not compile an opaque terrain program");
-            if (family == com.iridium126.createmanaindustry.client.xessfg.XessFgPack.ITERATION)
+            if (family == XessFgPack.ITERATION || family == XessFgPack.ITERATION_RP)
                 check(geometryLinked, "IterationT terrain did not link its geometry stage");
             families.add(family);
             System.out.println(family + " XeSS-FG terrain programs linked: " + linked);
         }
-        check(families.size() == 8, "Eight Iris packs must link: " + families);
+        if(System.getProperty("cmi.shaderpack.sample","").isEmpty())
+            check(families.equals(EnumSet.allOf(XessFgPack.class)), "Nine Iris packs must link: " + families);
     }
 
     static int linkStage(String source, int type, Path output) throws Exception {
@@ -303,6 +306,7 @@ public final class NativeRiftPackValidation {
         }
         int programs = 0;
         for (Path sample : samples) {
+            if (!selected(sample)) continue;
             var stock = ShaderPackInventory.readPack(sample);
             var sources = new TreeMap<>(stock.sources());
             sources.putAll(ShaderPatchPlan.prepare(stock).edits());
@@ -314,18 +318,24 @@ public final class NativeRiftPackValidation {
             var plan = DlssPack.detect(ShaderPackInventory.of(sources), family);
             check(plan != null, family + " reconstruction source contract");
             sources.putAll(plan.sources());
-            programs += dlssPrograms(family, plan, sources, "default");
+            programs += dlssPrograms(family, plan, sources, "default",stock.source("Lib/Programs/Composite/TAA.glsl"));
             if (family == XessFgPack.BLISS)
-                programs += dlssPrograms(family, plan, configure(sources, Map.of("TAA_UPSCALING", "")), "taau");
+                programs += dlssPrograms(family, plan, configure(sources, Map.of("TAA_UPSCALING", "")), "taau","");
             if (family == XessFgPack.PHOTON)
-                programs += dlssPrograms(family, plan, configure(sources, Map.of("TAAU", "")), "taau");
+                programs += dlssPrograms(family, plan, configure(sources, Map.of("TAAU", "")), "taau","");
             families.add(family);
         }
-        check(families.equals(EnumSet.allOf(XessFgPack.class)), "Eight DLSS families: " + families);
+        if(System.getProperty("cmi.shaderpack.sample","").isEmpty())
+            check(families.equals(EnumSet.allOf(XessFgPack.class)), "Nine DLSS families: " + families);
         System.out.println("DLSS Iris validation: " + programs + " linked programs, " + checks + " assertions");
     }
 
-    static int dlssPrograms(XessFgPack family, DlssPack plan, Map<String, String> sources, String variant) throws Exception {
+    private static boolean selected(Path archive) {
+        String filter=System.getProperty("cmi.shaderpack.sample","");
+        return archive.getFileName().toString().contains(filter);
+    }
+
+    static int dlssPrograms(XessFgPack family,DlssPack plan,Map<String,String> sources,String variant,String stockTaa)throws Exception {
         Path root = Path.of("build/dlss-iris-validation", family.name(), variant);
         for (var entry : sources.entrySet()) {
             Path file = root.resolve(entry.getKey());
@@ -369,6 +379,11 @@ public final class NativeRiftPackValidation {
                 check(GL20.glGetUniformi(program, uniform) == 0, family + " original reconstruction is the default");
                 GL41.glProgramUniform1i(program, uniform, 1);
                 check(GL20.glGetUniformi(program, uniform) == 1, family + " reconstruction switch");
+                if(family==XessFgPack.ITERATION_RP){
+                    int stock=stockIterationRpTaa(root,base,vertex,stockTaa,plan.sources().get("Lib/Programs/Composite/TAA.glsl"));
+                    try{iterationRpResolve(program,uniform,stock,root,base);}
+                    finally{GL20.glDeleteProgram(stock);}
+                }
                 System.out.println(family + "/" + variant + " " + base + " linked");
             } finally {
                 shaders.forEach(GL20::glDeleteShader);
@@ -378,6 +393,129 @@ public final class NativeRiftPackValidation {
         }
         check(linked >= 3, family + " all dimension programs");
         return linked;
+    }
+
+    private static int stockIterationRpTaa(Path root,String base,String vertex,String stock,String patched)throws Exception{
+        Path library=root.resolve("Lib/Programs/Composite/TAA.glsl");
+        Files.writeString(library,stock);
+        String fragment;
+        try{fragment=preprocess(root,base+".fsh");}
+        finally{Files.writeString(library,patched);}
+        var stages=net.irisshaders.iris.pipeline.transform.TransformPatcher.patchComposite(
+                "stock-"+base,vertex,null,fragment,net.irisshaders.iris.shaderpack.texture.TextureStage.COMPOSITE_AND_FINAL,
+                new it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap<>());
+        int vs=linkStage(stages.get(net.irisshaders.iris.pipeline.transform.PatchShaderType.VERTEX),GL20.GL_VERTEX_SHADER,root.resolve("stock.vert"));
+        int fs=linkStage(stages.get(net.irisshaders.iris.pipeline.transform.PatchShaderType.FRAGMENT),GL20.GL_FRAGMENT_SHADER,root.resolve("stock.frag"));
+        int result=GL20.glCreateProgram();
+        GL20.glAttachShader(result,vs);GL20.glAttachShader(result,fs);GL20.glLinkProgram(result);
+        GL20.glDeleteShader(vs);GL20.glDeleteShader(fs);
+        check(GL20.glGetProgrami(result,GL20.GL_LINK_STATUS)!=0,base+" stock composite65 links");
+        return result;
+    }
+
+    /** Run the actual composite65; success must ignore the two different histories. */
+    private static void iterationRpResolve(int program,int resolve,int stock,Path root,String base)throws Exception{
+        int size=256;
+        int color=GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
+        int history=GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
+        int depth=GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
+        int output=GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
+        int target=GL45.glCreateFramebuffers(),vao=GL30.glGenVertexArrays(),vertices=GL45.glCreateBuffers();
+        try{
+            for(int texture:new int[]{color,history,output}){
+                GL45.glTextureStorage2D(texture,1,GL30.GL_RGBA32F,size,size);
+                GL45.glTextureParameteri(texture,GL11.GL_TEXTURE_MIN_FILTER,GL11.GL_NEAREST);
+                GL45.glTextureParameteri(texture,GL11.GL_TEXTURE_MAG_FILTER,GL11.GL_NEAREST);
+            }
+            GL45.glTextureStorage2D(depth,1,GL30.GL_R32UI,size,size);
+            GL44.glClearTexImage(depth,0,GL30.GL_RED_INTEGER,GL11.GL_UNSIGNED_INT,new int[]{Float.floatToRawIntBits(1f)});
+            GL44.glClearTexImage(color,0,GL11.GL_RGBA,GL11.GL_FLOAT,new float[]{.125f,.25f,.5f,4});
+            GL45.glNamedFramebufferTexture(target,GL30.GL_COLOR_ATTACHMENT0,output,0);
+            check(GL45.glCheckNamedFramebufferStatus(target,GL30.GL_FRAMEBUFFER)==GL30.GL_FRAMEBUFFER_COMPLETE,base+" replay target");
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER,target);
+            GL30.glBindVertexArray(vao);
+            int position=GL20.glGetAttribLocation(program,"Position");
+            check(position>=0,base+" Iris fullscreen vertex input");
+            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER,vertices);
+            GL15.glBufferData(GL15.GL_ARRAY_BUFFER,new float[]{0,0,0,2,0,0,0,2,0},GL15.GL_STATIC_DRAW);
+            GL20.glEnableVertexAttribArray(position);
+            GL20.glVertexAttribPointer(position,3,GL11.GL_FLOAT,false,12,0L);
+            GL11.glViewport(0,0,size,size);
+            GL45.glBindTextureUnit(0,color);
+            GL45.glBindTextureUnit(1,history);
+            GL45.glBindTextureUnit(2,depth);
+            for(int linked:new int[]{stock,program}){
+                check(GL20.glGetAttribLocation(linked,"Position")==position,base+" stock and candidate share the Iris vertex layout");
+                GL20.glUseProgram(linked);
+                GL20.glUniform1i(GL20.glGetUniformLocation(linked,"colortex6"),0);
+                GL20.glUniform1i(GL20.glGetUniformLocation(linked,"colortex7"),1);
+                GL20.glUniform1i(GL20.glGetUniformLocation(linked,"depthtexS"),2);
+                GL20.glUniform1i(GL20.glGetUniformLocation(linked,"waterDepth2D"),2);
+                GL20.glUniform2f(GL20.glGetUniformLocation(linked,"pixelSize"),1f/size,1f/size);
+                GL20.glUniform2f(GL20.glGetUniformLocation(linked,"screenSize"),size,size);
+                GL20.glUniform1f(GL20.glGetUniformLocation(linked,"far"),256);
+            }
+            var rows=new ArrayList<>(List.of("mode,frame,r,g,b,alpha_bits"));
+            float[] firstNative=null;
+            int switched=0;
+            for(int frame=0;frame<12;frame++){
+                // Frames 0 and 2 emulate stock and a failed NGX evaluation, respectively.
+                boolean dlss=(frame%3)==1;
+                float h=dlss&&frame%2==0?.95f:.75f;
+                GL44.glClearTexImage(history,0,GL11.GL_RGBA,GL11.GL_FLOAT,new float[]{h,h,h,0});
+                GL20.glUniform1i(resolve,dlss?1:0);
+                GL11.glDrawArrays(GL11.GL_TRIANGLES,0,3);
+                float[] result=new float[4];
+                GL11.glReadPixels(size/2,size/2,1,1,GL11.GL_RGBA,GL11.GL_FLOAT,result);
+                if(dlss){
+                    switched++;
+                    check(result[0]==.125f&&result[1]==.25f&&result[2]==.5f,base+" DLSS preserves RGB independent of history");
+                    if(!base.startsWith("world-1/"))check(result[3]==4,base+" reconstructed alpha");
+                }else{
+                    GL20.glUseProgram(stock);
+                    GL11.glDrawArrays(GL11.GL_TRIANGLES,0,3);
+                    float[] reference=new float[4];
+                    GL11.glReadPixels(size/2,size/2,1,1,GL11.GL_RGBA,GL11.GL_FLOAT,reference);
+                    GL20.glUseProgram(program);
+                    check(Arrays.equals(reference,result),base+" native history matches the unmodified ZIP");
+                    if(firstNative==null)firstNative=result;
+                    else check(Arrays.equals(firstNative,result),base+" native history path restored after a skipped resolve");
+                }
+                rows.add((dlss?"dlss":"native")+","+frame+","+result[0]+","+result[1]+","+result[2]+","+Float.floatToRawIntBits(result[3]));
+            }
+            check(switched==4&&GL11.glGetError()==0,base+" matched replay sequence");
+            Files.write(root.resolve(base.replace('/','_')+"-resolve.csv"),rows);
+            iterationRpTaaTiming(program,resolve,stock,root.resolve(base.replace('/','_')+"-timing.csv"));
+        }finally{
+            GL20.glUseProgram(0);GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER,0);GL30.glBindVertexArray(0);
+            for(int texture:new int[]{color,history,depth,output})GL11.glDeleteTextures(texture);
+            GL15.glDeleteBuffers(vertices);
+            GL30.glDeleteFramebuffers(target);GL30.glDeleteVertexArrays(vao);
+        }
+    }
+
+    private static void iterationRpTaaTiming(int program,int resolve,int stock,Path output)throws Exception{
+        int query=GL15.glGenQueries();
+        var rows=new ArrayList<>(List.of("round,mode,draws,cpu_submit_ns,gpu_ns"));
+        var modes=List.of("stock_a","stock_a_repeat","patched_inactive","patched_dlss");
+        int draws=8;
+        try{
+            for(int round=-3;round<24;round++){
+                for(int step=0;step<modes.size();step++){
+                    int modeIndex=Math.floorMod(round+step,modes.size());
+                    GL20.glUseProgram(modeIndex<2?stock:program);
+                    GL41.glProgramUniform1i(program,resolve,modeIndex==3?1:0);
+                    GL15.glBeginQuery(GL33.GL_TIME_ELAPSED,query);
+                    long cpuBegin=System.nanoTime();
+                    for(int i=0;i<draws;i++)GL11.glDrawArrays(GL11.GL_TRIANGLES,0,3);
+                    long cpu=System.nanoTime()-cpuBegin;
+                    GL15.glEndQuery(GL33.GL_TIME_ELAPSED);
+                    long gpu=GL33.glGetQueryObjectui64(query,GL15.GL_QUERY_RESULT);
+                    if(round>=0)rows.add(round+","+modes.get(modeIndex)+","+draws+","+cpu+","+gpu);
+                }
+            }
+            Files.write(output,rows);
+        }finally{GL15.glDeleteQueries(query);}
     }
 
     public static void main(String[] args)throws Exception{

@@ -693,6 +693,7 @@ allprojects {
                 !it.name.startsWith('glsl-transformer-')
             } + files(packageIrisTransformer, layout.buildDirectory.file('package-iris-validation/jcpp-1.4.14.jar'))
             mainClass = 'scripts/particles/NativeRiftPackValidation.java'
+            if (project.hasProperty('shaderPackSample')) systemProperty 'cmi.shaderpack.sample', project.property('shaderPackSample')
             if (project.hasProperty('dlssIris')) args '--dlss'
             else if (project.hasProperty('xessTerrain')) args '--xess-terrain'
         }

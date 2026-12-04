@@ -375,8 +375,7 @@ public final class CMIPackEntityMergeHook {
         // writes everywhere (early-Z feeder for later passes). The program
         // inherits the pack's entity directives wholesale.
         ShaderInstance shader = COMPILER.entitiesShader();
-        bindAtlas(COMPILER.gtextureUnit());
-        try {GpuPrograms.applyExternal(shader);
+        try {applyPackProgram(shader, COMPILER.gtextureUnit());
         int progId = shader.getId();
         com.iridium126.createmanaindustry.client.xessfg.XessFgRuntime.gpuParticleMotion(progId, gpu);
         uploadSegmentUniforms(progId);
@@ -421,18 +420,22 @@ public final class CMIPackEntityMergeHook {
         // A separate apply is necessary only for a distinct neutral specialization.
         ShaderInstance carrier=COMPILER.carrierShader();
         if(publication != null && carrier!=shader){
-            gpu.beginBindings();bindSharedResources(gpu, publication);gpu.bindDrawIndirect();bindAtlas(COMPILER.carrierGtextureUnit());
-            try{GpuPrograms.applyExternal(carrier);int progId=carrier.getId();
+            gpu.beginBindings();bindSharedResources(gpu, publication);gpu.bindDrawIndirect();
+            try {
+                applyPackProgram(carrier, COMPILER.carrierGtextureUnit());
+                int progId = carrier.getId();
                 com.iridium126.createmanaindustry.client.xessfg.XessFgRuntime.gpuParticleMotion(progId, gpu);
-                uploadSegmentUniforms(progId);drawCarrier(gpu,progId,COMPILER.carrierGtextureUnit());}
-            finally{GpuPrograms.clearExternal(carrier);}
+                uploadSegmentUniforms(progId);
+                drawCarrier(gpu, progId, COMPILER.carrierGtextureUnit());
+            } finally {
+                GpuPrograms.clearExternal(carrier);
+            }
         }
 
         // Native MRT blend directives keep encoded metadata as overwrite outputs.
         // Packs without an attachment contract retain the legacy alpha fallback.
         ShaderInstance ghost = COMPILER.ghostShader();
-        bindAtlas(COMPILER.ghostGtextureUnit());
-        try {GpuPrograms.applyExternal(ghost);
+        try {applyPackProgram(ghost, COMPILER.ghostGtextureUnit());
         int progId = ghost.getId();
         com.iridium126.createmanaindustry.client.xessfg.XessFgRuntime.gpuParticleMotion(progId, gpu);
         uploadSegmentUniforms(progId);
@@ -571,6 +574,12 @@ public final class CMIPackEntityMergeHook {
         setInt(progId, "cmi_MetaSlot", ParticleBuffers.INSTANCE.metaSlotIndex());
         setInt(progId, "cmi_CarrierBase", ParticleBuffers.INSTANCE.carrierBase());
         setInt(progId, "cmi_SegmentMode", segmentMode);
+    }
+
+    private static void applyPackProgram(ShaderInstance shader, int atlasUnit) {
+        bindAtlas(atlasUnit);
+        GpuPrograms.applyExternal(shader);
+        COMPILER.blendPlan().applyAttachmentState();
     }
 
     /** The pack fragment samples the entity texture through its gtexture sampler. */

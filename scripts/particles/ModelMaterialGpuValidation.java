@@ -16,7 +16,7 @@ import java.util.regex.*;
 import org.lwjgl.opengl.*;
 import org.lwjgl.glfw.GLFW;
 
-/** Actual eight-pack entity fragments and CMI/Iris vertex merge; hidden driver context only. */
+/** Actual shaderpack entity fragments and CMI/Iris vertex merge; hidden driver context only. */
 // OffscreenIrisPlatform supplies the standalone loader services via gpu.init.gradle.
 public final class ModelMaterialGpuValidation {
     static int checks;
@@ -260,6 +260,7 @@ public final class ModelMaterialGpuValidation {
                 case "Bliss"->new String[]{"(position\\s*=\\s*mat3\\(gbufferModelView\\)\\s*\\*\\s*worldpos)","cmiNativeLeaf=worldpos; $1"};
                 case "BSL"->new String[]{"(position\\.xyz\\s*=\\s*WavingBlocks\\([^;]+;)","$1 cmiNativeLeaf=position.xyz;"};
                 case "iterationT"->new String[]{"(worldPos\\.xyz\\s*-=\\s*cameraPosition\\.xyz;)","$1 cmiNativeLeaf=worldPos.xyz;"};
+                case "IterationRP"->new String[]{"(g_worldPos\\s*=\\s*worldPos\\.xyz;)","$1 cmiNativeLeaf=worldPos.xyz;"};
                 case "Photon"->new String[]{"(pos\\s*=\\s*pos\\s*-\\s*cameraPosition;)","$1 cmiNativeLeaf=pos;"};
                 case "Sildur’s"->new String[]{"(gl_Position\\s*=\\s*gl_ProjectionMatrix)","cmiNativeLeaf=position.xyz; $1"};
                 case "Solas"->new String[]{"(position\\.xyz\\s*=\\s*getWavingBlocks\\([^;]+;)","$1 cmiNativeLeaf=position.xyz;"};
@@ -444,13 +445,298 @@ public final class ModelMaterialGpuValidation {
         });
     }
 
-    static void run()throws Exception{
+    static void iterationRp(Path sample, Path root, ShaderPackInventory inventory,
+                            ShaderPackProgramCompiler compiler, java.lang.reflect.Method build,
+                            Pattern overlay) throws Exception {
+        var roots = ImmutableList.of(AbsolutePackPath.fromAbsolutePath("/gbuffers_entities.vsh"),
+                AbsolutePackPath.fromAbsolutePath("/gbuffers_entities.fsh"));
+        var options = new ShaderPackOptions(new IncludeGraph(root, roots, false), Map.of());
+        var properties = new net.irisshaders.iris.shaderpack.properties.ShaderProperties(
+                inventory.source("shaders.properties"), options, DEFINES);
+        Path renamed = Files.createTempFile(root, "renamed-materials-", ".zip");
+        try {
+            Files.copy(sample, renamed, StandardCopyOption.REPLACE_EXISTING);
+            var renamedInventory = ShaderPackInventory.readPack(renamed);
+            check(renamedInventory.equals(inventory), "IterationRP source contract survives renaming");
+        } finally {
+            Files.deleteIfExists(renamed);
+        }
+        compiler.reset();
+        String terrainPath="gbuffers_terrain.vsh";
+        check(FeatherLeafSway.resolve(inventory,preprocess(root,terrainPath))==null,
+                "IterationRP keeps static leaves at its default WAVING_PLANTS setting");
+        try {
+            OPTION_OVERRIDES=Map.of("WAVING_PLANTS","true");
+            String terrain=preprocess(root,terrainPath);
+            var leaf=FeatherLeafSway.resolve(inventory,terrain);
+            check(leaf!=null&&leaf.matches(4),"IterationRP resolves the active leaf sway and effective material");
+            leafDisplay(leaf,terrain,"IterationRP native leaves");
+        } finally {
+            OPTION_OVERRIDES=Map.of();
+        }
+        String allaySource = (String) build.invoke(compiler, true);
+        var buildShadow=ShaderPackProgramCompiler.class.getDeclaredMethod("buildMergedSource",boolean.class,boolean.class);
+        buildShadow.setAccessible(true);
+        String allayShadow=(String)buildShadow.invoke(compiler,false,false);
+        String hexShadow="#version 400 compatibility\n"+particleSource("chunks/hex_shared_vertex.glsl")+
+                "\nvoid main(){cmiHexVertex();}";
+        for (String dimension : List.of("", "world-1/", "world1/")) {
+            String base = dimension + "gbuffers_entities";
+            String vertex = preprocess(root, base + ".vsh");
+            String fragment = preprocess(root, base + ".fsh");
+            String merged = iterationRpVertex(vertex, allaySource, overlay);
+            String patchedFragment = overlay.matcher(fragment).replaceAll("in vec4 entityColor;");
+            String label = "iteration-rp-" + (dimension.isEmpty() ? "overworld" : dimension.substring(0, dimension.length()-1));
+            String shadowBase=dimension+"shadow";
+            if(Files.isRegularFile(root.resolve(shadowBase+".vsh"))){
+                String shadowVertex=preprocess(root,shadowBase+".vsh");
+                String shadowFragment=preprocess(root,shadowBase+".fsh");
+                String shadowGeometry=Files.isRegularFile(root.resolve(shadowBase+".gsh"))?preprocess(root,shadowBase+".gsh"):null;
+                var context=ShadowVertexContext.prepare(allayShadow,shadowVertex,shadowGeometry,null,null,shadowFragment);
+                String vertexWithAllay=new ParticleVertexInjector().patchStrict(shadowVertex,context.source(),label+"-allay-shadow",Map.of());
+                String vertexWithHex=new ParticleVertexInjector().patchStrict(shadowVertex,hexShadow,label+"-hex-shadow",Map.of());
+                GL20.glDeleteProgram(compile(JcppProcessor.glslPreprocessSource(vertexWithAllay,DEFINES),shadowGeometry,shadowFragment,label+"-allay-shadow",root));
+                GL20.glDeleteProgram(compile(JcppProcessor.glslPreprocessSource(vertexWithHex,DEFINES),shadowGeometry,shadowFragment,label+"-hex-shadow",root));
+            }
+            int p = compile(merged, null, patchedFragment, label, root);
+            try {
+                check(GL20.glGetUniformLocation(p, "taaJitter")>=0, base + " keeps native default TAA jitter");
+            } finally {
+                GL20.glDeleteProgram(p);
+            }
+            if (dimension.isEmpty()) {
+                mergedFeatherVertices(merged, patchedFragment, label);
+                iterationRpAttachments(fragment, properties, root);
+                try {
+                    OPTION_OVERRIDES = Map.of("TAA", "false");
+                    String noTaa = iterationRpVertex(preprocess(root, base + ".vsh"), allaySource, overlay);
+                    int unjittered = compile(noTaa, null, patchedFragment, label + "-taa-off", root);
+                    try {
+                        check(GL20.glGetUniformLocation(unjittered, "taaJitter")<0, base + " TAA-off control");
+                    } finally {
+                        GL20.glDeleteProgram(unjittered);
+                    }
+                } finally {
+                    OPTION_OVERRIDES = Map.of();
+                }
+            }
+        }
+    }
+
+    private static String iterationRpVertex(String vertex, String allaySource, Pattern overlay) {
+        String packVertex = overlay.matcher(vertex).replaceAll("");
+        String merged = new ParticleVertexInjector().patch(packVertex, allaySource, "iteration-rp");
+        check(merged != packVertex && merged.contains("cmi_FeatherPass"), "IterationRP allay and feather injection");
+        return JcppProcessor.glslPreprocessSource(merged, DEFINES);
+    }
+
+    static void iterationRpAttachments(String fragment,
+                                       net.irisshaders.iris.shaderpack.properties.ShaderProperties properties,
+                                       Path root) throws Exception {
+        String vertex = """
+                #version 430 compatibility
+                out vec4 v_color;
+                out vec2 v_texCoord, v_blockLight;
+                out vec3 v_worldPos;
+                flat out float v_materialIDs, v_emissiveness;
+                uniform vec3 tint;
+                void main() {
+                    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+                    gl_Position = vec4(p*2-1, 0, 1);
+                    v_color = vec4(tint, 1);
+                    v_texCoord = (gl_TextureMatrix[0] * vec4(p * 0.25, 0, 1)).xy;
+                    v_worldPos = vec3(p, -1);
+                    v_blockLight = vec2(1);
+                    v_materialIDs = 1;
+                    v_emissiveness = 0;
+                }
+                """;
+        String name = "gbuffers_entities";
+        // The offscreen harness has no Minecraft instance to construct a full ShaderPack.
+        // Use Iris's real source and properties parsers and join their outputs as ProgramSet does.
+        var source = new net.irisshaders.iris.shaderpack.programs.ProgramSource(name,
+                vertex, null, null, null, fragment, null, null, properties.getBlendModeOverrides().get(name));
+        var directives = source.getDirectives();
+        var overrides = directives.getClass().getDeclaredField("bufferBlendInformations");
+        overrides.setAccessible(true);
+        overrides.set(directives, List.copyOf(properties.getBufferBlendOverrides().get(name)));
+        check(Arrays.equals(directives.getDrawBuffers(), new int[]{0, 1, 2}), "IterationRP entity attachments");
+        var blend = ModelBlendPlan.resolve(directives);
+        check(blend.drawSlots().size()==3 && blend.drawSlots().getFirst().blendMode()!=null
+                && blend.drawSlots().get(1).blendMode()==null && blend.drawSlots().get(2).blendMode()==null,
+                "IterationRP blends albedo and overwrites solid data and normals");
+        int p = compile(vertex, null, fragment, "iteration-rp-materials", root);
+        int framebuffer = GL45.glCreateFramebuffers(), vao = GL30.glGenVertexArrays();
+        int[] attachments = new int[3];
+        int depth = GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
+        GL45.glTextureStorage2D(depth, 1, GL14.GL_DEPTH_COMPONENT24, 8, 8);
+        GL45.glNamedFramebufferTexture(framebuffer, GL30.GL_DEPTH_ATTACHMENT, depth, 0);
+        for (int i=0; i<attachments.length; i++) {
+            attachments[i] = GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
+            GL45.glTextureStorage2D(attachments[i], 1, i==0 ? GL11.GL_RGBA8 : GL11.GL_RGBA16, 8, 8);
+            GL45.glNamedFramebufferTexture(framebuffer, GL30.GL_COLOR_ATTACHMENT0+i, attachments[i], 0);
+        }
+        GL45.glNamedFramebufferDrawBuffers(framebuffer, new int[]{GL30.GL_COLOR_ATTACHMENT0,
+                GL30.GL_COLOR_ATTACHMENT1, GL30.GL_COLOR_ATTACHMENT2});
+        check(GL45.glCheckNamedFramebufferStatus(framebuffer, GL30.GL_FRAMEBUFFER)==GL30.GL_FRAMEBUFFER_COMPLETE,
+                "IterationRP material framebuffer");
+        int albedo = texture(.6f, .7f, .8f, .75f);
+        GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL30.GL_RGBA32F, 2, 1, 0, GL11.GL_RGBA,
+                GL11.GL_FLOAT, new float[]{.6f, .7f, .8f, .75f, .95f, .02f, .1f, 1});
+        int normal = texture(.5f, .5f, 0, 1), specular = texture(0, 0, 0, 0);
+        var frames = new ArrayList<>(List.of("particle,frame,albedo_r,albedo_g,albedo_b,albedo_a,"
+                + "material_r,material_g,material_b,material_a,normal_r,normal_g,normal_b,normal_a,depth"));
+        try (var testState = new com.iridium126.createmanaindustry.client.allaystorm.rift.SkyRenderState()) {
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
+            GL30.glBindVertexArray(vao);
+            GL11.glViewport(0, 0, 8, 8);
+            GL11.glDisable(GL11.GL_CULL_FACE);
+            GL11.glEnable(GL11.GL_DEPTH_TEST);
+            GL11.glDepthFunc(GL11.GL_LESS);
+            GL11.glDepthMask(true);
+            GL20.glUseProgram(p);
+            matrices(p);
+            integer(p, "tex", 0);
+            integer(p, "iris_Sampler0", 0);
+            integer(p, "normals", 1);
+            integer(p, "specular", 2);
+            GL45.glBindTextureUnit(0, albedo);
+            GL45.glBindTextureUnit(1, normal);
+            GL45.glBindTextureUnit(2, specular);
+            GL20.glUniform3f(GL20.glGetUniformLocation(p, "shadowModelViewInverse2"), 0, 0, 1);
+            iterationRpStorage(root);
+            for (String label : List.of("stock", "allay", "feather")) {
+                GL20.glUniform3f(GL20.glGetUniformLocation(p, "tint"), label.equals("allay") ? .5f : 1, 1, 1);
+                float[] stable = iterationRpFrame(blend, p, false);
+                check(stable[0]>.1f && stable[0]<.55f && stable[6]>0 && stable[9]>.1f
+                        && Math.abs(stable[12]-.5f)<1e-6f, label + " contributes albedo, material, normals and depth: " + Arrays.toString(stable));
+                for (int frame=0; frame<8; frame++) {
+                    float[] perturbed = iterationRpFrame(blend, p, true);
+                    var row = new StringJoiner(",").add(label).add(Integer.toString(frame));
+                    for (float value : perturbed) row.add(Float.toString(value));
+                    frames.add(row.toString());
+                    check(Arrays.equals(stable, perturbed), label + " inherits visible GL state on frame " + frame
+                            + ": " + Arrays.toString(perturbed));
+                }
+            }
+            check(GL11.glGetError()==0, "IterationRP material validation has no GL errors");
+            Files.write(root.resolve("iteration-rp-material-frames.csv"), frames);
+        } finally {
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
+            GL20.glUseProgram(0);
+            GpuPrograms.delete(p);
+            GL30.glDeleteFramebuffers(framebuffer);
+            GL30.glDeleteVertexArrays(vao);
+            for (int id : attachments) GL11.glDeleteTextures(id);
+            for (int id : new int[]{depth, albedo, normal, specular}) GL11.glDeleteTextures(id);
+        }
+    }
+
+    private static void iterationRpStorage(Path root) throws Exception {
+        String declaration = Files.readString(root.resolve("Lib/SSBODeclare.glsl"));
+        check(declaration.contains("binding = 0") && declaration.contains("ssb_mipmapMapping"),
+                "IterationRP pack uses a persistent SSBO at binding zero");
+        int reader = GpuShaderCompiler.compute("iteration-rp-storage", "#version 430 core\n" + declaration + """
+                layout(local_size_x=1) in;
+                layout(std430, binding=1) writeonly buffer Result { ivec4 mapping; };
+                void main(){ mapping=ssb_mipmapMapping[0]; }
+                """);
+        int pack = GL45.glCreateBuffers(), scratch = GL45.glCreateBuffers(), result = GL45.glCreateBuffers();
+        GL45.glNamedBufferData(pack, new int[1024], GL15.GL_STATIC_DRAW);
+        GL45.glNamedBufferData(scratch, new int[1024], GL15.GL_STATIC_DRAW);
+        GL45.glNamedBufferData(result, 16, GL15.GL_DYNAMIC_READ);
+        GL45.glNamedBufferSubData(pack, 0, new int[]{11, 23, 29, 31});
+        GL45.glNamedBufferSubData(scratch, 0, new int[]{1, 2, 3, 4});
+        int priorProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+        var owner = new com.iridium126.createmanaindustry.client.gpu.state.GpuComputeState(false, true);
+        try {
+            GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, pack);
+            GL20.glUseProgram(reader);
+            check(Arrays.equals(readIterationRpStorage(result),new int[]{11, 23, 29, 31}),"Stock shader storage read");
+            for (int frame=0; frame<8; frame++) {
+                owner.capture();
+                try {
+                    GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, scratch);
+                    check(Arrays.equals(readIterationRpStorage(result),new int[]{1, 2, 3, 4}),
+                            "An unscoped CMI binding changes what the pack shader reads");
+                    com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.clearStorage(32);
+                    check(GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING, 0) == 0,
+                            "Unscoped particle cleanup drops the persistent Iris SSBO");
+                } finally {
+                    owner.restore();
+                }
+                check(GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING, 0) == pack,
+                        "Particle draw restores the pack SSBO before the next composite/frame");
+                check(Arrays.equals(readIterationRpStorage(result),new int[]{11, 23, 29, 31}),
+                        "The stock shader reads the same data after the CMI callback");
+            }
+        } finally {
+            GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
+            GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, 0);
+            GL20.glUseProgram(priorProgram);
+            GpuPrograms.delete(reader);
+            GL15.glDeleteBuffers(pack);
+            GL15.glDeleteBuffers(scratch);
+            GL15.glDeleteBuffers(result);
+        }
+    }
+
+    private static int[] readIterationRpStorage(int result) {
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,1,result);
+        GL43.glDispatchCompute(1,1,1);
+        GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+        int[] data=new int[4];
+        GL45.glGetNamedBufferSubData(result,0,data);
+        return data;
+    }
+
+    private static float[] iterationRpFrame(ModelBlendPlan blend, int program, boolean dirty) {
+        for (int i=0; i<3; i++) {
+            GL30.glColorMaski(i, true, true, true, true);
+            GL30.glClearBufferfv(GL11.GL_COLOR, i, new float[]{.25f, .25f, .25f, 1});
+            GL30.glEnablei(GL11.GL_BLEND, i);
+            GL40.glBlendEquationSeparatei(i, dirty ? GL14.GL_FUNC_REVERSE_SUBTRACT : GL14.GL_FUNC_ADD,
+                    GL14.GL_FUNC_ADD);
+            if (dirty) GL30.glColorMaski(i, false, true, false, true);
+        }
+        GL30.glClearBufferfv(GL11.GL_DEPTH, 0, new float[]{1});
+        var inheritedMatrix = new org.joml.Matrix4f();
+        GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program, "iris_TextureMat"), false,
+                inheritedMatrix.get(new float[16]));
+        try (var drawState = new com.iridium126.createmanaindustry.client.allaystorm.rift.SkyRenderState()) {
+            blend.applyAttachmentState();
+            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+        }
+        check(GL30.glIsEnabledi(GL11.GL_BLEND, 2), "IterationRP restores inherited indexed blend");
+        int equation = dirty ? GL14.GL_FUNC_REVERSE_SUBTRACT : GL14.GL_FUNC_ADD;
+        check(GL30.glGetIntegeri(GL20.GL_BLEND_EQUATION_RGB, 0)==equation, "IterationRP restores inherited blend equation");
+        try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            var mask = stack.malloc(4);
+            GL30.glGetBooleani_v(GL11.GL_COLOR_WRITEMASK, 2, mask);
+            check((mask.get(0)!=0)==!dirty && mask.get(1)!=0 && (mask.get(2)!=0)==!dirty && mask.get(3)!=0,
+                    "IterationRP restores inherited color mask");
+        }
+        float[] result = new float[13];
+        for (int i=0; i<3; i++) {
+            GL11.glReadBuffer(GL30.GL_COLOR_ATTACHMENT0+i);
+            float[] color = new float[4];
+            GL11.glReadPixels(4, 4, 1, 1, GL11.GL_RGBA, GL11.GL_FLOAT, color);
+            System.arraycopy(color, 0, result, i*4, 4);
+        }
+        float[] depth = new float[1];
+        GL11.glReadPixels(4, 4, 1, 1, GL11.GL_DEPTH_COMPONENT, GL11.GL_FLOAT, depth);
+        result[12] = depth[0];
+        return result;
+    }
+
+    static void run(String filter)throws Exception{
         OffscreenIrisPlatform.initialize();
         com.mojang.blaze3d.systems.RenderSystem.initRenderThread();DEFINES.add(new StringPair("MC_NORMAL_MAP","1"));DEFINES.add(new StringPair("MC_SPECULAR_MAP","1"));for(var phase:net.irisshaders.iris.pipeline.WorldRenderingPhase.values())DEFINES.add(new StringPair("MC_RENDER_STAGE_"+phase.name(),Integer.toString(phase.ordinal())));
         atlasBindings();
         var compiler=new ShaderPackProgramCompiler(ModelMaterialGpuValidation::particleSource);
         var method=ShaderPackProgramCompiler.class.getDeclaredMethod("buildMergedSource",boolean.class);method.setAccessible(true);var uniform=Pattern.compile("\\buniform\\s+vec4\\s+entityColor\\s*;");int packs=0;
         try(var samples=Files.list(Path.of("run/shaderpacks"))){for(Path sample:samples.filter(p->p.toString().endsWith(".zip")).sorted().toList()){
+            if (!sample.getFileName().toString().toLowerCase(Locale.ROOT).contains(filter)) continue;
             var inventory=ShaderPackInventory.readPack(sample);Path root=Path.of("build/model-material-validation",inventory.digest().substring(0,12));Files.createDirectories(root);for(var e:inventory.sources().entrySet()){Path f=root.resolve(e.getKey());Files.createDirectories(f.getParent());Files.writeString(f,e.getValue());}
             String base=null;for(String candidate:List.of("gbuffers_entities","gbuffers_textured_lit","gbuffers_textured","gbuffers_basic")){String path=Files.exists(root.resolve("world0/"+candidate+".vsh"))?"world0/"+candidate:candidate;if(Files.exists(root.resolve(path+".vsh"))&&Files.exists(root.resolve(path+".fsh"))){base=path;break;}}check(base!=null,"entity fallback "+sample);
             String v=preprocess(root,base+".vsh"),f=preprocess(root,base+".fsh"),g=Files.exists(root.resolve(base+".gsh"))?preprocess(root,base+".gsh"):null;
@@ -469,6 +755,12 @@ public final class ModelMaterialGpuValidation {
                 Files.writeString(root.resolve("receiver-status.txt"),receiver.pack()+": native fragment scene/cloud perturbation and directional response passed for default + six option cases; production segment/deferred/postprocessing/cost matrix still required\n");
             }else Files.writeString(root.resolve("receiver-status.txt"),receiver.pack()+": INCOMPLETE: "+receiver.reason()+"\n");
             int nativeProgram=compile(v,g,f,"native",root);GL20.glDeleteProgram(nativeProgram);
+            if (receiver.pack().equals("IterationRP 0.8.31")) {
+                iterationRp(sample, root, inventory, compiler, method, uniform);
+                System.out.println(sample.getFileName()+": native and merged entity stages linked in three dimensions; material frames passed");
+                if (!filter.isEmpty()) packs++;
+                continue;
+            }
             String terrainPath=java.util.stream.Stream.of("gbuffers_terrain_cutout","gbuffers_terrain","gbuffers_textured_lit","gbuffers_textured")
                     .flatMap(name->java.util.stream.Stream.of("world0/"+name+".vsh",name+".vsh"))
                     .filter(path->Files.exists(root.resolve(path))).findFirst().orElseThrow();
@@ -521,8 +813,9 @@ public final class ModelMaterialGpuValidation {
                 try{materials(preprocess(root,base+".fsh"),false,allay,root,false);}finally{Files.writeString(common,original);}
             }
             packs++;System.out.println(sample.getFileName()+": native and MODEL entity stages linked");
-        }}check(packs>=8,"all eight samples");System.out.println("MODEL material GPU: "+checks+" checks passed");
+        }}check(filter.isEmpty() ? packs>=8 : packs>0, filter.isEmpty() ? "all eight original samples" : "selected sample executed");
+        System.out.println("MODEL material GPU: "+checks+" checks passed");
     }
-    public static void main(String[] args)throws Exception{long window=GpuValidationSupport.open(32,32,"MODEL material validation",false);check(window!=0,"context");try{run();}finally{GpuValidationSupport.close(window);}}
+    public static void main(String[] args)throws Exception{long window=GpuValidationSupport.open(32,32,"MODEL material validation",false);check(window!=0,"context");try{run(args.length==0 ? "" : args[0].toLowerCase(Locale.ROOT));}finally{GpuValidationSupport.close(window);}}
 }
 

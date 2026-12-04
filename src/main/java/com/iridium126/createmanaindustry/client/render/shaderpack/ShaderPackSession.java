@@ -40,6 +40,8 @@ public final class ShaderPackSession {
     private float nativeGamma=1;
     private String nativeReason="active programs not checked";
     private boolean riftReady;
+    private int rtwWarp;
+    private long rtwRevision=-1;
     private String riftReason="effective sky programs not checked";
     private int cloudPrograms;
     private boolean cloudProfiling;
@@ -162,6 +164,17 @@ public final class ShaderPackSession {
         nativeGamma=contract.effectiveGamma();nativeReady=true;nativeReason="effective composite"+index+" confirmed; colortex"+contract.buffer()+" gamma="+nativeGamma;
     }
     public boolean nativeReady(){return capabilities.nativeScene()==null||nativeReady;}
+    int rtwWarp() {
+        if(rtwRevision==pipelineRevision())return rtwWarp;
+        rtwRevision=pipelineRevision();rtwWarp=0;
+        if(!(pipeline instanceof com.iridium126.createmanaindustry.mixin.iris.NativeSkyPipelineAccess iris))return 0;
+        if(!inventory.containsCode("Lib/Uniform/ShadowTransforms.glsl","textureLod\\(rtwWarp1D")
+                ||!inventory.containsCode("Lib/RTWSM/SampleWarp.glsl","SampleRTWWarpSmooth"))return 0;
+        for(var image:iris.cmi$images())
+            if("rtwWarp1D".equals(image.getSamplerName())&&image.getTarget()==net.irisshaders.iris.gl.texture.TextureType.TEXTURE_2D)
+                rtwWarp=image.getId();
+        return rtwWarp;
+    }
     public float nativeGamma(){return nativeGamma;}
     public String nativeReason(){return nativeReason;}
     public String transform(Path path,String original) {

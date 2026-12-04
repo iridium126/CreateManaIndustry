@@ -6,6 +6,7 @@ import java.util.regex.Pattern;
 /** Structural scene contracts migrated from the historical native compositor. No pack-name matching. */
 public record NativeSceneContract(String id,int buffer,int compositeIndex,String readerPath,
         String readPattern,String operationPattern,float gamma,boolean alphaBlendEncoding,boolean hdr) {
+    public boolean writesLinearRadiance() { return id.equals("iteration-rp-linear"); }
     public boolean acceptsActiveSource(String source) {
         String code=ShaderPackInventory.code(source);
         return matches(code,"uniform\\s+sampler2D\\s+colortex"+buffer+"\\s*;")&&matches(code,readPattern)&&matches(code,operationPattern);
@@ -15,6 +16,13 @@ public record NativeSceneContract(String id,int buffer,int compositeIndex,String
     public String evidence(){return readerPath+" -> colortex"+buffer+"; "+(alphaBlendEncoding?"effective ALPHA_BLEND encoding":"gamma="+gamma);}
     public static List<NativeSceneContract> detect(ShaderPackInventory inventory) {
         var found=new ArrayList<NativeSceneContract>();
+        String iterationRp="Lib/Programs/Composite/Volumetric_FS.glsl";
+        if(drawsTo(inventory.source(iterationRp),6)
+                &&inventory.containsCode(iterationRp,"texelFetch\\s*\\(\\s*FBTEX_MAIN_OUTPUT\\b")
+                &&inventory.containsCode("Lib/Settings.glsl","FBTEX_MAIN_OUTPUT\\s+colortex6\\b")
+                &&matches(inventory.source("Lib/Programs/Composite/Soild_FS.glsl"),"colortex6Format\\s*=\\s*RGBA16F"))
+            found.add(new NativeSceneContract("iteration-rp-linear",6,51,iterationRp,
+                    "texelFetch\\s*\\(\\s*colortex6\\b","framebuffer_mainOutput\\s*=\\s*vec4\\s*\\(\\s*max\\(color",1,false,true));
         add(found,inventory,new NativeSceneContract("layered-linear",0,1,"program/c1_blend_layers.fsh",
                 "fragment_color\\s*=\\s*texture\\s*\\(\\s*colortex0\\b","fragment_color\\s*=\\s*blend_layers_with_fog\\s*\\(",1,false,false),
                 "world0/composite1.fsh","include/global.glsl");

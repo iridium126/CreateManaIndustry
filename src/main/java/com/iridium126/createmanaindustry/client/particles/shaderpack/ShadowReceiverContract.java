@@ -11,6 +11,7 @@ public record ShadowReceiverContract(String pack,boolean forward,String reason) 
             "58ea9d5b9c7c4fd4dd2a210a75729d791768cbb81c04d291f90c555c68438646","BSL 10.1.1",
             "da43d77bf336ce3b0b6e818b48cb6146bc6679bdbaa84dbd0287a150d71f2142","Complementary Unbound 5.9.3",
             "9caab82da28453bda5ac4f9e4d88bedf3bbc01c3fbea5b9e2d095f81ecf96943","iterationT 3.2.0",
+            "abc648a9d5eea50059a71bfdebda4606dfcf53f2dfdce62ef702f1cd82fee408","IterationRP 0.8.31",
             "8dc071d0c4e6700283f5092c744092b8bf6793054456d2caf47256ce150758b8","Photon 1.4",
             "a44e1d16845cecfe616e148c081bb0239ee4b377b6b03fe9a02cb41e13267764","Sildur Vibrant 2.02 Extreme",
             "006360226d5eb97b9c6d3e2ac8f98ed72f1a788459d82f9fee3f6a3abf1bbd34","Solas 3.8",
@@ -22,7 +23,7 @@ public record ShadowReceiverContract(String pack,boolean forward,String reason) 
         String reason=switch(pack){
             case "Bliss 2.1.2","Photon 1.4","Sundial Lite 1.2.0"->"deferred receiver coverage/depth channel not implemented";
             case "Complementary Unbound 5.9.3"->"native directional/visibility split not verified";
-            case "iterationT 3.2.0"->"deferred and transparent receiver contract not verified";
+            case "iterationT 3.2.0","IterationRP 0.8.31"->"deferred and transparent receiver contract not verified";
             case "Solas 3.8"->"native fake-shadow/cloud branches not verified";
             default->"native angular shadow term not separated from visibility";
         };

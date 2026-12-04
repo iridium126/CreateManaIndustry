@@ -2,11 +2,16 @@ package com.iridium126.createmanaindustry.mixin.iris;
 
 import com.google.common.collect.ImmutableList;
 import com.iridium126.createmanaindustry.client.dlss.DlssRuntime;
+import com.iridium126.createmanaindustry.client.allaystorm.rift.RiftRenderFrame;
+import com.iridium126.createmanaindustry.client.render.shaderpack.IrisWorldEffects;
+import com.iridium126.createmanaindustry.client.render.shaderpack.PackCapabilities;
+import com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.irisshaders.iris.gl.program.ComputeProgram;
 import net.irisshaders.iris.pipeline.CompositePass;
 import net.irisshaders.iris.pipeline.CompositeRenderer;
+import net.irisshaders.iris.pathways.FullScreenQuadRenderer;
 import net.irisshaders.iris.targets.RenderTargets;
 import net.irisshaders.iris.uniforms.custom.CustomUniforms;
 import org.spongepowered.asm.mixin.Final;
@@ -21,6 +26,7 @@ abstract class DlssIrisCompositeMixin {
     @Shadow @Final private RenderTargets renderTargets;
     @Shadow @Final private CustomUniforms customUniforms;
     @Unique private DlssIrisAccess.Pass cmi$postPass;
+    @Unique private boolean cmi$worldEffectPass;
 
     @WrapOperation(method = "renderAll", at = @At(value = "INVOKE",
             target = "Lcom/google/common/collect/ImmutableList;get(I)Ljava/lang/Object;"))
@@ -29,8 +35,22 @@ abstract class DlssIrisCompositeMixin {
         if (compositePass == CompositePass.COMPOSITE) {
             if (DlssRuntime.irisPass(pass, renderTargets)) customUniforms.update();
             cmi$postPass = DlssRuntime.irisPost() ? (DlssIrisAccess.Pass) pass : null;
+            var stage=(DlssIrisAccess.Pass)pass;
+            cmi$worldEffectPass="composite51".equals(stage.cmi$name())
+                    && ShaderPackSession.current().capabilities().worldPath()==PackCapabilities.WorldPath.LINEAR_BLEND
+                    && stage.cmi$drawBuffers().length==1 && stage.cmi$drawBuffers()[0]==ShaderPackSession.current().capabilities().sceneBuffer()
+                    && !RiftRenderFrame.auxiliary();
         }
         return pass;
+    }
+
+    @WrapOperation(method = "renderAll", at = @At(value = "INVOKE",
+            target = "Lnet/irisshaders/iris/pathways/FullScreenQuadRenderer;renderQuad()V"))
+    private void cmi$afterComposite(FullScreenQuadRenderer renderer, Operation<Void> original) {
+        if (DlssRuntime.copyIrisHistory(cmi$postPass)) return;
+        original.call(renderer);
+        if (cmi$worldEffectPass)
+            IrisWorldEffects.renderLinearComposite(renderTargets.getDepthTexture());
     }
 
     @WrapOperation(method = "renderAll", at = @At(value = "INVOKE",

@@ -45,6 +45,7 @@ public final class StormCloudDensityPatchPlan {
                 }
                 case "solas" -> solas(b);
                 case "iteration" -> iteration(b);
+                case "iteration-rp" -> iterationRp(b);
                 case "photon" -> photon(b);
                 case "sildur" -> {
                     String p="deferred.fsh";
@@ -122,6 +123,29 @@ public final class StormCloudDensityPatchPlan {
         String planar="Lib/IndividualFounctions/PlanarClouds.glsl";
         for(String name:List.of("GetPlanarCloudsDensity","GetPlanarCloudsLightingDensity"))
             b.wrap(planar,name,"vec3 relative=vec3(position.x-cameraPosition.x,PC_ALTITUDE-cameraPosition.y,position.y-cameraPosition.z); float m=cmiStormCloudDensity(relative); if(m==0.0)return 0.0; return cmiStock_"+name+"(position,windDirection)*m;");
+    }
+    private static void iterationRp(Builder b) {
+        String nubis="Lib/IndividualFunctions/NUBIS.glsl";
+        b.edit(nubis,s->before(s,"vec2\\s+SampleDensity\\s*\\(",RiftShaderSources.source()+"\n"));
+        b.edit(nubis,s->replace(s,"SampleDensity\\(checkPos,\\s*windDirection,\\s*i\\s*<\\s*3\\)\\.y",
+                "cmiStormCloudDensity(marchingPos + worldShadowVector * stepLength * noise - cameraPosition) * SampleDensity(checkPos, windDirection, i < 3).y"));
+        b.edit(nubis,s->replace(s,"vec2\\s+cloudDensity\\s*=\\s*SampleDensity\\(cloudPos,\\s*windDirection,\\s*true\\)\\s*;",
+                "float cmiDensity = cmiStormCloudDensity(marchingPos - cameraPosition);\n"
+                        +"vec2 cloudDensity = cmiDensity == 0.0 ? vec2(0.0) : SampleDensity(cloudPos, windDirection, true) * cmiDensity;"));
+        b.edit(nubis,s->replace(s,"float\\s+cloudDensity\\s*=\\s*SampleDensity\\(checkPos,\\s*windDirection,\\s*false\\)\\.y;",
+                "vec3 cmiShadowPoint = checkPos.xyz - cameraPosition;\n"
+                        +"float cloudDensity = SampleDensity(checkPos, windDirection, false).y * cmiStormCloudDensity(cmiShadowPoint);"));
+        b.edit(nubis,s->replace(s,"cloudDensity\\s*=\\s*max\\(cloudDensity,\\s*SampleDensity\\(checkPos,\\s*windDirection,\\s*false\\)\\.y\\);",
+                "cmiShadowPoint = checkPos.xyz - cameraPosition;\n"
+                        +"cloudDensity = max(cloudDensity, SampleDensity(checkPos, windDirection, false).y * cmiStormCloudDensity(cmiShadowPoint));"));
+        String planar="Lib/IndividualFunctions/PlanarClouds.glsl";
+        for(String name:List.of("GetPlanarCloudsDensity","GetPlanarCloudsLightingDensity"))
+            b.wrap(planar,name,"vec3 relative = vec3(position.x - cameraPosition.x, PC_ALTITUDE - cameraPosition.y, position.y - cameraPosition.z);"
+                    +" float m = cmiStormCloudDensity(relative); if (m == 0.0) return 0.0;"
+                    +" return cmiStock_"+name+"(position, coverageDensity, windDirection) * m;");
+        b.edit("Lib/Programs/Composite/SkyImage_CS.glsl",s->after(s,
+                "float\\s+cloudTransmittance\\s*=\\s*1\\.0\\s*;",
+                "cmiMainView = true; cmiCloudEnvironmentView = true;"));
     }
     private static void photon(Builder b){
         b.edit("program/d1_clouds.fsh",s->mainStart(s,"cmiMainView=true;\n"));

@@ -401,7 +401,7 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
     @Override public void forgetBuffer(int buffer) {
         for(int binding=0;binding<bound.length;binding++)if(bound[binding]==buffer)bound[binding]=-1;
     }
-    private void endBindings() {
+    public void endBindings() {
         if(bindingScope){com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferRetirement.restore(this);GpuBindings.exit();GpuBindings.invalidate();}
         bindingScope=false;
     }

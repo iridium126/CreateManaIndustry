@@ -49,6 +49,7 @@ uniform float ShadowDepthScale;
 // compression plus a 0.95 coordinate margin, depth rebuilt from the view-space z
 // because the pack ignores the ortho z row — see the mode 5 branch below).
 uniform int ShadowDistortionMode;
+uniform sampler2D CmiRtwWarp;
 uniform vec4 ShadowLogParams; // mode 3 only: x = k, y = a, z = b, w = z scale
 
 // Colored translucent shadows (the pack's TRANSLUCENT_COLORED_SHADOWS option):
@@ -231,7 +232,22 @@ vec3 sampleSunTransmission(vec3 worldPos) {
                        + ShadowModelView[3].xyz;
     vec3 shadowClipPos = vec3(ShadowProjection[0].x, ShadowProjection[1].y, ShadowProjection[2].z)
                        * shadowViewPos + ShadowProjection[3].xyz;
-    vec3 shadowScreen = distort_shadow_space(shadowClipPos) * 0.5 + 0.5;
+    vec3 shadowScreen;
+    if (ShadowDistortionMode == 6) {
+        float scale = ShadowProjection[0].x;
+        vec3 position = mat3(ShadowModelView) * (worldPos - CmiWorldCamera.CameraPosition);
+        shadowScreen = position * vec3(scale, scale, -scale * 0.5) * 0.5 + 0.5;
+        float size = float(textureSize(CmiRtwWarp, 0).x);
+        vec2 p = shadowScreen.xy * size - 0.5;
+        ivec2 i = clamp(ivec2(p), ivec2(0), ivec2(int(size)-2));
+        vec2 f = fract(p);
+        vec2 warp = vec2(
+            mix(texelFetch(CmiRtwWarp, ivec2(i.x, 0), 0).x, texelFetch(CmiRtwWarp, ivec2(i.x+1, 0), 0).x, f.x),
+            mix(texelFetch(CmiRtwWarp, ivec2(i.y, 1), 0).x, texelFetch(CmiRtwWarp, ivec2(i.y+1, 1), 0).x, f.y));
+        shadowScreen.xy += warp * 2.0 - 1.0;
+    } else {
+        shadowScreen = distort_shadow_space(shadowClipPos) * 0.5 + 0.5;
+    }
     vec2 inBounds = step(vec2(0.0), shadowScreen.xy) * step(shadowScreen.xy, vec2(1.0));
     if (inBounds.x * inBounds.y < 0.5)
         return vec3(1.0);
@@ -300,12 +316,13 @@ vec2 getConcentrationAndIdx(vec3 worldPos) {
 // ---------------------------------------------------------------------------
 
 void main() {
-    vec4 sceneColor = texture(DiffuseSampler0, texCoord);
-    float sceneDepth = texture(DiffuseDepthSampler, texCoord).r;
+    vec4 sceneColor = MistTargetMode == 4 ? vec4(0.0) : texture(DiffuseSampler0, texCoord);
+    float sceneDepth = texture(DiffuseDepthSampler, texCoord * CmiSceneRaster.xy).r;
 
     // No atomizers active — pass through (the raw-layer mode must leave its
     // side buffer transparent instead of copying the scene into it).
     if (AtomizerCount <= 0) {
+        if (MistTargetMode == 4) discard;
         fragColor = MistTargetMode == 3 ? vec4(0.0) : sceneColor;
         gl_FragDepth = sceneDepth;
         return;
@@ -369,6 +386,7 @@ void main() {
         }
     }
     if (marchEnd < marchStart) {
+        if (MistTargetMode == 4) discard;
         // The ray reaches no mist volume — pass the scene through
         fragColor = MistTargetMode == 3 ? vec4(0.0) : sceneColor;
         gl_FragDepth = sceneDepth;
@@ -459,6 +477,11 @@ void main() {
         t += stepSize;
     }
 
+    if (MistTargetMode == 4) {
+        fragColor = vec4(accumulatedMist.rgb * CmiRadianceScale, 1.0 - transmittance);
+        gl_FragDepth = sceneDepth;
+        return;
+    }
     if (MistTargetMode == 3) {
         // Raw premultiplied layer for albedo-gbuffer packs (iterationT): their
         // lighting pass merges this side buffer over the lit image itself

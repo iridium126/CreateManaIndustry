@@ -135,7 +135,8 @@ public final class XessFgGpuShaderSources {
 
     /** IterationT forwards the same three input vertices while computing the texture footprint. */
     public static String terrainGeometry(XessFgPack pack, String geometry) {
-        if (pack != XessFgPack.ITERATION || !geometry.contains("textureResolution")) return null;
+        if ((pack != XessFgPack.ITERATION && pack != XessFgPack.ITERATION_RP)
+                || !geometry.contains("textureResolution")) return null;
         var position = GEOMETRY_POSITION.matcher(geometry);
         int emit = geometry.indexOf("EmitVertex(");
         if (emit < 0 || emit != geometry.lastIndexOf("EmitVertex(") || !position.find()) return null;
