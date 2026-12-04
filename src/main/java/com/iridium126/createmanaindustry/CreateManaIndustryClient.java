@@ -30,8 +30,10 @@ import com.iridium126.createmanaindustry.dimension.net.ClientboundAllvrCubePacke
 import com.iridium126.createmanaindustry.dimension.net.ClientboundAllvrForgetCubePacket;
 import com.samsthenerd.inline.api.client.InlineClientAPI;
 
+import net.createmod.catnip.levelWrappers.WrappedClientLevel;
 import net.createmod.ponder.foundation.PonderIndex;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.ItemBlockRenderTypes;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.BiomeColors;
@@ -376,12 +378,12 @@ public class CreateManaIndustryClient {
      */
     @SubscribeEvent
     private static void onLevelLoad(LevelEvent.Load event) {
-        if (event.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel) {
-            BlockParticleEmitterClient.clear();
-            com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.onLevelChanged();
-            // Terrain binds in AllvrMinecraftLevelMixin after the old world's
-            // Unload; this constructor-time Load is too early for that state.
-        }
+        // Ponder constructs a temporary ClientLevel when its scene first spawns a particle.
+        if (!(event.getLevel() instanceof ClientLevel) || event.getLevel() instanceof WrappedClientLevel) return;
+        BlockParticleEmitterClient.clear();
+        com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.onLevelChanged();
+        // Terrain binds in AllvrMinecraftLevelMixin after the old world's
+        // Unload; this constructor-time Load is too early for that state.
     }
     @SubscribeEvent
     private static void onAllvrNativeChunkLoaded(net.neoforged.neoforge.event.level.ChunkEvent.Load event) {

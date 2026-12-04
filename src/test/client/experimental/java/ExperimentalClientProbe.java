@@ -1,22 +1,28 @@
 package com.iridium126.createmanaindustry.infrastructure.config;
 
 import com.iridium126.createmanaindustry.CreateManaIndustry;
+import com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime;
 import com.iridium126.createmanaindustry.client.gpu.profile.GpuTimingObserver;
 import com.iridium126.createmanaindustry.client.particles.engine.ClientFrameCapture;
 import com.iridium126.createmanaindustry.client.particles.engine.ParticleChainCapture;
 import com.iridium126.createmanaindustry.client.particles.engine.ParticleRuntime;
 import com.google.gson.JsonParser;
+import com.iridium126.createmanaindustry.content.allaystorm.StormIdentity;
+import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormStatePacket;
 import com.iridium126.createmanaindustry.content.logistics.gpupackage.PackageChainAccess;
 import com.iridium126.createmanaindustry.content.logistics.gpupackage.PackageInitialEntityAccess;
 import com.simibubi.create.content.kinetics.chainConveyor.ChainConveyorBlockEntity;
 import com.simibubi.create.content.logistics.box.PackageEntity;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import net.createmod.ponder.api.level.PonderLevel;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.BackupConfirmScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -70,8 +76,26 @@ public final class ExperimentalClientProbe {
         check(cameraHook == client, "client Mixin");
         check(PackageInitialEntityAccess.class.isAssignableFrom(PackageEntity.class) != client, "server Mixin");
         check(PackageChainAccess.class.isAssignableFrom(ChainConveyorBlockEntity.class), "shared Mixin");
+        checkPonderPreservesStorm(minecraft);
         CreateManaIndustry.LOGGER.info("CMI_EXPERIMENTAL_CLIENT_PASSED {}", side);
         if (!Boolean.getBoolean("cmi.testDiagnosticCommands")) minecraft.stop();
+    }
+
+    private static void checkPonderPreservesStorm(Minecraft minecraft) {
+        var level = minecraft.level;
+        var storm = AllayStormRuntime.INSTANCE;
+        var identity = new StormIdentity(level.dimension().location(), 1L);
+        storm.applyStormState(ClientboundStormStatePacket.ACTIVATE(identity, minecraft.player.blockPosition(), 16,
+                1, false, 0, new byte[0], 8, 8, 0, level.getGameTime()), identity.dimension());
+        check(storm.active() && identity.equals(storm.identity()), "storm fixture activation");
+        try {
+            // The first Ponder particle constructs the wrapped ClientLevel and posts LevelEvent.Load.
+            new PonderLevel(BlockPos.ZERO, level).addParticle(ParticleTypes.END_ROD, 0, 0, 0, 0, 0, 0);
+            check(minecraft.level == level && storm.active() && identity.equals(storm.identity()),
+                    "Ponder particle scene cleared the active world storm");
+        } finally {
+            storm.resetStormState();
+        }
     }
 
     private static void diagnostics(Minecraft minecraft) {
