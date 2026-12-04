@@ -118,10 +118,11 @@ __device__ __noinline__ void findStormRoute(StormCollision& terrain,StormRoute& 
     path.count=count;
 }
 __device__ NavigationResult navigateStorm(StormCollision& terrain,StormRoute& path,uint32_t* searches,
-        uint64_t tick,unsigned member,vec3 pos,vec3 goal,vec3 desired,float cap,uint kind=CMI_NAV_GATHER) {
+        uint64_t tick,unsigned member,vec3 pos,vec3 goal,vec3 desired,float cap,uint kind=CMI_NAV_GATHER,bool coastUnknown=false) {
     float remaining=length(goal-pos);
     auto forward=unit(goal-pos,vec3(0.f));
     auto direct=pathSegment(terrain,pos,pos+forward*fminf(2.f,remaining));
+    if(coastUnknown&&direct==CorridorUnknown)return {desired,false,false,true};
     if(direct==CorridorFree){
         cancelStormSearch(searches,kind,member);
         path.count=0;path.blockedSeconds=0.f;path.searched=path.noRoute=false;

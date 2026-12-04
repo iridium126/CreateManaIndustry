@@ -11,8 +11,6 @@ uniform mat4 ProjMat;
 uniform vec3 uCamPos;
 uniform vec3 uCamRight;
 uniform vec3 uCamUp;
-uniform bool uHexTickReady;
-uniform float uHexPartialTick;
 
 layout(std430, binding = BIND_POOL_WRITE) readonly buffer ParticleRead { vec4 data[]; } particles; // freshly written pool
 layout(std430, binding = BIND_EMITTER) readonly buffer EmitterBuf { vec4 u[]; } emitters;
@@ -28,6 +26,7 @@ flat out float vHex;
 out vec4 vMana;
 
 #pragma cmi_include chunks/hex_color.glsl
+#pragma cmi_include chunks/hex_record.glsl
 
 float hash1(float p) {
     p = fract(p * 0.1031);
@@ -82,7 +81,7 @@ void main() {
     bool gold = type == CMI_GOLD_TYPE;
     float life = clamp(p3.x / max(p3.y, 1e-5), 0.0, 1.0);
     float spawnStyle=emitters.u[hb+17u].y;
-    bool nativeHex=spawnStyle>3.5&&spawnStyle<5.5;
+    bool nativeHex=cmiNativeHexStyle(spawnStyle);
     float hexAge=floor(p3.x*20.+.0001);
     if(nativeHex)life=clamp(hexAge/max(1.,round(p3.y*20.)),0.,1.);
     if(abs(emitters.u[hb+17u].y-9.0)<.25){cmiDrawFateRibbon(p1,true,quadCorner(gl_VertexID));return;}
@@ -125,19 +124,24 @@ void main() {
     // within one spray). Plus the exact ConjureParticle shrink: quadSize
     // ×= 0.96 per tick = e^(-ln(1/0.96)·20·age).
     float colorMode = emitters.u[hb + 17u].x;
-    if (colorMode > 5.5) {
+    if (nativeHex) {
+        col = cmiUnpackHexColor(p2.w);
+        keyA = 0.3;
+        hexShape = 1.0;
+        size *= pow(.96,hexAge);
+    } else if (colorMode > 5.5) {
         vec4 wheel = sampleHexWheel(hb, hash1(p3.z + 91.7));
         col = wheel.rgb;
         keyA = wheel.a;
         hexShape = 1.0;
-        size *= nativeHex?pow(.96,hexAge):exp(-0.816432 * p3.x);
+        size *= exp(-0.816432 * p3.x);
     } else if (colorMode > 4.5) {
         // Direct conjure_particle freezes its ARGB color at construction time;
         // the original alpha byte is intentionally ignored by Hexcasting.
         col = p2.rgb;
         keyA = 0.3;
         hexShape = 1.0;
-        size *= nativeHex?pow(.96,hexAge):exp(-0.816432 * p3.x);
+        size *= exp(-0.816432 * p3.x);
     } else if (colorMode > 3.5) {
         vec3 v = p1.xyz;
         float vlen = length(v);
@@ -148,11 +152,9 @@ void main() {
         col = wheel.rgb;
         keyA = wheel.a;
         hexShape = 1.0;
-        size *= nativeHex?pow(.96,hexAge):exp(-0.816432 * p3.x);
+        size *= exp(-0.816432 * p3.x);
     }
-    // Style 4 uses white keyframes multiplied by p2.rgb; style 5 already put
-    // its direct RGB in col and must not square the color.
-    if (colorMode < 4.5&&!gold)
+    if (colorMode < 4.5&&!gold&&!nativeHex)
         col *= p2.rgb;
 
     // per-emitter glow multiplier (header u[hb+6].w) — the additive brightness
@@ -165,14 +167,12 @@ void main() {
     float ang = p1.w;
     vec2 roll = vec2(cos(ang) * corner.x - sin(ang) * corner.y,
                      sin(ang) * corner.x + cos(ang) * corner.y);
-    vec3 center=p0.xyz;
-    if(nativeHex&&hexAge>0.){vec3 previousMove=p1.xyz*(.05/.96);if(p1.y==0.)previousMove.xz/=1.1;center-=previousMove*(1.-(uHexTickReady?uHexPartialTick:fract(p3.x*20.+.0001)));}
-    vec3 worldPos = center + uCamRight * (roll.x * size) + uCamUp * (roll.y * size);
-
     // The level stage model-view on NeoForge is the camera rotation only
-    // (geometry is camera-relative), so subtract the camera position here.
-    bool sharedFate = abs(emitters.u[hb + 17u].y - 8.0) < .25;
-    vec3 relativePos = sharedFate ? worldPos : worldPos - uCamPos;
+    // (geometry is camera-relative). Apply the quad offset in camera space
+    // so distant world coordinates cannot quantize the corners of a small sprite.
+    bool sharedFate = abs(spawnStyle - 8.0) < .25;
+    vec3 relativeCenter = sharedFate ? p0.xyz : p0.xyz - uCamPos;
+    vec3 relativePos = relativeCenter + uCamRight * (roll.x * size) + uCamUp * (roll.y * size);
     vec4 clip = ProjMat * ModelViewMat * vec4(relativePos, 1.0);
     gl_Position = clip;
 
@@ -180,9 +180,7 @@ void main() {
     vDist = length(relativePos);
     // alpha: per-particle intensity × keyframe alpha × lifetime fade × emitter glow
     // (additive allows >1.0 here; brightness is trimmed per-emitter in the headers)
-    // Direct style uses the sign of p2.w for its per-particle gravity bit.
-    // That sign is not visual data, so recover the original intensity here.
-    float intensity = gold?p3.z:colorMode > 4.5 ? abs(p2.w) : p2.w;
+    float intensity = nativeHex ? 1.0 : gold ? p3.z : colorMode > 4.5 ? abs(p2.w) : p2.w;
     vAlpha = intensity * keyA * (1.0 - life) * emitterGlow;
     vColor = col;
     if(gold)vAlpha*=smoothstep(0.,.08,life);

@@ -406,6 +406,35 @@ public final class StormDisplayTransferGpuValidation {
                 int grownRow = row.getInt(STORM_DISPLAY_KEY_OFFSET) == 1 ? 0 : STORM_DISPLAY_RECORD_BYTES;
                 check(row.getInt(grownRow + STORM_DISPLAY_KEY_OFFSET) == 1 && row.getFloat(grownRow) == 12,
                         "Native growth lost the motion received before the population snapshot");
+                var increase = new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION, 0, 1, 3, 0,
+                        StormControlJournal.Float4.ZERO, new StormControlJournal.Float4(20, 0, 0, 0));
+                var decrease = new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION, 0, 1, 3, 0,
+                        StormControlJournal.Float4.ZERO, new StormControlJournal.Float4(-10, 0, 0, 0));
+                journal.append(8, grown, List.of(command, increase, decrease));
+                row = interactionDisplay(api, worker, journal, staged, deadline, 2);
+                int sample = row.getInt(STORM_DISPLAY_KEY_OFFSET) == 0 ? 0 : STORM_DISPLAY_RECORD_BYTES;
+                check(Math.abs(row.getFloat(sample) - 2.1f) < .01 && Math.abs(row.getFloat(sample + 32) - 22) < .01,
+                        "Native relative impulses changed position or lost per-member order");
+
+                var outside = new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION, 0, 1, 1, 0,
+                        new StormControlJournal.Float4(7, 65, 1, 0), StormControlJournal.Float4.ZERO);
+                var shaft = new StormControlJournal.Command(STORM_CONTROL_SHAFT_RETURN, 0, 1, 0, 0,
+                        new StormControlJournal.Float4(1, 69, 1, 4), StormControlJournal.Float4.ZERO);
+                float climbX = Float.NaN;
+                boolean exited = false;
+                for (int tick = 9; tick < 80; tick++) {
+                    journal.append(tick, grown, tick == 9 ? List.of(outside, shaft) : List.of());
+                    row = interactionDisplay(api, worker, journal, staged, deadline, 2);
+                    sample = row.getInt(STORM_DISPLAY_KEY_OFFSET) == 0 ? 0 : STORM_DISPLAY_RECORD_BYTES;
+                    float x = row.getFloat(sample), y = row.getFloat(sample + 4);
+                    if (y < 65.01f) continue;
+                    if (Float.isNaN(climbX)) climbX = x;
+                    // Allow the remaining horizontal momentum to settle after the radial leg.
+                    check(climbX <= 4.51f && x < 4.51f && Math.abs(row.getFloat(sample + 8) - 1) < .01f,
+                            "Returning member ascended before re-entering the shaft");
+                    if (y >= 69) { exited = true; break; }
+                }
+                check(exited, "Returning member never reached the shaft mouth");
                 System.out.println((api.dxr() ? "DXR" : "OptiX") + " accepted controls ahead of the population snapshot");
                 System.out.println((api.dxr() ? "DXR" : "OptiX") + " committed motion, scaled partition collision and member restoration passed");
             } finally {
@@ -423,6 +452,7 @@ public final class StormDisplayTransferGpuValidation {
             long worker = api.dxr() ? StormDxrNative.create(count, device, staged.mappings, 2, 0, 0)
                     : SpatialNative.createStagedStormControl(count, device, staged.mappings, 2);
             long deadline = System.nanoTime() + 60_000_000_000L;
+            Throwable failure = null;
             try {
                 var journal = new StormControlJournal();
                 var state = new StormControlJournal.Parameters(1, true, count, 19,
@@ -451,8 +481,12 @@ public final class StormDisplayTransferGpuValidation {
                     }
                 }
                 System.out.println((api.dxr() ? "DXR" : "OptiX") + " committed all 1024 ritual births with explicit origins and growth ring");
+            } catch (Throwable cause) {
+                failure = cause;
+                throw cause;
             } finally {
                 while (!api.closeStormControl(worker)) {
+                    if (failure != null) break;
                     check(System.nanoTime() < deadline, "Ritual worker retirement");
                     Thread.sleep(1);
                 }
@@ -626,7 +660,7 @@ public final class StormDisplayTransferGpuValidation {
     private static void benchmarkGeodePursuit(StormControlNative api,String device) throws Exception {
         int population=4096,sites=4;
         int[] geometry=StormMovingTerrainFixture.box(-1,-2,-2,1,2,2,0);
-        for(int limit:new int[]{population,256})try(var stage=new StormStagedDisplay(population)){
+        for(int limit:new int[]{population,64})try(var stage=new StormStagedDisplay(population)){
             long worker=api.dxr()?StormDxrNative.create(population,device,stage.mappings,2,0,0):
                     SpatialNative.createStagedStormControl(population,device,stage.mappings,2);
             long deadline=System.nanoTime()+180_000_000_000L;

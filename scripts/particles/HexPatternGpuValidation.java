@@ -153,6 +153,7 @@ public class HexPatternGpuValidation {
         var lifetime=nativeParticleField(type,"lifetime");var age=nativeParticleField(type,"age");
         var tick=type.getMethod("tick");
         Field[] positions={nativeParticleField(type,"x"),nativeParticleField(type,"y"),nativeParticleField(type,"z")};
+        Field[] previousPositions={nativeParticleField(type,"xo"),nativeParticleField(type,"yo"),nativeParticleField(type,"zo")};
         Field[] velocities={nativeParticleField(type,"xd"),nativeParticleField(type,"yd"),nativeParticleField(type,"zd")};
         int program=compute("update.comp");ByteBuffer data=bytes(64),header=bytes(320),result=bytes(64);
         header.putFloat(0,1).putFloat(17*16,5).putFloat(17*16+4,5);
@@ -164,6 +165,7 @@ public class HexPatternGpuValidation {
                 lifetime.setInt(nativeParticle,40);age.setInt(nativeParticle,0);
                 data.clear();for(int i=0;i<64;i+=4)data.putInt(i,0);
                 data.putFloat(0,4).putFloat(4,5).putFloat(8,6).putFloat(12,1).putFloat(16,(float)(velocity[0]*20)).putFloat(20,(float)(velocity[1]*20)).putFloat(24,(float)(velocity[2]*20));
+                data.putFloat(32,4).putFloat(36,5).putFloat(40,6);
                 data.putFloat(44,velocity[0]!=0&&velocity[1]!=0&&velocity[2]!=0?-1:1).putFloat(52,2);
                 upload(input,data);int logical=0;
                 for(int frame=1;frame<=(int)Math.round(1.5/dt);frame++){
@@ -175,6 +177,7 @@ public class HexPatternGpuValidation {
                     dispatch(program,1);read(output,result);
                     for(int axis=0;axis<3;axis++){
                         check(Math.abs(result.getFloat(axis*4)-positions[axis].getDouble(nativeParticle))<.0001,"native Conjure position differs at tick "+logical);
+                        check(Math.abs(result.getFloat(32+axis*4)-previousPositions[axis].getDouble(nativeParticle))<.0001,"native Conjure previous position differs at tick "+logical);
                         check(Math.abs(result.getFloat(16+axis*4)/20-velocities[axis].getDouble(nativeParticle))<.00001,"native Conjure velocity differs at tick "+logical);
                     }
                     upload(input,result);
@@ -188,6 +191,9 @@ public class HexPatternGpuValidation {
                 upload(counter,bytes(16));dispatch(program,1);read(output,result);
                 check(Math.abs(result.getFloat(48)-.15)<1e-6,"native tick counter lost wrapped steps");
                 check(result.getInt(56)==1,"native tick stamp was not published");
+                for(int i=0;i<3;i++)tick.invoke(nativeParticle);
+                for(int axis=0;axis<3;axis++)
+                    check(Math.abs(result.getFloat(32+axis*4)-previousPositions[axis].getDouble(nativeParticle))<.0001,"catch-up did not save the final tick's start");
                 upload(input,result);upload(counter,bytes(16));dispatch(program,1);
                 ByteBuffer repeated=bytes(64);read(output,repeated);
                 for(int i=0;i<64;i+=4)check(result.getInt(i)==repeated.getInt(i),"same native tick advanced twice");
@@ -195,6 +201,81 @@ public class HexPatternGpuValidation {
             }
         } finally {for(int id:new int[]{input,output,headers,counter,previous})GL15.glDeleteBuffers(id);GL20.glDeleteProgram(program);}
         System.out.println("Native ConjureParticle tick motion, blocked-Y acceleration, sub-tick partitioning and pause passed");
+    }
+
+    static void nativeConjureDisplay() throws Exception {
+        int display=link(stageText("Hex display",GL43.GL_COMPUTE_SHADER,
+                com.iridium126.createmanaindustry.client.particles.engine.DisplayParameters.prelude()+source("display.comp")));
+        int draw=GL20.glCreateProgram(),vertex=stage("additive.vsh",GL20.GL_VERTEX_SHADER);
+        GL20.glAttachShader(draw,vertex);
+        GL30.glTransformFeedbackVaryings(draw,new String[]{"gl_Position","vAlpha","vColor"},GL30.GL_INTERLEAVED_ATTRIBS);
+        GL20.glLinkProgram(draw);GL20.glDeleteShader(vertex);
+        check(GL20.glGetProgrami(draw,GL20.GL_LINK_STATUS)!=0,GL20.glGetProgramInfoLog(draw));
+        int stride=320,n=3;
+        var headers=bytes(2*stride);
+        headers.asFloatBuffer().put(com.iridium126.createmanaindustry.client.particles.engine.HexSpecs.packedSprayHeader());
+        headers.asFloatBuffer().position(stride/4).put(com.iridium126.createmanaindustry.client.particles.engine.HexSpecs.packedDirectHeader(
+                com.iridium126.createmanaindustry.client.particles.engine.HexSpecs.directSpec()));
+        var rows=bytes(n*64);
+        for(int i=0;i<n;i++){
+            int at=i*64;
+            rows.putFloat(at,.75f).putFloat(at+12,1).putFloat(at+16,10)
+                    .putFloat(at+32,i==0?.75f:.25f).putInt(at+44,0xbfab5612)
+                    .putFloat(at+48,i==0?0:1).putFloat(at+52,4).putInt(at+60,i==2?1:0);
+        }
+        int current=buffer(0,rows),previous=buffer(1,bytes(n*64)),output=buffer(2,bytes(n*64));
+        int count=buffer(3,bytes(16).putInt(0,n)),edges=buffer(5,bytes(n*4).putInt(4,2));
+        int emitters=buffer(11,headers),order=GL15.glGenBuffers(),ubo=GL45.glCreateBuffers();
+        int feedback=GL45.glCreateBuffers(),vao=GL30.glGenVertexArrays();
+        try{
+            var parametersData=bytes(com.iridium126.createmanaindustry.client.particles.engine.DisplayParameters.BYTES);
+            int binding=com.iridium126.createmanaindustry.client.particles.engine.DisplayParameters.BINDING;
+            GL45.glNamedBufferData(ubo,parametersData,GL15.GL_DYNAMIC_DRAW);
+            GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER,binding,ubo);
+            GL45.glNamedBufferData(feedback,n*32L,GL15.GL_STREAM_READ);
+            GL30.glBindBufferBase(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,0,feedback);
+            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,order);
+            GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER,bytes(n*4).putInt(4,1).putInt(8,2),GL15.GL_STATIC_DRAW);
+            var identity=new org.joml.Matrix4f().get(new float[16]);
+            GL41.glProgramUniformMatrix4fv(draw,GL20.glGetUniformLocation(draw,"ModelViewMat"),false,identity);
+            GL41.glProgramUniformMatrix4fv(draw,GL20.glGetUniformLocation(draw,"ProjMat"),false,identity);
+            GL41.glProgramUniform3f(draw,GL20.glGetUniformLocation(draw,"uCamRight"),1,0,0);
+            GL41.glProgramUniform3f(draw,GL20.glGetUniformLocation(draw,"uCamUp"),0,1,0);
+            GL30.glBindVertexArray(vao);
+            uint(display,"phase",2);
+            for(float partial:new float[]{0,.25f,.5f,.75f,1}){
+                com.iridium126.createmanaindustry.client.particles.engine.DisplayParameters.write(parametersData,n,0,0,0,.6f,partial,
+                        net.minecraft.world.phys.Vec3.ZERO,net.minecraft.world.phys.Vec3.ZERO);
+                GL45.glNamedBufferSubData(ubo,0,parametersData);
+                GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,1,previous);
+                GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,4,count);
+                GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,5,edges);
+                dispatch(display,1);
+                GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,1,output);
+                GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,5,emitters);
+                GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,
+                        com.iridium126.createmanaindustry.client.particles.engine.ParticleBuffers.ORDERADD_BINDING,order);
+                GL20.glUseProgram(draw);GL11.glEnable(GL30.GL_RASTERIZER_DISCARD);
+                GL30.glBeginTransformFeedback(GL11.GL_POINTS);GL31.glDrawArraysInstanced(GL11.GL_POINTS,0,1,n);GL30.glEndTransformFeedback();
+                GL11.glDisable(GL30.GL_RASTERIZER_DISCARD);
+                GL42.glMemoryBarrier(GL42.GL_TRANSFORM_FEEDBACK_BARRIER_BIT|GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+                var drawn=bytes(n*32);GL45.glGetNamedBufferSubData(feedback,0,drawn);
+                for(int i=0;i<n;i++){
+                    int age=i==0?0:20,at=i*32;
+                    double center=i==0?.75:.25+.5*partial,halfSize=.135*Math.pow(.96,age);
+                    check(Math.abs(drawn.getFloat(at)-(center-halfSize))<1e-6,"Hex billboard position was not interpolated exactly once");
+                    check(Math.abs(drawn.getFloat(at+4)+halfSize)<1e-6,"Hex quad size must use the current tick");
+                    check(Math.abs(drawn.getFloat(at+16)-.3*(1-age/80.))<1e-6,"Hex alpha must use the current tick");
+                    check(Math.round(drawn.getFloat(at+20)*255)==0x12&&Math.round(drawn.getFloat(at+24)*255)==0x56
+                            &&Math.round(drawn.getFloat(at+28)*255)==0xab,"Hex billboard spawn RGB changed");
+                }
+            }
+        }finally{
+            GL30.glBindVertexArray(0);GL30.glDeleteVertexArrays(vao);
+            for(int id:new int[]{current,previous,output,count,edges,emitters,order,ubo,feedback})GL15.glDeleteBuffers(id);
+            GL20.glDeleteProgram(draw);GL20.glDeleteProgram(display);
+        }
+        System.out.println("Hex display and billboard: birth, both ingress styles, partial ticks, discrete size and alpha passed");
     }
 
     static void nativePigmentParameters() throws Exception {
@@ -251,12 +332,18 @@ public class HexPatternGpuValidation {
                 read(output,pool);var seen=new BitSet();
                 for(int i=0;i<Math.min(n,cap);i++){
                     int b=i*64;int x=(int)pool.getFloat(b);check(x>=0&&x<n&&!seen.get(x),"direct input duplicate/position");seen.set(x);
-                    check(Math.abs(pool.getFloat(b+32)-0x12/255f)<1e-6,"direct RGB lost");
+                    check((pool.getInt(b+44)&0xffffff)==0xab5612,"direct RGB lost");
+                    for(int axis=0;axis<3;axis++)check(pool.getFloat(b+32+axis*4)==pool.getFloat(b+axis*4),"direct birth interpolates from an unrelated position");
                     check(pool.getFloat(b+44)<0,"direct gravity flag lost");
                     check(Math.abs(pool.getFloat(b+52)*20-Math.round(pool.getFloat(b+52)*20))<1e-4,"direct lifetime is not integer ticks");
                 }
                 for(int i=cap*64;i<pool.capacity();i+=4)check(pool.getInt(i)==0x5a5a5a5a,"direct emission exceeded capacity");
             }
+            uint(program,"uTotalSpawn",1);uint(program,"uEmitCount",1);uint(program,"uHexCurrentTick",3);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program,"uHexTickReady"),1);
+            upload(counts,bytes(16));dispatch(program,1);read(output,pool);
+            check(Math.abs(pool.getFloat(32)-.0196f)<1e-6&&Math.abs(pool.getFloat(0)-.028816f)<1e-6,
+                    "delayed direct birth must interpolate across its latest tick");
         } finally {for(int id:new int[]{output,counts,headers,records})GL15.glDeleteBuffers(id);GL20.glDeleteProgram(program);}
         System.out.println("Direct Hex batches: 255/256/257 and saturation passed");
     }
@@ -297,7 +384,7 @@ public class HexPatternGpuValidation {
                         int rawRgb=0xff000000|((x+1)<<16)|((256-x)<<8)|x;
                         var provider=new at.petrak.hexcasting.api.pigment.ColorProvider(){@Override protected int getRawColor(float t,net.minecraft.world.phys.Vec3 pos){return rawRgb;}};
                         int expected=provider.getColor(0,net.minecraft.world.phys.Vec3.ZERO);
-                        for(int c=0;c<3;c++)check(Math.round(pool.getFloat(b+32+c*4)*255)==((expected>>(16-c*8))&255),"mixed writer palette detached from command");
+                        for(int c=0;c<3;c++)check(((pool.getInt(b+44)>>(c*8))&255)==((expected>>(16-c*8))&255),"mixed writer palette detached from command");
                     }
                 }
                 for(int x=0;x<256;x++)check(seen[x]==(compact?(x%3==0?0:1):(x%3==0?1:3)),"mixed writer lost/duplicated row after compaction");
@@ -712,6 +799,14 @@ public class HexPatternGpuValidation {
         if(benchmark)Files.writeString(Path.of(System.getProperty("cmi.benchmark.output", "build/benchmarks/current")+"/particle-sort-benchmark.csv"),report);
         System.out.println("Baseline and grouped sort order, payload, tail and capacity tests passed");
     }
+    static void nativeConjureParticles() throws Exception {
+        nativeConjureMotion();
+        nativeConjureDisplay();
+        nativePigmentParameters();
+        directHexBatch();
+        mixedEmitWriter();
+    }
+
     public static void main(String[] args) throws Exception {
         var materialTypes = com.iridium126.createmanaindustry.client.particles.emitter.ParticleTypes.Material.values();
         for (var material : materialTypes) {
@@ -735,6 +830,15 @@ public class HexPatternGpuValidation {
         System.out.println("OpenGL: "+GL11.glGetString(GL11.GL_VERSION));
         Class<?> programs=Class.forName("com.iridium126.createmanaindustry.client.particles.engine.ParticlePrograms");
         Field field=programs.getDeclaredField("PRELUDE");field.setAccessible(true);prelude=(String)field.get(null);
+        if(Arrays.asList(args).contains("--particles-only")){
+            int identities=buffer(31,bytes(4+2*4096*4));
+            try{
+                nativeConjureParticles();
+                check(GL11.glGetError()==GL11.GL_NO_ERROR,"Hex particle validation left a GL error");
+                System.out.println("Hex particles: "+checks+" assertions passed");
+            }finally{GL15.glDeleteBuffers(identities);GpuValidationSupport.close(window);}
+            return;
+        }
         for(String shader:List.of("prepare_dispatch.comp","gridbuild.comp","hit.comp","stormpos.comp","wavecontact.comp","block_emit.comp","capture.comp","update.comp","emit.comp","keygen.comp","reset.comp","radix_hist.comp","radix_scan.comp","radix_scatter.comp")) {
             GL20.glDeleteProgram(compute(shader));System.out.println("Compiled "+shader);
         }
@@ -742,11 +846,8 @@ public class HexPatternGpuValidation {
             GL20.glDeleteProgram(link(stage(shader+".vsh",GL20.GL_VERTEX_SHADER),stage(shader+".fsh",GL20.GL_FRAGMENT_SHADER)));
         buffer(31,bytes(4+2*4096*4));
         residentResources();
-        nativeConjureMotion();
+        nativeConjureParticles();
         ownedShaderCompiler();
-        nativePigmentParameters();
-        directHexBatch();
-        mixedEmitWriter();
         dispatchBounds();
         capacity();
         deathChainAndRebirth();

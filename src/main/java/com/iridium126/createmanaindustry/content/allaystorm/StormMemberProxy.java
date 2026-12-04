@@ -64,6 +64,10 @@ public final class StormMemberProxy extends Allay {
         return AllayStormManager.resolveInteractionMember(level, caster, memberId);
     }
 
+    public static StormMemberProxy resolveSpell(ServerLevel level, UUID caster, UUID memberId) {
+        return AllayStormManager.resolveSpellMember(level, caster, memberId);
+    }
+
     public static StormMemberProxy follow(ServerLevel level, UUID caster, UUID memberId) {
         return AllayStormManager.resolveInteractionMember(level, caster, memberId, StormInteractionSamples.TRACKED);
     }
@@ -190,6 +194,10 @@ public final class StormMemberProxy extends Allay {
         if (current == null) return false;
         return AllayStormManager.moveInteractionMember(current, caster, current.position(),
                 current.sampledVelocity.add(delta).scale(20), false);
+    }
+
+    public boolean addSpellMotion(UUID caster, Vec3 delta) {
+        return AllayStormManager.pushSpellMember(this, caster, delta);
     }
 
     public void acceptSpellImpulse(Vec3 velocity) {

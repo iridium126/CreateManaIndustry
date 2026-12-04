@@ -510,7 +510,7 @@ public final class StormGeodeSableGameTests {
         tag.putIntArray("Baseline", new int[]{0, 1, 1, 1});
         body.persist(tag);
 
-        var storm = AllayStormData.create(origin, 1024, level.getGameTime(), 19);
+        var storm = AllayStormData.create(origin, StormAttackKind.GEODE.minMembers(), level.getGameTime(), 19);
         var geodes = new StormGeodeAttack(level);
         var rings = new StormRings();
         var reserved = new BitSet();

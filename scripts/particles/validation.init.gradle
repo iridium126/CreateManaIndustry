@@ -207,7 +207,9 @@ allprojects {
             if(project.hasProperty('particleStartupCold')) args '--cold'
         }
         tasks.register('validateHexGpu', JavaExec) {
-            dependsOn tasks.named('classes'), 'validateHexSharedGpu'
+            dependsOn tasks.named('classes')
+            if (project.hasProperty('hexParticleOnly')) args '--particles-only'
+            else dependsOn 'validateHexSharedGpu'
             classpath = validationClasspath
             mainClass = 'scripts/particles/HexPatternGpuValidation.java'
             if (project.hasProperty('particleBenchmark')) args '--benchmark'

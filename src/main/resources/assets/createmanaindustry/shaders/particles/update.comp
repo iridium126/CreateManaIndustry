@@ -357,12 +357,17 @@ void main() {
             commanded = floatBitsToUint(target.w) == uStormMotionStamp;
             if (commanded) {
                 interactionMotion = correction.c[offset + 1u];
-                if (interactionMotion.w < -.5 || interactionMotion.w > 1.5) {
+                if (interactionMotion.w == -1. || interactionMotion.w == 2.) {
                     cmiModelRetire(animationSlot);
                     return;
                 }
+                if (interactionMotion.w == 3.) {
+                    interactionMotion.xyz += vel;
+                    float speed = length(interactionMotion.xyz);
+                    if (speed > 32.) interactionMotion.xyz *= 32. / speed;
+                }
                 vel = interactionMotion.xyz;
-                if (interactionMotion.w > .5) {
+                if (interactionMotion.w == 1.) {
                     p0.xyz = pos = target.xyz;
                     cmiHistorySource = 0xffffffffu;
                 }
@@ -404,7 +409,7 @@ void main() {
     bool cmiContactSweepValid=true,cmiTerrainClipped=false;
     vec3 cmiBeforeSweepVelocity=vel;
     if(cmiCarryingGeode)matMotion.y=0.;
-    if(cmiOuterFlight&&cmiStormVoxel){
+    if(cmiOuterFlight&&!cmiShaftReturning&&cmiStormVoxel){
         CmiStormBody before=cmiStormBody(pos),after=cmiStormBody(pos+vel*uDt);
         if(!before.complete||!after.complete){cmiStormVoxel=false;matMotion.y=0.;}
     }
@@ -433,7 +438,7 @@ void main() {
         if(cmiGeodeReleased)CMI_STATE(starStateWrite,marker)=0xffffffffu;
         else if((CMI_STATE(starStateWrite,marker)&0x80000000u)!=0u)CMI_STATE(starStateWrite,marker)=0u;
     }
-    if(cmiOuterFlight){
+    if(cmiOuterFlight&&!cmiShaftReturning){
         uint at=uStormOuterData+cmiOuterMember*4u;
         vec3 destination=vec3(uintBitsToFloat(cmiStarWord(at+1u)),uintBitsToFloat(cmiStarWord(at+2u)),uintBitsToFloat(cmiStarWord(at+3u)));
         if(distance(pos,destination)<=2.)CMI_STATE(starStateWrite,uStormOuterArrivals+cmiOuterMember)=cmiOuterCycle;
@@ -454,6 +459,31 @@ void main() {
     }
 #endif
 
+#ifdef CMI_RING_REPORT
+    if(cmiGeodeChaseCapture&&cmiStormVoxel&&!commanded&&!cmiStormEmbedded
+            &&cmiGeodeSweptArrival(p0.xyz,pos,cmiCarryingSeat,cmiCarryingVelocity,uDt)
+            &&cmiDomePathSegment(pos,cmiCarryingSeat)==0){
+        CmiStormBody body=cmiStormBody(cmiCarryingSeat);
+        bool clear=body.complete&&!body.occupied;
+#if !defined(CMI_UPDATE_DOMAIN) || CMI_UPDATE_DOMAIN == 3
+        if(clear&&uStormPartitions!=0)clear=distance(cmiPartitionMove(pos,cmiCarryingSeat,memberTraits.x,uStormPartitions),cmiCarryingSeat)<.0001;
+#endif
+        if(clear){
+            uint member=cmiOuterMember,stage=CMI_GEODE_STAGE_BASE+member*4u,seatId=cmiGeodeIdentity(member);
+            cmiNavigationCancel(member);
+            CMI_STATE(starStateWrite,cmiNavigationRecord(member))=seatId;
+            CMI_STATE(starStateWrite,cmiNavigationExtra(member)+7u)=seatId|0x80000000u;
+            CMI_STATE(starStateWrite,stage)=3u;
+            CMI_STATE(starStateWrite,stage+3u)=cmiGeodeLane(member)|0x80000000u;
+            vec3 inward=cmiGeodeCenterOf(member)-cmiCarryingSeat;
+            if(length(inward.xz)>.05)CMI_STATE(starStateWrite,stage+2u)=floatBitsToUint(atan(-inward.x,inward.z));
+            pos=cmiCarryingSeat;vel=cmiCarryingVelocity;
+            cmiCarryingGeode=true;cmiGeodeCarryBlend=min(1.,4.*uDt);
+            cmiContactSweepValid=false;
+            cmiGeodeReport(member);
+        }
+    }
+#endif
     if(cmiStormVoxel&&cmiStormMissing)cmiContactSweepValid=false;
     if((uStarfallEnabled||cmiNavigationCurrentMember<131072u)&&stormA.x>.5){uint member=cmiStarMember(p0.w);if(member<131072u){if(corpse)cmiNavigationCancel(member);else if(cmiNavigationCurrentMember==member&&CMI_STATE(starStateWrite,cmiNavigationExtra(member))>=2u)cmiNavigationReturnAudit(member,pos,cmiTerrainClipped,cmiContactSweepValid,uDt);}}
     if(cmiDomeFollowing){uint member=cmiStarMember(p0.w);float error=distance(pos,cmiDomeFollowingPoint);

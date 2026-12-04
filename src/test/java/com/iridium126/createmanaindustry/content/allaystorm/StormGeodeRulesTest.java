@@ -2,6 +2,7 @@ package com.iridium126.createmanaindustry.content.allaystorm;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket;
 import io.netty.buffer.Unpooled;
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -46,17 +47,21 @@ class StormGeodeRulesTest {
         int[] grants = new int[sites.length];
         for (int tick = 0; tick < 8; tick++) {
             for (int site = 0; site < sites.length; site++) {
-                grants[site] += budget.claim(sites[site], 1024 - grants[site]);
-                assertTrue(budget.occupied() <= 256);
+                int grant = budget.claim(sites[site], 1024 - grants[site]);
+                assertTrue(grant <= 16);
+                grants[site] += grant;
+                assertTrue(budget.occupied() <= 64);
             }
         }
-        assertEquals(256, java.util.Arrays.stream(grants).sum());
-        for (int grant : grants) assertTrue(grant >= 48 && grant <= 80);
+        assertEquals(64, java.util.Arrays.stream(grants).sum());
         for (var site : sites) assertEquals(0, budget.claim(site, 1024));
         budget.release();
         assertEquals(0, budget.claim(sites[2], 1));
         assertEquals(1, budget.claim(sites[3], 1));
-        assertEquals(256, budget.occupied());
+        budget.release();
+        assertEquals(0, budget.claim(sites[3], 1));
+        assertEquals(1, budget.claim(sites[0], 1));
+        assertEquals(64, budget.occupied());
     }
 
     @Test void staticShaftRoutesUseTheSeatColumnOrDetourAroundTheShell() {
@@ -71,6 +76,24 @@ class StormGeodeRulesTest {
         var barrier = new AABB(-4, 2, -4, 4, 3, 4);
         var blocked = new StormGeodeApproach(box -> !box.intersects(barrier), bounds, center, 3, 4, BlockPos.ZERO);
         assertNull(blocked.route(seat));
+    }
+
+    @Test void excavationReleaseIncludesTheShaftMouthAndRadius() {
+        var identity = new StormIdentity(ResourceLocation.withDefaultNamespace("overworld"), 1);
+        var shaft = new StormGeodePackets.Shaft(new Vec3(-12.5, 61, 8.5), 6);
+        var release = new ClientboundStormRingPacket.Frame(0, 1, StormRingGeometry.END, true, 0,
+                Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, new int[0], null, shaft);
+        var ordinary = new ClientboundStormRingPacket.Frame(1, 2, StormRingGeometry.END, false, 0,
+                Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, new int[0], null);
+        var bytes = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY, ConnectionType.OTHER);
+        try {
+            ClientboundStormRingPacket.STREAM_CODEC.encode(bytes, new ClientboundStormRingPacket(identity, 20, List.of(release, ordinary)));
+            var decoded = ClientboundStormRingPacket.STREAM_CODEC.decode(bytes);
+            assertEquals(shaft, decoded.frames().getFirst().shaft());
+            assertNull(decoded.frames().getLast().shaft());
+        } finally {
+            bytes.release();
+        }
     }
 
     @Test void snapshotKeepsTheAssignmentGenerationAndSparseSeatLanes() {

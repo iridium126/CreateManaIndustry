@@ -82,6 +82,7 @@ public final class StormNativeInputs {
         int flags = switch (motion.presence()) {
             case com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion.REMOVE -> 2;
             case com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion.RESTORE -> 5;
+            case com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion.IMPULSE -> 3;
             default -> motion.teleport() ? 1 : 0;
         };
         add(new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION, sample.member(), 1,
@@ -174,6 +175,12 @@ public final class StormNativeInputs {
     }
     private static StormControlJournal.Float4 vector(Vec3 value,float w){
         return new StormControlJournal.Float4((float)value.x,(float)value.y,(float)value.z,w);
+    }
+    public void shaftReturn(int member, StormGeodePackets.Shaft shaft) {
+        if (!active) return;
+        add(new StormControlJournal.Command(STORM_CONTROL_SHAFT_RETURN, member, 1, 0, 0,
+                shaft == null ? StormControlJournal.Float4.ZERO : vector(shaft.mouth(), shaft.radius()),
+                StormControlJournal.Float4.ZERO));
     }
     public boolean hasGeodes(){return geodeCount!=0;}
     public void geode(int slot,StormGeodePackets.Frame frame,List<StormGeodePackets.Seat> seats,int phase,
@@ -379,8 +386,10 @@ public final class StormNativeInputs {
         if(!due())return;
         long tick=journal.nextLogicalTick();
         var terrain=terrainRevision();
+        var level=net.minecraft.client.Minecraft.getInstance().level;
         var p=active?new StormControlJournal.Parameters(generation,true,population,seed,(float)center.x,(float)center.y,
-                (float)center.z,Math.max(2,radius),rotation,conveyor,conveyorRate,omega,seconds,speed,needsDome&&DomeTemplate.keysReady()):
+                (float)center.z,Math.max(2,radius),rotation,conveyor,conveyorRate,omega,seconds,speed,needsDome&&DomeTemplate.keysReady(),
+                StormCollisionRuntime.minStaticSection(level),StormCollisionRuntime.maxStaticSection(level)):
                 StormControlJournal.Parameters.inactive(generation,seconds);
         var contact=StormControlJournal.Target.ABSENT;
         if(active&&target!=null&&targetId>0&&aim!=null){

@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.At;
 abstract class StormTricksterVelocityMixin {
     @WrapOperation(method = "run", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;push(DDD)V"))
     private void cmi$pushMember(Entity target, double x, double y, double z, Operation<Void> original, SpellContext context) {
-        if (target instanceof StormMemberProxy member) member.addMemberMotion(StormTrickster.source(context), new Vec3(x, y, z));
+        if (target instanceof StormMemberProxy member) member.addSpellMotion(StormTrickster.source(context), new Vec3(x, y, z));
         else original.call(target, x, y, z);
     }
 }

@@ -1139,6 +1139,30 @@ public final class AllayStormManager {
         return proxy;
     }
 
+    static StormMemberProxy resolveSpellMember(ServerLevel level, UUID source, UUID id) {
+        var member = interactionMember(level, id);
+        if (member == null) return null;
+        var rt = runtime(level);
+        rt.interactions.reset(member.storm());
+        long now = level.getGameTime();
+        var sample = rt.interactions.get(source, member.index(), now);
+        if (sample == null) {
+            var data = level.getData(CMIAttachments.STORM_DATA.get());
+            boolean chased = Double.isFinite(rt.chaseX) && Double.isFinite(rt.chaseZ)
+                    && Math.floor(rt.chaseX) == data.anchor.getX() && Math.floor(rt.chaseZ) == data.anchor.getZ();
+            var center = chased
+                    ? new Vec3(rt.chaseX, ServerConfig.stormChaseY, rt.chaseZ)
+                    : new Vec3(data.anchor.getX() + .5, ServerConfig.stormChaseY, data.anchor.getZ() + .5);
+            var drift = chased ? new Vec3(rt.chaseVX / 20, 0, rt.chaseVZ / 20) : Vec3.ZERO;
+            var position = StormNearbyRoster.home(data, member.index(), now, center);
+            var next = StormNearbyRoster.home(data, member.index(), now + 1, center.add(drift));
+            sample = new StormInteractionPackets.Sample(member.index(), position, next.subtract(position).scale(20));
+        }
+        var proxy = interactionProxy(level, sample, false);
+        if (proxy != null) proxy.rememberSource(source);
+        return proxy;
+    }
+
     static StormInteractionSamples.Member interactionMember(ServerLevel level, UUID id) {
         var data = interactionData(level);
         if (data == null || data.readyToDisperse()) return null;
@@ -1287,6 +1311,29 @@ public final class AllayStormManager {
                     restored, true, StormInteractionPackets.Motion.RESTORE));
         }
         broadcastInteractionMotion(level, rt, command);
+        return true;
+    }
+
+    static boolean pushSpellMember(StormMemberProxy proxy, UUID source, Vec3 delta) {
+        var level = (ServerLevel) proxy.level();
+        var member = proxy.member();
+        if (!live(level, member) || !StormInteractionSamples.finite(delta)) return false;
+        var rt = runtime(level);
+        long now = level.getGameTime();
+        var current = rt.interactions.get(source, member.index(), now);
+        if (current != null) return moveInteractionMember(proxy, source, current.position(),
+                current.velocity().add(delta.scale(20)), false);
+
+        // An impulse changes the velocity at the GPU's actual position.
+        double speed = Math.hypot(Math.hypot(delta.x, delta.y), delta.z);
+        // Keep conversion to the wire's float components finite. The GPU
+        // applies the speed limit only after adding the impulse.
+        if (speed > 50_000) delta = delta.scale(50_000 / speed);
+        releaseInteractionMember(level, rt, member.index());
+        long revision = rt.interactions.deactivate(member.index());
+        var sample = new StormInteractionPackets.Sample(member.index(), Vec3.ZERO, delta.scale(20));
+        broadcastInteractionMotion(level, rt, new StormInteractionPackets.Motion(member.storm(), revision,
+                now, sample, false, StormInteractionPackets.Motion.IMPULSE));
         return true;
     }
 

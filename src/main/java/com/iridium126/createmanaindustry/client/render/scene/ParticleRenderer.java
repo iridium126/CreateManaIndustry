@@ -264,8 +264,6 @@ public final class ParticleRenderer {
                 }
                 setIntUniform(prog, "uLightmap", 2);
             } else {
-                setFloatUniform(prog,"uHexPartialTick",Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false));
-                setIntUniform(prog,"uHexTickReady",1);
                 setFloatUniform(prog, "uGlow", 1.0f);
             }
             setFloatUniform(prog, "uFadeDist", (float) ClientConfig.particleFadeDistance);

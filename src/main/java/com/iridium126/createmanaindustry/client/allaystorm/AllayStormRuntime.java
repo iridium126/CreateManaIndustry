@@ -935,7 +935,8 @@ public final class AllayStormRuntime {
         int member = motion.sample().member();
         if (motion.revision() <= motionRevisions.get(member)) return;
         motionRevisions.put(member, motion.revision());
-        if (motion.presence() != com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion.KEEP) {
+        if (motion.presence() == com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion.REMOVE
+                || motion.presence() == com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion.RESTORE) {
             boolean remove = motion.presence() == com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion.REMOVE;
             if (member >= stormSpawnCursor && member < stormCount && stormDead.get(member) != remove)
                 pendingStormSpawns = Math.max(0, pendingStormSpawns + (remove ? -1 : 1));

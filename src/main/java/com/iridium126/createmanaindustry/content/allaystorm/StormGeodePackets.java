@@ -23,6 +23,8 @@ public final class StormGeodePackets {
     private static final ClientPayloadHandler<Frame> CLIENT = new ClientPayloadHandler<>();
     private StormGeodePackets() {}
 
+    public record Shaft(Vec3 mouth, float radius) {}
+
     public record Seat(int member, Vec3 local, int sector, int lane, int generation, int state, List<Integer> route) {
         public Seat(int member, Vec3 local, int sector, int lane) {
             this(member, local, sector, lane, 1, APPROACH, List.of());

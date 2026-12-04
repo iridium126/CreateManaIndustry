@@ -199,6 +199,13 @@ void applyStormControlRow(StormTick tick,StormControl command,uint rank) {
         members[index].spellTraits=command.a;
         return;
     }
+    if(command.op==CMI_RESOURCE_STORM_CONTROL_SHAFT_RETURN){
+        if(members[index].identity==tick.identity&&members[index].state==StormAlive){
+            members[index].shaftReturn=command.a;
+            members[index].shaftGuide=0;
+        }
+        return;
+    }
     if(command.op==CMI_RESOURCE_STORM_CONTROL_INTERACTION_MOTION){
         if(members[index].identity!=tick.identity){
             members[index]=(StormStepMember)0;
@@ -221,13 +228,16 @@ void applyStormControlRow(StormTick tick,StormControl command,uint rank) {
             members[index].spellTraits=traits;
         }
         if(members[index].state==StormCorpse||members[index].state==StormDead)return;
-        if(command.flags&1u){
+        if(command.flags==1u||command.flags==5u){
             members[index].previous=members[index].position=command.a;
             members[index].terrainState|=StormInteractionTeleport;
             members[index].recoveryTick=0;
         }
-        members[index].velocity=command.b;
+        vec3 velocity=command.flags==3u?members[index].velocity.xyz+command.b.xyz:command.b.xyz;
+        float speed=length(velocity);
+        members[index].velocity=float4(speed>32.f?velocity*(32.f/speed):velocity,0.f);
         members[index].terrainState|=StormInteractionMotion;
+        members[index].shaftReturn=0;
         members[index].correctionVelocityStrength=0;
         members[index].outerState=outerArrived|outerPublished;
         assignments[index]=(StormDomeMember)0;

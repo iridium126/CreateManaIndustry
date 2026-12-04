@@ -187,7 +187,7 @@ public final class ParticleEngineGpuValidation {
             try{
                 GL45.glTextureBuffer(playbackTexture,GL30.GL_RGBA32UI,playback);
                 var view=new NativeStormDisplayClock.View(playbackTexture,7,new NativeStormDisplayClock.Weights(.5f,.5f,0,0));
-                var projected=display.prepare(gpu,shaders,publication,null,.5f,1,camera,new org.joml.Matrix4f(),matrix,view);
+                var projected=display.prepare(gpu,shaders,publication,null,.5f,1,camera,new org.joml.Matrix4f(),matrix,view,.5f);
                 check(projected.permutation()!=frame.permutation(),"Each published draw list belongs to its frame slot");
                 check(read(frame.permutation(),(gpu.metaSlotIndex()+1)*8).getInt(gpu.metaSlotIndex()*8)==2,
                         "Preparing another frame preserves the previous draw list metadata");

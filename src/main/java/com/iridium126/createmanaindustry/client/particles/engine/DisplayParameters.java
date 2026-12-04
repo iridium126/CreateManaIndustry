@@ -15,10 +15,10 @@ public final class DisplayParameters {
             throw new IllegalStateException("Display std140 layout mismatch");
         GL31.glUniformBlockBinding(program,index,BINDING);
     }
-    public static void write(ByteBuffer out,int capacity,int historyBase,int metaSlot,int carrierLimit,float alpha,
+    public static void write(ByteBuffer out,int capacity,int historyBase,int metaSlot,int carrierLimit,float alpha,float hexPartialTick,
                              net.minecraft.world.phys.Vec3 currentDelta,net.minecraft.world.phys.Vec3 previousDelta){
         out.clear();out.putInt(capacity).putInt(historyBase).putInt(metaSlot).putInt(carrierLimit);
-        out.putFloat(alpha).putFloat(0).putFloat(0).putFloat(0);
+        out.putFloat(alpha).putFloat(hexPartialTick).putFloat(0).putFloat(0);
         out.putFloat((float)currentDelta.x).putFloat((float)currentDelta.y).putFloat((float)currentDelta.z).putFloat(0);
         out.putFloat((float)previousDelta.x).putFloat((float)previousDelta.y).putFloat((float)previousDelta.z).putFloat(0);
         out.flip();

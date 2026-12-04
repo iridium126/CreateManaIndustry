@@ -2,6 +2,7 @@
 layout(binding=CMI_RESOURCE_SAMPLER_STORM_GEODE) uniform usamplerBuffer uStormGeodeData;
 uniform bool uStormGeodeEnabled;
 uniform bool uStormGeodeReport;
+uniform bool uStormShaftReturns;
 const uint CMI_GEODE_MEMBER_COUNT = 131072u;
 const uint CMI_GEODE_MEMBER_WORDS = 20u;
 const uint CMI_GEODE_SITE_OFFSET = CMI_GEODE_MEMBER_COUNT * CMI_GEODE_MEMBER_WORDS;

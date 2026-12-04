@@ -18,6 +18,35 @@ CMI_GEODE_FN bool cmiGeodeCanAttach(vec3 position,vec3 velocity,vec3 seat,vec3 r
     return dot(gap,gap)<=.08f*.08f&&dot(relative,relative)<=1.f;
 }
 
+CMI_GEODE_FN bool cmiGeodeSweptArrival(vec3 before,vec3 after,vec3 seat,vec3 reference,float dt) {
+    vec3 start=before-seat+reference*dt;
+    vec3 delta=after-seat-start;
+    float along=min(1.f,max(0.f,-dot(start,delta)/max(dot(delta,delta),.00000001f)));
+    vec3 gap=start+delta*along;
+    // A moving seat can cross between ticks. Keep the final snap local even
+    // when the sweep began inside the capture radius.
+    vec3 end=after-seat;
+    return dot(gap,gap)<=.16f*.16f&&dot(end,end)<=.65f*.65f;
+}
+
+// 0 starts the return, 1 moves radially inward, 2 follows the recorded XZ,
+// and 3 retires the waypoint. The terrain sweep still owns the position.
+CMI_GEODE_FN vec3 cmiGeodeReturnTarget(vec3 position,vec3 mouth,float radius,float scale,vec3 guide,uint phase,
+        CMI_GEODE_OUT(uint) next) {
+    next=3u;
+    if(phase==3u||(phase==0u&&position.y>=mouth.y))return position;
+    next=2u;
+    vec3 radial=vec3(position.x-mouth.x,0.f,position.z-mouth.z);
+    float limit=max(.05f,radius-.2475f*scale),span=length(radial);
+    if(span>limit){
+        next=1u;
+        vec3 inside=mouth+radial*(max(.025f,limit-.25f)/span);
+        return vec3(inside.x,phase==1u?guide.y:position.y,inside.z);
+    }
+    if(position.y>=mouth.y){next=3u;return position;}
+    return phase==2u?guide:vec3(position.x,mouth.y,position.z);
+}
+
 // Ring-staged members blocked by the raised shell pass around its exterior
 // before approaching lower seats. Keep distinct lanes as the shell turns.
 CMI_GEODE_FN bool cmiGeodeDockWaypoint(uint lane,uint stage,vec3 position,vec3 seat,vec3 center,float radius,
@@ -30,7 +59,7 @@ CMI_GEODE_FN bool cmiGeodeDockWaypoint(uint lane,uint stage,vec3 position,vec3 s
     }else radial=radial*(1.f/span);
     waypoint=center+radial*(radius+1.25f+float(lane%5u)*.17f);
     vec3 horizontal=vec3(position.x-waypoint.x,0.f,position.z-waypoint.z);
-    waypoint.y=stage==1u?max(position.y,center.y+radius+.65f):seat.y;
+    waypoint.y=stage==1u?center.y+radius+.65f:seat.y;
     return stage==1u?dot(horizontal,horizontal)>.8f*.8f:abs(position.y-seat.y)>.65f;
 }
 

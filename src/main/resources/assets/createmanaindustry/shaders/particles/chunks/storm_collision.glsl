@@ -9,6 +9,7 @@ uniform bool uStormTerrainEdited;
 uniform uint uStormCollisionMask;
 uniform uint uStormCollisionOverflow;
 uniform uint uStormCollisionRevision;
+uniform int uStormMinStaticSection,uStormMaxStaticSection;
 bool cmiStormVoxel=false,cmiStormMissing=false,cmiStormEmbedded=false;
 float cmiStormBodyScale=1.;
 ivec3 cmiStormCached=ivec3(2147483647);int cmiStormCachedPage=-1;
@@ -52,6 +53,7 @@ uint cmiStormEditedWord(uint bits,int edit,uint word){
  return bits;
 }
 ivec2 cmiStormLookupEntry(ivec3 key){
+ if(uStormMinStaticSection<uStormMaxStaticSection&&(key.y<uStormMinStaticSection||key.y>=uStormMaxStaticSection))return ivec2(-1,-2);
  if(uStormCollisionOn){uint row=cmiStormSectionHash(key)&uStormCollisionMask;
   // A uniform bound avoids exponential driver unrolling in nested body probes.
   uint probes=min(8u,uStormCollisionMask+1u);for(uint i=0u;i<probes;i++,row=(row+1u)&uStormCollisionMask){ivec4 entry=texelFetch(uStormCollisionTable,int(row));if(entry.w==-1)break;if(all(equal(entry.xyz,key)))return ivec2(row,entry.w);}

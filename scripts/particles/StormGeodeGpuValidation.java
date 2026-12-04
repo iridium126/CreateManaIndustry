@@ -70,6 +70,20 @@ public final class StormGeodeGpuValidation {
                 uniform uint scenario, pursuitLimit;
                 void main(){
                     uint i=gl_GlobalInvocationID.x;
+                    if(scenario==12u){
+                        CmiStormBody sky=cmiStormStaticBody(vec3(.5,48,.5));
+                        CmiStormBody uncached=cmiStormStaticBody(vec3(64.5,4.,.5));
+                        vec3 pos=vec3(.5,31.9,.5),velocity=vec3(0.,8.,0.);
+                        uint flags=cmiStormSweepBody(pos,velocity,.05);
+                        result[i]=sky.complete&&!sky.occupied&&!uncached.complete&&flags==0u&&pos.y>32.?1u:0u;
+                        return;
+                    }
+                    if(scenario==13u){
+                        CmiStormBody sky=cmiStormStaticBody(vec3(2.5,48.,0.));
+                        CmiStormBody body=cmiStormBody(vec3(2.5,48.,0.));
+                        result[i]=sky.complete&&!sky.occupied&&body.complete&&body.occupied?1u:0u;
+                        return;
+                    }
                     if(scenario==11u){
                         if(i>=pursuitLimit){result[i]=0u;return;}
                         float offset=float((i>>10u)&3u)*.08;
@@ -155,6 +169,23 @@ public final class StormGeodeGpuValidation {
                 GL45.glGetNamedBufferSubData(result,0,actual);
                 if(actual.getInt(0)!=1)throw new AssertionError("Moving terrain scenario "+scenario);
             }
+            GL41.glProgramUniform1i(p,GL20.glGetUniformLocation(p,"uStormMovingOn"),0);
+            GL41.glProgramUniform1i(p,GL20.glGetUniformLocation(p,"uStormMinStaticSection"),-4);
+            GL41.glProgramUniform1i(p,GL20.glGetUniformLocation(p,"uStormMaxStaticSection"),2);
+            GL41.glProgramUniform1ui(p,GL20.glGetUniformLocation(p,"scenario"),12);
+            dispatch(p);
+            var sky = words(1);
+            GL45.glGetNamedBufferSubData(result,0,sky);
+            if(sky.getInt(0)!=1)throw new AssertionError("Solid height bounds should certify sky but not in-world cache misses");
+            GL45.glNamedBufferSubData(buffer,0,StormMovingTerrainFixture.scene(STORM_MOVING_POSE_WORDS,0,48,0,0,0,2));
+            GL45.glNamedBufferSubData(buffer,4L*STORM_MOVING_POSE_WORDS,StormMovingTerrainFixture.box(2,-1,-.4f,3,1,.4f,0));
+            GL41.glProgramUniform1i(p,GL20.glGetUniformLocation(p,"uStormMovingOn"),1);
+            GL41.glProgramUniform1ui(p,GL20.glGetUniformLocation(p,"scenario"),13);
+            dispatch(p);
+            GL45.glGetNamedBufferSubData(result,0,sky);
+            if(sky.getInt(0)!=1)throw new AssertionError("An elevated Sable body was ignored above static terrain");
+            GL41.glProgramUniform1i(p,GL20.glGetUniformLocation(p,"uStormMinStaticSection"),0);
+            GL41.glProgramUniform1i(p,GL20.glGetUniformLocation(p,"uStormMaxStaticSection"),0);
             int timer=GL15.glGenQueries();
             GL45.glNamedBufferSubData(buffer,0,StormMovingTerrainFixture.pair(STORM_MOVING_POSE_WORDS,0,0,0,(float)Math.PI,9));
             GL20.glUseProgram(p);
@@ -230,7 +261,7 @@ public final class StormGeodeGpuValidation {
         GL45.glNamedBufferSubData(terrain,4L*STORM_MOVING_POSE_WORDS,
                 StormMovingTerrainFixture.box(-1,-2,-2,1,2,2,0));
         try {
-            for(int limit:new int[]{4096,256}){
+            for(int limit:new int[]{4096,64}){
                 GL41.glProgramUniform1ui(program,GL20.glGetUniformLocation(program,"pursuitLimit"),limit);
                 long[] samples=new long[100];
                 for(int i=0;i<samples.length+10;i++){
@@ -316,7 +347,7 @@ public final class StormGeodeGpuValidation {
         state.putInt((StarfallGpuBuffers.DEPEN_MASK+member/32)*4,1)
                 .putInt((StarfallGpuBuffers.DEPEN_CONTROL+9)*4,1).putInt((extra+1)*4,1).putInt((extra+15)*4,1);
         var particle=words(16).putFloat(0,.5f).putFloat(4,.65f).putFloat(8,.5f).putFloat(12,member+1)
-                .putFloat(16,2).putFloat(20,3).putFloat(24,4).putFloat(52,20);
+                .putFloat(16,2).putFloat(20,3).putFloat(24,4).putFloat(32,1).putFloat(52,20);
         int[] buffers={storage(1,particle),storage(3,words(4).putInt(0,1)),storage(5,words(80).putFloat(18*16,1)),
                 storage(28,state),storage(29,words(3)),storage(26,words(StarfallGpuBuffers.DATA_WORDS))};
         try(var collision=new StormCollisionGpu()){
@@ -411,6 +442,25 @@ public final class StormGeodeGpuValidation {
                     imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+3u),uvec4(dock?1u:0u));
                     bool pursuit=catchMovingSeat(13.,16.)&&catchMovingSeat(18.,1e9)&&!catchMovingSeat(18.,16.);
                     imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+5u),uvec4(pursuit?1u:0u));
+                    vec3 translating=vec3(10.,0.,0.);
+                    bool capture=cmiGeodeSweptArrival(vec3(-.9,0.,0.),vec3(.4,0.,0.),vec3(0.),translating,.05)
+                        &&!cmiGeodeSweptArrival(vec3(-.9,.2,0.),vec3(.4,.2,0.),vec3(0.),translating,.05)
+                        &&!cmiGeodeSweptArrival(vec3(-.9,0.,0.),vec3(.8,0.,0.),vec3(0.),translating,.05);
+                    imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+6u),uvec4(capture?1u:0u));
+                    uint next;
+                    vec3 shaft=vec3(12.,30.,8.);
+                    vec3 guide=cmiGeodeReturnTarget(vec3(13.,18.,9.),shaft,4.,1.,vec3(0.),0u,next);
+                    bool returns=next==2u&&guide==vec3(13.,30.,9.);
+                    guide=cmiGeodeReturnTarget(vec3(17.,19.,8.),shaft,4.,2.,guide,2u,next);
+                    returns=returns&&next==1u&&guide.y==19.&&guide.x>12.&&guide.x<15.5;
+                    guide=cmiGeodeReturnTarget(vec3(17.,19.5,8.),shaft,4.,2.,guide,1u,next);
+                    returns=returns&&next==1u&&guide.y==19.;
+                    guide=cmiGeodeReturnTarget(vec3(15.,19.,8.),shaft,4.,2.,guide,1u,next);
+                    returns=returns&&next==2u&&guide==vec3(15.,30.,8.);
+                    guide=cmiGeodeReturnTarget(vec3(15.1,25.,8.),shaft,4.,2.,guide,2u,next);
+                    returns=returns&&next==2u&&guide==vec3(15.,30.,8.);
+                    cmiGeodeReturnTarget(vec3(15.,30.,8.),shaft,4.,2.,guide,2u,next);
+                    imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+7u),uvec4(returns&&next==3u?1u:0u));
                     vec3 axis;
                     uint phase=0u;
                     uint assignment=cmiRingSample(4u,target,reference,axis,phase);
@@ -471,6 +521,10 @@ public final class StormGeodeGpuValidation {
             if(read.getInt(0)!=1)throw new AssertionError("Underbody docking lanes and rigid-body approach velocity");
             GL45.glGetNamedBufferSubData(report,ready+20,read);
             if(read.getInt(0)!=1)throw new AssertionError("Moving seat pursuit must account for seat velocity above a fixed world-space cap");
+            GL45.glGetNamedBufferSubData(report,ready+24,read);
+            if(read.getInt(0)!=1)throw new AssertionError("Swept docking missed a moving seat or accepted an out-of-range snap");
+            GL45.glGetNamedBufferSubData(report,ready+28,read);
+            if(read.getInt(0)!=1)throw new AssertionError("Shaft return failed to retain or restore the vertical waypoint");
             System.out.println("PASS geode readiness aggregation");
             System.out.println("PASS descent switches at the aligned shaft mouth");
             System.out.println("PASS pre-lift routes and packed 3D detour knots");

@@ -118,10 +118,11 @@ void findStormRoute(inout StormCollision terrain,inout StormRoute path,float3 po
     path.count=count;
 }
 NavigationResult navigateStorm(inout StormCollision terrain,inout StormRoute path,
-        uint64_t tick,uint member,float3 pos,float3 goal,float3 desired,float cap,uint kind=CMI_NAV_GATHER) {
+        uint64_t tick,uint member,float3 pos,float3 goal,float3 desired,float cap,uint kind=CMI_NAV_GATHER,bool coastUnknown=false) {
     float remaining=length(goal-pos);
     float3 forward=unit(goal-pos,(float3)(0.f));
     int direct=pathSegment(terrain,pos,pos+forward*min(2.f,remaining));
+    if(coastUnknown&&direct==CorridorUnknown){NavigationResult result={desired,false,false,true};return result;}
     if(direct==CorridorFree){
         cancelStormSearch(kind,member);
         path.count=0;path.blockedSeconds=0.f;path.searched=path.noRoute=false;

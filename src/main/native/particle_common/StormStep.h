@@ -20,6 +20,8 @@ struct StormTick {
     uint4 columnCaptures[CMI_RESOURCE_STORM_COLUMN_CAPTURE_LIMIT];
     uint64_t terrainBaseRevision, terrainRevision;
     uint32_t terrainEditBytes, movingBytes, movingActive, partitionCount;
+    int32_t minStaticSection, maxStaticSection;
+    uint32_t staticBoundsPadding[2];
 };
 struct StormControl {
     uint32_t op, member, span, flags;
@@ -47,6 +49,7 @@ struct StormTerrain {
     uint32_t mask, revision, overflow;
     const uint32_t* edits;
     const uint32_t* moving;
+    int32_t minStaticSection, maxStaticSection;
 };
 
 constexpr unsigned domeSlots=CMI_RESOURCE_STORM_DOME_SLOTS;
@@ -200,6 +203,7 @@ struct StormStepMember {
     float4 outerTarget, spatialSteering;
     uint32_t outerCycle, outerState;
     float4 spellTraits;
+    float4 shaftReturn, shaftGuide;
 };
 static_assert(offsetof(StormTick,terrainBaseRevision)==CMI_RESOURCE_STORM_TERRAIN_REVISION_OFFSET);
 static_assert(sizeof(StormTick) == CMI_RESOURCE_STORM_TICK_HEADER_BYTES);

@@ -32,6 +32,8 @@ struct StormCollision {
         return -1;
     }
     __device__ int lookup(int3 p){
+        if(terrain.minStaticSection<terrain.maxStaticSection
+            &&(p.y<terrain.minStaticSection||p.y>=terrain.maxStaticSection))return -2;
         if(!terrain.rows||terrain.mask==0)return -1;
         if(hasPage&&same(cached,p))return page;
         cached=p;hasPage=true;page=-1;

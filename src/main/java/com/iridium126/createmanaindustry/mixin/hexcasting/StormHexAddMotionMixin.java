@@ -22,6 +22,6 @@ abstract class StormHexAddMotionMixin {
         if (!(target instanceof StormMemberProxy proxy)) return;
         ci.cancel();
         var member = StormHexContext.inRange(env, proxy);
-        if (member != null) member.addMemberMotion(StormHexContext.source(env), motion);
+        if (member != null) member.addSpellMotion(StormHexContext.source(env), motion);
     }
 }
