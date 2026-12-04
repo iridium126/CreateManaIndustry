@@ -394,7 +394,8 @@
                     float x=uintBitsToFloat(CMI_STATE(starStateRead,stage+1u));
                     float zOrY=uintBitsToFloat(CMI_STATE(starStateRead,stage+2u));
                     vec3 guide=phase==1u?vec3(0.,zOrY,0.):vec3(x,shaft.y,zOrY);
-                    vec3 waypoint=cmiGeodeReturnTarget(pos,shaft.xyz,shaft.w,cmiStormBodyScale,guide,phase,next);
+                    uint seed=cmiOuterMember^floatBitsToUint(p3.z)^floatBitsToUint(uTimeSec);
+                    vec3 waypoint=cmiGeodeReturnTarget(pos,shaft.xyz,shaft.w,cmiStormBodyScale,seed,guide,phase,next);
                     if(next!=3u){
                         float cap;
                         vec3 desired=cmiGeodeDesired(pos,waypoint,vec3(0.),next==2u,cap);

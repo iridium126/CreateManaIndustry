@@ -68,8 +68,9 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     member.hp=min(20.f,member.hp+2.f*dt);
     if(member.shaftReturn.w>0.f){
         uint next;
+        uint seed=index^asuint(member.seed)^asuint(tick.seconds);
         vec3 target=cmiGeodeReturnTarget(position,member.shaftReturn.xyz,member.shaftReturn.w,
-                collision.bodyScale,member.shaftGuide.xyz,uint(member.shaftGuide.w),next);
+                collision.bodyScale,seed,member.shaftGuide.xyz,uint(member.shaftGuide.w),next);
         if(next==3u)member.shaftReturn=0;
         else{
             member.shaftGuide=float4(target,float(next));

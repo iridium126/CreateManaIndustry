@@ -426,13 +426,18 @@ public final class StormDisplayTransferGpuValidation {
                     journal.append(tick, grown, tick == 9 ? List.of(outside, shaft) : List.of());
                     row = interactionDisplay(api, worker, journal, staged, deadline, 2);
                     sample = row.getInt(STORM_DISPLAY_KEY_OFFSET) == 0 ? 0 : STORM_DISPLAY_RECORD_BYTES;
-                    float x = row.getFloat(sample), y = row.getFloat(sample + 4);
+                    float x = row.getFloat(sample), y = row.getFloat(sample + 4), z = row.getFloat(sample + 8);
                     if (y < 65.01f) continue;
-                    if (Float.isNaN(climbX)) climbX = x;
-                    // Allow the remaining horizontal momentum to settle after the radial leg.
-                    check(climbX <= 4.51f && x < 4.51f && Math.abs(row.getFloat(sample + 8) - 1) < .01f,
-                            "Returning member ascended before re-entering the shaft");
-                    if (y >= 69) { exited = true; break; }
+                    if (Float.isNaN(climbX)) {
+                        climbX = x;
+                        check(x <= 4.51f && Math.abs(z - 1) < .1f, "Returning member ascended before radial reentry");
+                    }
+                    check(Math.hypot(x - 1, z - 1) <= 4, "Returning member steered outside the shaft while ascending");
+                    if (y >= 69) {
+                        check(Math.hypot(x - climbX, z - 1) > .1, "Returning member kept the reentry XZ instead of steering to a mouth waypoint");
+                        exited = true;
+                        break;
+                    }
                 }
                 check(exited, "Returning member never reached the shaft mouth");
                 System.out.println((api.dxr() ? "DXR" : "OptiX") + " accepted controls ahead of the population snapshot");
