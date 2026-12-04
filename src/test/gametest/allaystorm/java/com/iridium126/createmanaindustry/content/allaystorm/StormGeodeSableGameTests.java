@@ -66,6 +66,101 @@ public final class StormGeodeSableGameTests {
         helper.succeed();
     }
 
+    @GameTest(template = "storm_combat_test", timeoutTicks = 60)
+    public static void naturalGeodeReplayCoversEveryVanillaWrite(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var feature = level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.PLACED_FEATURE)
+                .getHolderOrThrow(net.minecraft.data.worldgen.placement.CavePlacements.AMETHYST_GEODE).value();
+        var configured = feature.feature().value();
+        var config = (net.minecraft.world.level.levelgen.feature.configurations.GeodeConfiguration) configured.config();
+        var generator = level.getChunkSource().getGenerator();
+        var placement = feature.placement();
+        helper.assertTrue(placement.size() == 4
+                        && placement.getLast() instanceof net.minecraft.world.level.levelgen.placement.BiomeFilter,
+                "The replayed placement chain changed");
+        long seed = 314159;
+        int step = 6, index = 17;
+        int bottom = Math.max(level.getMinBuildHeight(), generator.getMinY());
+        int top = bottom + Math.min(level.getHeight(), generator.getGenDepth());
+        var replay = new StormGeodeSeed(seed, bottom, top, step, index, feature, config);
+        int compared = 0;
+        for (int x = -20; x < 20; x++) for (int z = -20; z < 20; z++) {
+            var chunk = new ChunkPos(x, z);
+            var candidate = replay.candidate(chunk);
+            if (candidate == null) continue;
+            var random = new net.minecraft.world.level.levelgen.WorldgenRandom(
+                    new net.minecraft.world.level.levelgen.XoroshiroRandomSource(0));
+            random.setFeatureSeed(random.setDecorationSeed(seed, chunk.getMinBlockX(), chunk.getMinBlockZ()), index, step);
+            var region = new GeodeWriteRegion(level, seed, chunk, bottom, top);
+            var context = new net.minecraft.world.level.levelgen.placement.PlacementContext(region, generator,
+                    java.util.Optional.empty());
+            var origins = java.util.stream.Stream.of(new BlockPos(chunk.getMinBlockX(), 0, chunk.getMinBlockZ()));
+            // The biome gate is verified separately by the site; every other modifier is replayed.
+            for (var modifier : placement.subList(0, placement.size() - 1))
+                origins = origins.flatMap(pos -> modifier.getPositions(context, random, pos));
+            var placed = origins.toList();
+            helper.assertTrue(placed.size() == 1 && placed.getFirst().equals(candidate.origin()),
+                    "Replayed origin " + candidate.origin() + " diverged from vanilla " + placed);
+            helper.assertTrue(configured.place(region, generator, random, candidate.origin()),
+                    "Vanilla generation failed at " + candidate.origin());
+            var written = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+            for (var entry : region.writes.entrySet()) {
+                var pos = entry.getKey();
+                var state = entry.getValue();
+                written.add(pos.asLong());
+                byte group = candidate.shape().get(pos.asLong());
+                if (group != 0) {
+                    helper.assertTrue(StormGeodeSeed.material(state) == group,
+                            "Replayed layer " + group + " at " + pos + " holds " + state);
+                } else {
+                    helper.assertTrue(candidate.interior().contains(pos.asLong()),
+                            "Vanilla wrote " + state + " at " + pos + " outside the replayed footprint");
+                    helper.assertTrue(state.isAir() || StormGeodeSeed.crystal(state),
+                            "Replayed cavity at " + pos + " holds " + state);
+                }
+            }
+            for (long key : candidate.shape().keySet())
+                helper.assertTrue(written.contains(key), "Replayed shell at " + BlockPos.of(key) + " was never generated");
+            compared++;
+        }
+        helper.assertTrue(compared >= 24, "Only " + compared + " natural geodes were compared");
+        helper.succeed();
+    }
+
+    private static final class GeodeWriteRegion extends net.minecraft.server.level.WorldGenRegion {
+        private final long seed;
+        private final int bottom, top;
+        final java.util.Map<BlockPos, net.minecraft.world.level.block.state.BlockState> writes = new java.util.HashMap<>();
+
+        GeodeWriteRegion(ServerLevel level, long seed, ChunkPos chunk, int bottom, int top) {
+            super(level, null, net.minecraft.world.level.chunk.status.ChunkPyramid.GENERATION_PYRAMID
+                            .getStepTo(net.minecraft.world.level.chunk.status.ChunkStatus.FEATURES),
+                    new net.minecraft.world.level.chunk.ProtoChunk(chunk,
+                            net.minecraft.world.level.chunk.UpgradeData.EMPTY, level,
+                            level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.BIOME), null));
+            this.seed = seed;
+            this.bottom = bottom;
+            this.top = top;
+        }
+
+        @Override public long getSeed() { return seed; }
+
+        @Override public net.minecraft.world.level.block.state.BlockState getBlockState(BlockPos pos) {
+            return writes.getOrDefault(pos, Blocks.STONE.defaultBlockState());
+        }
+
+        @Override public net.minecraft.world.level.material.FluidState getFluidState(BlockPos pos) {
+            return getBlockState(pos).getFluidState();
+        }
+
+        @Override public boolean setBlock(BlockPos pos, net.minecraft.world.level.block.state.BlockState state,
+                                         int flags, int recursion) {
+            if (pos.getY() < bottom || pos.getY() >= top) return false;
+            writes.put(pos.immutable(), state);
+            return true;
+        }
+    }
+
     @GameTest(template = "storm_combat_test", timeoutTicks = 120)
     public static void geodeSableImpulseReachesLockedTargetAndReportsWorldContact(GameTestHelper helper) {
         if (!CreateManaIndustry.SABLE_ACTIVE) {
