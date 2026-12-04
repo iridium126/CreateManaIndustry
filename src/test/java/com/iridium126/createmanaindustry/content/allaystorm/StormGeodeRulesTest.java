@@ -3,6 +3,7 @@ package com.iridium126.createmanaindustry.content.allaystorm;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket;
+import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
 import io.netty.buffer.Unpooled;
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -62,6 +63,35 @@ class StormGeodeRulesTest {
         assertEquals(0, budget.claim(sites[3], 1));
         assertEquals(1, budget.claim(sites[0], 1));
         assertEquals(64, budget.occupied());
+    }
+
+    @Test void chaseBudgetHonorsConfigChangesWhilePermitsAreOccupied() {
+        int previous = ServerConfig.stormGeodeMaxPursuers;
+        var budget = new StormGeodeAttack.ChaseBudget();
+        var first = new Object();
+        var second = new Object();
+        try {
+            ServerConfig.stormGeodeMaxPursuers = 256;
+            for (int batch = 0; batch < 9; batch++) {
+                assertTrue(budget.claim(first, 1024) <= 16);
+                assertTrue(budget.claim(second, 1024) <= 16);
+            }
+            assertEquals(256, budget.occupied());
+            assertEquals(0, budget.claim(first, 1024));
+
+            ServerConfig.stormGeodeMaxPursuers = 33;
+            assertTrue(budget.deferIfFull(second));
+            assertEquals(0, budget.claim(second, 1024));
+            for (int occupied = 256; occupied > 33; occupied--) budget.release();
+            assertTrue(budget.deferIfFull(second));
+            budget.release();
+            assertFalse(budget.deferIfFull(first));
+            assertEquals(0, budget.claim(first, 1024));
+            assertEquals(1, budget.claim(second, 1024));
+            assertEquals(33, budget.occupied());
+        } finally {
+            ServerConfig.stormGeodeMaxPursuers = previous;
+        }
     }
 
     @Test void staticShaftRoutesUseTheSeatColumnOrDetourAroundTheShell() {

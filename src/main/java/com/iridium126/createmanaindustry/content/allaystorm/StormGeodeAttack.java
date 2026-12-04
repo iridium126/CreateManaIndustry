@@ -30,7 +30,6 @@ final class StormGeodeAttack {
     private static final int MAX_TICKETS = 32, CACHE_SIZE = 4096;
     private static final long GATHER_TIMEOUT = 3600, FLIGHT_TIMEOUT = 300;
     private static final long LIFT_TIMEOUT = 1200, ORBIT_ACQUISITION_TIMEOUT = 1200, ORBIT_RECOVERY_GRACE = 1200;
-    static final int CHASE_LIMIT = 64;
     private static final long CHASE_TIMEOUT = 600;
     private static final TicketType<UUID> TICKET = TicketType.create("cmi_storm_geode", UUID::compareTo);
     private static final Map<MinecraftServer, Work> SERVER_WORK = new IdentityHashMap<>();
@@ -56,14 +55,22 @@ final class StormGeodeAttack {
         int claim(Object site, int requested) {
             if (requested == 0) { waiting.remove(site); return 0; }
             waiting.add(site);
-            if (waiting.getFirst() != site || occupied == CHASE_LIMIT) return 0;
+            int remaining = remaining();
+            if (waiting.getFirst() != site || remaining <= 0) return 0;
             waiting.removeFirst();
             waiting.add(site);
-            int count = Math.min(requested, Math.min(16, CHASE_LIMIT - occupied));
+            int count = Math.min(requested, Math.min(16, remaining));
             occupied += count;
             return count;
         }
 
+        boolean deferIfFull(Object site) {
+            if (remaining() > 0) return false;
+            waiting.add(site);
+            return true;
+        }
+
+        private int remaining() { return ServerConfig.stormGeodeMaxPursuers - occupied; }
         void release() { occupied--; }
         void leave(Object site) { waiting.remove(site); }
         int occupied() { return occupied; }
@@ -754,13 +761,11 @@ final class StormGeodeAttack {
                 }
             }
             publishRoster(identity, send);
-            if (vacancies.isEmpty()) { work().chase.leave(this); return; }
-            if (work().chase.occupied() == CHASE_LIMIT) {
-                work().chase.claim(this, vacancies.size());
-                return;
-            }
+            ChaseBudget budget = work().chase;
+            if (vacancies.isEmpty()) { budget.leave(this); return; }
+            if (budget.deferIfFull(this)) return;
             int available = StormAttackMembers.available(storm.count, storm.dead, reserved);
-            int count = work().chase.claim(this, Math.min(vacancies.size(), available));
+            int count = budget.claim(this, Math.min(vacancies.size(), available));
             if (count == 0) return;
             int[] fresh = StormAttackMembers.selectExact(storm.count, storm.dead, reserved, count, id ^ (int) now);
             for (int member : fresh) {
@@ -769,8 +774,8 @@ final class StormGeodeAttack {
                 chaseUntil[rank] = now + CHASE_TIMEOUT;
                 chasing.set(rank);
             }
-            for (int unused = fresh.length; unused < count; unused++) work().chase.release();
-            if (vacancies.isEmpty()) work().chase.leave(this);
+            for (int unused = fresh.length; unused < count; unused++) budget.release();
+            if (vacancies.isEmpty()) budget.leave(this);
         }
 
         private void assign(int rank, int member, BitSet reserved) {

@@ -29,22 +29,31 @@ CMI_GEODE_FN bool cmiGeodeSweptArrival(vec3 before,vec3 after,vec3 seat,vec3 ref
     return dot(gap,gap)<=.16f*.16f&&dot(end,end)<=.65f*.65f;
 }
 
-// 0 starts the return, 1 moves radially inward, 2 follows the recorded XZ,
+// 0 starts the return, 1 moves radially inward, 2 follows the sampled mouth point,
 // and 3 retires the waypoint. The terrain sweep still owns the position.
-CMI_GEODE_FN vec3 cmiGeodeReturnTarget(vec3 position,vec3 mouth,float radius,float scale,vec3 guide,uint phase,
+CMI_GEODE_FN vec3 cmiGeodeReturnTarget(vec3 position,vec3 mouth,float radius,float scale,uint seed,vec3 guide,uint phase,
         CMI_GEODE_OUT(uint) next) {
     next=3u;
     if(phase==3u||(phase==0u&&position.y>=mouth.y))return position;
     next=2u;
     vec3 radial=vec3(position.x-mouth.x,0.f,position.z-mouth.z);
-    float limit=max(.05f,radius-.2475f*scale),span=length(radial);
+    float halfWidth=.2475f*scale;
+    float limit=max(.05f,radius-halfWidth),span=length(radial);
     if(span>limit){
         next=1u;
         vec3 inside=mouth+radial*(max(.025f,limit-.25f)/span);
         return vec3(inside.x,phase==1u?guide.y:position.y,inside.z);
     }
     if(position.y>=mouth.y){next=3u;return position;}
-    return phase==2u?guide:vec3(position.x,mouth.y,position.z);
+    if(phase==2u)return guide;
+    seed=(seed^(seed>>16u))*0x7feb352du;
+    seed=(seed^(seed>>15u))*0x846ca68bu;
+    seed^=seed>>16u;
+    float angle=float(seed&65535u)*(6.283185307f/65536.f);
+    // Excavation selects columns by block center. Leave room for the grid and body corners.
+    float mouthRadius=max(0.f,radius-(.5f+halfWidth)*1.414213562f);
+    float distance=sqrt((float(seed>>16u)+.5f)/65536.f)*mouthRadius;
+    return mouth+vec3(cos(angle),0.f,sin(angle))*distance;
 }
 
 // Ring-staged members blocked by the raised shell pass around its exterior

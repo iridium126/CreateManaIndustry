@@ -913,8 +913,9 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
     member.hp=fminf(20.f,member.hp+2.f*dt);
     if(member.shaftReturn.w>0.f){
         unsigned next;
+        unsigned seed=index^__float_as_uint(member.seed)^__float_as_uint(tick.seconds);
         vec3 target=cmiGeodeReturnTarget(position,vec3(member.shaftReturn),member.shaftReturn.w,
-                collision.bodyScale,vec3(member.shaftGuide),unsigned(member.shaftGuide.w),next);
+                collision.bodyScale,seed,vec3(member.shaftGuide),unsigned(member.shaftGuide.w),next);
         if(next==3u)member.shaftReturn={};
         else{
             member.shaftGuide=target.row(float(next));

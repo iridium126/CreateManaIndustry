@@ -44,6 +44,7 @@ public final class ServerConfig {
     public static final long DEFAULT_BATTERY_MAX_MEDIA = 921_600_000L;
     public static final double DEFAULT_BATTERY_ANIMA_CAPACITY_RATIO = 0.125;
     public static final double DEFAULT_PACKAGE_MAIN_THREAD_BUDGET_MS = 10.0;
+    public static final int DEFAULT_STORM_GEODE_MAX_PURSUERS = 64;
 
     public static volatile HexJitMode hexJitMode = HexJitMode.OFF;
     public static volatile int hexTrickMaxDepth = 32;
@@ -145,6 +146,7 @@ public final class ServerConfig {
     private static ModConfigSpec.DoubleValue STORM_RING_INTERVAL, STORM_RING_CHANCE, STORM_RING_BEAM_DAMAGE;
     private static ModConfigSpec.IntValue STORM_RING_ACTIVE;
     private static ModConfigSpec.IntValue STORM_GEODE_LIMIT;
+    private static ModConfigSpec.IntValue STORM_GEODE_MAX_PURSUERS;
     private static ModConfigSpec.DoubleValue STORM_GEODE_INTERVAL_MIN, STORM_GEODE_INTERVAL_MAX, STORM_GEODE_CHANCE;
     private static ModConfigSpec.DoubleValue STORM_WAVE_DAMAGE;
     private static ModConfigSpec.DoubleValue STORM_WAVE_RANGE;
@@ -297,6 +299,10 @@ public final class ServerConfig {
         STORM_RING_ACTIVE=BUILDER.comment("Maximum active Mana Beam rings targeting players per storm. Geode excavation shares the 192-ring engine limit.").defineInRange("stormManaRingMaxActive",192,1,192);
         STORM_RING_BEAM_DAMAGE=BUILDER.comment("Direct Mana Beam damage in HP, before the separate storm explosion.").defineInRange("stormManaBeamDamage",4.,0,2048);
         STORM_GEODE_LIMIT=BUILDER.comment("Server-wide geode sublevel limit, including retained geodes and excavation reservations. Zero disables the attack.").defineInRange("stormGeodeMaxSublevels",32,0,64);
+        STORM_GEODE_MAX_PURSUERS = BUILDER
+                .comment("Maximum allays pursuing CARRY seats across all geode attacks and dimensions on this server.",
+                        "When lowered, existing pursuers finish normally before more seats can be assigned.")
+                .defineInRange("stormGeodeMaxPursuers", DEFAULT_STORM_GEODE_MAX_PURSUERS, 1, 256);
         STORM_GEODE_INTERVAL_MIN=BUILDER.comment("Minimum seconds between opportunities to launch a geode at an eligible player.").defineInRange("stormGeodeIntervalMin",30.,5.,600.);
         STORM_GEODE_INTERVAL_MAX=BUILDER.comment("Maximum seconds between opportunities to launch a geode at an eligible player.").defineInRange("stormGeodeIntervalMax",60.,5.,600.);
         STORM_GEODE_CHANCE=BUILDER.comment("Launch probability per eligible player and opportunity.").defineInRange("stormGeodeChance",.5,0,1);
@@ -543,6 +549,7 @@ public final class ServerConfig {
     public static int stormStarfallMaxActiveColumns=64;
     public static double stormRingInterval=.5, stormRingChance=.5, stormRingBeamDamage=4;
     public static int stormRingMaxActive=192, stormGeodeMaxSublevels=32;
+    public static volatile int stormGeodeMaxPursuers = DEFAULT_STORM_GEODE_MAX_PURSUERS;
     public static double stormGeodeIntervalMin=30, stormGeodeIntervalMax=60, stormGeodeChance=.5;
     public static double stormWaveDamage = 7.0;
     public static double stormWaveRange = 96.0;
@@ -644,6 +651,7 @@ public final class ServerConfig {
             stormRingChance=STORM_RING_CHANCE.get();
             stormRingMaxActive=STORM_RING_ACTIVE.get();
             stormGeodeMaxSublevels=STORM_GEODE_LIMIT.get();
+            stormGeodeMaxPursuers = STORM_GEODE_MAX_PURSUERS.get();
             stormGeodeIntervalMin=STORM_GEODE_INTERVAL_MIN.get();
             stormGeodeIntervalMax=STORM_GEODE_INTERVAL_MAX.get();
             stormGeodeChance=STORM_GEODE_CHANCE.get();
