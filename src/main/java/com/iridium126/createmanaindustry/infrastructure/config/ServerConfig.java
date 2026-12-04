@@ -45,6 +45,7 @@ public final class ServerConfig {
     public static final double DEFAULT_BATTERY_ANIMA_CAPACITY_RATIO = 0.125;
     public static final double DEFAULT_PACKAGE_MAIN_THREAD_BUDGET_MS = 10.0;
     public static final int DEFAULT_STORM_GEODE_MAX_PURSUERS = 64;
+    public static final int DEFAULT_STORM_BLAST_DROP_SAMPLES = 4;
 
     public static volatile HexJitMode hexJitMode = HexJitMode.OFF;
     public static volatile int hexTrickMaxDepth = 32;
@@ -148,6 +149,7 @@ public final class ServerConfig {
     private static ModConfigSpec.IntValue STORM_GEODE_LIMIT;
     private static ModConfigSpec.IntValue STORM_GEODE_MAX_PURSUERS;
     private static ModConfigSpec.DoubleValue STORM_GEODE_INTERVAL_MIN, STORM_GEODE_INTERVAL_MAX, STORM_GEODE_CHANCE;
+    private static ModConfigSpec.IntValue STORM_BLAST_DROP_SAMPLES;
     private static ModConfigSpec.DoubleValue STORM_WAVE_DAMAGE;
     private static ModConfigSpec.DoubleValue STORM_WAVE_RANGE;
     private static ModConfigSpec.IntValue STORM_CHASE_Y;
@@ -306,6 +308,11 @@ public final class ServerConfig {
         STORM_GEODE_INTERVAL_MIN=BUILDER.comment("Minimum seconds between opportunities to launch a geode at an eligible player.").defineInRange("stormGeodeIntervalMin",30.,5.,600.);
         STORM_GEODE_INTERVAL_MAX=BUILDER.comment("Maximum seconds between opportunities to launch a geode at an eligible player.").defineInRange("stormGeodeIntervalMax",60.,5.,600.);
         STORM_GEODE_CHANCE=BUILDER.comment("Launch probability per eligible player and opportunity.").defineInRange("stormGeodeChance",.5,0,1);
+        STORM_BLAST_DROP_SAMPLES = BUILDER
+                .comment("Loot rolls per block state when storm blasts aggregate drops.",
+                        "1 is the cheapest: one roll per state multiplied by the block count.",
+                        "Higher values restore per-block randomness variance at the cost of extra loot-table calls.")
+                .defineInRange("stormBlastDropSamples", DEFAULT_STORM_BLAST_DROP_SAMPLES, 1, 16);
         STORM_WAVE_DAMAGE = BUILDER
                 .comment("Damage per starfall contact. Fixed (no variance). Routed through player.hurt with the createmanaindustry:storm_peck damage type, so vanilla invulnerability frames, armor, absorption and totems all apply — concurrent divers cannot burst through the 10-tick i-frame window.")
                 .defineInRange("stormWaveDamage", 7.0, 0.0, 40.0);
@@ -551,6 +558,7 @@ public final class ServerConfig {
     public static int stormRingMaxActive=192, stormGeodeMaxSublevels=32;
     public static volatile int stormGeodeMaxPursuers = DEFAULT_STORM_GEODE_MAX_PURSUERS;
     public static double stormGeodeIntervalMin=30, stormGeodeIntervalMax=60, stormGeodeChance=.5;
+    public static volatile int stormBlastDropSamples = DEFAULT_STORM_BLAST_DROP_SAMPLES;
     public static double stormWaveDamage = 7.0;
     public static double stormWaveRange = 96.0;
     public static int stormChaseY = 128;
@@ -655,6 +663,7 @@ public final class ServerConfig {
             stormGeodeIntervalMin=STORM_GEODE_INTERVAL_MIN.get();
             stormGeodeIntervalMax=STORM_GEODE_INTERVAL_MAX.get();
             stormGeodeChance=STORM_GEODE_CHANCE.get();
+            stormBlastDropSamples=STORM_BLAST_DROP_SAMPLES.get();
             stormRingBeamDamage=STORM_RING_BEAM_DAMAGE.get();
             stormWaveDamage = STORM_WAVE_DAMAGE.get();
             stormWaveRange = STORM_WAVE_RANGE.get();

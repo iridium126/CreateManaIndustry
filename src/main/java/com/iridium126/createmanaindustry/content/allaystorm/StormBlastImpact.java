@@ -1,0 +1,199 @@
+package com.iridium126.createmanaindustry.content.allaystorm;
+
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Explosion;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.gameevent.GameEvent;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.event.EventHooks;
+
+/**
+ * Impact-tick pipeline for geode blasts.
+ *
+ * <p>Body cleanup is budgeted ({@value #BODY_CELLS} cells and 4 ms); when it overruns, only the
+ * remaining block removal and {@code finishBody} are deferred, while drops, damage, knockback and
+ * the IMPACT announcement still run on the impact tick. Terrain is handed to {@link BlastCommit}.
+ */
+final class StormBlastImpact {
+    static int bodyCells = 4096;
+    static long bodyNanos = 4_000_000L;
+
+    private StormBlastImpact() {}
+
+    static BlastCommit run(ServerLevel level, Vec3 point, float power, Predicate<BlockPos> mask,
+                           StormBlast.BodyPlan body, Consumer<StormBlast.Result> result) {
+        boolean terrain = StormBlast.permitsTerrain(level);
+        var context = StormBlast.createExplosion(level, point, power, terrain);
+        if (EventHooks.onExplosionStart(level, context)) {
+            result.accept(new StormBlast.Result(false, List.of()));
+            return null;
+        }
+        level.gameEvent(null, GameEvent.EXPLODE, point);
+
+        var bodyKeys = new LongOpenHashSet();
+        if (terrain) for (BlockPos pos : body.blocks()) {
+            if (!StormBlast.loaded(level, pos)) continue;
+            var immutable = pos.immutable();
+            if (bodyKeys.add(immutable.asLong())) context.getToBlow().add(immutable);
+        }
+
+        BlastShape shape = terrain ? BlastShape.ground(point, power, body.seed()) : null;
+        BlastSections.Plan plan = terrain ? BlastSections.plan(level, shape) : null;
+        if (plan != null) for (long key : plan.cellSection.keySet()) {
+            if (!bodyKeys.contains(key)) context.getToBlow().add(BlockPos.of(key));
+        }
+
+        var entities = StormBlast.entities(level, context, point, power);
+        var approvedBody = new ArrayList<BlockPos>();
+        if (plan != null) for (var pos : context.getToBlow()) {
+            long key = pos.asLong();
+            int section = plan.cellSection.get(key);
+            if (section >= 0) plan.sections.get(section).approved.set(BlastSections.bit(pos));
+            else if (bodyKeys.contains(key)) approvedBody.add(pos.immutable());
+        }
+        context.getToBlow().clear();
+
+        var bodyWork = new BodyWork(level, context, approvedBody);
+        bodyWork.plan();
+        bodyWork.clear(bodyCells, bodyNanos);
+        bodyWork.spawnDrops();
+        if (bodyWork.done()) body.finishBody().run();
+        else StormBlast.enqueue(level, new BodyJob(bodyWork, body.finishBody()));
+
+        StormBlast.affectEntities(level, context, point, power, entities);
+        body.announce().run();
+
+        BlastCommit commit = null;
+        if (terrain && plan.approved() > 0) {
+            commit = new BlastCommit(level, context, shape, plan, mask, null, null, null);
+            StormBlast.enqueue(level, commit);
+        }
+        result.accept(new StormBlast.Result(true, List.of()));
+        return commit;
+    }
+
+    static final class BodyWork {
+        private final ServerLevel level;
+        private final Explosion context;
+        private final List<BlockPos> approved;
+        private final ArrayList<BlockPos> clear = new ArrayList<>();
+        private final ArrayList<BlockPos> special = new ArrayList<>();
+        private final Map<BlockState, Integer> counts = new HashMap<>();
+        private final Map<BlockState, BlockPos> samples = new HashMap<>();
+        private final BlastCommit.DropBuffer drops;
+        private int clearIndex, specialIndex;
+
+        BodyWork(ServerLevel level, Explosion context, List<BlockPos> approved) {
+            this.level = level;
+            this.context = context;
+            this.approved = approved;
+            this.drops = new BlastCommit.DropBuffer(level);
+        }
+
+        void plan() {
+            for (var pos : approved) {
+                if (!StormBlast.loaded(level, pos)) continue;
+                var state = level.getBlockState(pos);
+                if (state.isAir() || state.liquid()) continue;
+                float resistance = state.getExplosionResistance(level, pos, context);
+                if (resistance >= BlastShape.RESISTANCE_CUTOFF || state.getDestroySpeed(level, pos) < 0) continue;
+                if (fastBody(state)) {
+                    clear.add(pos);
+                    counts.merge(state, 1, Integer::sum);
+                    samples.putIfAbsent(state, pos);
+                } else {
+                    special.add(pos);
+                }
+            }
+        }
+
+        void clear(int cells, long nanos) {
+            long started = System.nanoTime();
+            int budget = cells;
+            int stride = StormBlast.CLOCK_STRIDE;
+            while (clearIndex < clear.size() && budget-- > 0) {
+                BlockPos pos = clear.get(clearIndex++);
+                level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
+                StormBlast.pending(level, pos);
+                if (--stride <= 0) {
+                    stride = StormBlast.CLOCK_STRIDE;
+                    if (System.nanoTime() - started >= nanos) break;
+                }
+            }
+            stride = StormBlast.CLOCK_STRIDE;
+            while (specialIndex < special.size() && budget-- > 0) {
+                BlockPos pos = special.get(specialIndex++);
+                var state = level.getBlockState(pos);
+                if (state.isAir() || state.liquid()) continue;
+                state.onExplosionHit(level, pos, context, drops::accept);
+                if (level.isEmptyBlock(pos)) StormBlast.pending(level, pos);
+                for (var direction : Direction.values()) {
+                    BlockPos neighbor = pos.relative(direction);
+                    if (StormBlast.loaded(level, neighbor) && level.isEmptyBlock(neighbor))
+                        StormBlast.pending(level, neighbor);
+                }
+                if (--stride <= 0) {
+                    stride = StormBlast.CLOCK_STRIDE;
+                    if (System.nanoTime() - started >= nanos) break;
+                }
+            }
+            drops.flush();
+        }
+
+        void spawnDrops() {
+            BlastCommit.spawnBodyDrops(level, context, approved, counts, samples);
+        }
+
+        boolean done() {
+            return clearIndex >= clear.size() && specialIndex >= special.size();
+        }
+
+        void force() {
+            clear(Integer.MAX_VALUE, Long.MAX_VALUE);
+        }
+
+        private static boolean fastBody(BlockState state) {
+            return !state.hasBlockEntity()
+                    && (StormGeodeSeed.material(state) != 0 || StormGeodeSeed.crystal(state));
+        }
+    }
+
+    static final class BodyJob implements StormBlast.Work {
+        private final BodyWork work;
+        private final Runnable finishBody;
+
+        BodyJob(BodyWork work, Runnable finishBody) {
+            this.work = work;
+            this.finishBody = finishBody;
+        }
+
+        @Override
+        public ServerLevel level() {
+            return work.level;
+        }
+
+        boolean drain(BooleanSupplier timeLeft) {
+            work.clear(bodyCells, bodyNanos);
+            if (!work.done()) return false;
+            finishBody.run();
+            return true;
+        }
+
+        @Override
+        public void cancel() {
+            work.force();
+            finishBody.run();
+        }
+    }
+}
