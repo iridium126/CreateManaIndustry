@@ -361,7 +361,7 @@ public final class StormDisplayTransferGpuValidation {
         try (var staged = new StormStagedDisplay(CAPACITY)) {
             long worker = api.dxr() ? StormDxrNative.create(CAPACITY, device, staged.mappings, 2, 0, 0)
                     : SpatialNative.createStagedStormControl(CAPACITY, device, staged.mappings, 2);
-            long deadline = System.nanoTime() + 60_000_000_000L;
+            long deadline = System.nanoTime() + 120_000_000_000L;
             try {
                 var journal = new StormControlJournal();
                 var state = new StormControlJournal.Parameters(1, true, 1, 19, 0, 64, 0, 8, 0, 0, 0, 1, 1, 6, false);
@@ -426,7 +426,8 @@ public final class StormDisplayTransferGpuValidation {
                 boolean exited = false;
                 boolean resumed = false;
                 int turnSteps = 0;
-                for (int tick = 9; tick < 80; tick++) {
+                // Allow for the 6 blocks/s flight, including radial entry and the turn after exit.
+                for (int tick = 9; tick < 100; tick++) {
                     journal.append(tick, grown, tick == 9 ? List.of(outside, destination, shaft) : List.of());
                     row = interactionDisplay(api, worker, journal, staged, deadline, 2);
                     sample = row.getInt(STORM_DISPLAY_KEY_OFFSET) == 0 ? 0 : STORM_DISPLAY_RECORD_BYTES;
@@ -444,6 +445,7 @@ public final class StormDisplayTransferGpuValidation {
                         lastVx = vx; lastVy = vy; lastVz = vz;
                         continue;
                     }
+                    check(Math.hypot(Math.hypot(vx, vy), vz) <= 6.01, "Shaft return exceeded the ordinary flight speed");
                     if (y < 65.01f) continue;
                     if (Float.isNaN(climbX)) {
                         climbX = x;
@@ -458,7 +460,10 @@ public final class StormDisplayTransferGpuValidation {
                         lastVx = vx; lastVy = vy; lastVz = vz;
                     }
                 }
-                check(exited && resumed, "Returning member did not clear the shaft and resume ordinary return flight");
+                check(exited && resumed, "Returning member did not clear the shaft and resume ordinary return flight"
+                        + " (exited=" + exited + ", turn steps=" + turnSteps + ", final position="
+                        + row.getFloat(sample) + ", " + row.getFloat(sample + 4) + ", " + row.getFloat(sample + 8) + ")");
+                System.out.println((api.dxr() ? "DXR" : "OptiX") + " shaft return respected ordinary speed and turned smoothly");
                 System.out.println((api.dxr() ? "DXR" : "OptiX") + " accepted controls ahead of the population snapshot");
                 System.out.println((api.dxr() ? "DXR" : "OptiX") + " committed motion, scaled partition collision and member restoration passed");
             } finally {

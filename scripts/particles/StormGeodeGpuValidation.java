@@ -407,14 +407,16 @@ public final class StormGeodeGpuValidation {
                 bool smoothMouthFlight(){
                     const float dt=.05;
                     vec3 mouth=vec3(0.,4.,0.),position=vec3(1.5,0.,0.),velocity=vec3(7.,0.,0.),waypoint=vec3(0.);
+                    float cap;
+                    if(abs(length(cmiGeodeReturnDesired(vec3(0.),vec3(4.,0.,0.),false,6.,cap))-6.)>.001)return false;
+                    if(abs(length(cmiGeodeReturnDesired(vec3(0.),mouth,true,6.,cap))-6.)>.001)return false;
                     uint phase=0u;
                     for(int i=0;i<80&&position.y<mouth.y;i++){
-                        float cap;
                         uint nextPhase;
                         waypoint=cmiGeodeReturnTarget(position,mouth,2.,1.,uint(i)+42u,waypoint,phase,nextPhase);
                         phase=nextPhase;
-                        vec3 desired=phase==2u?cmiGeodeAscent(position,waypoint,cap)
-                            :cmiGeodeDesired(position,waypoint,vec3(0.),false,cap);
+                        vec3 desired=cmiGeodeReturnDesired(position,waypoint,phase==2u,6.,cap);
+                        if(length(desired)>6.001)return false;
                         vec3 next=cmiGeodeVelocity(velocity,desired,dt);
                         if(length(next-velocity)>.901)return false;
                         velocity=next;
