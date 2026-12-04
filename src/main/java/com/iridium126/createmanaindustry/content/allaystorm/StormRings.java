@@ -220,7 +220,8 @@ final class StormRings {
 
     private static Frame endFrame(Ring ring) {
         return new Frame(ring.slot, ring.id, END, ring.drill != null, 0, Vec3.ZERO, Vec3.ZERO,
-                Vec3.ZERO, Vec3.ZERO, NO_ROSTER, null);
+                Vec3.ZERO, Vec3.ZERO, NO_ROSTER, null, ring.drill == null ? null
+                : new StormGeodePackets.Shaft(ring.drill.mouth(), (float) ring.drill.radius()));
     }
 
     static long logicalFlightTicks(Vec3 from, Vec3 stop) {

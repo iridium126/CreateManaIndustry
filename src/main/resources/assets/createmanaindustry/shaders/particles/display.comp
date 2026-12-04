@@ -8,6 +8,7 @@ layout(local_size_x=256) in;
 #pragma cmi_include chunks/column_display.glsl
 #pragma cmi_include chunks/ordinary_roster.glsl
 #pragma cmi_include chunks/storm_geode.glsl
+#pragma cmi_include chunks/hex_record.glsl
 layout(std430,binding=0) readonly buffer CurrentPool {vec4 rows[];} currentPool;
 layout(std430,binding=1) readonly buffer PreviousPool {vec4 rows[];} previousPool;
 layout(std430,binding=2) buffer DisplayPool {vec4 rows[];} displayPool;
@@ -49,11 +50,12 @@ layout(std140,binding=CMI_DISPLAY_PARAMETERS_BINDING) uniform CmiDisplayParamete
 #define metaSlot cmiDisplayLayout.z
 #define carrierLimit cmiDisplayLayout.w
 #define alpha cmiDisplayClock.x
+#define hexPartialTick cmiDisplayClock.y
 #define currentCameraDelta cmiCurrentCameraDelta.xyz
 #define previousCameraDelta cmiPreviousCameraDelta.xyz
 #else
 uniform uint capacity,historyBase,metaSlot,carrierLimit;
-uniform float alpha;
+uniform float alpha,hexPartialTick;
 uniform vec3 currentCameraDelta,previousCameraDelta;
 #endif
 void main(){
@@ -82,6 +84,12 @@ void main(){
  uint base=i*4u;vec4 p0=currentPool.rows[base],p1=currentPool.rows[base+1u],p2=currentPool.rows[base+2u],p3=currentPool.rows[base+3u];
  uint hb=floatBitsToUint(p3.w)*VEC4_PER_EMITTER,type=uint(emitters.rows[hb].x);
  uint fields=cmiDisplayFields(type);
+ if(type==1u&&cmiNativeHexStyle(emitters.rows[hb+17u].y)){
+  // Vanilla SingleQuadParticle lerps position only. The Hex clock can span
+  // different ticks than the world simulation's compaction history.
+  p0.xyz=p2.xyz+(p0.xyz-p2.xyz)*hexPartialTick;
+  fields=0u;
+ }
  bool relative=(fields&CMI_DISPLAY_CAMERA_RELATIVE)!=0u,model=(fields&CMI_DISPLAY_MODEL)!=0u;
  bool nativeMember=uStormPlaybackStamp!=0u&&model&&emitters.rows[hb+18u].x>.5;
  if(relative)p0.xyz+=currentCameraDelta;

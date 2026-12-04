@@ -47,6 +47,8 @@ struct StormCollision {
 
 
     int lookup(int3 p){
+        int low=tickInput[0].minStaticSection,high=tickInput[0].maxStaticSection;
+        if(low<high&&(p.y<low||p.y>=high))return -2;
         if(terrainMask==0)return -1;
         if(hasPage&&sameSection(cached,p))return page;
         cached=p;hasPage=true;page=-1;

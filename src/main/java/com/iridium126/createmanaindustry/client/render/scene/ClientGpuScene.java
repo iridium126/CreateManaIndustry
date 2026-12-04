@@ -217,7 +217,8 @@ public final class ClientGpuScene {
         ParticleDiagnostics.INSTANCE.begin();
         boolean timedCompute=frameTiming&&this.computeTimer.begin(true,renderFrameToken(),ParticleRuntime.INSTANCE.currentGeneration()+1), computeSucceeded=false;
         try(var accounting=budgets.prepare()) {
-            simulationClock.beginFrame(Minecraft.getInstance().level,Minecraft.getInstance().level.getGameTime(),deltaTracker.getGameTimeDeltaPartialTick(false),Minecraft.getInstance().isPaused());
+            float partialTick=deltaTracker.getGameTimeDeltaPartialTick(false);
+            simulationClock.beginFrame(Minecraft.getInstance().level,Minecraft.getInstance().level.getGameTime(),partialTick,Minecraft.getInstance().isPaused());
             if(simulationEpoch!=simulationClock.epoch()){simulationEpoch=simulationClock.epoch();lastSimulation=previousSimulation=null;}
             ParticleRenderer.INSTANCE.beginFrame();
             while(simulationClock.hasStep()){
@@ -235,8 +236,9 @@ public final class ClientGpuScene {
             if(lastSimulation!=null&&lastSimulation.generation()==particles.currentGeneration()){
                 frameCoordinator.begin(renderFrameToken());
                 float alpha=simulationClock.alpha();displayTimeSec=AllayStormRuntime.INSTANCE.timeSec()-.05f+alpha*.05f;
-                var nativeView=particles.nativeDisplayView(deltaTracker.getGameTimeDeltaPartialTick(false),Minecraft.getInstance().isPaused());
-                var display=modelDisplay.prepare(ParticleBuffers.INSTANCE,ParticlePrograms.INSTANCE,lastSimulation,previousSimulation,alpha,displayTimeSec,camera,view,projectionMatrix,nativeView);
+                var nativeView=particles.nativeDisplayView(partialTick,Minecraft.getInstance().isPaused());
+                var display=modelDisplay.prepare(ParticleBuffers.INSTANCE,ParticlePrograms.INSTANCE,lastSimulation,previousSimulation,
+                        alpha,displayTimeSec,camera,view,projectionMatrix,nativeView,partialTick);
                 displayTimeSec=display.timeSec();
                 displayPublicationId=display.id();
                 com.iridium126.createmanaindustry.client.packages.render.PackageRuntime.INSTANCE.freezeDisplay(display.id());

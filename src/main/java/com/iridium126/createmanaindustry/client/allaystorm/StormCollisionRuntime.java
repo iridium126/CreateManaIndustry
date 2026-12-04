@@ -53,6 +53,8 @@ public final class StormCollisionRuntime implements AutoCloseable {
     private StormCollisionCache.Cursor gpuCursor;
     private final Map<Section,Long> featherDemand=new HashMap<>();
     private final Map<Section,Long> motionDemand=new HashMap<>();
+    private record ShaftCoverage(double bottom, long expires) {}
+    private final Map<com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Shaft,ShaftCoverage> shaftDemand=new HashMap<>();
     private long featherExpiry=Long.MAX_VALUE;
     private final Map<Section,Integer> impactDemand=new HashMap<>();
     private int[] bounds;
@@ -77,13 +79,23 @@ public final class StormCollisionRuntime implements AutoCloseable {
         }
         if (current != null && !current.motionDemand.isEmpty()
                 && current.motionDemand.values().removeIf(expiry -> expiry <= level.getGameTime())) current.bounds = null;
+        if (current != null && current.shaftDemand.values().removeIf(shaft -> shaft.expires() <= level.getGameTime())) current.bounds = null;
         if(!active&&(current==null||current.featherDemand.isEmpty()&&current.motionDemand.isEmpty()&&current.impactDemand.isEmpty())){if(current!=null&&level.getGameTime()-current.lastActive>20)reset();return;}
         if(current==null)current=new StormCollisionRuntime(level);
         current.lastActive=level.getGameTime();current.demand(active,center,radius,attacks);
     }
     private static final class Returning {final ClientboundStormWavePacket packet;final java.util.Set<Integer> members=new java.util.HashSet<>();Returning(ClientboundStormWavePacket p){packet=p;}}
     private final Map<Integer,Returning> returning=new HashMap<>();
-    public static void clearReturns(){if(current!=null){current.returning.clear();current.bounds=null;}}
+    public static void clearReturns(){if(current!=null){current.returning.clear();current.shaftDemand.clear();current.bounds=null;}}
+    static void retainShaft(com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Shaft shaft, double bottom) {
+        if (current == null || shaft.radius() <= 0 || bottom > shaft.mouth().y) return;
+        // Keep the climb covered after the attacking site/ring retires.
+        long ticks = Math.max(80, (long) Math.ceil((shaft.mouth().y - bottom) * 5));
+        var previous = current.shaftDemand.get(shaft);
+        current.shaftDemand.put(shaft, new ShaftCoverage(previous == null ? bottom : Math.min(bottom, previous.bottom()),
+                current.level.getGameTime() + ticks));
+        if (previous == null || bottom < previous.bottom()) current.bounds = null;
+    }
     public static boolean returning(){return current!=null&&!current.returning.isEmpty();}
     public static void completed(ClientboundStormWavePacket packet,long[] ranks){if(current==null)return;var set=java.util.BitSet.valueOf(ranks);for(int rank=set.nextSetBit(0);rank>=0;rank=set.nextSetBit(rank+1))if(rank>=packet.members().length||!AllayStormRuntime.INSTANCE.livingMember(packet.members()[rank]))set.clear(rank);if(set.isEmpty())return;StarfallGpuBuffers.INSTANCE.trackReturn(packet,set.toLongArray());var record=current.returning.computeIfAbsent(packet.waveId(),k->new Returning(packet));for(int rank=set.nextSetBit(0);rank>=0;rank=set.nextSetBit(rank+1))record.members.add(packet.members()[rank]);current.bounds=null;}
     /** Transfer ownership to the outer loop without fabricating a home-arrival ACK. */
@@ -164,6 +176,8 @@ public final class StormCollisionRuntime implements AutoCloseable {
         }
         int[] next={(int)Math.floor(minX/16),(int)Math.floor(minY/16),(int)Math.floor(minZ/16),(int)Math.floor(maxX/16),(int)Math.floor(maxY/16),(int)Math.floor(maxZ/16)};
         if(sable!=null)movingDemand=active?new AABB(minX,minY,minZ,maxX,maxY,maxZ):null;
+        next[1]=Math.max(next[1],minStaticSection(level));
+        next[4]=Math.min(next[4],maxStaticSection(level)-1);
         if(!active)next=new int[]{0,0,0,-1,-1,-1};
         long tick=level.getGameTime();boolean changed=!Arrays.equals(bounds,next);
         if(!changed&&!leases.due(tick))return;
@@ -172,13 +186,43 @@ public final class StormCollisionRuntime implements AutoCloseable {
             bounds=next;var keys=new LinkedHashSet<Section>();
             // A whole swept envelope also covers every member's return to the moving body.
             for(int y=next[1];y<=next[4];y++)for(int z=next[2];z<=next[5];z++)for(int x=next[0];x<=next[3];x++)keys.add(new Section(x,y,z));
-            keys.addAll(featherDemand.keySet());keys.addAll(motionDemand.keySet());keys.addAll(impactDemand.keySet());activeDemand=keys;
+            keys.addAll(featherDemand.keySet());keys.addAll(motionDemand.keySet());keys.addAll(impactDemand.keySet());
+            for (var entry : shaftDemand.entrySet()) {
+                var shaft = entry.getKey();
+                var mouth = shaft.mouth();
+                double padShaft = shaft.radius() + 2;
+                int low = Math.max(minStaticSection(level), (int) Math.floor(entry.getValue().bottom() / 16));
+                int high = Math.min(maxStaticSection(level) - 1, (int) Math.floor((mouth.y + 1) / 16));
+                for (int y = low; y <= high; y++)
+                    for (int z = (int) Math.floor((mouth.z - padShaft) / 16); z <= Math.floor((mouth.z + padShaft) / 16); z++)
+                        for (int x = (int) Math.floor((mouth.x - padShaft) / 16); x <= Math.floor((mouth.x + padShaft) / 16); x++)
+                            keys.add(new Section(x,y,z));
+            }
+            activeDemand=keys;
         }
         List<Section> requested=new ArrayList<>(leases.update(activeDemand,tick));
         Vec3 eye=Minecraft.getInstance().player==null?center:Minecraft.getInstance().player.getEyePosition();
         // Prioritise nearby terrain without discarding any distant active demand.
         requested.sort(Comparator.comparingDouble(k->{double x=k.x()*16+8-eye.x,y=k.y()*16+8-eye.y,z=k.z()*16+8-eye.z;return x*x+y*y+z*z;}));
         cache.demand(new LinkedHashSet<>(requested));demandNanos=System.nanoTime()-begin;
+    }
+
+    public static int minStaticSection(ClientLevel level) {
+        if (level == null) return 0;
+        return level.dimension() == com.iridium126.createmanaindustry.dimension.AllvrDimensions.ALLAY_LEVEL
+                ? -com.iridium126.createmanaindustry.dimension.AllvrDimensionLimits.Y_BOUND >> 4 : level.getMinSection();
+    }
+
+    public static int maxStaticSection(ClientLevel level) {
+        if (level == null) return 0;
+        return level.dimension() == com.iridium126.createmanaindustry.dimension.AllvrDimensions.ALLAY_LEVEL
+                ? (com.iridium126.createmanaindustry.dimension.AllvrDimensionLimits.Y_BOUND >> 4) + 1 : level.getMaxSection();
+    }
+
+    private static void bindStaticBounds(int program) {
+        var level = current == null ? null : current.level;
+        GpuUniforms.setIntUniform(program,"uStormMinStaticSection",minStaticSection(level));
+        GpuUniforms.setIntUniform(program,"uStormMaxStaticSection",maxStaticSection(level));
     }
     private final StormCollisionCache.Source source=new StormCollisionCache.Source(){
         @SuppressWarnings("deprecation") public boolean loaded(Section key){return level.hasChunkAt(position.set(key.x()*16,key.y()*16,key.z()*16));}
@@ -233,6 +277,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
         movingUploaded=moving;
     }
     private static void bindMoving(int program){
+        bindStaticBounds(program);
         boolean enabled=current!=null&&current.error.isEmpty()&&current.moving.active()&&current.movingTexture!=0;
         GpuUniforms.setIntUniform(program,"uStormMovingOn",enabled?1:0);
         if(current!=null&&current.movingRevision!=0)GpuUniforms.uniform1ui(program,GpuUniforms.loc(program,"uStormCollisionRevision"),
@@ -302,6 +347,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
     }
     /** Impact only samples stationary terrain and the existing edit overlay. */
     public static void bindImpact(int program){
+        bindStaticBounds(program);
         boolean available=current!=null&&current.error.isEmpty();
         if(available) {
             current.gpu.bind(program);

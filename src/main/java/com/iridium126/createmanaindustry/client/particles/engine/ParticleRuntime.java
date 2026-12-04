@@ -294,7 +294,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
     private final org.joml.Vector4f planeScratch = new org.joml.Vector4f();
 
     private final StormInteractionGpu interactionSamples = new StormInteractionGpu();
-    private final java.util.Map<Integer, StormInteractionPackets.Motion> stormMotions = new java.util.HashMap<>();
+    private final java.util.Map<Integer, java.util.ArrayDeque<StormInteractionPackets.Motion>> stormMotions = new java.util.HashMap<>();
     private final it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<StormInteractionPackets.Traits> stormTraits =
             new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
     private final it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<StormInteractionPackets.Traits> dirtyTraits =
@@ -304,6 +304,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
     private int traitsStamp;
     private long traitsBufferEpoch = Long.MIN_VALUE;
     private long glMotionRevision;
+    private long glCompletedMotionRevision;
 
     public void requestStormInteraction(StormInteractionPackets.Request request) { interactionSamples.request(request); }
 
@@ -344,14 +345,20 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
     public void queueStormMotion(StormInteractionPackets.Motion motion) {
         if (!motion.storm().equals(AllayStormRuntime.INSTANCE.identity())) return;
         syncMotionIdentity();
-        stormMotions.merge(motion.sample().member(), motion, (old, next) -> {
-            if (old.revision() >= next.revision()) return old;
-            if (next.presence() != StormInteractionPackets.Motion.KEEP) return next;
-            if (old.presence() == StormInteractionPackets.Motion.RESTORE)
-                return new StormInteractionPackets.Motion(next.storm(), next.revision(), next.tick(), next.sample(), true, old.presence());
-            return old.teleport() && !next.teleport()
-                    ? new StormInteractionPackets.Motion(next.storm(), next.revision(), next.tick(), next.sample(), true) : next;
-        });
+        var pending = stormMotions.computeIfAbsent(motion.sample().member(), ignored -> new java.util.ArrayDeque<>());
+        var previous = pending.peekLast();
+        if (previous != null && previous.revision() >= motion.revision()) return;
+        if (previous != null && previous.presence() != StormInteractionPackets.Motion.IMPULSE
+                && motion.presence() != StormInteractionPackets.Motion.IMPULSE) {
+            pending.removeLast();
+            if (motion.presence() == StormInteractionPackets.Motion.KEEP && previous.teleport() && !motion.teleport()) {
+                var sample = new StormInteractionPackets.Sample(motion.sample().member(), previous.sample().position(),
+                        motion.sample().velocity());
+                motion = new StormInteractionPackets.Motion(motion.storm(), motion.revision(), motion.tick(), sample,
+                        true, previous.presence());
+            }
+        }
+        pending.addLast(motion);
     }
 
     public void resetStormInteractions() {
@@ -361,7 +368,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         stormTraits.clear();
         dirtyTraits.clear();
         if (++traitsStamp == 0) ++traitsStamp;
-        glMotionRevision = 0;
+        glMotionRevision = glCompletedMotionRevision = 0;
     }
 
     private void syncMotionIdentity() {
@@ -372,7 +379,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         stormTraits.clear();
         dirtyTraits.clear();
         if (++traitsStamp == 0) ++traitsStamp;
-        glMotionRevision = 0;
+        glMotionRevision = glCompletedMotionRevision = 0;
     }
 
     private ParticleRuntime() {
@@ -645,7 +652,8 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         stagedRestores.clear();
         if (!AllayStormRuntime.INSTANCE.nativeInputOwned()) {
             int emitter = AllayStormRuntime.INSTANCE.nativeProjectionEmitter();
-            if (emitter >= 0) for (var motion : stormMotions.values()) {
+            if (emitter >= 0) for (var pending : stormMotions.values()) {
+                var motion = pending.getFirst();
                 int member = motion.sample().member();
                 if (motion.presence() != StormInteractionPackets.Motion.RESTORE
                         || !AllayStormRuntime.INSTANCE.spawnedBeforeFrame(member)) continue;
@@ -874,7 +882,8 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                     gpu.writeStormMotion(new StormInteractionPackets.Motion(AllayStormRuntime.INSTANCE.identity(),
                             0, simulationTick, sample, true, StormInteractionPackets.Motion.RESTORE), motionStamp);
                 }
-                for (var motion : stormMotions.values()) {
+                for (var pending : stormMotions.values()) {
+                    var motion = pending.getFirst();
                     int member = motion.sample().member();
                     if (!AllayStormRuntime.INSTANCE.spawnedBeforeFrame(member)) continue;
                     if (motion.presence() == StormInteractionPackets.Motion.RESTORE && !stagedRestores.contains(member)) continue;
@@ -1326,9 +1335,16 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
             AllayStormRuntime.INSTANCE.retireCommittedRitual(nativeStorm != null
                     && stormProjection.committedGameTime() != Long.MIN_VALUE);
             for (var motion : stagedMotions) {
-                stormMotions.remove(motion.sample().member(), motion);
-                glMotionRevision = Math.max(glMotionRevision, motion.revision());
+                int member = motion.sample().member();
+                var pending = stormMotions.get(member);
+                pending.removeFirst();
+                if (pending.isEmpty()) stormMotions.remove(member);
+                glCompletedMotionRevision = Math.max(glCompletedMotionRevision, motion.revision());
             }
+            long completedMotionRevision = glCompletedMotionRevision;
+            for (var pending : stormMotions.values())
+                completedMotionRevision = Math.min(completedMotionRevision, pending.getFirst().revision() - 1);
+            glMotionRevision = Math.max(glMotionRevision, completedMotionRevision);
             if(spatial!=null){spatial.publish(gpu.particleReadBufferId(),gpu.counterBufferId(slot),gpu,committedGeneration);gpu.beginBindings();}
             if (createsParticles) {
                 ParticleRuntime.this.lastCreationGeneration = ParticleRuntime.this.committedGeneration;

@@ -72,6 +72,7 @@ uniform float uStormConvRate;  // d(convPhase)/dt — drives the target-velocity
 
 #pragma cmi_include chunks/hex_pigment.glsl
 #pragma cmi_include chunks/hex_tick.glsl
+#pragma cmi_include chunks/hex_record.glsl
 
 float hash1(float p) {
     p = fract(p * 0.1031);
@@ -253,7 +254,7 @@ void main() {
         if (uStormMotionStamp != 0u && overrideOffset + 1u < uint(stormSpawnOverrides.rows.length())) {
             vec4 target = stormSpawnOverrides.rows[overrideOffset];
             vec4 motion = stormSpawnOverrides.rows[overrideOffset + 1u];
-            if (floatBitsToUint(target.w) == uStormMotionStamp && motion.w > 1.5) {
+            if (floatBitsToUint(target.w) == uStormMotionStamp && motion.w == 2.) {
                 spos = target.xyz;
                 svel = motion.xyz;
             }
@@ -295,7 +296,8 @@ void main() {
         float maxLife = max(lifetimeTicks / 20.0, 0.1);
         int elapsed=uHexTickReady?int(uHexCurrentTick-floatBitsToUint(emitCmd.entries[eb+7u])):0;
         if(elapsed<0||elapsed>int(lifetimeTicks))return;
-        advanceHexTicks(origin,vel,directGravity,elapsed);
+        vec3 previousPosition=origin;
+        advanceHexTicks(origin,previousPosition,vel,directGravity,elapsed);
         // SingleQuadParticle default [0.1, 0.2) × .9 = [0.09, .18).
         float baseSize = mix(2.0 / 3.0, 4.0 / 3.0, hash1(seed + 13.1));
         uint slot = cmiReserveEmitterParticle(eid);
@@ -304,9 +306,7 @@ void main() {
         uint wb = slot * 4u;
         writeBuf.data[wb + 0u] = vec4(origin, baseSize);
         writeBuf.data[wb + 1u] = vec4(vel, roll);
-        // p2.w stays signed only for this style: update.comp reads its sign
-        // as the per-particle gravity bit; additive.vsh uses abs() for alpha.
-        writeBuf.data[wb + 2u] = vec4(directColor, directGravity ? -1.0 : 1.0);
+        writeBuf.data[wb + 2u] = vec4(previousPosition,cmiPackHexColor(directColor,directGravity));
         writeBuf.data[wb + 3u] = vec4(float(elapsed)*.05, maxLife, uHexTickReady?uintBitsToFloat(uHexCurrentTick):seed, uintBitsToFloat(eid));
         if(cmiSpawnAnimationSlot<CMI_MODEL_LIMIT){cmiNewIdentity(slot);cmiRegisterModelSpawn(slot,origin,vel,seed,false);} else if(uFgOrdinaryIds)cmiNewIdentity(slot);
         return;
@@ -356,7 +356,8 @@ void main() {
         bool gravity=vel.x!=0. && vel.y!=0. && vel.z!=0.;
         int elapsed=uHexTickReady?int(uHexCurrentTick-floatBitsToUint(emitCmd.entries[parameters+43u])):0;
         if(elapsed<0||elapsed>int(round(maxLife*20.)))return;
-        advanceHexTicks(pos,vel,gravity,elapsed);
+        vec3 previousPosition=pos;
+        advanceHexTicks(pos,previousPosition,vel,gravity,elapsed);
         // quadSize = SingleQuadParticle default [0.1, 0.2) × 0.9 = [0.09, 0.18)
         // — the .27 full-width spec base × this [2/3, 4/3] hash range
         float baseSize = mix(2.0 / 3.0, 4.0 / 3.0, hash1(seed + 13.1));
@@ -366,7 +367,7 @@ void main() {
         uint wb = slot * 4u;
         writeBuf.data[wb + 0u] = vec4(pos, baseSize);
         writeBuf.data[wb + 1u] = vec4(vel, roll);
-        writeBuf.data[wb + 2u] = vec4(hexPigment(lo,velUnlen),gravity?-1.:1.);
+        writeBuf.data[wb + 2u] = vec4(previousPosition,cmiPackHexColor(hexPigment(lo,velUnlen),gravity));
         writeBuf.data[wb + 3u] = vec4(float(elapsed)*.05, maxLife, uHexTickReady?uintBitsToFloat(uHexCurrentTick):seed, uintBitsToFloat(eid));
         if(cmiSpawnAnimationSlot<CMI_MODEL_LIMIT){cmiNewIdentity(slot);cmiRegisterModelSpawn(slot,pos,vel,seed,false);} else if(uFgOrdinaryIds)cmiNewIdentity(slot);
         return;

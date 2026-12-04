@@ -91,11 +91,11 @@ public final class ModelRenderPublication implements AutoCloseable {
     }
     public Frame prepare(ParticleBuffers gpu,ParticlePrograms shaders,Publication current,Publication previous,
                          float alpha,float timeSec,Camera camera,Matrix4fc view,Matrix4fc projection){
-        return prepare(gpu,shaders,current,previous,alpha,timeSec,camera,view,projection,null);
+        return prepare(gpu,shaders,current,previous,alpha,timeSec,camera,view,projection,null,alpha);
     }
     public Frame prepare(ParticleBuffers gpu,ParticlePrograms shaders,Publication current,Publication previous,
                          float alpha,float timeSec,Camera camera,Matrix4fc view,Matrix4fc projection,
-                         NativeStormDisplayClock.View stormPlayback){
+                         NativeStormDisplayClock.View stormPlayback,float hexPartialTick){
         endFrame();allocate(gpu);Slot s=freeSlot();
         selected=s;
         // The command stream consumes scratch during preparation. The final
@@ -119,7 +119,8 @@ public final class ModelRenderPublication implements AutoCloseable {
         GpuBindings.bindBases(GL43.GL_SHADER_STORAGE_BUFFER,0,displayBindings);
         gpu.bindOrdinaryRead(program,false,current.generation());
         var cameraNow=camera.getPosition();var currentDelta=gpu.currentCameraOrigin().subtract(cameraNow);var previousDelta=gpu.previousCameraOrigin().subtract(cameraNow);
-        DisplayParameters.write(s.parameterBytes,capacity,gpu.historyWordBase(),gpu.metaSlotIndex(),carrierCapacity,history?alpha:1,currentDelta,previousDelta);
+        DisplayParameters.write(s.parameterBytes,capacity,gpu.historyWordBase(),gpu.metaSlotIndex(),carrierCapacity,
+                history?alpha:1,hexPartialTick,currentDelta,previousDelta);
         GpuReplayCommands.namedBufferSubData(s.parameters,0,s.parameterBytes);
         GpuBindings.bindBase(GL31.GL_UNIFORM_BUFFER,DisplayParameters.BINDING,s.parameters);
         GpuReplayCommands.copyNamedBufferSubData(current.commands(),s.commands,0,0,ParticleBuffers.INDIRECT_UINTS*4L);

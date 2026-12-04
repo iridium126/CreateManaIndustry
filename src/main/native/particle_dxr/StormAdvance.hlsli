@@ -66,6 +66,26 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     }
     member.age+=dt;member.hurt=max(0.f,member.hurt-2.f*dt);
     member.hp=min(20.f,member.hp+2.f*dt);
+    if(member.shaftReturn.w>0.f){
+        uint next;
+        vec3 target=cmiGeodeReturnTarget(position,member.shaftReturn.xyz,member.shaftReturn.w,
+                collision.bodyScale,member.shaftGuide.xyz,uint(member.shaftGuide.w),next);
+        if(next==3u)member.shaftReturn=0;
+        else{
+            member.shaftGuide=float4(target,float(next));
+            float cap;
+            vec3 desired=cmiGeodeDesired(position,target,vec3(0.f),next==2u,cap);
+            vec3 motion=cmiGeodeVelocity(velocity,desired,dt);
+            velocity=motion;
+            if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
+            member.previous=member.position;
+            member.terrainState=liveSweep(collision,position,velocity);
+            requestStormRecovery(member,index,velocity,motion);
+            member.position=float4(position,0.f);member.velocity=float4(velocity,0.f);
+            member.spatialSteering=0;
+            return;
+        }
+    }
     if(member.outerCycle&&(member.outerState&outerPublished)==0u){
         if((member.outerState&outerArrived)!=0u){
             publishOuterArrival(member,index);
@@ -355,28 +375,17 @@ void stepGeode(uint index,StormTick tick,StormGeode body,inout StormDomeMember s
         aligned=next>seat.streak&&!entering;
         seat.progressSeconds=float(next);
     }
-    bool attached=wasAttached||initial||((gathering||chase)&&aligned
+    bool attached=wasAttached||initial||(gathering&&aligned
         &&cmiGeodeCanAttach(position,velocity,seatPoint,seatVelocity)
         &&bodyTerrain(collision,seatPoint)==CorridorFree&&pathSegment(collision,position,seatPoint)==CorridorFree);
     member.previous=member.position;
     float carry=0.f,yaw=0.f;
-    if(attached){
-        seat.inside=false;
-        vec3 inward=body.centerRadius.xyz-seatPoint;
-        yaw=length(inward.xz)>.05f?atan2(-inward.x,inward.z):wasAttached?member.position.w:atan2(-velocity.x,velocity.z);
-        if(initial)member.previous=float4(seatPoint,0.f);
-        position=seatPoint;velocity=seatVelocity;member.terrainState=StormGeodeAttached;
-        if(!wasAttached){
-            cancelStormSearch(CMI_NAV_GEODE,index);
-            cancelStormSearch(CMI_NAV_ESCAPE,index);
-            seat.phase=GeodeDockSeat;
+    if(!attached){
+        if(chase&&seat.phase<GeodeDockOutside&&length(position-seatPoint)<=14.f){
+            int direct=pathSegment(collision,position,seatPoint);
+            if(direct==CorridorBlocked)seat.phase=GeodeDockOutside;
+            else if(direct==CorridorFree&&length(position-seatPoint)<=1.f)seat.phase=GeodeDockSeat;
         }
-        carry=initial?1.f:min(1.f,(wasAttached?member.velocity.w:0.f)+4.f*dt);
-        route=(StormRoute)0;
-        if(gathering||chase){uint ignored; batches.InterlockedOr(CMI_RESOURCE_STORM_GEODE_SEATED_OFFSET+(index>>5u)*4u,1u<<(index&31u),ignored);}
-    }else{
-        if(chase&&seat.phase<GeodeDockOutside)
-            seat.phase=pathSegment(collision,position,seatPoint)==CorridorFree?GeodeDockSeat:GeodeDockOutside;
         if(chase&&(seat.phase==GeodeDockOutside||seat.phase==GeodeDockLevel)){
             vec3 waypoint;
             uint stage=seat.phase==GeodeDockOutside?1u:2u;
@@ -393,12 +402,37 @@ void stepGeode(uint index,StormTick tick,StormGeode body,inout StormDomeMember s
         }
         float cap;
         vec3 desired=cmiGeodeDesired(position,target,reference,entering,cap);
-        desired=navigateStorm(collision,route,tick.tick,index,position,target,desired,cap,CMI_NAV_GEODE).desired;
+        desired=navigateStorm(collision,route,tick.tick,index,position,target,desired,cap,CMI_NAV_GEODE,chase).desired;
         velocity=cmiGeodeVelocity(velocity,desired,dt);
         vec3 motion=velocity;
         if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
         member.terrainState=liveSweep(collision,position,velocity);
-        requestStormRecovery(member,index,velocity,motion);
+        vec3 before=member.previous.xyz;
+        vec3 swept=position;
+        if(chase&&!entering){
+            int partitions=int(tick.partitionCount);uint first=tick.controls-tick.partitionCount;
+            if(partitions!=0)swept=cmiPartitionMove(before,position,collision.bodyScale,partitions,first);
+            attached=(member.terrainState&StormEmbedded)==0u&&cmiGeodeSweptArrival(before,swept,seatPoint,seatVelocity,dt)
+                &&bodyTerrain(collision,seatPoint)==CorridorFree&&pathSegment(collision,swept,seatPoint)==CorridorFree
+                &&(partitions==0||(length(cmiPartitionMove(swept,seatPoint,collision.bodyScale,partitions,first)-seatPoint)<.0001f
+                    &&length(cmiPartitionMove(before,seatPoint,collision.bodyScale,partitions,first)-seatPoint)<.0001f));
+        }
+        if(!attached)requestStormRecovery(member,index,velocity,motion);
+    }
+    if(attached){
+        seat.inside=false;
+        vec3 inward=body.centerRadius.xyz-seatPoint;
+        yaw=length(inward.xz)>.05f?atan2(-inward.x,inward.z):wasAttached?member.position.w:atan2(-velocity.x,velocity.z);
+        if(initial)member.previous=float4(seatPoint,0.f);
+        position=seatPoint;velocity=seatVelocity;member.terrainState=StormGeodeAttached;
+        if(!wasAttached){
+            cancelStormSearch(CMI_NAV_GEODE,index);
+            cancelStormSearch(CMI_NAV_ESCAPE,index);
+            seat.phase=GeodeDockSeat;
+        }
+        carry=initial?1.f:min(1.f,(wasAttached?member.velocity.w:0.f)+4.f*dt);
+        route=(StormRoute)0;
+        if(gathering||chase){uint ignored; batches.InterlockedOr(CMI_RESOURCE_STORM_GEODE_SEATED_OFFSET+(index>>5u)*4u,1u<<(index&31u),ignored);}
     }
     member.position=float4(position,yaw);member.velocity=float4(velocity,carry);
     member.spatialSteering=0;

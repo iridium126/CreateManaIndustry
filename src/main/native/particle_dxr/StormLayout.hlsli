@@ -16,6 +16,8 @@ struct StormTick {
     uint4 columnCaptures[CMI_RESOURCE_STORM_COLUMN_CAPTURE_LIMIT];
     uint64_t terrainBaseRevision, terrainRevision;
     uint terrainEditBytes, movingBytes, movingActive, partitionCount;
+    int minStaticSection, maxStaticSection;
+    uint2 staticBoundsPadding;
 };
 struct StormControl {
     uint op, member, span, flags;
@@ -171,6 +173,7 @@ struct StormStepMember {
     float4 outerTarget, spatialSteering;
     uint outerCycle, outerState;
     float4 spellTraits;
+    float4 shaftReturn, shaftGuide;
 };
 
 enum StormMemberState { StormAbsent, StormAlive, StormCorpse, StormDead };

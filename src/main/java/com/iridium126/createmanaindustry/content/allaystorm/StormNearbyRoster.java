@@ -128,6 +128,13 @@ final class StormNearbyRoster {
         return StormMemberHash.hash1(value);
     }
 
+    static Vec3 home(AllayStormData data, int member, long tick, Vec3 center) {
+        var phase = AllayStormPhases.evaluate(data.creationRadius, data.finalRadius, (float) data.growthPerSecond,
+                data.createdAtGameTime, tick, data.count, data.stormSeed);
+        return home(StormMemberHash.memberSeed(data.stormSeed, member), AllayStormData.vortexRadius(data.count),
+                phase, center);
+    }
+
     // Position half of cmiTyphoonHome, including the per-member vertical band and micro jitter.
     static Vec3 home(float member, float radius, AllayStormPhases phase, Vec3 center) {
         float arm = (float) Math.floor(hash(member * 5.7f) * 6) * 1.04719755f;

@@ -2,6 +2,7 @@ package com.iridium126.createmanaindustry.content.allaystorm.network;
 
 import com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers;
 import com.iridium126.createmanaindustry.content.allaystorm.StormIdentity;
+import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Shaft;
 import com.iridium126.createmanaindustry.infrastructure.network.ClientPayloadHandler;
 import io.netty.handler.codec.DecoderException;
 import java.util.ArrayList;
@@ -21,7 +22,12 @@ public record ClientboundStormRingPacket(StormIdentity identity, long tick, List
         implements CustomPacketPayload {
     public record Shot(long tick, float distance, Direction face) {}
     public record Frame(int slot, int id, int phase, boolean excavation, long startTick, Vec3 center, Vec3 axis, Vec3 right,
-                        Vec3 velocity, int[] roster, Shot shot) {}
+                        Vec3 velocity, int[] roster, Shot shot, Shaft shaft) {
+        public Frame(int slot, int id, int phase, boolean excavation, long startTick, Vec3 center, Vec3 axis, Vec3 right,
+                     Vec3 velocity, int[] roster, Shot shot) {
+            this(slot, id, phase, excavation, startTick, center, axis, right, velocity, roster, shot, null);
+        }
+    }
 
     private static final int EXCAVATION = 0x80;
     private static final ClientPayloadHandler<ClientboundStormRingPacket> CLIENT = new ClientPayloadHandler<>();
@@ -39,7 +45,16 @@ public record ClientboundStormRingPacket(StormIdentity identity, long tick, List
             out.writeByte(frame.slot);
             out.writeVarInt(frame.id);
             out.writeByte(frame.phase | (frame.excavation ? EXCAVATION : 0));
-            if (frame.phase == END) continue;
+            if (frame.phase == END) {
+                if (frame.excavation) {
+                    out.writeBoolean(frame.shaft != null);
+                    if (frame.shaft != null) {
+                        vector(out, frame.shaft.mouth());
+                        out.writeFloat(frame.shaft.radius());
+                    }
+                }
+                continue;
+            }
             out.writeVarLong(frame.startTick);
             out.writeDouble(frame.center.x).writeDouble(frame.center.y).writeDouble(frame.center.z);
             vector(out, frame.axis);
@@ -71,7 +86,15 @@ public record ClientboundStormRingPacket(StormIdentity identity, long tick, List
                 throw new DecoderException("Invalid storm ring identity");
             seen.set(slot);
             if (phase == END) {
-                frames.add(new Frame(slot, id, phase, excavation, 0, Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, new int[0], null));
+                Shaft shaft = null;
+                if (excavation && in.readBoolean()) {
+                    var mouth = vector(in);
+                    float radius = in.readFloat();
+                    if (!finite(mouth, 32_000_000) || !Float.isFinite(radius) || radius <= 0 || radius > 128)
+                        throw new DecoderException("Invalid storm drill shaft");
+                    shaft = new Shaft(mouth, radius);
+                }
+                frames.add(new Frame(slot, id, phase, excavation, 0, Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, new int[0], null, shaft));
                 continue;
             }
             long start = in.readVarLong();

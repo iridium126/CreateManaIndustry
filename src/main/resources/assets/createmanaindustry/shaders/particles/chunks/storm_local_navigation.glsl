@@ -32,16 +32,17 @@ vec3 cmiNavigationAvoid(uint member,vec3 pos,vec3 desired,float cap){
  atomicAdd(CMI_STATE(starStateWrite,CMI_DOME_PATH_CONTROL+24u),1u);
  return best*min(min(speed,cap),sqrt(36.*max(0.,bestClear-.1)));
 }
-vec3 cmiNavigationSteer(uint member,vec3 pos,vec3 reference,vec3 desired,float cap){
+vec3 cmiNavigationSteer(uint member,vec3 pos,vec3 reference,vec3 desired,float cap,bool coastUnknown){
  cmiNavigationApplied=false;cmiNavigationCurrentMember=member;cmiNavigationReference=reference;
  uint extra=cmiNavigationExtra(member);for(uint k=0u;k<3u;k++)CMI_STATE(starStateWrite,extra+8u+k)=floatBitsToUint(reference[k]);
  vec3 delta=reference-pos;float remaining=length(delta),reach=min(2.,remaining),clear=remaining<.00001?reach:cmiDomeCorridor(pos,delta/max(remaining,.000001),reach);
  cmiNavigationKnownBlocked=clear<reach&&!cmiDomeProbeUnknown;cmiNavigationCoverageUnknown=clear<reach&&cmiDomeProbeUnknown;
- if(clear>=reach)return desired;
+ if(clear>=reach||coastUnknown&&cmiNavigationCoverageUnknown)return desired;
  cmiNavigationApplied=true;vec3 waypoint;
  if(cmiNavigationPathFollow(member,pos,reference,waypoint)){vec3 direction=waypoint-pos;float distance=length(direction);return direction/max(distance,.000001)*min(cap,sqrt(36.*max(0.,distance-.15)));}
  return cmiNavigationAvoid(member,pos,desired,cap);
 }
+vec3 cmiNavigationSteer(uint member,vec3 pos,vec3 reference,vec3 desired,float cap){return cmiNavigationSteer(member,pos,reference,desired,cap,false);}
 void cmiNavigationReturnAudit(uint member,vec3 pos,bool clipped,bool valid,float dt){
  uint record=cmiNavigationRecord(member),extra=cmiNavigationExtra(member);float blocked=uintBitsToFloat(CMI_STATE(starStateWrite,extra+2u));
  bool known=valid&&!cmiNavigationCoverageUnknown&&cmiStormKnown(pos);

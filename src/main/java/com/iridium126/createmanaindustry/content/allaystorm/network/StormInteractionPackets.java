@@ -180,7 +180,7 @@ public final class StormInteractionPackets {
     }
 
     public record Motion(StormIdentity storm, long revision, long tick, Sample sample, boolean teleport, int presence) implements CustomPacketPayload {
-        public static final int KEEP = 0, REMOVE = 1, RESTORE = 2;
+        public static final int KEEP = 0, REMOVE = 1, RESTORE = 2, IMPULSE = 3;
 
         public Motion(StormIdentity storm, long revision, long tick, Sample sample, boolean teleport) {
             this(storm, revision, tick, sample, teleport, KEEP);
@@ -193,7 +193,7 @@ public final class StormInteractionPackets {
             writeSample(b, p.sample);
             b.writeBoolean(p.teleport);
             b.writeVarInt(p.presence);
-        }, b -> new Motion(readStorm(b), b.readVarLong(), b.readLong(), readSample(b), b.readBoolean(), bounded(b, KEEP, RESTORE)));
+        }, b -> new Motion(readStorm(b), b.readVarLong(), b.readLong(), readSample(b), b.readBoolean(), bounded(b, KEEP, IMPULSE)));
         @Override public Type<Motion> type() { return TYPE; }
     }
 

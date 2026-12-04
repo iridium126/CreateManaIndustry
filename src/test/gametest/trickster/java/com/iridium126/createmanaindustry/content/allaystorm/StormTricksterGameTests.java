@@ -93,6 +93,49 @@ public final class StormTricksterGameTests {
     }
 
     @GameTest(template = TEMPLATE)
+    public static void storedSpellReferencesResolveWithoutGpuSamples(GameTestHelper helper) {
+        try (var f = new Fixture(helper)) {
+            var entity = f.proxy();
+            var trickster = (EntityFragment) Fragment.fromBytes(EntityFragment.from(entity).toBytes());
+            var codec = at.petrak.hexcasting.api.casting.iota.IotaType.TYPED_CODEC;
+            var ops = net.minecraft.nbt.NbtOps.INSTANCE;
+            var saved = codec.encodeStart(ops, new at.petrak.hexcasting.api.casting.iota.EntityIota(entity)).getOrThrow();
+            long expired = f.level.getGameTime() + StormInteractionSamples.MAX_AGE + 1;
+            var requests = new HashMap<UUID, Request>();
+            f.samples.dispatch(expired, requests::put);
+            requests.clear(); // Discard the earlier exact demand from Fixture.proxy().
+            helper.assertTrue(f.samples.get(f.player.getUUID(), 0, f.level.getGameTime()) == null, "Sample did not expire");
+
+            var hex = (at.petrak.hexcasting.api.casting.iota.EntityIota) codec.parse(ops, saved).getOrThrow();
+            var proxy = (StormMemberProxy) hex.getEntity(f.level);
+            helper.assertTrue(proxy != null && proxy.getUUID().equals(f.member), "Expired EntityIota could not resolve");
+            f.player.setPos(proxy.position());
+            helper.assertTrue(Tricks.GET_POSITION.fromEntity(f.context, trickster).vector().equals(vector(proxy.position()).vector()),
+                    "Expired EntityFragment did not use the same theoretical pose");
+            Tricks.ADD_VELOCITY.run(f.context, trickster, vector(new Vec3(.4, 0, 0)));
+            var env = new StaffCastEnv(f.player, InteractionHand.MAIN_HAND);
+            var motion = at.petrak.hexcasting.common.casting.actions.spells.OpAddMotion.INSTANCE;
+            var args = List.of(hex, new at.petrak.hexcasting.api.casting.iota.Vec3Iota(new Vec3(.4, 0, 0)));
+            motion.execute(args, env).getEffect().cast(env);
+            motion.execute(args, env).getEffect().cast(env);
+            helper.assertTrue(env.isEntityInRange(proxy), "Approximate pose failed the original in-range check");
+            f.player.setPos(proxy.position().add(256, 0, 0));
+            helper.assertTrue(!env.isEntityInRange(proxy), "Approximate pose bypassed the original range check");
+            f.samples.dispatch(expired + 2, requests::put);
+            helper.assertTrue(requests.isEmpty(), "Resolving or moving the stored references requested a GPU sample");
+
+            var foreign = f.level.getServer().getLevel(net.minecraft.world.level.Level.NETHER);
+            helper.assertTrue(foreign != null && hex.getEntity(foreign) == null, "EntityIota crossed dimensions");
+            var previousEpoch = new UUID(f.member.getMostSignificantBits(), f.member.getLeastSignificantBits() ^ 1);
+            helper.assertTrue(new at.petrak.hexcasting.api.casting.iota.EntityIota(previousEpoch, null).getEntity(f.level) == null,
+                    "EntityIota resolved an earlier storm epoch");
+            helper.assertTrue(proxy.removeMember(true) && hex.getEntity(f.level) == null && trickster.getEntity(f.context).isEmpty(),
+                    "A stored reference resolved a sealed member");
+            helper.succeed();
+        }
+    }
+
+    @GameTest(template = TEMPLATE)
     public static void fourGreatTricksUseGpuMemberState(GameTestHelper helper) {
         try (var f = new Fixture(helper); var ignored = CastChains.enter(f.chain)) {
             var member = f.proxy();
@@ -237,6 +280,7 @@ public final class StormTricksterGameTests {
             var data = new AllayStormData();
             data.active = true;
             data.count = 2;
+            data.anchor = helper.absolutePos(new BlockPos(1, 1, 1));
             data.stormSeed = level.random.nextInt(1 << 24);
             data.createdAtGameTime = level.getGameTime();
             level.setData(CMIAttachments.STORM_DATA.get(), data);

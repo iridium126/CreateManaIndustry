@@ -163,7 +163,12 @@ final class StormControlJournal {
         }
     }
     record Parameters(long identity,boolean active,int population,int seed,float x,float y,float z,float radius,
-                      float rotation,float conveyor,float conveyorRate,float omega,float seconds,float speed,boolean domeAvailable) {
+                      float rotation,float conveyor,float conveyorRate,float omega,float seconds,float speed,boolean domeAvailable,
+                      int minStaticSection,int maxStaticSection) {
+        Parameters(long identity,boolean active,int population,int seed,float x,float y,float z,float radius,
+                   float rotation,float conveyor,float conveyorRate,float omega,float seconds,float speed,boolean domeAvailable) {
+            this(identity,active,population,seed,x,y,z,radius,rotation,conveyor,conveyorRate,omega,seconds,speed,domeAvailable,0,0);
+        }
         static Parameters inactive(long identity,float seconds){
             return new Parameters(identity,false,0,0,0,0,0,2,0,0,0,0,seconds,6,false);
         }
@@ -213,6 +218,7 @@ final class StormControlJournal {
             for (int i = commands.size() - 1; i >= 0 && commands.get(i).operation() == STORM_CONTROL_PARTITION; i--)
                 partitions++;
             out.putInt(edits==null?0:edits.bytes()).putInt(moving.bytes()).putInt(movingActive?1:0).putInt(partitions);
+            out.putInt(p.minStaticSection()).putInt(p.maxStaticSection()).putLong(0);
             for(var command:commands)command.write(out,p.identity());
             if(terrain!=null)terrain.write(out);
             for(var player:players)player.write(out);

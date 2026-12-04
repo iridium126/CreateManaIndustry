@@ -25,7 +25,9 @@ constexpr size_t maxRows = stormMaxTerrainIndexBytes;
 constexpr size_t maxCells = CMI_RESOURCE_STORM_TERRAIN_MAX_PAGES * CMI_RESOURCE_STORM_TERRAIN_PAGE_BYTES;
 // HLSL's structured buffers have natural scalar alignment. External
 // buffers instead use the shared ABI offsets and are checked by fixtures.
-constexpr std::array<unsigned, descriptorUavs> strides{200,128,112,320,1408,368,432,152,0,32,0,4,0,0,0,16,4,sizeof(StormGeode)};
+constexpr unsigned dxilMemberStride = 232; // StormStepMember has 8 extra padding bytes in the C++ layout.
+static_assert(dxilMemberStride + 8 == sizeof(StormStepMember));
+constexpr std::array<unsigned, descriptorUavs> strides{dxilMemberStride,128,112,320,1408,368,432,152,0,32,0,4,0,0,0,16,4,sizeof(StormGeode)};
 constexpr std::array<unsigned, 11> inputStrides{sizeof(StormTick),sizeof(StormControl),16,16,4,4,4,4,0,4,4};
 
 unsigned groups(unsigned rows) { return (rows + threadCount - 1) / threadCount; }

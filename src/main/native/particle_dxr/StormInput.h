@@ -149,14 +149,18 @@ inline void validatePayload(const StormTick& input,const unsigned char* commands
                 if(op.flags||op.span!=1||op.b.w<0.f)throw std::runtime_error("Invalid Storm correction");
                 break;
             case CMI_RESOURCE_STORM_CONTROL_INTERACTION_MOTION:
-                if((op.flags>2&&op.flags!=5)||op.span!=1||!targetPointValid(op.a)
-                    ||op.b.x*op.b.x+op.b.y*op.b.y+op.b.z*op.b.z>1024.01f)
+                if((op.flags>3&&op.flags!=5)||op.span!=1||!targetPointValid(op.a)
+                    ||op.b.x*op.b.x+op.b.y*op.b.y+op.b.z*op.b.z>(op.flags==3?1.001e12f:1024.01f))
                     throw std::runtime_error("Invalid Storm interaction motion");
                 break;
             case CMI_RESOURCE_STORM_CONTROL_MEMBER_TRAITS:
                 if(op.span!=1||op.a.x<.0625f||op.a.x>8.f||op.a.y<0.f||op.a.y>1.f
                     ||op.a.z<0.f||op.a.z>4.f||op.a.w<0.f||op.a.w>32.f)
                     throw std::runtime_error("Invalid Storm member traits");
+                break;
+            case CMI_RESOURCE_STORM_CONTROL_SHAFT_RETURN:
+                if(op.flags||op.span!=1||!targetPointValid(op.a)||op.a.w<0.f||op.a.w>128.f)
+                    throw std::runtime_error("Invalid Storm shaft return");
                 break;
             case CMI_RESOURCE_STORM_CONTROL_OUTER_START:
             case CMI_RESOURCE_STORM_CONTROL_OUTER_RELEASE:

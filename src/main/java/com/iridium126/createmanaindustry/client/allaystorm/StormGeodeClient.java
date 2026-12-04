@@ -45,8 +45,12 @@ public final class StormGeodeClient {
     private final int[] captured = new int[SITES], capturedRevisions = new int[SITES];
     private final MemberSeat[] uploaded = new MemberSeat[MEMBERS], wanted = new MemberSeat[MEMBERS];
     private final BitSet uploadedMembers = new BitSet(MEMBERS);
+    private final BitSet returnUploads = new BitSet(MEMBERS), nativeReturns = new BitSet(MEMBERS);
+    private final HashMap<Integer, ShaftReturn> shaftReturns = new HashMap<>();
+    private int returnSequence;
     private final HashMap<Integer, FrameParts> fragments = new HashMap<>();
     private record MemberSeat(int slot, Seat seat, boolean initial) {}
+    private record ShaftReturn(int sequence, Shaft shaft) {}
 
     private static final class FrameParts {
         final int revision;
@@ -102,10 +106,20 @@ public final class StormGeodeClient {
             if (site.frame.id() != frame.id()) continue;
             if (frame.revision() < site.frame.revision()) return;
             if (frame.phase() == END || frame.phase() == LAUNCH) {
+                var shaft = new Shaft(site.frame.entrance(), site.frame.shaftRadius());
+                if (!site.seats.isEmpty()) StormCollisionRuntime.retainShaft(shaft, site.frame.center().y - site.frame.radius() - 1);
+                for (var seat : site.seats) beginReturn(seat.member(), shaft);
                 sites[i] = null;
                 slots--;
                 dirty = true;
             } else {
+                var shaft = new Shaft(frame.entrance(), frame.shaftRadius());
+                if (frame.seats().stream().anyMatch(seat -> seat.state() == RELEASED))
+                    StormCollisionRuntime.retainShaft(shaft, frame.center().y - frame.radius() - 1);
+                for (var seat : frame.seats()) {
+                    if (seat.state() == RELEASED) beginReturn(seat.member(), shaft);
+                    else cancelReturn(seat.member());
+                }
                 var seats = frame.delta() ? applyDelta(site.seats, frame.seats()) : frame.seats();
                 if (!seats.equals(site.seats)) {
                     site.seats = seats;
@@ -116,6 +130,7 @@ public final class StormGeodeClient {
             return;
         }
         if (empty >= 0 && !frame.delta() && frame.phase() <= CARRY) {
+            for (var seat : frame.seats()) cancelReturn(seat.member());
             sites[empty] = new Site(frame);
             slots++;
             dirty = true;
@@ -133,6 +148,7 @@ public final class StormGeodeClient {
     }
 
     void detach(int member) {
+        cancelReturn(member);
         for (var site : sites) {
             if (site == null || site.seats.stream().noneMatch(seat -> seat.member() == member)) continue;
             site.seats = site.seats.stream().filter(seat -> seat.member() != member).toList();
@@ -141,7 +157,26 @@ public final class StormGeodeClient {
         }
     }
 
+    void beginReturn(int member, Shaft shaft) {
+        if (shaft.radius() <= 0 || !AllayStormRuntime.INSTANCE.livingMember(member)) return;
+        if (identity == null) identity = AllayStormRuntime.INSTANCE.identity();
+        if (++returnSequence == 0) ++returnSequence;
+        shaftReturns.put(member, new ShaftReturn(returnSequence, shaft));
+        returnUploads.set(member);
+        nativeReturns.set(member);
+        dirty = true;
+    }
+
+    void cancelReturn(int member) {
+        if (shaftReturns.remove(member) == null) return;
+        returnUploads.set(member);
+        nativeReturns.set(member);
+        dirty = true;
+    }
+
     public boolean active() { return slots > 0; }
+
+    private boolean hasData() { return active() || !shaftReturns.isEmpty(); }
 
     static Vec3 bodyCenter(UUID body, float partial) {
         if (!CreateManaIndustry.SABLE_ACTIVE) return null;
@@ -150,14 +185,19 @@ public final class StormGeodeClient {
     }
 
     List<Frame> frames() {
-        if (!active()) return List.of();
+        if (slots == 0) return List.of();
         var frames = new ArrayList<Frame>(slots);
         for (Site site : sites) if (site != null) frames.add(site.frame);
         return frames;
     }
 
     void captureNative(StormNativeInputs inputs) {
-        if (!active() && !inputs.hasGeodes()) return;
+        for (int member = nativeReturns.nextSetBit(0); member >= 0; member = nativeReturns.nextSetBit(member + 1)) {
+            var returning = shaftReturns.get(member);
+            inputs.shaftReturn(member, returning == null ? null : returning.shaft());
+        }
+        nativeReturns.clear();
+        if (slots == 0 && !inputs.hasGeodes()) return;
         var game = Minecraft.getInstance();
         for (int slot = 0; slot < SITES; slot++) {
             var site = sites[slot];
@@ -185,7 +225,7 @@ public final class StormGeodeClient {
     public void prepare(long tick) {
         poll();
         capturing = false;
-        if (!active()) return;
+        if (!hasData()) return;
         boolean gather = upload(1);
         if (gather && fence == 0 && tick >= lastCapture + 2) {
             reportBuffer = StormRingClient.INSTANCE.ensureBuffer();
@@ -196,7 +236,7 @@ public final class StormGeodeClient {
 
     public void bindDisplay(int program) {
         var game = Minecraft.getInstance();
-        if (active()) upload(game.getTimer().getGameTimeDeltaPartialTick(true));
+        if (hasData()) upload(game.getTimer().getGameTimeDeltaPartialTick(true));
         bind(program, false);
     }
 
@@ -214,6 +254,7 @@ public final class StormGeodeClient {
             dirty = true;
         }
         if (dirty) uploadSeats();
+        if (slots == 0) return false;
         var game = Minecraft.getInstance();
         boolean gather = false;
         siteUpload.clear();
@@ -243,6 +284,7 @@ public final class StormGeodeClient {
 
     private void uploadSeats() {
         var changed = (BitSet) uploadedMembers.clone();
+        changed.or(returnUploads);
         for (int slot = 0; slot < SITES; slot++) {
             var site = sites[slot];
             if (site == null) continue;
@@ -261,7 +303,7 @@ public final class StormGeodeClient {
         for (int member = changed.nextSetBit(0); member >= 0; member = changed.nextSetBit(member + 1)) {
             var next = wanted[member];
             wanted[member] = null;
-            if (java.util.Objects.equals(next, uploaded[member])) {
+            if (java.util.Objects.equals(next, uploaded[member]) && !returnUploads.get(member)) {
                 changed.clear(member);
                 continue;
             }
@@ -270,13 +312,21 @@ public final class StormGeodeClient {
             int at = member * MEMBER_STRIDE;
             if (next == null) {
                 memberUpload.putInt(at + 12, 0);
+                var returning = shaftReturns.get(member);
+                memberUpload.putInt(at + 24, returning == null ? 0 : returning.sequence());
+                if (returning != null) {
+                    var shaft = returning.shaft();
+                    var mouth = shaft.mouth();
+                    memberUpload.putFloat(at + 32, (float) mouth.x).putFloat(at + 36, (float) mouth.y)
+                            .putFloat(at + 40, (float) mouth.z).putFloat(at + 44, shaft.radius());
+                }
                 continue;
             }
             var seat = next.seat();
             int header = (next.slot() + 1) | (seat.sector() << 8) | (seat.state() << 11) | (seat.lane() << 16);
             memberUpload.putFloat(at, (float) seat.local().x).putFloat(at + 4, (float) seat.local().y)
                     .putFloat(at + 8, (float) seat.local().z).putInt(at + 12, header | (next.initial() ? INITIAL_SEAT : 0))
-                    .putInt(at + 16, seat.generation()).putInt(at + 20, seat.route().size());
+                    .putInt(at + 16, seat.generation()).putInt(at + 20, seat.route().size()).putInt(at + 24, 0);
             for (int i = 0; i < seat.route().size(); i++) memberUpload.putInt(at + 32 + i * 4, seat.route().get(i));
         }
         if (changed.cardinality() > 1024) {
@@ -290,6 +340,7 @@ public final class StormGeodeClient {
                 first = next;
             }
         }
+        returnUploads.clear();
         dirty = false;
     }
 
@@ -298,8 +349,9 @@ public final class StormGeodeClient {
     }
 
     public void bind(int program, boolean report) {
-        boolean enabled = buffer != 0 && active();
-        GpuUniforms.setIntUniform(program, "uStormGeodeEnabled", enabled ? 1 : 0);
+        boolean enabled = buffer != 0 && hasData();
+        GpuUniforms.setIntUniform(program, "uStormGeodeEnabled", enabled && active() ? 1 : 0);
+        GpuUniforms.setIntUniform(program, "uStormShaftReturns", enabled && !shaftReturns.isEmpty() ? 1 : 0);
         if (!enabled) return;
         GpuUniforms.setIntUniform(program, "uStormGeodeReport", report && capturing ? 1 : 0);
         GpuBindings.texture(SAMPLER_STORM_GEODE, GL31.GL_TEXTURE_BUFFER, texture);
@@ -361,6 +413,9 @@ public final class StormGeodeClient {
         identity = null;
         Arrays.fill(sites, null);
         fragments.clear();
+        for (int member : shaftReturns.keySet()) returnUploads.set(member);
+        shaftReturns.clear();
+        nativeReturns.clear();
         slots = 0;
         dirty = true;
         capturing = false;

@@ -1047,6 +1047,7 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
         float operation = switch (motion.presence()) {
             case com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion.REMOVE -> -1;
             case com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion.RESTORE -> 2;
+            case com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion.IMPULSE -> 3;
             default -> motion.teleport() ? 1 : 0;
         };
         correctionTmp.put((float) velocity.x).put((float) velocity.y).put((float) velocity.z).put(operation);

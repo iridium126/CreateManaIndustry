@@ -31,11 +31,11 @@ public final class StormHexContext {
     public static StormMemberProxy resolve(ServerLevel level, UUID uuid) {
         var env = environment();
         if (env != null && env.getWorld() != level) return null;
-        return StormMemberProxy.resolve(level, env == null ? null : source(env), uuid);
+        return StormMemberProxy.resolveSpell(level, env == null ? null : source(env), uuid);
     }
 
     public static StormMemberProxy inRange(CastingEnvironment env, StormMemberProxy member) {
-        var current = StormMemberProxy.resolve(env.getWorld(), source(env), member.getUUID());
+        var current = StormMemberProxy.resolveSpell(env.getWorld(), source(env), member.getUUID());
         return current != null && env.isEntityInRange(current) ? current : null;
     }
 }
