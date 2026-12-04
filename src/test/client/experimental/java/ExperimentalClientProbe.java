@@ -106,10 +106,6 @@ public final class ExperimentalClientProbe {
         switch (diagnosticStep) {
             case 0 -> {
                 check(!capture.busy() && !GpuTimingObserver.active(), "idle diagnostic state");
-                if (Boolean.getBoolean("cmi.testDiagnosticShaderPack")) {
-                    top.leonx.irisveil.compat.iris.BeforeDeferredWorldRenderers.INSTANCE
-                            .register("cmi-test-diagnostic-callback", () -> true);
-                }
                 minecraft.setScreen(null);
                 minecraft.setWindowActive(true);
                 captureStarted = System.currentTimeMillis();
@@ -182,7 +178,7 @@ public final class ExperimentalClientProbe {
                 String content = Files.readString(stages);
                 if (!content.contains("world.section.")) continue;
                 if (Boolean.getBoolean("cmi.testDiagnosticShaderPack")
-                        && (!content.contains("iris.translucents.begin") || !content.contains("irisveil.before-deferred.callbacks"))) continue;
+                        && (!content.contains("iris.translucents.begin"))) continue;
                 return true;
             }
             return false;

@@ -87,7 +87,7 @@ public final class ParticleDiagnostics {
                 measurementContext();
         var level=net.minecraft.client.Minecraft.getInstance().level;
         nextContext+="; world="+(level==null?"none":level.dimension().location());
-        if(captureContext(nextContext,lastFrame,level)&&com.iridium126.createmanaindustry.CreateManaIndustry.IRISVEIL_ACTIVE)
+        if(captureContext(nextContext,lastFrame,level)&&com.iridium126.createmanaindustry.CreateManaIndustry.IRIS_ACTIVE)
             com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook.restartMeasurementWindow();
     }
     boolean captureContext(String nextContext,long frame,Object world){
@@ -115,14 +115,14 @@ public final class ParticleDiagnostics {
                     optionSummary=values.size()+" options / "+java.util.HexFormat.of().formatHex(digest.digest(values.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8))).substring(0,12);
                 }catch(java.security.NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}
             }
-            if(com.iridium126.createmanaindustry.CreateManaIndustry.IRISVEIL_ACTIVE)
+            if(com.iridium126.createmanaindustry.CreateManaIndustry.IRIS_ACTIVE)
                 com.iridium126.createmanaindustry.client.particles.shaderpack.ParticleProfileSnapshot.write(session,active);
         }
         return "pack="+net.irisshaders.iris.Iris.getCurrentPackName()+"; source="+session.inventory().digest().substring(0,12)+"; options="+optionSummary+"; session="+session.pipelineRevision();
     }
     /** Explicit opt-in export, tied to the current owning pack session. */
     public String exportActiveProfileContext(){
-        if(!com.iridium126.createmanaindustry.CreateManaIndustry.IRIS_ACTIVE||!com.iridium126.createmanaindustry.CreateManaIndustry.IRISVEIL_ACTIVE)return "none";
+        if(!com.iridium126.createmanaindustry.CreateManaIndustry.IRIS_ACTIVE)return "none";
         var path=com.iridium126.createmanaindustry.client.particles.shaderpack.ParticleProfileSnapshot.write(com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession.current(),net.irisshaders.iris.Iris.getPipelineManager().getPipelineNullable());return path==null?"unavailable":path.toString();
     }
     /** Active pipeline identity for opt-in whole-frame captures; optional Iris remains guarded. */

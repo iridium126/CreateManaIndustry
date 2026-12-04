@@ -1,4 +1,4 @@
-package com.iridium126.createmanaindustry.mixin.irisveil;
+package com.iridium126.createmanaindustry.mixin.iris;
 
 import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook;
@@ -29,10 +29,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * pattern iris-flw-compat applies to its own stream via this mixin family.
  * Player-only packs (entities off, player on) deliberately stay shadow-free:
  * particles are entities, not the player.
- *
- * <p>The IrisVeil group requires both Iris and IrisVeil. The runtime IRISVEIL_ACTIVE check
- * mirrors {@code IrisModelPhaseMixin}: the hook class's irisveil
- * imports must never be resolved when the mod is absent.
+
  */
 @Mixin(value = ShadowRenderer.class, remap = false)
 abstract class MixinIrisShadowRenderer {
@@ -48,7 +45,7 @@ abstract class MixinIrisShadowRenderer {
                     target = "Lnet/minecraft/util/profiling/ProfilerFiller;popPush(Ljava/lang/String;)V",
                     args = "ldc=draw entities"))
     private void createmanaindustry$drawShadowModels(LevelRendererAccessor renderer,Camera camera,CallbackInfo ci) {
-        if (!CreateManaIndustry.IRISVEIL_ACTIVE)
+        if (!CreateManaIndustry.IRIS_ACTIVE)
             return;
         if (!this.shouldRenderEntities)
             return; // pack disabled entity shadows: native allays cast none either

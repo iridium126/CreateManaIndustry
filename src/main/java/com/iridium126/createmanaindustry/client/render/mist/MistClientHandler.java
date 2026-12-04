@@ -6,18 +6,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.CMIFluids;
 import com.iridium126.createmanaindustry.infrastructure.config.ClientConfig;
 import com.iridium126.createmanaindustry.content.fluids.mist.MistSync;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.math.Axis;
 
-import foundry.veil.api.client.render.VeilRenderSystem;
-import foundry.veil.api.client.render.post.PostPipeline;
-import foundry.veil.api.client.render.shader.program.UniformAccess;
-import foundry.veil.api.event.VeilRenderLevelStageEvent;
-import foundry.veil.platform.VeilEventPlatform;
+import com.iridium126.createmanaindustry.client.render.shaderpack.WorldEffectProgram;
+import com.iridium126.createmanaindustry.client.render.shaderpack.ScreenEffectBounds;
+import org.joml.Matrix4fc;
+import org.joml.Vector4f;
+import net.minecraft.world.level.LightLayer;
+import java.util.Arrays;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.BlockPos;
@@ -35,19 +35,18 @@ import com.iridium126.createmanaindustry.client.render.shaderpack.IrisShadowText
 
 /**
  * Client-side handler that collects active Kinetic Atomizer positions and
- * passes them as uniforms to the Veil mist volumetric shader.
+ * provides the animated source data to the world-effect renderer.
  * <p>
  * Active atomizers are tracked via a {@link ConcurrentHashMap} populated by
  * {@link #setActive(BlockPos, FluidStack)} which should be called from the
  * atomizer block entity's client-side sync handler.
  * <p>
- * Call {@link #init()} once during client setup to register the Veil
- * post-processing listener.
+ * Call {@link #init()} once during client setup.
  */
 public final class MistClientHandler {
 
-    private static final ResourceLocation PIPELINE_ID = CreateManaIndustry.modLoc("mist");
     private static final int MAX_ATOMIZERS = 32;
+    private static final net.minecraft.core.Direction[] LIGHT_DIRECTIONS = net.minecraft.core.Direction.values();
     /** Radius units per render frame during appear/disappear/change transitions. */
     private static final float RADIUS_LERP_SPEED = 0.5f;
     /** Below this radius a source is considered vanished and not mergeable. */
@@ -86,20 +85,27 @@ public final class MistClientHandler {
     // One RGBA entry per distinct fluid present among the packed sources:
     // r, g, b plus the glow emission (light level derived, mistGlowStrength scaled).
     private static final float[] paletteData = new float[MAX_ATOMIZERS * 4];
+    private static final float[] sourceLight = new float[MAX_ATOMIZERS * 2];
+    private static final Vector4f projectedCorner = new Vector4f();
+    private static int[] tileMasks = new int[0];
+    private static long lightTick = Long.MIN_VALUE;
     private static int atomizerCount = 0;
     private static int paletteCount = 0;
     private static boolean initialized = false;
     private static boolean dirty = true;
-    private static boolean pipelineActive = false;
 
     /** Cache of extracted fluid texture colors, keyed by still texture ResourceLocation. */
     private static final Map<ResourceLocation, float[]> fluidColorCache = new HashMap<>();
 
     private MistClientHandler() {}
 
+    public static void refreshPalette() {
+        fluidColorCache.clear();
+        dirty = true;
+    }
+
     /**
-     * Registers the Veil post-processing listener. Safe to call multiple times.
-     * Must be called on the client after Veil has initialized.
+     * Registers synchronization and the world-effect pass.
      */
     public static void init() {
         if (initialized)
@@ -111,22 +117,7 @@ public final class MistClientHandler {
         MistSync.registerSyncCallback(data ->
                 MistClientHandler.setActive(data.pos(), data.fluid(), data.radius()));
 
-        // Listen for Veil post-processing to inject uniforms
-        VeilEventPlatform.INSTANCE.preVeilPostProcessing(MistClientHandler::onPrePostProcessing);
-
-        // Iris shaderpack path: render mist into the iris gbuffer via the
-        // iris-veil-compat world render hook, and reconcile the vanilla post
-        // pipeline every frame so the two paths never run simultaneously.
-        // AFTER_LEVEL fires every frame even when Iris has taken over the
-        // world rendering, covering the gap where the hook is silent.
         MistIrisHook.init();
-        if (CreateManaIndustry.IRIS_ACTIVE) {
-            VeilEventPlatform.INSTANCE.onVeilRenderLevelStage((stage, levelRenderer, bufferSource,
-                    matrixStack, frustumMatrix, projectionMatrix, renderTick, deltaTracker, camera, frustum) -> {
-                if (stage == VeilRenderLevelStageEvent.Stage.AFTER_LEVEL)
-                    syncMistPipeline();
-            });
-        }
     }
 
     /**
@@ -135,6 +126,16 @@ public final class MistClientHandler {
      * displayed radius reaches zero.
      */
     public static void setActive(BlockPos pos, FluidStack fluid, int radius) {
+        var minecraft = Minecraft.getInstance();
+        if (!minecraft.isSameThread()) {
+            var level = minecraft.level;
+            var copy = fluid.copy();
+            var source = pos.immutable();
+            minecraft.execute(() -> {
+                if (minecraft.level == level) setActive(source, copy, radius);
+            });
+            return;
+        }
         if (fluid.isEmpty()) {
             // Start fade-out instead of immediate removal
             MistSourceData existing = activeSources.get(pos);
@@ -160,15 +161,6 @@ public final class MistClientHandler {
         }
         dirty = true;
 
-        // Pipeline activation is reconciled in syncMistPipeline() (invariant:
-        // post pipeline active iff mist present AND the iris path is not on).
-        // Dispatch to the render thread: in single-player the integrated server
-        // thread can reach this via MistSync's shared callback list, and Veil
-        // must only be touched from the render thread.
-        if (Minecraft.getInstance().isSameThread())
-            syncMistPipeline();
-        else
-            Minecraft.getInstance().execute(MistClientHandler::syncMistPipeline);
     }
 
     /**
@@ -179,10 +171,9 @@ public final class MistClientHandler {
     public static void clearAll() {
         activeSources.clear();
         dirty = true;
+        lightTick = Long.MIN_VALUE;
         atomizerCount = 0;
         paletteCount = 0;
-        pipelineActive = false;
-        syncMistPipeline();
     }
 
     // --- animation ------------------------------------------------------------
@@ -191,7 +182,7 @@ public final class MistClientHandler {
      * Advances all radius animations by one frame. Removes fully-faded sources
      * and cleans up the pipeline when no sources remain.
      * <p>
-     * Called every render frame from {@link #onPrePostProcessing}.
+     * Called by the main-view world-effect pass.
      *
      * @return true while any source is still animating (triggers a repack)
      */
@@ -218,36 +209,20 @@ public final class MistClientHandler {
             }
         }
 
-        // Pipeline cleanup is reconciled in syncMistPipeline()
-        syncMistPipeline();
-
         return anyAnimating;
     }
 
-    // --- Veil event callbacks ---
-
-    private static void onPrePostProcessing(ResourceLocation name, PostPipeline pipeline,
-            PostPipeline.Context context) {
-        if (!PIPELINE_ID.equals(name))
-            return;
-
-        tickMist();
-        applyMistUniforms(pipeline);
-    }
-
-    /**
-     * Advances animations, repacks data if needed and refreshes absorption.
-     * Called exactly once per render frame by whichever render path is active
-     * (the Veil post-processing event, or the iris gbuffer hook).
-     */
+    /** Updates animations and camera-dependent absorption once per main-view frame. */
     static void tickMist() {
         boolean animating = updateAnimations();
         if (dirty || animating) {
+            lightTick = Long.MIN_VALUE;
             packAtomizerData();
             dirty = false;
         }
         // Camera-dependent per-source absorption — refresh every frame
         updateAbsorptionScales();
+        updateSourceLight();
     }
 
     /** True while any mist source is present (fade-outs included). */
@@ -255,33 +230,14 @@ public final class MistClientHandler {
         return !activeSources.isEmpty();
     }
 
-    /**
-     * Reconciles the Veil post pipeline against the current render path.
-     * Invariant: the post pipeline is active iff mist is present AND the iris
-     * shaderpack hook is not taking over. Called from {@link #setActive},
-     * {@link #updateAnimations()}, the AFTER_LEVEL stage event and the iris
-     * hook's shouldRender — all idempotent.
-     */
-    static void syncMistPipeline() {
-        boolean want = isMistActive() && !MistIrisHook.isActivePath();
-        if (want == pipelineActive)
-            return;
-        pipelineActive = want;
-        var manager = VeilRenderSystem.renderer().getPostProcessingManager();
-        if (want)
-            manager.add(PIPELINE_ID);
-        else
-            manager.remove(PIPELINE_ID);
-    }
-
-    /**
-     * Injects all mist uniforms into the given shader program or post pipeline
-     * (both implement {@link UniformAccess}). Shared by the vanilla Veil post
-     * path and the iris gbuffer hook. The debug visualization only exists in the
-     * iris mist program; the vanilla shader has no shadow sampling, so its
-     * {@code getUniform} returns null and the toggle is ignored there.
-     */
-    static void applyMistUniforms(UniformAccess shader) {
+    static void applyMistUniforms(WorldEffectProgram shader) {
+        shader.getUniform("CmiMistLight").setFloats(sourceLight);
+        shader.getUniform("CmiMistLocalLight").setInt(1);
+        var level = Minecraft.getInstance().level;
+        shader.getUniform("CmiMistTime").setFloat(level == null ? 0 : (level.getGameTime() % 24000
+                + Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(true)) / 24000.0f);
+        shader.getUniform("CmiMistDaylight").setFloat(level != null && level.dimensionType().hasSkyLight()
+                ? 1.0f - level.getRainLevel(1) * 0.55f : 0.0f);
         var countUniform = shader.getUniform("AtomizerCount");
         if (countUniform != null)
             countUniform.setInt(atomizerCount);
@@ -292,7 +248,7 @@ public final class MistClientHandler {
 
         var paletteUniform = shader.getUniform("MistPalette");
         if (paletteUniform != null)
-            paletteUniform.setFloats(paletteData);
+            paletteUniform.setColors(paletteData);
 
         var paletteCountUniform = shader.getUniform("PaletteCount");
         if (paletteCountUniform != null)
@@ -344,6 +300,64 @@ public final class MistClientHandler {
         celestial.rotate(Axis.ZP.rotationDegrees(IrisShadowTextures.getSunPathRotation()));
         celestial.rotate(Axis.XP.rotationDegrees(skyAngle * 360.0F));
         return celestial.transformDirection(0.0F, 1.0F, 0.0F, new Vector3f()).normalize();
+    }
+
+    private static void updateSourceLight() {
+        var level = Minecraft.getInstance().level;
+        if(level == null || lightTick == level.getGameTime() / 4) return;
+        lightTick = level.getGameTime() / 4;
+        var sample=new BlockPos.MutableBlockPos();
+        for(int i=0;i<atomizerCount;i++){
+            int offset = i * 6;
+            int x=net.minecraft.util.Mth.floor(atomizerData[offset]);
+            int y=net.minecraft.util.Mth.floor(atomizerData[offset+1]);
+            int z=net.minecraft.util.Mth.floor(atomizerData[offset+2]);
+            // Sample the air immediately around the nozzle, avoiding the solid emitter block.
+            int sky = 0, block = 0;
+            for(var direction : LIGHT_DIRECTIONS){
+                sample.set(x+direction.getStepX(),y+direction.getStepY(),z+direction.getStepZ());
+                sky += level.getBrightness(LightLayer.SKY,sample);
+                block += level.getBrightness(LightLayer.BLOCK,sample);
+            }
+            sourceLight[2*i] = sky / 90.0f;
+            sourceLight[2*i+1] = block / 90.0f;
+        }
+    }
+
+    public record Coverage(ScreenEffectBounds.Rect bounds, int[] masks, int columns, int rows, boolean half) {}
+
+    /** CPU binning touches at most 32 conservative projected boxes. One bit represents one source. */
+    public static Coverage coverage(Matrix4fc clip, Vec3 camera, int width, int height) {
+        int columns = (width + 15) / 16, rows = (height + 15) / 16;
+        if(tileMasks.length != columns*rows)tileMasks=new int[columns*rows];
+        else Arrays.fill(tileMasks,0);
+        ScreenEffectBounds.Rect bounds=null;
+        boolean crowded=false;
+        for(int i=0;i<atomizerCount;i++){
+            int o=i*6;
+            double inv=atomizerData[o+3];
+            if(inv <= 0)continue;
+            double radius=1/Math.sqrt(inv);
+            double x=atomizerData[o]-camera.x,y=atomizerData[o+1]-camera.y,z=atomizerData[o+2]-camera.z;
+            double extent=64+radius;
+            if(x*x+y*y+z*z>extent*extent)continue;
+            var rect=ScreenEffectBounds.project(clip,projectedCorner,width,height,
+                    x-radius,y-radius,z-radius,x+radius,y+radius,z+radius);
+            if(rect==null)continue;
+            rect=rect.pad(4,width,height);
+            bounds=bounds==null?rect:bounds.union(rect);
+            for(int row=rect.y0()/16;row<=(rect.y1()-1)/16;row++){
+                for(int col=rect.x0()/16;col<=(rect.x1()-1)/16;col++){
+                    int index=row*columns+col;
+                    tileMasks[index]|=1<<i;
+                    crowded|=Integer.bitCount(tileMasks[index])>=8;
+                }
+            }
+        }
+        if(bounds==null)return null;
+        int covered=0;
+        for(int mask:tileMasks)if(mask!=0)covered++;
+        return new Coverage(bounds,tileMasks,columns,rows,crowded || 4L*covered>=tileMasks.length);
     }
 
     private static void packAtomizerData() {

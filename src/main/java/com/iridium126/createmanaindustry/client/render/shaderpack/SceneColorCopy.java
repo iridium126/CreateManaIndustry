@@ -5,7 +5,8 @@ import org.lwjgl.opengl.*;
 /** Owned color snapshot. Raw GL only, so the actual copy can be exercised without a Minecraft client. */
 public final class SceneColorCopy implements AutoCloseable {
     private int texture,width,height;
-    public int capture(int w,int h){
+    public int capture(int w,int h){return capture(w,h,new ScreenEffectBounds.Rect(0,0,w,h));}
+    public int capture(int w,int h,ScreenEffectBounds.Rect region){
         if(w<=0||h<=0)throw new IllegalArgumentException("Empty scene target");
         int draw=GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING),read=GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING),previousTexture=GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         if(draw==0)throw new IllegalStateException("Scene target must be a texture framebuffer");
@@ -17,7 +18,7 @@ public final class SceneColorCopy implements AutoCloseable {
                 GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_MIN_FILTER,GL11.GL_LINEAR);GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_MAG_FILTER,GL11.GL_LINEAR);
                 GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_WRAP_S,GL12.GL_CLAMP_TO_EDGE);GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_WRAP_T,GL12.GL_CLAMP_TO_EDGE);
             }
-            GL11.glReadBuffer(GL30.GL_COLOR_ATTACHMENT0);GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D,0,0,0,0,0,w,h);return texture;
+            GL11.glReadBuffer(GL30.GL_COLOR_ATTACHMENT0);GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D,0,region.x0(),region.y0(),region.x0(),region.y0(),region.width(),region.height());return texture;
         }finally{GL11.glReadBuffer(readBuffer);GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER,read);GL11.glBindTexture(GL11.GL_TEXTURE_2D,previousTexture);}
     }
     public void close(){if(texture!=0)GL11.glDeleteTextures(texture);texture=width=height=0;}

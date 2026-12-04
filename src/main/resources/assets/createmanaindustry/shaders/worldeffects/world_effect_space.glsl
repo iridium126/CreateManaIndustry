@@ -1,4 +1,4 @@
-// Explicit main-camera inputs. World effects must not bind/unbind Veil's global shader-block registry.
+// Explicit main-camera inputs for the world-effect passes.
 struct CmiWorldCameraData { mat4 IProjMat; mat4 IViewMat; vec3 CameraPosition; };
 uniform CmiWorldCameraData CmiWorldCamera;
 // Transfer used by the verified native scene buffer, before the pack's own

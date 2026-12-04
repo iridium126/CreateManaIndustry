@@ -29,8 +29,8 @@ import java.io.IOException;
 import java.util.regex.Pattern;
 import net.irisshaders.iris.vertices.IrisVertexFormats;
 import net.minecraft.client.renderer.ShaderInstance;
-import top.leonx.irisveil.accessors.IrisRenderingPipelineAccessor;
-import top.leonx.irisveil.accessors.ProgramSourceAccessor;
+import com.iridium126.createmanaindustry.accessor.CMIPackageIrisPipeline;
+import com.iridium126.createmanaindustry.accessor.CMIIrisProgramProperties;
 
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
@@ -92,8 +92,7 @@ import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
  * {@code ShaderInstance.MODEL_VIEW_MATRIX}, letting vanilla {@code apply()}
  * run to completion exactly as for native programs.</p>
  *
- * <p>All iris-veil-compat type references in this class require the mod to be
- * loaded -- instantiate only under {@link CreateManaIndustry#IRISVEIL_ACTIVE}.</p>
+ * <p>Used from the Iris-only rendering boundary.</p>
  */
 public final class ShaderPackProgramCompiler {
 
@@ -240,8 +239,8 @@ public final class ShaderPackProgramCompiler {
         if (this.onRebuild != null)
             this.onRebuild.run(); // old program ids are gone from here on
         try {
-            var accessor = (IrisRenderingPipelineAccessor) pipeline;
-            ProgramSet programSet = accessor.getProgramSet();
+            var accessor = (CMIPackageIrisPipeline) pipeline;
+            ProgramSet programSet = accessor.cmi$packageProgramSet();
             entityContext=ModelEntityContext.resolve(programSet.getPack().getIdMap());
 
             var resolver = new ProgramFallbackResolver(programSet);
@@ -313,7 +312,7 @@ public final class ShaderPackProgramCompiler {
             CreateManaIndustry.LOGGER.info(CMILog.PARTICLES + "pack entity merge: hurt overlay via {}",
                     overlayExact ? "pack entityColor chain (exact)" : "vertex tint approximation");
 
-            var properties = ((ProgramSourceAccessor) refProgram).getShaderProperties();
+            var properties = ((CMIIrisProgramProperties) programSet).cmi$shaderProperties();
 
             var inheritedAlpha = refProgram.getDirectives().getAlphaTestOverride()
                     .map(String::valueOf)
@@ -557,7 +556,7 @@ public final class ShaderPackProgramCompiler {
      * NOT part of {@link #fail}'s sticky semantics: a down shadow track never
      * degrades the gbuffer pair -- particles simply cast no shadows.
      */
-    private void compileShadow(IrisRenderingPipelineAccessor accessor, ProgramSet programSet,
+    private void compileShadow(CMIPackageIrisPipeline accessor, ProgramSet programSet,
                                net.irisshaders.iris.shaderpack.properties.ShaderProperties properties,
                                ProgramFallbackResolver resolver) {
         this.shadowShader = null;
@@ -604,7 +603,7 @@ public final class ShaderPackProgramCompiler {
             AlphaTest shadowFallback = shadowVariant == ProgramId.ShadowEntities
                     ? FALLBACK_ALPHA_TEST_SHADOW_ENTITIES : FALLBACK_ALPHA_TEST_SHADOW_PLAIN;
             try (var reservation = IrisSamplerReservation.open(MERGED_SAMPLER_UNIT_BASE, MERGED_SAMPLER_UNIT_COUNT)) {
-                this.shadowShader = accessor.invokeCreateShadowShader(SHADOW_SHADER_NAME, source, shadowVariant,
+                this.shadowShader = accessor.cmi$createPackageShadowShader(SHADOW_SHADER_NAME, source, shadowVariant,
                         shadowFallback, IrisVertexFormats.TERRAIN, false, false, false, false);
             }
             if (this.shadowShader == null)
@@ -638,7 +637,7 @@ public final class ShaderPackProgramCompiler {
      * private createShader. {@code directives} must be a PRIVATE copy whenever
      * {@code pinBlend != null} -- the shared original would flip BOTH programs.
      */
-    private ShaderInstance compileMerged(IrisRenderingPipelineAccessor accessor, ProgramSet programSet,
+    private ShaderInstance compileMerged(CMIPackageIrisPipeline accessor, ProgramSet programSet,
                                          net.irisshaders.iris.shaderpack.properties.ShaderProperties properties,
                                          ModelShaderOptimization.Stages stages, ProgramSource refProgram, String name,
                                          net.irisshaders.iris.shaderpack.properties.ProgramDirectives directives,
@@ -657,7 +656,7 @@ public final class ShaderPackProgramCompiler {
         }
         ShaderInstance shader;
         try (var reservation = IrisSamplerReservation.open(MERGED_SAMPLER_UNIT_BASE, MERGED_SAMPLER_UNIT_COUNT)) {
-            shader = accessor.invokeCreateShader(name, source, ProgramId.Entities,
+            shader = accessor.cmi$createPackageShader(name, source, ProgramId.Entities,
                     FALLBACK_ALPHA_TEST, IrisVertexFormats.TERRAIN, FogMode.OFF,
                     false, false, false, false, false);
         }

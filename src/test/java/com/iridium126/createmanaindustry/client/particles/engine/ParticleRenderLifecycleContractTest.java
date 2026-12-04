@@ -136,7 +136,7 @@ class ParticleRenderLifecycleContractTest {
             if(stage>=0&&insn instanceof MethodInsnNode call&&call.owner.equals("net/neoforged/neoforge/client/ClientHooks")&&call.name.equals("dispatchRenderStage")){dispatch=i;break;}
         }
         assertTrue(world>=0&&stage>world&&dispatch>stage,"Late material draws run after LevelRenderer returns");
-        var mixin=read("com/iridium126/createmanaindustry/mixin/iris/ParticleLevelFrameMixin");
+        var mixin=read("com/iridium126/createmanaindustry/mixin/render/ParticleLevelFrameMixin");
         var scope=method(mixin,"cmi$particleRenderScope");var annotations=new ArrayList<AnnotationNode>();
         if(scope.visibleAnnotations!=null)annotations.addAll(scope.visibleAnnotations);
         if(scope.invisibleAnnotations!=null)annotations.addAll(scope.invisibleAnnotations);

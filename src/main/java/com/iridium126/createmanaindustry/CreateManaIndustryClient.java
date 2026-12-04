@@ -143,22 +143,11 @@ public class CreateManaIndustryClient {
                 return Boolean.TRUE;
             });
 
-        // Register the Veil post-processing uniform injection listeners.
-        // The mist pipeline is added/removed on demand when atomizers activate —
-        // see MistClientHandler.setActive(). The Veil pipeline and the iris
-        // gbuffer hooks are initialised inside the handler's init().
-        if (CreateManaIndustry.VEIL_ACTIVE) {
-            ClientboundMistSyncPacket.installClientHandler(packet ->
-                    MistClientHandler.setActive(packet.pos(), packet.fluid(), packet.radius()));
-            MistClientHandler.init();
-        }
-        if (CreateManaIndustry.IRISVEIL_ACTIVE && CreateManaIndustry.VEIL_ACTIVE)
-            com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactIrisHook.init();
-
-        // The shader-pack MODEL-particle path needs no client init here: the
-        // pack entity merge is reached through its renderLevel mixin, which
-        // checks IRISVEIL_ACTIVE before touching irisveil-typed classes, and a
-        // merge failure simply falls back to the engine's plain AFTER_LEVEL path.
+        ClientboundMistSyncPacket.installClientHandler(packet ->
+                MistClientHandler.setActive(packet.pos(), packet.fluid(), packet.radius()));
+        MistClientHandler.init();
+        com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactIrisHook.init();
+        com.iridium126.createmanaindustry.client.allaystorm.visual.StormVisualProbe.init();
 
         if (CreateManaIndustry.HEX_ACTIVE && CreateManaIndustry.TRICKSTER_ACTIVE)
             com.iridium126.createmanaindustry.client.greattrick.GreatTrickClient.register();
@@ -349,9 +338,7 @@ public class CreateManaIndustryClient {
             }
             com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactRuntime.INSTANCE.unload(clientLevel);
             BlockParticleEmitterClient.clear();
-            if (CreateManaIndustry.VEIL_ACTIVE) {
-                MistClientHandler.clearAll();
-            }
+            MistClientHandler.clearAll();
             // Allay-dimension streamed cubes die with the level (dimension
             // switch or logout); the server restarts the stream on re-entry.
             com.iridium126.createmanaindustry.client.dimension.AllvrClientCubeCache.clear();
@@ -360,7 +347,6 @@ public class CreateManaIndustryClient {
             com.iridium126.createmanaindustry.client.dimension.lod.voxy.AllvrVoxyClientIngest.clear();
             // and the Sodium-side section registrations with them
             com.iridium126.createmanaindustry.client.dimension.render.sodium.AllvrSodiumBridge.clear();
-            // The particle engine is self-hosted GL — reset regardless of Veil.
             // The reset must be SYNCHRONOUS here (NeoForge posts Unload inside
             // setLevel, BEFORE the dimension loading screen): the old queued
             // clear() was only drained at the new level's first compute frame,

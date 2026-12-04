@@ -1,3 +1,4 @@
+#version 450 core
 // Iris gbuffer variant of mist_volumetric.
 //
 // NOTE for comment writers: never start a comment word with the hash symbol
@@ -12,7 +13,7 @@
 // vanilla post pipeline after a shaderpack switch (red screen). Keeping a
 // dedicated program isolates all hook-side state.
 
-#include createmanaindustry:world_effect_space
+#pragma cmi_include world_effect_space.glsl
 
 uniform sampler2D DiffuseSampler0;
 uniform sampler2D DiffuseDepthSampler;
@@ -26,6 +27,16 @@ uniform float MistOpacity;
 uniform float MistDensity;
 uniform float MistStepScale;
 uniform vec3 SunDirection;
+uniform float CmiMistLight[64];
+uniform int CmiMistLocalLight;
+uniform float CmiMistDaylight = 1.0;
+uniform float CmiMistTime;
+uniform float CmiMistEmissionScale = 1.0;
+uniform usamplerBuffer CmiMistTiles;
+uniform sampler2D CmiMistHalfVolume;
+uniform sampler2D CmiMistHalfDepth;
+uniform ivec2 CmiMistExtent;
+uniform int CmiMistPass; // 0 direct, 1 integrate half size, 2 resolve and refine depth edges
 
 // Tyndall effect — sun occlusion from the iris shadow map. Bound by
 // MistIrisHook to shadowtex0 (the pack's directional-sun depth map).
@@ -85,11 +96,10 @@ uniform vec4 ExposureParams;
 uniform int DebugShadowVisualization;
 
 in vec2 texCoord;
-out vec4 fragColor;
+layout(location = 0) out vec4 fragColor;
+layout(location = 1) out float CmiMistDepth;
 
 #define MAX_STEPS 32
-#define MIN_STEPS 8
-#define STEP_GROWTH 0.15
 #define NOISE_SCALE 0.25
 #define PI 3.14159265359
 #define ISOTROPIC_PHASE (0.25 / PI)
@@ -138,7 +148,7 @@ float fbm(vec3 p) {
 float henyey_greenstein_phase(float nu, float g) {
     float gg = g * g;
     float denom = 1.0 + gg - 2.0 * g * nu;
-    return (ISOTROPIC_PHASE - ISOTROPIC_PHASE * gg) / (denom * sqrt(denom));
+    return (ISOTROPIC_PHASE - ISOTROPIC_PHASE * gg) * inversesqrt(denom) / denom;
 }
 
 // ---------------------------------------------------------------------------
@@ -253,6 +263,7 @@ vec3 sampleSunTransmission(vec3 worldPos) {
         return vec3(1.0);
     ivec2 texel = ivec2(clamp(shadowScreen.xy * ShadowMapResolution,
             0.0, ShadowMapResolution - 1.0));
+    if (ColoredShadows == 3) return vec3(step(shadowScreen.z, texelFetch(ShadowMap1, texel, 0).x));
     float depth = texelFetch(ShadowMap0, texel, 0).x;
     float lit = step(shadowScreen.z, depth);
     if (lit > 0.5 || ColoredShadows == 0 || ShadowMap1Bound == 0)
@@ -264,6 +275,7 @@ vec3 sampleSunTransmission(vec3 worldPos) {
     if (step(shadowScreen.z, opaqueDepth) < 0.5)
         return vec3(0.0); // blocked by opaque geometry — fully shadowed
     vec4 tint = texture(ShadowColor0, shadowScreen.xy);
+    if (ColoredShadows == 2) return tint.a < 1.0 ? pow(max(tint.rgb, vec3(0.0)), vec3(2.2)) : vec3(0.0);
     if (tint.a >= 0.9)
         return vec3(0.0); // the pack treats near-opaque alpha as blocking
     return normalize(tint.rgb + 0.0001);
@@ -273,213 +285,187 @@ vec3 sampleSunTransmission(vec3 worldPos) {
 // Mist concentration at a world-space position (our custom model)
 // ---------------------------------------------------------------------------
 
-/**
- * Returns vec2(concentration, index) where index is the source that has
- * the maximum concentration at the given world position. If no source
- * contributes, returns vec2(0.0, -1.0).
- */
-vec2 getConcentrationAndIdx(vec3 worldPos) {
-    // Sqrt-free dominant selection: conc = 1 - d/r is monotonically ordered by
-    // d^2 / r^2, so the winner is the source minimizing d^2 / r^2, and only the
-    // winner needs a single sqrt at the end (keeps the per-step cost flat when
-    // the source count grows).
-    float best = 1e9;
-    float maxIdx = -1.0;
-    for (int i = 0; i < AtomizerCount; i++) {
-        vec4 atomizer = vec4(
-            AtomizerData[i * 6],
-            AtomizerData[i * 6 + 1],
-            AtomizerData[i * 6 + 2],
-            AtomizerData[i * 6 + 3]
-        );
-        float invR2 = atomizer.w;
-        if (invR2 <= 0.0) // vanished source
-            continue;
-        float dx = worldPos.x - atomizer.x;
-        float dy = worldPos.y - atomizer.y;
-        float dz = worldPos.z - atomizer.z;
-        float t = (dx * dx + dy * dy + dz * dz) * invR2; // d2/r2, multiply instead of divide
-        if (t > 1.0) // outside the radius — contributes nothing
-            continue;
-        if (t < best) {
-            best = t;
-            maxIdx = float(i);
-        }
-    }
-    if (maxIdx < 0.0)
-        return vec2(0.0, -1.0);
-    return vec2(1.0 - sqrt(best), maxIdx);
+uint sourceMask(vec2 uv) {
+    if (CmiMistExtent.x == 0)
+        return AtomizerCount >= 32 ? 0xffffffffu : (1u << uint(AtomizerCount)) - 1u;
+    ivec2 pixel = clamp(ivec2(uv * vec2(CmiMistExtent)), ivec2(0), CmiMistExtent - 1);
+    ivec2 tile = pixel / 16;
+    return texelFetch(CmiMistTiles, tile.y * ((CmiMistExtent.x + 15) / 16) + tile.x).r;
 }
 
-// ---------------------------------------------------------------------------
-// Main
-// ---------------------------------------------------------------------------
+float linearDepth(float depth) {
+    if (depth >= 1.0) return 64.0;
+    vec4 view = CmiWorldCamera.IProjMat * vec4(0.0, 0.0, depth * 2.0 - 1.0, 1.0);
+    return min(abs(view.z / view.w), 64.0);
+}
+
+struct MistMaterial {
+    vec3 color;
+    float concentration;
+    float absorption;
+    float emission;
+    vec2 localLight;
+};
+
+MistMaterial materialAt(int index, float distanceSquared) {
+    int offset = 6 * index;
+    int palette = clamp(int(AtomizerData[offset + 4] + 0.5), 0, max(PaletteCount - 1, 0));
+    float concentration = 1.0 - sqrt(distanceSquared);
+    vec4 material = MistPalette[palette];
+    vec2 light = vec2(1.0, 0.0);
+    if (CmiMistLocalLight != 0) light = vec2(CmiMistLight[index * 2], CmiMistLight[index * 2 + 1]);
+    return MistMaterial(material.rgb, concentration, AtomizerData[offset + 5], material.a, light);
+}
+
+vec4 integrateMist(vec2 uv, float sceneDepth, uint tiles) {
+    vec3 camera = CmiWorldCamera.CameraPosition;
+    vec3 end = sceneDepth >= 1.0 ? viewDirFromUv(uv) * 48.0 : screenToWorldSpace(uv, sceneDepth).xyz - camera;
+    float distance = length(end);
+    if (distance < 1e-4) return vec4(0.0);
+    vec3 ray = end / distance;
+    float limit = min(distance, 64.0);
+    float nearT = limit;
+    float farT = 0.0;
+    uint candidates = 0u;
+    for (uint bits = tiles; bits != 0u; bits &= bits - 1u) {
+        int index = findLSB(bits);
+        int o = index * 6;
+        float inverseRadiusSquared = AtomizerData[o + 3];
+        if (inverseRadiusSquared <= 0.0) continue;
+        vec3 offset = vec3(AtomizerData[o], AtomizerData[o + 1], AtomizerData[o + 2]) - camera;
+        float centerT = dot(offset, ray);
+        float perpendicular2 = max(0.0, dot(offset, offset) - centerT * centerT);
+        float span2 = 1.0 / inverseRadiusSquared - perpendicular2;
+        if (span2 <= 0.0) continue;
+        float span = sqrt(span2);
+        float first = max(0.0, centerT - span);
+        float last = min(limit, centerT + span);
+        if (last <= first) continue;
+        nearT = min(nearT, first);
+        farT = max(farT, last);
+        candidates |= 1u << uint(index);
+    }
+    if (candidates == 0u) return vec4(0.0);
+
+    // Segment integrals stay stable when quality changes the step length.
+    int stepCount = clamp(int(ceil((farT - nearT) / max(0.32, MistStepScale * 2.7))), 3, MAX_STEPS);
+    float segmentLength = (farT - nearT) / float(stepCount);
+    vec2 pixel = CmiMistExtent.x > 0 ? uv * vec2(CmiMistExtent) : gl_FragCoord.xy;
+    float dither = mix(0.30, 0.70, hash1(vec3(floor(pixel), 0.0)));
+    float t = nearT + segmentLength * dither;
+    float viewToLight = dot(ray, SunDirection);
+    float phase = 0.78 * henyey_greenstein_phase(viewToLight, 0.57)
+                + 0.22 * henyey_greenstein_phase(viewToLight, -0.21);
+    float sun = smoothstep(-0.04, 0.085, SunDirection.y) * CmiMistDaylight;
+    vec3 sunlight = mix(vec3(1.0, 0.57, 0.29), vec3(1.0, 0.95, 0.88), smoothstep(0.04, 0.55, SunDirection.y));
+    vec3 radiance = vec3(0.0);
+    float transmission = 1.0;
+    vec3 visibility = vec3(1.0);
+    bool shadowSampled = false;
+    float cycle = CmiMistTime * (2.0 * PI);
+    vec3 wind = vec3(sin(cycle)*3.2, sin(cycle*2.0)*-0.95, (cos(cycle)-1.0)*2.0);
+
+    for (int stepIndex = 0; stepIndex < stepCount; stepIndex++, t += segmentLength) {
+        if (transmission < 0.01) break;
+        vec3 position = camera + ray * t;
+        vec2 best = vec2(1.0);
+        ivec2 index = ivec2(-1);
+        for (uint bits = candidates; bits != 0u; bits &= bits - 1u) {
+            int i = findLSB(bits);
+            int o = i * 6;
+            vec3 offset = position - vec3(AtomizerData[o], AtomizerData[o + 1], AtomizerData[o + 2]);
+            float d2 = dot(offset, offset) * AtomizerData[o + 3];
+            if (d2 < best.x) {
+                best = vec2(d2, best.x);
+                index = ivec2(i, index.x);
+            } else if (d2 < best.y) {
+                best.y = d2;
+                index.y = i;
+            }
+        }
+        if (index.x < 0) continue;
+        MistMaterial material = materialAt(index.x, best.x);
+        if (index.y >= 0) {
+            MistMaterial next = materialAt(index.y, best.y);
+            float w = 0.5 * (1.0 - smoothstep(0.0, 0.22, material.concentration - next.concentration));
+            material.color = mix(material.color, next.color, w);
+            material.absorption = mix(material.absorption, next.absorption, w);
+            material.emission = mix(material.emission, next.emission, w);
+            material.localLight = mix(material.localLight, next.localLight, w);
+        }
+        vec3 flow = position * NOISE_SCALE + wind;
+        float noise = fbm(flow);
+        float density = material.concentration * mix(0.53, 0.94, noise) * MistDensity;
+        float extinction = density * 0.5 * material.absorption;
+        float segmentT = exp(-extinction * segmentLength);
+        // Exact homogeneous integral, including the zero-extinction limit.
+        float integral = extinction > 1e-4 ? (1.0 - segmentT) / extinction : segmentLength;
+
+        if (ShadowMapBound != 0 && (sun > 0.001 || DebugShadowVisualization == 1)) {
+            if (!shadowSampled || (stepIndex & 1) == 0 || DebugShadowVisualization == 1) {
+                visibility = sampleSunTransmission(position);
+                shadowSampled = true;
+            }
+        }
+        float sky = material.localLight.x;
+        float block = material.localLight.y;
+        float ambient = 0.15 + 0.41 * sky + 0.40 * block;
+        // Native shadow maps already encode outdoor occlusion and translucent tint.
+        float direct = sun * (0.38 + phase * 3.1) * (ShadowMapBound != 0 ? 1.0 : sky * sky);
+        vec3 scatter = material.color * (ambient + direct * sunlight * visibility);
+        float core = smoothstep(0.27, 0.92, material.concentration);
+        vec3 emission = material.color * material.emission * mix(0.32, 1.40, core) * (0.80 + 0.52 * noise);
+        emission /= 1.0 + 0.26 * max(emission.r, max(emission.g, emission.b));
+        vec3 lit = scatter + emission * CmiMistEmissionScale;
+        if (DebugShadowVisualization == 1 && ShadowMapBound != 0) {
+            lit = max(visibility.r, max(visibility.g, visibility.b)) > 0.5
+                    ? vec3(0.2, 1.0, 0.2) : vec3(1.0, 0.1, 0.1);
+        }
+        radiance += lit * (density * MistOpacity * integral * transmission);
+        transmission *= segmentT;
+    }
+    return vec4(radiance, 1.0 - transmission);
+}
+
+vec4 resolveMist(vec2 uv, float depth, uint tiles) {
+    if (tiles == 0u) return vec4(0.0);
+    if (CmiMistPass != 2) return integrateMist(uv, depth, tiles);
+    ivec2 size = textureSize(CmiMistHalfVolume, 0);
+    vec2 pixel = uv * vec2(size) - 0.5;
+    ivec2 origin = ivec2(floor(pixel));
+    vec2 ratio = fract(pixel);
+    float z = linearDepth(depth);
+    vec4 result = vec4(0.0);
+    for (int i = 0; i < 4; i++) {
+        ivec2 offset = ivec2(i & 1, i >> 1);
+        ivec2 p = clamp(origin + offset, ivec2(0), size - 1);
+        float sampleDepth = texelFetch(CmiMistHalfDepth, p, 0).r;
+        if (abs(sampleDepth - z) > max(0.08, 0.025 * z))
+            return integrateMist(uv, depth, tiles);
+        vec2 weight = mix(1.0 - ratio, ratio, vec2(offset));
+        result += texelFetch(CmiMistHalfVolume, p, 0) * (weight.x * weight.y);
+    }
+    return result;
+}
 
 void main() {
-    vec4 sceneColor = MistTargetMode == 4 ? vec4(0.0) : texture(DiffuseSampler0, texCoord);
     float sceneDepth = texture(DiffuseDepthSampler, texCoord * CmiSceneRaster.xy).r;
-
-    // No atomizers active — pass through (the raw-layer mode must leave its
-    // side buffer transparent instead of copying the scene into it).
-    if (AtomizerCount <= 0) {
-        if (MistTargetMode == 4) discard;
-        fragColor = MistTargetMode == 3 ? vec4(0.0) : sceneColor;
-        gl_FragDepth = sceneDepth;
+    uint mask = sourceMask(texCoord);
+    vec4 accumulatedMist = resolveMist(texCoord, sceneDepth, mask);
+    if (CmiMistPass == 1) {
+        fragColor = accumulatedMist;
+        CmiMistDepth = linearDepth(sceneDepth);
         return;
     }
-
-    // --- Ray setup (world space) ---
-
-    vec3 worldEnd;
-    if (sceneDepth >= 1.0) {
-        vec3 viewDir = viewDirFromUv(texCoord);
-        worldEnd = CmiWorldCamera.CameraPosition + viewDir * 48.0;
-    } else {
-        worldEnd = screenToWorldSpace(texCoord, sceneDepth).xyz;
-    }
-
-    vec3 rayStart = CmiWorldCamera.CameraPosition;
-    vec3 rayDir = worldEnd - rayStart;
-    float rayLengthSq = dot(rayDir, rayDir);
-    float invRayLength = inversesqrt(rayLengthSq);
-    float rayLength = rayLengthSq * invRayLength;
-    rayDir *= invRayLength;
-    rayLength = min(rayLength, 64.0);
-
-    // --- Adaptive step count (Photon style) ---
-
-    int stepCount = int(float(MIN_STEPS) + STEP_GROWTH * rayLength);
-    stepCount = min(stepCount, MAX_STEPS);
-
-    float stepSize = (rayLength / float(stepCount)) * MistStepScale;
-    stepSize = max(stepSize, 0.1);
-
-    // Recalculate with clamped step size
-    stepCount = int(rayLength / stepSize);
-    stepCount = min(stepCount, MAX_STEPS);
-
-    // --- Ray-source bounds: skip the march entirely when the ray reaches no
-    // source, and only march within the span the ray spends near any source.
-    // Exact: a sample can only land inside a source if the ray passes within
-    // its radius, which is exactly what the loop below tests. ---
-
-    float marchStart = 1e9;
-    float marchEnd = -1e9;
-    for (int i = 0; i < AtomizerCount; i++) {
-        vec4 atomizer = vec4(
-            AtomizerData[i * 6],
-            AtomizerData[i * 6 + 1],
-            AtomizerData[i * 6 + 2],
-            AtomizerData[i * 6 + 3]
-        );
-        float invR2 = atomizer.w;
-        if (invR2 <= 0.0)
-            continue;
-        vec3 oc = atomizer.xyz - rayStart;
-        float tc = clamp(dot(oc, rayDir), 0.0, rayLength);
-        float d2 = dot(oc, oc) - tc * tc;
-        float r2 = 1.0 / invR2;
-        if (d2 <= r2) {
-            float dt = sqrt(r2 - d2);
-            marchStart = min(marchStart, max(tc - dt, 0.0));
-            marchEnd = max(marchEnd, min(tc + dt, rayLength));
-        }
-    }
-    if (marchEnd < marchStart) {
+    if (accumulatedMist.a == 0.0 && all(equal(accumulatedMist.rgb, vec3(0.0)))) {
         if (MistTargetMode == 4) discard;
-        // The ray reaches no mist volume — pass the scene through
-        fragColor = MistTargetMode == 3 ? vec4(0.0) : sceneColor;
-        gl_FragDepth = sceneDepth;
+        fragColor = MistTargetMode == 3 ? vec4(0.0) : texture(DiffuseSampler0, texCoord);
         return;
     }
-
-    // --- Dither start to hide banding (from Photon r1) ---
-
-    float dither = hash1(vec3(gl_FragCoord.xy, 0.0));
-
-    float t = marchStart + stepSize * dither;
-
-    // --- Ray march loop ---
-
-    float LoV = dot(rayDir, SunDirection);
-
-    // Per-pixel sun scattering — constant along the ray (only SunDirection and
-    // the view ray matter), so hoisted out of the march. Only the self-emission
-    // and its shadow cancellation vary per step.
-    float miePhase = 0.7 * henyey_greenstein_phase(LoV, 0.5)
-                   + 0.3 * henyey_greenstein_phase(LoV, -0.2);
-    float sunElevation = SunDirection.y;
-    float sunDayFactor = clamp(sunElevation * 50.0, 0.0, 1.0);
-    float eveningGlow = 0.75 * linear_step(0.05, 1.0, exp(-300.0 * sqr(sunElevation + 0.02)));
-    float scatter = 0.5 + sunDayFactor * (1.0 + eveningGlow) * 0.5 * miePhase;
-
-    vec4 accumulatedMist = vec4(0.0);
-    float transmittance = 1.0;
-
-    for (int i = 0; i < stepCount; i++) {
-        if (t > marchEnd) break;
-        if (transmittance < 0.01) break;
-
-        vec3 pos = rayStart + rayDir * t;
-        vec2 ci = getConcentrationAndIdx(pos);
-        float baseConc = ci.x;
-
-        if (baseConc > 0.001 && ci.y >= 0.0) {
-            // Modulate with procedural noise for natural mist wisps
-            float noise = fbm(pos * NOISE_SCALE);
-            float density = baseConc * (0.5 + 0.5 * noise) * MistDensity;
-
-            // Per-source color + self-emission (dominant source)
-            int idx = int(ci.y);
-            int palIdx = clamp(int(AtomizerData[idx * 6 + 4] + 0.5), 0, max(PaletteCount - 1, 0));
-            vec3 atomizerCol = MistPalette[palIdx].rgb;
-            float emission = MistPalette[palIdx].a * (0.5 + 0.5 * baseConc);
-
-            // Tyndall: shadow-occlude the mist. God rays (shadow-modulated sun
-            // scattering) are intentionally absent — the shaderpack's own
-            // volumetric fog provides those for non-luminous mist. Here the shadow
-            // fully cancels the luminous self-emission in shadow. Skipped for
-            // non-glowing fluids (no shadow effect) unless the debug visualisation
-            // is active.
-            vec3 shadowFactor = vec3(1.0);
-            if (DebugShadowVisualization == 1 || emission > 0.001) {
-                vec3 shadow = sampleSunTransmission(pos);
-
-                // DEBUG: visualize the shadow sampling as mist color — green = lit,
-                // red = occluded — to verify the Tyndall occlusion visually.
-                if (DebugShadowVisualization == 1) {
-                    float level = max(max(shadow.r, shadow.g), shadow.b);
-                    vec3 debugCol = level > 0.5 ? vec3(0.2, 1.0, 0.2) : vec3(1.0, 0.1, 0.1);
-                    float stepDensity = density * stepSize;
-                    vec4 debugSample = vec4(debugCol, density * MistOpacity);
-                    debugSample.rgb *= debugSample.a;
-                    accumulatedMist += debugSample * transmittance;
-                    transmittance *= exp(-stepDensity * 0.5 * AtomizerData[idx * 6 + 5]);
-                    t += stepSize;
-                    continue;
-                }
-                shadowFactor = shadow;
-            }
-
-            // Ambient floor + uniform sun scattering + shadow-cancelled emission.
-            vec3 mistLit = atomizerCol * scatter + atomizerCol * emission * shadowFactor;
-
-            // Front-to-back alpha compositing. Absorption uses the dominant
-            // source's own scale (full while the camera sits inside it, very
-            // weak from the outside) so the scene behind stays nearly un-dimmed.
-            float stepDensity = density * stepSize;
-            vec4 sampleCol = vec4(mistLit, density * MistOpacity);
-            sampleCol.rgb *= sampleCol.a;
-            accumulatedMist += sampleCol * transmittance;
-            transmittance *= exp(-stepDensity * 0.5 * AtomizerData[idx * 6 + 5]);
-        }
-
-        t += stepSize;
-    }
-
+    vec4 sceneColor = MistTargetMode == 4 ? vec4(0.0) : texture(DiffuseSampler0, texCoord);
+    float transmittance = 1.0 - accumulatedMist.a;
     if (MistTargetMode == 4) {
         fragColor = vec4(accumulatedMist.rgb * CmiRadianceScale, 1.0 - transmittance);
-        gl_FragDepth = sceneDepth;
         return;
     }
     if (MistTargetMode == 3) {
@@ -489,7 +475,6 @@ void main() {
         // premultiplied radiance in calibrated units, a the coverage; the
         // pack-side merge applies the radiance unit scale.
         fragColor = vec4(accumulatedMist.rgb, accumulatedMist.a);
-        gl_FragDepth = sceneDepth;
         return;
     }
 
@@ -520,7 +505,6 @@ void main() {
         // must not grow with scene brightness.
         vec3 outRGB = sceneColor.rgb + accumulatedMist.rgb * sceneScale * 0.1 * (1.0 - covA);
         fragColor = vec4(outRGB, covA + mistA * (1.0 - covA));
-        gl_FragDepth = sceneDepth;
         return;
     }
 
@@ -532,5 +516,4 @@ void main() {
         mistRadiance *= ExposureParams.x;
     fragColor = vec4(cmiEncodeScene(cmiDecodeScene(sceneColor.rgb) * transmittance + mistRadiance), accumulatedMist.a);
     fragColor.a = sceneColor.a;
-    gl_FragDepth = sceneDepth;
 }

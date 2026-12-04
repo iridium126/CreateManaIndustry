@@ -5,6 +5,7 @@ uniform ivec2 uMarchSize;
 uniform int uSteps;
 uniform uint uFrame;
 uniform mat4 uInvViewProj;
+uniform vec4 uRaster;
 uniform float uVisibility;
 uniform float uFireGain;
 uniform int uSteam;
@@ -32,7 +33,8 @@ void main(){
     if(px.x>=uMarchSize.x||px.y>=uMarchSize.y)return;
     ivec2 depthSize=textureSize(uDepth,0);
     vec2 uv=(vec2(px)+vec2(.5))/vec2(uMarchSize);
-    vec4 farP=uInvViewProj*vec4(uv*2.-1.,1.,1.);
+    vec2 viewUV=uv-uRaster.zw;
+    vec4 farP=uInvViewProj*vec4(viewUV*2.-1.,1.,1.);
     vec3 rd=normalize(farP.xyz);
     vec3 lo=uOrigin,hi=uOrigin+uBox;
     vec3 inv=1./(rd+vec3(1e-6));
@@ -40,9 +42,9 @@ void main(){
     vec3 ta=min(t0,t1),tb=max(t0,t1);
     float tNear=max(max(max(ta.x,ta.y),ta.z),0.);
     float tFar=min(min(tb.x,tb.y),tb.z);
-    float depth=texelFetch(uDepth,min(ivec2(uv*vec2(depthSize)),depthSize-1),0).r;
+    float depth=texelFetch(uDepth,min(ivec2(uv*uRaster.xy*vec2(depthSize)),depthSize-1),0).r;
     if(depth<1.){
-        vec4 wp=uInvViewProj*vec4(uv*2.-1.,depth*2.-1.,1.);
+        vec4 wp=uInvViewProj*vec4(viewUV*2.-1.,depth*2.-1.,1.);
         tFar=min(tFar,length(wp.xyz/wp.w));
     }
     if(tFar<=tNear){

@@ -81,7 +81,7 @@ class MixinRegistrationTest {
         var server = new Settings(true, false, HexJitMode.PROFILE);
         var client = new Settings(false, true, HexJitMode.AUTO);
         var off = new Settings(false, false, HexJitMode.OFF);
-        var all = mods("99.0", "create", "hexcasting", "iris", "irisveil", "sable");
+        var all = mods("99.0", "create", "hexcasting", "iris", "sable");
         assertTrue(MixinGroups.PACKAGE_SERVER.enabled(true, server, all));
         assertFalse(MixinGroups.PACKAGE_CLIENT.enabled(true, server, all));
         assertTrue(MixinGroups.PACKAGE_SABLE.enabled(true, client, all));
@@ -98,7 +98,8 @@ class MixinRegistrationTest {
         assertFalse(MixinGroups.HEX_SABLE.enabled(true, off, mods("99.0", "hexcasting")));
         assertTrue(MixinGroups.IRIS_HEX.enabled(true, off, all));
         assertFalse(MixinGroups.IRIS_HEX.enabled(true, off, mods("99.0", "iris")));
-        assertFalse(MixinGroups.IRIS_VEIL.enabled(true, off, mods("99.0", "irisveil")));
+        assertTrue(MixinGroups.IRIS.enabled(true, off, mods("99.0", "iris")));
+        assertFalse(MixinGroups.IRIS.enabled(false, off, mods("99.0", "iris")));
         assertFalse(MixinGroups.JEI.enabled(true, off, all));
         var legacySable = mods("2.0.5", "create", "sable");
         assertFalse(MixinGroups.SABLE.enabled(false, server, legacySable));

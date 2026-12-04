@@ -12,14 +12,14 @@ import java.util.*;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.gl.shader.StandardMacros;
 import net.minecraft.client.Minecraft;
-import top.leonx.irisveil.accessors.IrisRenderingPipelineAccessor;
+import com.iridium126.createmanaindustry.accessor.CMIPackageIrisPipeline;
 import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
 
 /** One opt-in capture per active session revision. Never called by status/report queries. */
 public final class ParticleProfileSnapshot {
     private ParticleProfileSnapshot() {}
     public static Path write(ShaderPackSession session,Object pipeline) {
-        if(!session.ownsPipeline(pipeline)||!(pipeline instanceof IrisRenderingPipelineAccessor access))return null;
+        if(!session.ownsPipeline(pipeline)||!(pipeline instanceof CMIPackageIrisPipeline access))return null;
         try {
             var values=new TreeMap<String,String>();var options=session.options();
             if(options!=null){
@@ -37,16 +37,16 @@ public final class ParticleProfileSnapshot {
             // These are the environment defines used by the production MODEL patcher.
             data.put("model_environment_macros",StandardMacros.createStandardEnvironmentDefines());
             var targets=new TreeMap<String,String>();
-            access.getProgramSet().getPackDirectives().getRenderTargetDirectives().getRenderTargetSettings()
+            access.cmi$packageProgramSet().getPackDirectives().getRenderTargetDirectives().getRenderTargetSettings()
                     .forEach((index,settings)->targets.put(index.toString(),settings.getInternalFormat().toString()));
             data.put("color_attachment_formats",targets);
-            var entity=new net.irisshaders.iris.shaderpack.programs.ProgramFallbackResolver(access.getProgramSet())
+            var entity=new net.irisshaders.iris.shaderpack.programs.ProgramFallbackResolver(access.cmi$packageProgramSet())
                     .resolve(net.irisshaders.iris.shaderpack.loading.ProgramId.Entities);
             entity.ifPresent(program->data.put("model_draw_buffers",program.getDirectives().getDrawBuffers()));
             if(pipeline instanceof com.iridium126.createmanaindustry.mixin.iris.NativeSkyPipelineAccess live){
                 var glFormats=new TreeMap<String,Integer>();
                 var liveTargets=live.cmi$targets();
-                access.getProgramSet().getPackDirectives().getRenderTargetDirectives().getRenderTargetSettings().forEach((index,settings)->{
+                access.cmi$packageProgramSet().getPackDirectives().getRenderTargetDirectives().getRenderTargetSettings().forEach((index,settings)->{
                     var target=liveTargets.get(index);if(target!=null)glFormats.put(index.toString(),target.getInternalFormat().getGlFormat());
                 });
                 data.put("color_attachment_formats_gl",glFormats);

@@ -1,13 +1,12 @@
+#version 450 core
 // Read bloom energy from the impact so activating the effect never blooms terrain or sky.
-uniform sampler2D DiffuseSampler0;
 uniform sampler2D CmiVolume;
+uniform float CmiBloomAspect = 0.5625;
 in vec2 texCoord;
 out vec4 fragColor;
 
 void main(){
-    vec2 size=vec2(textureSize(DiffuseSampler0,0));
-    vec2 px=vec2(size.y/size.x,1.)/1080.;
-    vec4 scene=texture(DiffuseSampler0,texCoord);
+    vec2 px=vec2(CmiBloomAspect,1.)/1080.;
     vec3 sum=vec3(0.);
     float weight=0.;
     for(int i=0;i<16;i++){
@@ -23,5 +22,5 @@ void main(){
     vec3 bright=sum/max(weight,1e-4);
     vec3 glow=bright*.48;
     glow/=1.+max(max(glow.r,glow.g),glow.b);
-    fragColor=vec4(scene.rgb+glow*(1.-clamp(scene.rgb,0.,1.)),scene.a);
+    fragColor=vec4(glow,0.0);
 }

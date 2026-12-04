@@ -1,4 +1,4 @@
-package com.iridium126.createmanaindustry.mixin.irisveil;
+package com.iridium126.createmanaindustry.mixin.iris;
 
 import com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook;
 import net.irisshaders.iris.pipeline.IrisRenderingPipeline;

@@ -35,9 +35,7 @@ ext.cmiCoordinates = [
         kotlinStdlib: "org.jetbrains.kotlin:kotlin-stdlib:${kotlin_stdlib_version}",
 
         // No public Maven yet: keep the CurseForge/Modrinth mirrors.
-        veil: "maven.modrinth:3KUWeVhG:${veil_version_id}",
         iris: "curse.maven:irisshaders-455508:${iris_file_id}",
-        irisVeil: "curse.maven:iris-veil-compat-1541252:${iris_veil_file_id}",
         hexparse: "maven.modrinth:WjFyIzFj:${hexparse_version_id}",
         inline: "curse.maven:inline-971167:${inline_file_id}",
         bitsAndBobs: "maven.modrinth:T8bvmqVZ:${bits_and_bobs_version_id}",
@@ -100,15 +98,15 @@ dependencies {
     declare('implementation', 'forgifiedFabricApi')
 
     // Optional integrations are available in development, not required by Maven consumers.
-    ['veil', 'arsNouveau', 'biotech', 'bitsAndBobs', 'jei'].each { key ->
+    ['arsNouveau', 'biotech', 'bitsAndBobs', 'jei'].each { key ->
         declare('compileOnly', key)
         declare('localRuntime', key)
     }
     ['sable', 'flywheel', 'registrate', 'ponder', 'iris', 'glslTransformer',
-     'irisVeil', 'hexparse', 'modlauncher', 'connector', 'vavr', 'endec'].each { key ->
+     'hexparse', 'modlauncher', 'connector', 'vavr', 'endec'].each { key ->
         declare('compileOnly', key)
     }
-    // GLSL transformer is supplied by Iris/Veil compatibility at runtime; never bundle it.
+    // GLSL transformer is supplied by Iris at runtime; never bundle it.
     compileOnly(coordinates.owo) { transitive = false }
 
     compileOnly coordinates.hexcasting
@@ -147,5 +145,4 @@ dependencies {
     // Inspect real APIs/bytecode without initializing the optional mods.
     testRuntimeOnly(coordinates.ponder) { transitive = false }
     testRuntimeOnly(coordinates.iris) { transitive = false }
-    testRuntimeOnly(coordinates.irisVeil) { transitive = false }
 }

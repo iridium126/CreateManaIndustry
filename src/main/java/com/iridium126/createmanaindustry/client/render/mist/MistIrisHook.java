@@ -9,5 +9,4 @@ public final class MistIrisHook {
         IrisWorldEffects.register(new WorldEffectPass("mist","mist_volumetric_iris",MistClientHandler::isMistActive,
                 MistClientHandler::tickMist,MistClientHandler::applyMistUniforms,true,false));
     }
-    public static boolean isActivePath(){return IrisWorldEffects.shaderPackActive()&&WorldEffectRenderer.shaderReady("mist_volumetric_iris");}
 }

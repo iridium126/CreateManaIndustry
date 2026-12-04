@@ -429,7 +429,7 @@ public final class CMIParticleCommand {
             appendReport(report,details?com.iridium126.createmanaindustry.client.packages.world.PackageWorldRuntime.profilingReport():com.iridium126.createmanaindustry.client.packages.world.PackageWorldRuntime.profilingSummary());
             appendReport(report,details?com.iridium126.createmanaindustry.client.packages.authority.PackageAuthorityClient.report():com.iridium126.createmanaindustry.client.packages.authority.PackageAuthorityClient.profilingSummary());
             if(CreateManaIndustry.HEX_ACTIVE)appendReport(report,details?com.iridium126.createmanaindustry.client.hex.pattern.HexMetrics.report():com.iridium126.createmanaindustry.client.hex.pattern.HexMetrics.summary());
-            if(CreateManaIndustry.IRISVEIL_ACTIVE)appendReport(report,details?com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook.profilingReport():com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook.profilingSummary());
+            if(CreateManaIndustry.IRIS_ACTIVE)appendReport(report,details?com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook.profilingReport():com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook.profilingSummary());
             if(CreateManaIndustry.IRIS_ACTIVE)appendReport(report,details?com.iridium126.createmanaindustry.client.packages.render.PackageShaderHook.profilingReport():com.iridium126.createmanaindustry.client.packages.render.PackageShaderHook.profilingSummary());
             if(details)appendReport(report,com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE.attackStatus());
         }
@@ -486,10 +486,6 @@ public final class CMIParticleCommand {
         return Command.SINGLE_SUCCESS;
     }
     private static int visualProbe(CommandContext<CommandSourceStack> ctx,boolean enabled){
-        if(!CreateManaIndustry.VEIL_ACTIVE){
-            fail(ctx, CMICommandOutput.SHADERPACK, "Veil is not loaded; the visual probe requires Veil.");
-            return 0;
-        }
         com.iridium126.createmanaindustry.client.allaystorm.visual.StormVisualProbe.setEnabled(enabled);
         info(ctx, CMICommandOutput.SHADERPACK, com.iridium126.createmanaindustry.client.allaystorm.visual.StormVisualProbe.status());
         return Command.SINGLE_SUCCESS;
@@ -506,7 +502,6 @@ public final class CMIParticleCommand {
 
     /** Guards on the actual engine state: initialized, not disabled, programs compiled. */
     private static boolean engine(CommandContext<CommandSourceStack> ctx) {
-        // The engine is self-hosted GL — Veil is not a prerequisite.
         if (!ParticleRuntime.INSTANCE.available()) {
             fail(ctx, "Particle engine unavailable: not initialized, disabled, or shader programs not ready. "
                     + "Recompile with F3+T if shader compilation failed.");

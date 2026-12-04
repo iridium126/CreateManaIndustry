@@ -4,6 +4,7 @@ layout(std430,binding=0) readonly buffer Sparks { vec4 sparkData[]; };
 uniform mat4 uViewProjection;
 uniform vec3 uCamera;
 uniform ivec2 uSize;
+uniform vec4 uRaster;
 out float vHeat;
 out vec2 vStreak;
 
@@ -38,6 +39,7 @@ void main(){
     vec4 clip=mix(a,b,along);
     float width=.0032*mix(.65,1.2,vs.w)*mix(1.,.26,along);
     clip.xy+=side/aspect*sgn*width*clip.w;
+    clip.xy+=uRaster.zw*2.0*clip.w;
     gl_Position=clip;
     vHeat=clamp(pl.w/1.15,0.,1.);
     vStreak=vec2(along,sgn);

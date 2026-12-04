@@ -22,7 +22,7 @@ import net.minecraft.client.renderer.ShaderInstance;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
-import top.leonx.irisveil.IrisVeilCompat;
+import com.iridium126.createmanaindustry.client.render.shaderpack.IrisWorldEffects;
 
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
@@ -63,8 +63,7 @@ import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
  * byte-for-byte the treatment every other particle type gets (sprites are
  * permanently on it per design freeze Q9).
  *
- * <p>All iris-veil-compat references require the mod to be loaded -- render()
- * is only reachable under {@link CreateManaIndustry#IRISVEIL_ACTIVE} (checked
+ * <p>The Iris mixin only calls this renderer with Iris installed (checked
  * in the mixin before this class is first touched).
  */
 public final class CMIPackEntityMergeHook {
@@ -165,7 +164,7 @@ public final class CMIPackEntityMergeHook {
             long token = scene.renderFrameToken();
             if (!scene.primaryLevelFrame() || com.iridium126.createmanaindustry.client.allaystorm.rift.RiftRenderFrame.auxiliary()
                     || !ClientConfig.shaderPackIntegration
-                    || !IrisVeilCompat.isShaderPackInUse()
+                    || !IrisWorldEffects.shaderPackActive()
                     || publication == null && !anchored.pending(token)
                     || !com.iridium126.createmanaindustry.client.particles.engine.ParticleAtlas.ALLAY.ready())
                 return;
@@ -240,7 +239,7 @@ public final class CMIPackEntityMergeHook {
         }
 
         if(!com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.currentFrameReady()){com.iridium126.createmanaindustry.client.render.scene.ParticleRenderer.INSTANCE.shaderPackShadowStatus="current frame unavailable";return;}
-        if(!ClientConfig.shaderPackIntegration||!IrisVeilCompat.isShaderPackInUse()||com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication()==null)return;
+        if(!ClientConfig.shaderPackIntegration||!IrisWorldEffects.shaderPackActive()||com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication()==null)return;
         if(!com.iridium126.createmanaindustry.client.particles.engine.ParticleAtlas.ALLAY.ready())return;
         try(var accounting=com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.budgets.prepare()){
             if(!PackageShadowPolicy.copy(frustum,SHADOW_CULLING)){com.iridium126.createmanaindustry.client.render.scene.ParticleRenderer.INSTANCE.shaderPackShadowStatus="unsupported shadow frustum: "+(frustum==null?"null":frustum.getClass().getName());return;}

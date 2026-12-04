@@ -4,10 +4,11 @@ in float vHeat;
 in vec2 vStreak;
 layout(binding=4) uniform sampler2D uDepth;
 uniform ivec2 uSize;
+uniform vec4 uRaster;
 uniform float uVisibility;
 out vec4 fragColor;
 void main(){
-    float depth=texture(uDepth,gl_FragCoord.xy/vec2(uSize)).r;
+    float depth=texture(uDepth,gl_FragCoord.xy*uRaster.xy/vec2(uSize)).r;
     if(gl_FragCoord.z>depth)discard;
     float along=smoothstep(0.,1.,vStreak.x);
     float coverage=(1.-smoothstep(.28,1.,abs(vStreak.y)))*(1.-along);

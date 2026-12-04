@@ -1,8 +1,9 @@
+#version 450 core
 // Iris native composite for the geode impact volume. The gas, light and
 // raymarch passes run in compute; this shader only resolves the prepared
 // half-resolution volume into the scene buffer with the pack's own exposure,
 // gamma and bloom downstream.
-#include createmanaindustry:world_effect_space
+#pragma cmi_include world_effect_space.glsl
 
 uniform sampler2D DiffuseSampler0;
 uniform sampler2D DiffuseDepthSampler;

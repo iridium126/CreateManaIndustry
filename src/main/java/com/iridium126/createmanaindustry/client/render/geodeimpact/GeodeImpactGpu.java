@@ -8,7 +8,6 @@ import com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderResources;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms;
 import com.iridium126.createmanaindustry.client.gpu.state.GpuBindings;
 import com.iridium126.createmanaindustry.client.gpu.state.GpuObjectNames;
-import net.minecraft.client.Minecraft;
 import org.joml.Matrix4fc;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.*;
@@ -22,11 +21,11 @@ final class GeodeImpactGpu implements AutoCloseable {
     private static final int GAS_G = GL30.GL_RGBA16F, PRS_F = GL30.GL_RGBA32F, MASK = GL30.GL_R8UI;
     private final Function<String, String> shaders = GpuShaderResources.loader(CreateManaIndustry.MODID, "shaders/geodeimpact/");
     private final Function<String, String> chunks = GpuShaderResources.loader(CreateManaIndustry.MODID, "shaders/particles/");
-    private final int[] programs = new int[19];
+    private final int[] programs = new int[18];
     private static final int ADVECT_GAS = 0, SOURCES = 1, ADVECT_VEL = 2, VEL_SOURCES = 3, CURL = 4, CONFINE = 5,
             DIVERGENCE = 6, JACOBI = 7, PROJECT = 8, LIGHT_NEAR = 9, LIGHT_FAR = 10, KEY = 11, MARCH = 12,
-            TEMPORAL = 13, COLLISION = 14, SPARKS_SIM = 15, COMPOSITE = 16, SPARKS_DRAW = 17, COMBINE = 18;
-    private int flow, noise, depthCopy, depthWidth, depthHeight, depthFormat;
+            TEMPORAL = 13, COLLISION = 14, SPARKS_SIM = 15, SPARKS_DRAW = 16, COMBINE = 17;
+    private int flow, noise, depthSampler;
     private int vao, sparkFramebuffer;
 
     GeodeImpactGpu() {
@@ -53,8 +52,6 @@ final class GeodeImpactGpu implements AutoCloseable {
                     + shaders.apply("collision_raster.comp") + "\n";
             programs[COLLISION] = GpuShaderCompiler.compute("geode impact collision", collision);
             programs[SPARKS_SIM] = GpuShaderCompiler.compute("geode impact sparks sim", shaders.apply("sparks_sim.comp"));
-            programs[COMPOSITE] = GpuShaderCompiler.graphics("geode impact composite",
-                    shaders.apply("composite.vsh"), shaders.apply("composite.fsh"));
             programs[SPARKS_DRAW] = GpuShaderCompiler.graphics("geode impact sparks",
                     shaders.apply("sparks.vsh"), shaders.apply("sparks.fsh"));
             vao = GL45.glCreateVertexArrays();
@@ -189,53 +186,14 @@ final class GeodeImpactGpu implements AutoCloseable {
         return repeat3D(size, buffer);
     }
 
-    /** Snapshot of the main depth buffer; the raymarch stops at the scene surface. */
-    boolean copyDepth() {
-        var target = Minecraft.getInstance().getMainRenderTarget();
-        int framebuffer = target.frameBufferId, source = target.getDepthTextureId();
-        int width = target.width, height = target.height;
-        if (width <= 0 || height <= 0 || framebuffer <= 0 || !GL11.glIsTexture(source)
-                || GL45.glGetNamedFramebufferAttachmentParameteri(framebuffer, GL30.GL_DEPTH_ATTACHMENT,
-                        GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) != source
-                || GL45.glGetTextureLevelParameteri(source, 0, GL11.GL_TEXTURE_WIDTH) != width
-                || GL45.glGetTextureLevelParameteri(source, 0, GL11.GL_TEXTURE_HEIGHT) != height
-                || GL45.glGetTextureLevelParameteri(source, 0, GL32.GL_TEXTURE_SAMPLES) != 0) return false;
-        int sourceFormat = GL45.glGetTextureLevelParameteri(source, 0, GL11.GL_TEXTURE_INTERNAL_FORMAT);
-        boolean unsized = sourceFormat == GL11.GL_DEPTH_COMPONENT;
-        int format = unsized ? GL30.GL_DEPTH_COMPONENT32F : sourceFormat;
-        if (format != GL14.GL_DEPTH_COMPONENT16 && format != GL14.GL_DEPTH_COMPONENT24
-                && format != GL14.GL_DEPTH_COMPONENT32 && format != GL30.GL_DEPTH_COMPONENT32F
-                && format != GL30.GL_DEPTH24_STENCIL8 && format != GL30.GL_DEPTH32F_STENCIL8) return false;
-        if (depthCopy == 0 || depthWidth != width || depthHeight != height || depthFormat != format) {
-            releaseDepth();
-            depthCopy = GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
-            if (depthCopy == 0) return false;
-            GL45.glTextureStorage2D(depthCopy, 1, format, width, height);
-            GL45.glTextureParameteri(depthCopy, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
-            GL45.glTextureParameteri(depthCopy, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
-            depthWidth = width;
-            depthHeight = height;
-            depthFormat = format;
+    private int rawDepthSampler() {
+        if (depthSampler == 0) {
+            depthSampler = GL33.glGenSamplers();
+            GL33.glSamplerParameteri(depthSampler, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+            GL33.glSamplerParameteri(depthSampler, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+            GL33.glSamplerParameteri(depthSampler, GL14.GL_TEXTURE_COMPARE_MODE, GL11.GL_NONE);
         }
-        if (unsized) {
-            int readFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, framebuffer);
-            try {
-                GL45.glCopyTextureSubImage2D(depthCopy, 0, 0, 0, 0, 0, width, height);
-            } finally {
-                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFramebuffer);
-            }
-        } else {
-            GL43.glCopyImageSubData(source, GL11.GL_TEXTURE_2D, 0, 0, 0, 0,
-                    depthCopy, GL11.GL_TEXTURE_2D, 0, 0, 0, 0, width, height, 1);
-        }
-        GL42.glMemoryBarrier(GL42.GL_TEXTURE_UPDATE_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
-        return true;
-    }
-
-    private void releaseDepth() {
-        GpuObjectNames.deleteTexture(depthCopy);
-        depthCopy = 0;
+        return depthSampler;
     }
 
     private static void bindTex(int unit, int target, int texture) {
@@ -421,8 +379,7 @@ final class GeodeImpactGpu implements AutoCloseable {
     }
 
     void march(GeodeImpactSim sim, GeodeImpactState state, Matrix4fc inverseViewProjection,
-               double cameraX, double cameraY, double cameraZ, long frame) {
-        if (depthCopy == 0) return;
+               double cameraX, double cameraY, double cameraZ, long frame, int depth, float scaleX, float scaleY, float jitterX, float jitterY) {
         int program = programs[MARCH];
         GpuBindings.program(program);
         common(program, sim, GeodeImpactClock.STEP_F, (float) state.simTime, state);
@@ -436,7 +393,9 @@ final class GeodeImpactGpu implements AutoCloseable {
         GpuUniforms.setFloatUniform(program, "uVisibility", state.visibility());
         GpuUniforms.setFloatUniform(program, "uFireGain", state.fireGain());
         setMatrix(program, "uInvViewProj", inverseViewProjection);
-        bindTex(3, GL11.GL_TEXTURE_2D, depthCopy);
+        GpuUniforms.uniform4f(program, GpuUniforms.loc(program, "uRaster"), scaleX, scaleY, jitterX, jitterY);
+        GpuBindings.texture(3, GL11.GL_TEXTURE_2D, depth);
+        GL33.glBindSampler(3, rawDepthSampler());
         bindTex(12, GL12.GL_TEXTURE_3D, sim.gasA);
         bindTex(13, GL12.GL_TEXTURE_3D, sim.lightA);
         bindTex(14, GL12.GL_TEXTURE_3D, sim.farA);
@@ -471,35 +430,6 @@ final class GeodeImpactGpu implements AutoCloseable {
         dispatch2D(program, width, height);
     }
 
-    void composite(int volume, Matrix4fc inverseViewProjection,
-                   GeodeImpactRuntime.LightFrame first, GeodeImpactRuntime.LightFrame second) {
-        if (depthCopy == 0) return;
-        int program = programs[COMPOSITE];
-        GpuBindings.program(program);
-        GL30.glBindVertexArray(vao);
-        bindTex(3, GL11.GL_TEXTURE_2D, volume);
-        bindTex(4, GL11.GL_TEXTURE_2D, depthCopy);
-        lightPlacement(program, 0, first);
-        lightPlacement(program, 1, second);
-        setMatrix(program, "uInvViewProj", inverseViewProjection);
-        box(program);
-        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
-        GL30.glBindVertexArray(0);
-    }
-
-    private static void lightPlacement(int program, int index, GeodeImpactRuntime.LightFrame light) {
-        String origin = index == 0 ? "uOriginGain[0]" : "uOriginGain[1]";
-        int location = GpuUniforms.loc(program, origin);
-        if (light == null) {
-            GpuUniforms.uniform4f(program, location, 0f, 0f, 0f, 0f);
-            return;
-        }
-        bindTex(5 + index, GL12.GL_TEXTURE_3D, light.texture());
-        GpuUniforms.uniform4f(program, location, (float) light.originX(), (float) light.originY(),
-                (float) light.originZ(), light.gain());
-        f3(program, index == 0 ? "uBlast[0]" : "uBlast[1]", light.blastX(), light.blastY(), light.blastZ());
-    }
-
     void sparksUpdate(GeodeImpactSim sim, GeodeImpactState state, float dt, float time) {
         int program = programs[SPARKS_SIM];
         int count = state.look.sparkCount();
@@ -530,7 +460,7 @@ final class GeodeImpactGpu implements AutoCloseable {
     }
 
     void sparksDraw(GeodeImpactSim sim, Matrix4fc viewProjection, int count, int width, int height,
-                    double cameraX, double cameraY, double cameraZ, float visibility) {
+                    double cameraX, double cameraY, double cameraZ, float visibility, int depth, float sx, float sy, float jx, float jy) {
         int program = programs[SPARKS_DRAW];
         GpuBindings.program(program);
         GL30.glBindVertexArray(vao);
@@ -540,7 +470,9 @@ final class GeodeImpactGpu implements AutoCloseable {
         f3(program, "uCamera", cameraX - sim.blastX, cameraY - sim.blastY, cameraZ - sim.blastZ);
         GpuUniforms.uniform2i(program, GpuUniforms.loc(program, "uSize"), width, height);
         GpuUniforms.setFloatUniform(program, "uVisibility", visibility);
-        bindTex(4, GL11.GL_TEXTURE_2D, depthCopy);
+        GpuUniforms.uniform4f(program, GpuUniforms.loc(program, "uRaster"), sx, sy, jx, jy);
+        GpuBindings.texture(4, GL11.GL_TEXTURE_2D, depth);
+        GL33.glBindSampler(4, rawDepthSampler());
         GL31.glDrawArraysInstanced(GL11.GL_TRIANGLES, 0, 6, count);
         GL30.glBindVertexArray(0);
     }
@@ -568,7 +500,8 @@ final class GeodeImpactGpu implements AutoCloseable {
         java.util.Arrays.fill(programs, 0);
         if (flow != 0) GpuObjectNames.deleteTexture(flow);
         if (noise != 0) GpuObjectNames.deleteTexture(noise);
-        if (depthCopy != 0) releaseDepth();
+        if (depthSampler != 0) GL33.glDeleteSamplers(depthSampler);
+        depthSampler = 0;
         GpuObjectNames.deleteVertexArray(vao);
         if (sparkFramebuffer != 0) GL30.glDeleteFramebuffers(sparkFramebuffer);
         flow = noise = vao = sparkFramebuffer = 0;

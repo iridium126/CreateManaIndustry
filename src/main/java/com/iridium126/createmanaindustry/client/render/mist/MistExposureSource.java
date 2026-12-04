@@ -38,7 +38,7 @@ import org.lwjgl.opengl.GL30;
  * {@code IllegalStateException: Tried to use a destroyed GlResource}.
  * <p>
  * All iris references are resolved lazily; callers must be on the render thread
- * with iris active ({@code IRISVEIL_ACTIVE} implies iris).
+ * with an active Iris shader pack.
  */
 public final class MistExposureSource {
 

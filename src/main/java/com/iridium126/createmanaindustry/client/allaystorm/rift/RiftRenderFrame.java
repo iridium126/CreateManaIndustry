@@ -13,11 +13,7 @@ public record RiftRenderFrame(long number,long generation,int width,int height,f
         view=new Matrix4f(view);projection=new Matrix4f(projection);inverseViewProjection=new Matrix4f(inverseViewProjection);
     }
     public static RiftRenderFrame current(){return current;}
-    public static boolean auxiliary(){return SkyRenderScope.active()
-            ||com.iridium126.createmanaindustry.CreateManaIndustry.VEIL_ACTIVE&&VeilView.active();}
-    private static final class VeilView {
-        static boolean active(){return foundry.veil.api.client.render.VeilLevelPerspectiveRenderer.isRenderingPerspective();}
-    }
+    public static boolean auxiliary(){return SkyRenderScope.active();}
     public static RiftRenderFrame begin(long generation,int width,int height,float partial,Vec3 camera,Matrix4fc view,Matrix4fc projection){
         current=new RiftRenderFrame(++counter,generation,width,height,partial,camera,view,projection,new Matrix4f(projection).mul(view).invert());
         return current;
