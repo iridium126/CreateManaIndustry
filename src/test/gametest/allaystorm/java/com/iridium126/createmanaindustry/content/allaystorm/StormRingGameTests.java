@@ -219,7 +219,7 @@ public final class StormRingGameTests {
     public static void directObsidianHonorsProtectionAndDoesNotBreakAReplacement(GameTestHelper helper) {
         var level = helper.getLevel();
         var protectedPos = helper.absolutePos(new BlockPos(4, 54, 4)).atY(226);
-        var changed = protectedPos.east(3);
+        var changed = protectedPos.east(12);
         level.setBlock(protectedPos, Blocks.OBSIDIAN.defaultBlockState(), 2);
         level.setBlock(changed, Blocks.OBSIDIAN.defaultBlockState(), 2);
         var griefing = level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING);

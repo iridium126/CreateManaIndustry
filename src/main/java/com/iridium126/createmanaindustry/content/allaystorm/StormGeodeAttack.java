@@ -412,6 +412,7 @@ final class StormGeodeAttack {
         boolean reservation, verified, excavated, closed, orbitReady, fired, finishing, crewDirty, refilling, rosterDirty;
         boolean waitingForCrew;
         boolean impactBodyHandled;
+        List<BlockPos> impactBlocks = List.of();
 
         Site(int id, BlockPos origin, Vec3 naturalCenter, Long2ByteOpenHashMap shape, int[] baseline, LongSet footprint) {
             this.id = id;
@@ -834,26 +835,30 @@ final class StormGeodeAttack {
             body.armed = false;
             var landing = body.impact;
             var blocks = liveBlocks();
+            impactBlocks = blocks;
             int solid = 0;
             for (long key : shape.keySet())
                 if (StormGeodeSeed.material(level.getBlockState(plotPos(BlockPos.of(key)))) != 0) solid++;
             float power = StormGeodeSeed.power(solid);
-            var impact = new StormBlast.GeodeImpact(blocks, () -> !closed, this::finishImpactBody, () -> {
+            var impact = new StormBlast.BodyPlan(blocks, this::finishImpactBody, () -> {
                 send.accept(frame(identity, IMPACT, landing, power, false));
                 finishing = false;
                 closed = true;
             });
-            StormBlast.enqueueGeodeImpact(level, landing, power,
+            boolean[] accepted = new boolean[1];
+            StormBlast.impactNow(level, landing, power,
                     pos -> !StormGeodeSable.inPlot(level, pos) && !naturalBlock(pos), impact, result -> {
-                if (closed) return;
-                if (body.removed()) forgetImpactBody();
-                finishing = false;
-                closed = true;
-            });
+                        accepted[0] = result.accepted();
+                        if (closed) return;
+                        if (body.removed()) forgetImpactBody();
+                        finishing = false;
+                        closed = true;
+                    });
+            if (accepted[0]) impactBodyHandled = true;
         }
 
         private void finishImpactBody() {
-            if (body.removed() || liveBlocks().isEmpty()) {
+            if (body.removed() || impactBlocks.isEmpty()) {
                 forgetImpactBody();
             } else {
                 settleBody();
