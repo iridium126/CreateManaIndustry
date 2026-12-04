@@ -33,16 +33,17 @@ vec3 surfaceSpill(sampler3D field,vec4 originGain,vec3 blast,vec3 position,vec3 
 }
 
 void main(){
-    vec4 scene=texture(DiffuseSampler0,texCoord);
-    float sceneDepth=texture(DiffuseDepthSampler,texCoord).r;
+    vec4 scene=OutputMode==3?vec4(0.0):texture(DiffuseSampler0,texCoord);
+    float sceneDepth=texture(DiffuseDepthSampler,texCoord*CmiSceneRaster.xy).r;
     gl_FragDepth=sceneDepth;
     if(CmiVolumeReady==0){
+        if(OutputMode==3)discard;
         fragColor=scene;
         return;
     }
     vec4 vol=texture(CmiVolume,texCoord);
     float trans=clamp(vol.a,0.,1.);
-    vec4 view=CmiWorldCamera.IProjMat*vec4(texCoord*2.-1.,min(sceneDepth,.999999)*2.-1.,1.);
+    vec4 view=CmiWorldCamera.IProjMat*vec4((texCoord-CmiSceneRaster.zw)*2.-1.,min(sceneDepth,.999999)*2.-1.,1.);
     vec3 world=(CmiWorldCamera.IViewMat*(view/view.w)).xyz;
     vec3 area=cross(dFdx(world),dFdy(world));
     float area2=dot(area,area);
@@ -53,7 +54,12 @@ void main(){
             +surfaceSpill(CmiLightFar[1],CmiOriginGain[1],CmiBlast[1],world,normal);
     }
     if(trans==1.&&all(equal(vol.rgb+spill,vec3(0.)))){
+        if(OutputMode==3)discard;
         fragColor=scene;
+        return;
+    }
+    if(OutputMode==3){
+        fragColor=vec4((vol.rgb+spill*trans)*CmiRadianceScale,1.-trans);
         return;
     }
     if(OutputMode==2){

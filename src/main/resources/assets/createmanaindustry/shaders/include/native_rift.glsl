@@ -12,6 +12,7 @@ uniform vec4 CmiStormCenter;
 uniform vec4 CmiStormCloud;
 // Only a main-view caller can clip clouds. Shared reflection and environment callers keep false.
 bool cmiMainView = false;
+bool cmiCloudEnvironmentView = false;
 // Some native 2D/block clouds expose encoded opacity, not linear medium density.
 float cmiCloudOpacity(float opacity,float multiplier) {
     if(multiplier<=0.0)return 0.0;
@@ -29,7 +30,7 @@ float cmiCloudSmooth(float t) {
 float cmiStormCloudDensity(vec3 relativePoint) {
     // Preview geometry belongs to the target only beyond the portal. The real target
     // dimension has CmiTargetPreview=0 and retains its complete native cloud definition.
-    if(CmiTargetPreview!=0 && cmiMainView && CmiRiftEnabled>0.5){
+    if(CmiTargetPreview!=0 && cmiMainView && !cmiCloudEnvironmentView && CmiRiftEnabled>0.5){
         float d2=dot(relativePoint,relativePoint);
         // Homogeneous direction projection is scale invariant; no normalization is needed.
         float hit=d2>0.0000000001?cmiRiftDistance(relativePoint,CmiRift):-1.0;
@@ -58,7 +59,7 @@ bool cmiRayActive(vec3 direction) {
     return CmiRiftEnabled > 0.5 && CmiSkyDimension == 0 && cmiRiftDistance(normalize(direction), CmiRift) > 0.0;
 }
 bool cmiCloudVisible(vec3 cameraRelativePoint) {
-    if (!cmiMainView || CmiRiftEnabled < 0.5) return true;
+    if (!cmiMainView || cmiCloudEnvironmentView || CmiRiftEnabled < 0.5) return true;
     if (CmiSkyDimension != 0) return true;
     float distanceToSample = length(cameraRelativePoint);
     if (distanceToSample < 0.00001) return true;

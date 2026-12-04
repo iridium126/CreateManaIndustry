@@ -34,6 +34,9 @@ public final class NativeRiftPatchPlan {
         if(inventory.containsCode("deferred.fsh","funClouds3D")&&inventory.containsCode("deferred.fsh","funPanoramaSky"))matches.add("sildur");
         if(inventory.containsCode("dimensions/composite1.fsh","skyFromTex")&&inventory.containsCode("lib/volumetricClouds.glsl","renderLayer"))matches.add("bliss");
         if(inventory.containsCode("deferred3.fsh","NubisCumulus")&&inventory.containsCode("Lib/IndividualFounctions/NUBIS.glsl","marchingPos"))matches.add("iteration");
+        if(inventory.containsCode("composite20.fsh","Sky_Overworld_FS")
+                &&inventory.containsCode("Lib/Programs/Composite/Soild_FS.glsl","framebuffer_mainOutput\\s*=\\s*texelFetch\\(FBTEX_ALT_OUTPUT")
+                &&inventory.containsCode("Lib/Programs/Composite/Sky_Overworld_FS.glsl","NubisCumulus"))matches.add("iteration-rp");
         if(inventory.containsCode("programs/composite/Composite4.frag","sampleClouds")&&inventory.containsCode("libs/Cloud.glsl","realisticCloud"))matches.add("sundial-lite");
         if(matches.size()!=1)return disabled(matches.isEmpty()?"no native sky contract":"ambiguous native sky contracts: "+matches);
         String family=matches.getFirst();var builder=new Builder(inventory);
@@ -46,6 +49,7 @@ public final class NativeRiftPatchPlan {
                 case "sildur" -> sildur(builder);
                 case "bliss" -> bliss(builder);
                 case "iteration" -> iteration(builder);
+                case "iteration-rp" -> iterationRp(builder);
                 case "sundial-lite" -> sundial(builder);
                 default -> throw new IllegalStateException(family);
             }
@@ -169,6 +173,27 @@ public final class NativeRiftPatchPlan {
         b.edit(nubis,s->after(s,"for\\s*\\(int\\s+i\\s*=\\s*0;\\s*i\\s*<\\s*int\\(marchingSteps\\);[^)]*\\)\\s*\\{","if (!cmiCloudVisible(marchingPos - cameraPosition)) break;\n"));
         String planar="Lib/IndividualFounctions/PlanarClouds.glsl";b.helper(planar,"PlanarClouds");
         b.edit(planar,s->after(s,"float\\s+intersection\\s*=\\s*RaySphereIntersection[^;]+;","if (!cmiCloudVisible(worldDir * intersection)) return;\n"));
+    }
+    private static void iterationRp(Builder b) {
+        String main="Lib/Programs/Composite/Sky_Overworld_FS.glsl";
+        String marker="cmiRiftMain_iterationRp";
+        b.main(main,"Composite",20,marker);
+        b.edit(main,s->after(s,"color\\s*\\+=\\s*atmosphere\\s*;",
+                "if (CmiRiftEnabled > 0.5) color = cmiNativeSky(color, worldDir, 1.0, 1.0);\ncmiMainView = true;"));
+        b.edit(main,s->before(s,"color\\s*\\+=\\s*celestial\\s*\\*\\s*transmittance\\s*\\*\\s*200\\.0\\s*;",
+                "if (CmiRiftEnabled > 0.5 && cmiRayActive(worldDir)) celestial = vec3(0.0);\ncmiMainView = false;\n"));
+        String end="Lib/Programs/Composite/Sky_End_FS.glsl";
+        b.edit(end,s->mainPrelude(s,marker));
+        b.edit(end,s->after(s,"PlanetEnd2\\(color,\\s*vec3\\(0\\.0\\),\\s*worldDir\\);",
+                "if (CmiRiftEnabled > 0.5) color = cmiNativeSky(color, worldDir, 1.0, 1.0);"));
+        String nubis="Lib/IndividualFunctions/NUBIS.glsl";
+        b.helper(nubis,"NubisCumulus");
+        b.edit(nubis,s->before(s,"vec4\\s+cloudPos\\s*=\\s*SetCloudPos\\(marchingPos,",
+                "if (!cmiCloudVisible(marchingPos - cameraPosition)) break;\n"));
+        String planar="Lib/IndividualFunctions/PlanarClouds.glsl";
+        b.helper(planar,"PlanarClouds");
+        b.edit(planar,s->after(s,"float\\s+intersection\\s*=\\s*RaySphereIntersection[^;]+;",
+                "if (!cmiCloudVisible(worldDir * intersection)) return;"));
     }
     private static void bliss(Builder b) {
         b.producer("dimensions/deferred.fsh","Deferred","calculateAtmosphere");

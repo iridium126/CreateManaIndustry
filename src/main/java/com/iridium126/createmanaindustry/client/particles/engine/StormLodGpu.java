@@ -113,6 +113,7 @@ public final class StormLodGpu implements AutoCloseable {
         candidateBounds[0]=Math.clamp(minX,0,1);candidateBounds[1]=Math.clamp(minY,0,1);candidateBounds[2]=Math.clamp(maxX,0,1);candidateBounds[3]=Math.clamp(maxY,0,1);
     }
     public boolean ready(long publishedGeneration){return active&&generation==publishedGeneration&&StormLodClient.active()&&StormLodClient.identity.equals(identity);}
+    public boolean needsFallback(long publishedGeneration){return !nativeDrawn&&ready(publishedGeneration);}
     public static Matrix4f extended(Matrix4fc source,float far){
         Matrix4f result=new Matrix4f(source);float near=source.m32()/(source.m22()-1f);
         // Preserve XY/jitter; only the independent target's perspective depth range changes.
@@ -140,7 +141,7 @@ public final class StormLodGpu implements AutoCloseable {
         try{GL40.glDrawArraysIndirect(GL11.GL_TRIANGLES,20L);}finally{pixelTiming.end();}
     }
     public void fallback(long publishedGeneration,Matrix4fc view,Matrix4fc projection){
-        if(nativeDrawn||!ready(publishedGeneration))return;
+        if(!needsFallback(publishedGeneration))return;
         var extended = projection(projection);
         target.frameContext(ParticleDiagnostics.INSTANCE.lastFrame(),generation);target.draw(projection,extended,()->{
             int program=ParticlePrograms.INSTANCE.lodRender();com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(program);

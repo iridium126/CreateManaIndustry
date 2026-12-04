@@ -105,6 +105,9 @@ public final class FeatherLeafSway {
                 return make("BSL",10500,body,"return "+call.replaceFirst("\\bworldPos\\b","world")+";");
             }
             if(!pack.source("Lib/Programs/Gbuffers/Terrain_VS.glsl").isEmpty()){
+                if(!pack.source("Lib/IndividualFunctions/WavingPlants.glsl").isEmpty()
+                        &&pack.containsCode("Lib/IndividualFunctions/WavingPlants.glsl","BicubicBlurTexture"))
+                    return iterationRpLeaves(body);
                 String leaf=block(body,"if\\s*\\(\\s*mc_Entity\\.x\\s*==\\s*7030(?:\\.0)?\\s*\\)");
                 String time=match(body,"float\\s+tick\\s*=\\s*([^;]+);");
                 String weight=match(body,"float\\s+lightWeight\\s*=\\s*([^;]+);").replace("v_blockLight.y","cmiLeafSky");
@@ -133,6 +136,19 @@ public final class FeatherLeafSway {
             }
         }catch(IllegalArgumentException inactive){return null;}
         return null;
+    }
+
+    private static Plan iterationRpLeaves(String terrain) {
+        String main=function(terrain,"main");
+        require(main,"WavingPlants\\s*\\(\\s*worldPos,\\s*g_blockLight\\.y\\)");
+        String wave=function(terrain,"WavingPlants");
+        require(wave,"bool\\s+isLeaves\\s*=\\s*mc_Entity\\.x\\s*==\\s*4\\.0");
+        String setup=match(wave,"(worldPos\\.xyz\\s*\\+=\\s*cameraPosition\\.xyz;[\\s\\S]+?)if\\s*\\(isLeaves\\)");
+        var range=Pattern.compile("const float wavingRange\\s*=\\s*[^;]+;\\s*float dist\\s*=\\s*length\\(worldPos.xyz\\);").matcher(wave);
+        String guard=range.find()?range.group()+" if (dist >= wavingRange) return vec3(0); ":"";
+        String leaf=block(wave,"if\\s*\\(isLeaves\\)");
+        return make("IterationRP",4,terrain,"vec4 worldPos=vec4(world-cmi_CameraPos,1); "+guard+
+                "float lightmap=clamp((cmiLeafSky*240.-8.)/232.,0.,1.); "+setup+leaf+" return worldPos.xyz-world;");
     }
     private static Plan make(String pack,int material,String terrain,String body){
         List<Declaration> declarations=declarations(terrain);

@@ -26,7 +26,9 @@ class ShadowReceiverContractTest {
         int count=0;try(var files=Files.list(packs)){
             for(Path p:files.filter(f->f.toString().endsWith(".zip")).toList()){
                 var inventory=ShaderPackInventory.readPack(p);var contract=ShadowReceiverContract.resolve(inventory);
-                assertNotEquals("unknown/modified",contract.pack(),p.toString());count++;
+                assertNotEquals("unknown/modified",contract.pack(),p.toString());
+                if (contract.pack().equals("IterationRP 0.8.31")) assertFalse(contract.forward());
+                else count++;
                 var modified=new java.util.TreeMap<>(inventory.sources());modified.put("cmi_contract_test.fsh","// changed");
                 assertFalse(ShadowReceiverContract.resolve(ShaderPackInventory.of(modified)).forward());
             }

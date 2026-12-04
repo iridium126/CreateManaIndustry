@@ -13,6 +13,7 @@ public enum XessFgPack {
     BSL("bsl", "program/composite5.glsl", "void UnderwaterDistort"),
     COMPLEMENTARY("complementary", "program/final.glsl", "WATER_REFRACTION_INTENSITY"),
     ITERATION("iteration", "shaders.properties", "uniform.vec2.taaJitter"),
+    ITERATION_RP("iteration-rp", "shaders.properties", "taaJitterIndex \\* 0\\.754877666"),
     PHOTON("photon", "program/gbuffers_all_solid.vsh", "clip_pos.xy \\+= taa_offset"),
     SILDUR("sildur", "final.fsh", "fake_refract"),
     SOLAS("solas", "lib/antialiasing/jitter.glsl", "offset \\*= 0.5"),
@@ -30,6 +31,8 @@ public enum XessFgPack {
             -.43171f, -.92196f, .58780f, .09755f, -.39269f, -.88294f, .62682f, .13657f, -.35367f};
     private static final float[] ITERATION_Y = {-1, .13968f, -.72064f, .41904f, -.44128f, .69840f, -.16191f,
             .97776f, .11744f, -.74287f, .39680f, -.46351f, .67617f, -.18415f, .95553f, .09521f};
+    private static final int[] ITERATION_RP_FSR_PERIODS = {16, 18, 23, 32, 72};
+    private static final double[] ITERATION_RP_FSR_SCALES = {1, .6667, .5882, .5, .3333};
 
     private final String family, source, contract;
 
@@ -125,6 +128,27 @@ public enum XessFgPack {
                 x = ITERATION_X[counter & 15] * .5f;
                 y = ITERATION_Y[counter & 15] * .5f;
             }
+            case ITERATION_RP -> {
+                // The external SR bridge supplies its own jitter and dimensions.
+                if (options.number("SR_ENABLE", 0) != 0 || options.flag("RENDERING_MODE", false)) return null;
+                int fsr = (int) options.number("FSR2_SCALE", -1);
+                if (fsr >= 0) {
+                    if (fsr >= ITERATION_RP_FSR_PERIODS.length) return null;
+                    step = Math.floorMod(counter, ITERATION_RP_FSR_PERIODS[fsr]);
+                    scaleX = (float) Math.floor(width * ITERATION_RP_FSR_SCALES[fsr]) / width;
+                    scaleY = (float) Math.floor(height * ITERATION_RP_FSR_SCALES[fsr]) / height;
+                    taa = true;
+                } else {
+                    step = Math.floorMod(counter, 16);
+                    if (options.flag("CUSTOM_RENDER_RESOLUTION", false)) {
+                        scaleX = options.number("CUSTOM_RENDER_RESOLUTION_X", 1920) / width;
+                        scaleY = options.number("CUSTOM_RENDER_RESOLUTION_Y", 1080) / height;
+                        taa = true;
+                    }
+                }
+                x = (float) (fraction(.5 + (step + 1) * .754877666) - .5);
+                y = (float) (fraction(.5 + (step + 1) * .569840291) - .5);
+            }
             case PHOTON -> {
                 boolean taau = options.flag("TAAU", false);
                 if (taau) scaleX = scaleY = options.number("TAAU_RENDER_SCALE", .75f);
@@ -160,5 +184,9 @@ public enum XessFgPack {
 
     private static float fract(float value) {
         return value - (float) Math.floor(value);
+    }
+
+    private static double fraction(double value) {
+        return value - Math.floor(value);
     }
 }

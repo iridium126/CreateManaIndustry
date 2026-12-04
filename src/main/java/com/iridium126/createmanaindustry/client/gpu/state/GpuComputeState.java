@@ -3,6 +3,7 @@ package com.iridium126.createmanaindustry.client.gpu.state;
 import org.lwjgl.opengl.*;
 import org.lwjgl.system.MemoryStack;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.iridium126.createmanaindustry.client.gpu.GpuCapabilities;
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferRetirement;
 
@@ -13,6 +14,7 @@ public final class GpuComputeState implements GpuBufferRetirement.Snapshot {
     private static GpuComputeState activeBoundary;
     private GpuComputeState parent;
     private static final int UNITS=16, BINDINGS=32;
+    private static final int VANILLA_TEXTURE_UNITS=12;
     private final int units;
     private final int[] targets,bindings;
     private final int[] ssbo=new int[BINDINGS],renderTextures=new int[UNITS];
@@ -65,7 +67,9 @@ public final class GpuComputeState implements GpuBufferRetirement.Snapshot {
         for(int i=0;i<units;i++){if(i<UNITS)renderTextures[i]=RenderSystem.getShaderTexture(i);GL13.glActiveTexture(GL13.GL_TEXTURE0+i);for(int j=0;j<bindings.length;j++)textures[i][j]=GL11.glGetInteger(bindings[j]);}
         // Lazy atlas/TBO initialization binds on the active unit. Confine it to
         // our saved unit 0 even when Iris entered on a higher pack sampler unit.
-        GpuBufferRetirement.capture(this);open=true;parent=activeBoundary;activeBoundary=this;GL13.glActiveTexture(GL13.GL_TEXTURE0);GpuBindings.enter();bindingCacheOpen=true;GpuBindings.invalidate();
+        GpuBufferRetirement.capture(this);open=true;parent=activeBoundary;activeBoundary=this;
+        RenderSystem.activeTexture(GL13.GL_TEXTURE0);GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        GpuBindings.enter();bindingCacheOpen=true;GpuBindings.invalidate();
     }
     /** Call after deleting resources, before their GL names can be reused. */
     public static void resourcesRetired(){
@@ -123,7 +127,15 @@ public final class GpuComputeState implements GpuBufferRetirement.Snapshot {
         GL30.glBindVertexArray(vao);GpuBindings.bind(GL15.GL_ARRAY_BUFFER,array);if(vao!=0)GpuBindings.bind(GL15.GL_ELEMENT_ARRAY_BUFFER,element);
         GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,storage);GpuBindings.bind(GL40.GL_DRAW_INDIRECT_BUFFER,draw);GpuBindings.bind(GL43.GL_DISPATCH_INDIRECT_BUFFER,dispatch);
         GpuBindings.bind(GL31.GL_COPY_READ_BUFFER,read);GpuBindings.bind(GL31.GL_COPY_WRITE_BUFFER,write);GpuBindings.bind(GL31.GL_TEXTURE_BUFFER,textureBuffer);
-        for(int i=0;i<units;i++){if(i<UNITS)RenderSystem.setShaderTexture(i,renderTextures[i]);GL13.glActiveTexture(GL13.GL_TEXTURE0+i);for(int j=0;j<targets.length;j++)GL11.glBindTexture(targets[j],textures[i][j]);}
+        for(int i=0;i<units;i++){
+            if(i<UNITS)RenderSystem.setShaderTexture(i,renderTextures[i]);
+            RenderSystem.activeTexture(GL13.GL_TEXTURE0+i);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0+i);
+            // The next Iris draw can skip its 2D bind if vanilla's cache still
+            // describes the scratch texture used by the CMI callback.
+            if(i<VANILLA_TEXTURE_UNITS)GlStateManager._bindTexture(textures[i][0]);
+            for(int j=0;j<targets.length;j++)GL11.glBindTexture(targets[j],textures[i][j]);
+        }
         GpuBindings.bind(GL21.GL_PIXEL_UNPACK_BUFFER,unpackBuffer);for(int i=0;i<UNPACK.length;i++)GL11.glPixelStorei(UNPACK[i],unpack[i]);
         RenderSystem.activeTexture(active);GL13.glActiveTexture(active);com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(program);GpuBindings.exit();bindingCacheOpen=false;GpuBindings.invalidate();
     }

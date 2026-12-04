@@ -7711,7 +7711,7 @@ public class PackageGpuValidation {
 
     public static void main(String[] args)throws Exception {
         irisNativeTransform=Arrays.asList(args).contains("--iris-transform");
-        GLFWErrorCallback callback=long window=GpuValidationSupport.open("Package GPU validation");check(window!=0,"GL context");
+        long window=GpuValidationSupport.open("Package GPU validation");check(window!=0,"GL context");
         org.lwjgl.system.Callback debug=null;
         try {
             

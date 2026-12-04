@@ -49,6 +49,7 @@ public final class DlssRuntime {
     private int irisDepth, irisHand, irisResolveProgram;
     private XessFgCoordinates irisCoordinates = XessFgCoordinates.VANILLA, previousIrisCoordinates = XessFgCoordinates.VANILLA;
     private boolean irisPost, irisTransitioned, irisReconstructed;
+    private int irisResolvedColor;
     private Request configured, rejected;
     private ClientLevel level, previousLevel;
     private View current, previous;
@@ -226,11 +227,8 @@ public final class DlssRuntime {
         } catch (RuntimeException | LinkageError failure) {
             fail(failure);
         }
+        if (evaluation == 0) return;
         try (var timing = ParticleFrameStages.begin("dlss.iris.prepare_output")) {
-            if (irisTargets == null) irisTargets = new DlssIrisTargets();
-            irisTargets.begin(targets, output.width, output.height, ShaderPackSession.current().xessFgPack());
-            // This blit touches GL-owned depth only. Queue it before the NGX
-            // output fence so it can run while D3D12 reconstructs the color.
             copyDepth(output, configured.width, configured.height);
         }
         if (evaluation != 0) {
@@ -241,17 +239,50 @@ public final class DlssRuntime {
                 fail(failure);
             }
         }
+        if (rebuilt == 0) return;
         try (var timing = ParticleFrameStages.begin("dlss.iris.promote")) {
+            if (irisTargets == null) irisTargets = new DlssIrisTargets();
+            irisTargets.begin(targets, output.width, output.height, ShaderPackSession.current().xessFgPack());
             irisTargets.resolve(color, rebuilt, configured.width, configured.height, pack.encoding());
+            irisResolvedColor = irisTargets.texture(color);
         }
         if (irisCut.uniform >= 0) {
             irisResolveProgram = irisCut.program;
             glProgramUniform1i(irisResolveProgram, irisCut.uniform, 1);
         }
         irisPost = irisTransitioned = true;
-        irisReconstructed = rebuilt != 0;
+        irisReconstructed = true;
         override = null;
         irisPostTiming = ParticleFrameStages.begin("dlss.iris.post");
+    }
+
+    /** Iris has already selected the write plane for this pass, including its flip and DLSS promotion. */
+    public static boolean copyIrisHistory(DlssIrisAccess.Pass pass) {
+        var owner=INSTANCE;
+        if(pass==null||!irisPost()||!owner.irisReconstructed||pass!=owner.irisCut.pass
+                ||ShaderPackSession.current().xessFgPack()!=XessFgPack.ITERATION_RP) return false;
+        var level=Minecraft.getInstance().level;
+        if(level==null || (level.dimension()!=net.minecraft.world.level.Level.OVERWORLD
+                && level.dimension()!=net.minecraft.world.level.Level.END
+                && !com.iridium126.createmanaindustry.dimension.AllvrDimensions.isAllay(level))) return false;
+        var viewport=pass.cmi$viewport();
+        var buffers=pass.cmi$drawBuffers();
+        if(buffers.length!=1||buffers[0]!=7||viewport.scale()!=1||viewport.viewportX()!=0||viewport.viewportY()!=0)return false;
+        int source=owner.irisResolvedColor;
+        int target=glGetFramebufferAttachmentParameteri(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,
+                GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+        int width=owner.output.width,height=owner.output.height;
+        if(source==target||!isIrisHistoryPlane(source,width,height)||!isIrisHistoryPlane(target,width,height))return false;
+        try(var timing=ParticleFrameStages.begin("dlss.iris.history-copy")){
+            glCopyImageSubData(source,GL_TEXTURE_2D,0,0,0,0,target,GL_TEXTURE_2D,0,0,0,0,width,height,1);
+        }
+        return true;
+    }
+
+    private static boolean isIrisHistoryPlane(int texture,int width,int height){
+        return texture!=0&&glGetTextureLevelParameteri(texture,0,GL_TEXTURE_INTERNAL_FORMAT)==GL_RGBA16F
+                &&glGetTextureLevelParameteri(texture,0,GL_TEXTURE_WIDTH)==width
+                &&glGetTextureLevelParameteri(texture,0,GL_TEXTURE_HEIGHT)==height;
     }
 
     public static boolean irisPost() {
@@ -335,7 +366,7 @@ public final class DlssRuntime {
             this.output = output;
             irisTransitioned = irisReconstructed = irisPost = false;
             irisCoordinates = XessFgCoordinates.VANILLA;
-            irisDepth = irisHand = irisResolveProgram = 0;
+            irisDepth = irisHand = irisResolveProgram = irisResolvedColor = 0;
             override = scene;
             scene.bindWrite(true);
             if (irisCut != null) {
@@ -363,7 +394,7 @@ public final class DlssRuntime {
             endIrisTargets();
             if (rendered && !completed) {
                 if (!irisTransitioned) blitScene(output, -1);
-                if (irisCut != null && !irisTransitioned) fail(new IllegalStateException("Iris did not reach the reconstruction pass"));
+                if (irisCut != null && !irisTransitioned) fail(new IllegalStateException("Iris did not produce a DLSS reconstruction"));
                 XessFgRuntime.resetDlssFrameGeneration();
             }
             XessFgRuntime.finishDlssMotion(completed);
@@ -655,8 +686,11 @@ public final class DlssRuntime {
 
         static IrisCut findCut(DlssIrisAccess.Pipeline access, ShaderPackSession session, DlssPack pack) {
             var options = new XessFgIrisOptions(session.options());
-            if (options.flag("SCREENSHOT_MODE", false) || options.flag("SR_ENABLE", false)) return null;
+            if (options.flag("SCREENSHOT_MODE", false) || options.flag("SR_ENABLE", false)
+                    || options.number("SR_ENABLE", 0) != 0) return null;
             var key = session.xessFgPack();
+            if (key == XessFgPack.ITERATION_RP && (options.flag("CUSTOM_RENDER_RESOLUTION", false)
+                    || options.flag("RENDERING_MODE", false) || options.number("FSR2_SCALE", -1) >= 0)) return null;
             boolean taa = options.flag("TAA", true);
             float rasterScale = switch (key) {
                 case BLISS -> options.flag("TAA_UPSCALING", false) && taa ? options.number("SCALE_FACTOR", .75f) : 1;

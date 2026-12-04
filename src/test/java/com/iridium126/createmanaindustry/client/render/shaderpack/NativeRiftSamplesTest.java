@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Tag("shaderpack-samples")
 class NativeRiftSamplesTest {
-    @Test void allEightNativeSkyCandidatesAreAtomicAndPreserveColoredLightEdits() throws Exception {
+    @Test void nativeSkyCandidatesAreAtomicAndPreserveColoredLightEdits() throws Exception {
         Path directory=Path.of(System.getProperty("cmi.shaderpack.samples","run/shaderpacks"));
         List<Path> samples;try(var files=Files.list(directory)){samples=files.filter(p->p.toString().endsWith(".zip")).sorted().toList();}
         var failures=new ArrayList<String>();var report=new StringBuilder("# Native rift source matrix\n\nSource candidates only; not a real-client acceptance result.\n\n| Sample | Native sky | Result | Edited paths |\n|---|---|---|---|\n");
@@ -34,7 +34,9 @@ class NativeRiftSamplesTest {
                 for(var entry:plan.edits().entrySet())assertNotEquals(combined.get(entry.getKey()),entry.getValue());
                 for(String cache:List.of("program/d0_sky_map.fsh","program/d4a_generate_sky_sh.csh","dimensions/deferred.fsh"))
                     assertFalse(plan.edits().containsKey(cache),"localized rift must not enter an environment cache: "+cache);
-                var changed=new TreeMap<>(combined);String main=plan.edits().keySet().stream().filter(p->p.contains("deferred")||p.contains("composite")).findFirst().orElseThrow();
+                var changed=new TreeMap<>(combined);String main=plan.edits().keySet().stream()
+                        .filter(p->{String lower=p.toLowerCase(Locale.ROOT);return lower.contains("deferred")||lower.contains("composite");})
+                        .findFirst().orElseThrow();
                 changed.remove(main);
                 var rejected=NativeRiftPatchPlan.prepare(ShaderPackInventory.of(changed));
                 assertTrue(!rejected.enabled()||rejected.edits().keySet().stream().noneMatch(p->p.equals(main)));

@@ -17,6 +17,7 @@ import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.world.phys.Vec3;
 import com.iridium126.createmanaindustry.client.packages.render.PackageRuntime;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms;
+import com.iridium126.createmanaindustry.client.gpu.state.GpuComputeState;
 import static com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.*;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
@@ -28,10 +29,33 @@ import org.lwjgl.opengl.GL30;
 
 /** Actual generic particle GPU draw passes and Iris arbitration. */
 public final class ParticleRenderer {
+        private GpuComputeState irisDrawBindings;
         private final com.iridium126.createmanaindustry.client.gpu.state.GpuTextureBufferState poseTboState=
                 new com.iridium126.createmanaindustry.client.gpu.state.GpuTextureBufferState(15, 1);
         public void draw(ParticleRenderFrame frame,com.iridium126.createmanaindustry.client.gpu.frame.GpuFrameCoordinator.Publication publication,Camera camera, Matrix4fc view, Matrix4fc projectionMatrix,com.iridium126.createmanaindustry.client.gpu.profile.GpuTimestampRing drawTimer) {
             if(frame!=null && frame.generation()!=publication.generation())throw new IllegalStateException("Stale particle draw input");
+            boolean sceneParticles=frame!=null&&(frame.aliveEstimate()>0||frame.entryCount()>0||PackageRuntime.INSTANCE.populated());
+            boolean lodFallback=publication!=null&&StormLodGpu.INSTANCE.needsFallback(publication.generation());
+            boolean anchoredFallback=!hookModelsDrawn&&BurnerAllayGpu.INSTANCE.pending(ClientGpuScene.INSTANCE.renderFrameToken());
+            if(!sceneParticles&&!lodFallback&&!anchoredFallback){
+                hookModelsDrawn=false;
+                gpu.endBindings();
+                return;
+            }
+            boolean iris=CreateManaIndustry.IRIS_ACTIVE&&dev.engine_room.flywheel.lib.util.ShadersModHelper.isShaderPackInUse();
+            if(iris){
+                if(irisDrawBindings==null)irisDrawBindings=new GpuComputeState(false,true);
+                irisDrawBindings.capture();
+            }
+            try {
+                drawOwned(frame,publication,camera,view,projectionMatrix,drawTimer,sceneParticles,lodFallback,anchoredFallback);
+            } finally {
+                if(iris)irisDrawBindings.restore();
+            }
+        }
+
+        private void drawOwned(ParticleRenderFrame frame,com.iridium126.createmanaindustry.client.gpu.frame.GpuFrameCoordinator.Publication publication,Camera camera, Matrix4fc view, Matrix4fc projectionMatrix,com.iridium126.createmanaindustry.client.gpu.profile.GpuTimestampRing drawTimer,
+                               boolean sceneParticles,boolean lodFallback,boolean anchoredFallback) {
             this.frame=frame;
             gpu.beginBindings();
             poseTboState.capture();
@@ -40,7 +64,7 @@ public final class ParticleRenderer {
                 if (drawTimer!=null&&drawTimer.begin(true,ClientGpuScene.INSTANCE.renderFrameToken(),publication.generation()))
                     queryActive = true;
 
-                if (publication != null) {
+                if (lodFallback) {
                     ParticleDiagnostics.INSTANCE.mark("draw_storm_lod");
                     StormLodGpu.INSTANCE.fallback(publication.generation(),view,projectionMatrix);
                     gpu.beginBindings();
@@ -49,8 +73,7 @@ public final class ParticleRenderer {
                 // Repeat of the compute section's empty-guard from the handoff
                 // values: nothing alive and nothing spawned skips vertex work while
                 // keeping bindings correct for a valid buffer anyway.
-                if (frame != null && (frame.aliveEstimate() > 0 || frame.entryCount() > 0
-                        || PackageRuntime.INSTANCE.populated())) {
+                if (sceneParticles) {
                     ParticleDiagnostics.INSTANCE.mark("draw_opaque");
                     drawPass(1, view, projectionMatrix, camera);
                     AllayFeatherGpu.INSTANCE.draw(publication.generation(),view,projectionMatrix,camera);gpu.beginBindings();
@@ -73,7 +96,7 @@ public final class ParticleRenderer {
                     ParticleDiagnostics.INSTANCE.mark("draw_additive");
                     drawPass(0, view, projectionMatrix, camera);
                     ParticleDiagnostics.INSTANCE.mark("draw_cleanup");
-                } else if (!hookModelsDrawn && BurnerAllayGpu.INSTANCE.pending(ClientGpuScene.INSTANCE.renderFrameToken())) {
+                } else if (anchoredFallback) {
                     drawModels(view, projectionMatrix, camera, false);
                 }
 
@@ -103,7 +126,8 @@ public final class ParticleRenderer {
                     // see above
                 }
                 try {
-                    // SSBO bases 0-15 (permutations, sort data, counters, model geo…)
+                    // This clears the particle storage namespace. The Iris boundary
+                    // must restore the pack's persistent bindings immediately after it.
                     gpu.unbindShaders();
                 } catch (RuntimeException | LinkageError ignoredCleanup) {
                     // see above

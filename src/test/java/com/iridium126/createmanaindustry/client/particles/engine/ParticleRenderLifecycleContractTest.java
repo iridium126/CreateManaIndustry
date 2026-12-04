@@ -49,7 +49,12 @@ class ParticleRenderLifecycleContractTest {
         assertTrue(calls(method(hook,"drawEntities"),ENGINE+"AllayFeatherGpu","drawMerged"));
         assertFalse(calls(method(hook,"renderShadow"),ENGINE+"AllayFeatherGpu","drawMerged"));
         var renderer=read(SCENE+"ParticleRenderer");
-        assertTrue(calls(method(renderer,"draw"),ENGINE+"AllayFeatherGpu","draw"));
+        var draw=method(renderer,"draw");
+        assertTrue(calls(draw,renderer.name,"drawOwned"));
+        assertTrue(calls(draw,"com/iridium126/createmanaindustry/client/gpu/state/GpuComputeState","capture"));
+        assertTrue(calls(draw,"com/iridium126/createmanaindustry/client/gpu/state/GpuComputeState","restore"));
+        assertTrue(draw.tryCatchBlocks.stream().anyMatch(block->block.type==null));
+        assertTrue(calls(method(renderer,"drawOwned"),ENGINE+"AllayFeatherGpu","draw"));
         assertFalse(calls(method(renderer,"drawModels"),ENGINE+"AllayFeatherGpu","draw"));
     }
     @Test void featherUniformsFollowProgramSelectionAndUnloadedAtlasesNeverEnterMerge() throws IOException {

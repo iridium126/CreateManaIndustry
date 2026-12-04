@@ -33,9 +33,13 @@ public final class IrisWorldEffects {
         return CreateManaIndustry.IRIS_ACTIVE&&Iris.getCurrentPack().isPresent()
                 &&Iris.getPipelineManager().getPipelineNullable() instanceof net.irisshaders.iris.pipeline.IrisRenderingPipeline;
     }
-    public static void render(){render(false);}
-    public static void renderBaseline(){if(CreateManaIndustry.VEIL_ACTIVE){StormVisualProbe.init();render(true);}}
-    private static void render(boolean baselineStage){
+    public static void render(){render(false,0);}
+    public static void renderBaseline(){if(CreateManaIndustry.VEIL_ACTIVE){StormVisualProbe.init();render(true,0);}}
+    /** The active composite has already written the chosen main/alt colortex6. Its FBO stays bound. */
+    public static void renderLinearComposite(int depth){
+        if(depth!=0&&CreateManaIndustry.IRISVEIL_ACTIVE&&CreateManaIndustry.VEIL_ACTIVE)render(false,depth);
+    }
+    private static void render(boolean baselineStage,int compositeDepth){
         var mc=Minecraft.getInstance();
         if(mc.level==null||VeilLevelPerspectiveRenderer.isRenderingPerspective())return;
         if(CreateManaIndustry.IRIS_ACTIVE&&ShadowRenderingState.areShadowsCurrentlyBeingRendered())return;
@@ -63,16 +67,18 @@ public final class IrisWorldEffects {
                 path=PackCapabilities.WorldPath.BASELINE;
             }
             if(entry.failed==frame){path=PackCapabilities.WorldPath.BASELINE;reason="native attempt failed: "+entry.error;}
-            if(baselineStage!=(path==PackCapabilities.WorldPath.BASELINE)||entry.drawn==frame)continue;
+            if(baselineStage!=(path==PackCapabilities.WorldPath.BASELINE)
+                    || (path==PackCapabilities.WorldPath.LINEAR_BLEND)!=(compositeDepth!=0)
+                    ||entry.drawn==frame)continue;
             if(entry.updated!=frame){long start=System.nanoTime();pass.update().run();entry.prepareNanos=System.nanoTime()-start;entry.updated=frame;}
-            try(var ignored=new WorldEffectState()){
+            try(var ignored=path==PackCapabilities.WorldPath.LINEAR_BLEND?null:new WorldEffectState()){
                 if(path==PackCapabilities.WorldPath.BASELINE)mc.getMainRenderTarget().bindWrite(false);
-                else {
+                else if(path!=PackCapabilities.WorldPath.LINEAR_BLEND){
                     if(!(pipeline instanceof IrisRenderingPipelineAccessor bridge)){entry.failed=frame;entry.error="native framebuffer bridge unavailable";continue;}
                     int attachment=path==PackCapabilities.WorldPath.RAW?(pass.mist()?capability.mistBuffer():capability.glowBuffer()):capability.sceneBuffer();
                     bridge.irisveil$bindCompatGbufferFramebuffer(new int[]{attachment});
                 }
-                if(WorldEffectRenderer.draw(pass,path)){
+                if(WorldEffectRenderer.draw(pass,path,compositeDepth)){
                     entry.drawn=frame;entry.path=path.name();entry.reason=reason;
                     if(entry.failed!=frame&&!reason.startsWith("native window unavailable"))entry.error="";
                     String report=entry.session+"/"+entry.path+"/"+reason+"/"+entry.error;
