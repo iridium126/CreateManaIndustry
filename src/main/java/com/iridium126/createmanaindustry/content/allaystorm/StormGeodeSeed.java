@@ -121,7 +121,7 @@ final class StormGeodeSeed {
         if (cracked) {
             int direction = random.nextInt(4);
             int length = count * 2 + 1;
-            int dx = direction == 1 ? 0 : length;
+            int dx = direction == 0 || direction == 2 ? length : 0;
             int dz = direction == 1 || direction == 2 ? length : 0;
             fissures = List.of(origin.offset(dx, 7, dz), origin.offset(dx, 5, dz), origin.offset(dx, 1, dz));
         }
@@ -139,14 +139,17 @@ final class StormGeodeSeed {
             double density = 0;
             for (var source : sources) density += Mth.invSqrt(pos.distSqr(source.pos) + source.offset) + n;
             if (density < outer) continue;
-            if (cracked) {
-                double crack = 0;
-                for (BlockPos point : fissures) crack += Mth.invSqrt(pos.distSqr(point) + cracks.crackPointOffset) + n;
-                if (crack >= crackLimit) continue;
-            }
             if (density >= innerAir) {
                 interior.add(pos.asLong());
                 continue;
+            }
+            if (cracked) {
+                double crack = 0;
+                for (BlockPos point : fissures) crack += Mth.invSqrt(pos.distSqr(point) + cracks.crackPointOffset) + n;
+                if (crack >= crackLimit) {
+                    interior.add(pos.asLong());
+                    continue;
+                }
             }
             byte group = (byte) (density >= inner ? 3 : density >= middle ? 2 : 1);
             shape.put(pos.asLong(), group);
