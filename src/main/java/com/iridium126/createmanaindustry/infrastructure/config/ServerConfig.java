@@ -292,7 +292,7 @@ public final class ServerConfig {
         STORM_STARFALL_INTERVAL=BUILDER.comment("Independent regional star rain opportunity interval in seconds per eligible player.").defineInRange("stormStarfallInterval",.5,.05,60);
         STORM_STARFALL_CHANCE=BUILDER.comment("Independent probability per eligible player and opportunity.").defineInRange("stormStarfallChance",.5,0,1);
         STORM_STARFALL_ACTIVE=BUILDER.comment("Maximum concurrent independent starfall columns, including their return flight. Engine ceiling is 64.").defineInRange("stormStarfallMaxActiveColumns",64,1,64);
-        STORM_RING_INTERVAL=BUILDER.comment("Seconds between Mana Beam ring opportunities per eligible player.").defineInRange("stormManaRingInterval",.5,.05,60);
+        STORM_RING_INTERVAL=BUILDER.comment("Seconds between Mana Beam ring opportunities per eligible player.").defineInRange("stormManaRingInterval",2.,.05,60);
         STORM_RING_CHANCE=BUILDER.comment("Probability of a Mana Beam ring per eligible player and opportunity.").defineInRange("stormManaRingChance",.5,0,1);
         STORM_RING_ACTIVE=BUILDER.comment("Maximum active Mana Beam rings targeting players per storm. Geode excavation shares the 192-ring engine limit.").defineInRange("stormManaRingMaxActive",192,1,192);
         STORM_RING_BEAM_DAMAGE=BUILDER.comment("Direct Mana Beam damage in HP, before the separate storm explosion.").defineInRange("stormManaBeamDamage",4.,0,2048);
@@ -541,7 +541,7 @@ public final class ServerConfig {
     public static double stormHelixIntervalMin=30,stormHelixIntervalMax=60,stormDomeIntervalMin=60,stormDomeIntervalMax=90;
     public static double stormStarfallInterval=.5, stormStarfallChance=.5;
     public static int stormStarfallMaxActiveColumns=64;
-    public static double stormRingInterval=.5, stormRingChance=.5, stormRingBeamDamage=4;
+    public static double stormRingInterval=2, stormRingChance=.5, stormRingBeamDamage=4;
     public static int stormRingMaxActive=192, stormGeodeMaxSublevels=32;
     public static double stormGeodeIntervalMin=30, stormGeodeIntervalMax=60, stormGeodeChance=.5;
     public static double stormWaveDamage = 7.0;
