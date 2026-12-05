@@ -45,10 +45,17 @@ public abstract class RiftPipelineMixin implements RiftIrisPipeline {
                 ||!com.iridium126.createmanaindustry.client.allaystorm.rift.RiftVisibility.visible()
                 ||!ShaderPackSession.current().riftReady()||!cmi$skyFailure.isEmpty())return;
         var frame=com.iridium126.createmanaindustry.client.allaystorm.rift.RiftRenderFrame.current();
-        try(var visual=com.iridium126.createmanaindustry.client.particles.engine.ParticleFrameStages.begin("rift.visual.whole");var visibility=com.iridium126.createmanaindustry.client.allaystorm.rift.RiftVisibility.depth(cmi$targetSky!=null&&cmi$targetSky.qualifiedDepth(frame.width(),frame.height()),((com.iridium126.createmanaindustry.mixin.iris.NativeSkyPipelineAccess)(Object)this).cmi$targets().getDepthTexture())) {
+        var targets = ((NativeSkyPipelineAccess) (Object) this).cmi$targets();
+        com.iridium126.createmanaindustry.client.render.scene.WorldFrameInputs.INSTANCE
+                .opaque(targets.getDepthTexture(), frame.width(), frame.height());
+        try(var visual=com.iridium126.createmanaindustry.client.particles.engine.ParticleFrameStages.begin("rift.visual.whole")) {
             com.iridium126.createmanaindustry.client.allaystorm.rift.JuliaProjection.draw(state.getGbufferModelView(),state.getGbufferProjection(),state.getTickDelta());
-            if(cmi$targetSky==null)cmi$targetSky=new com.iridium126.createmanaindustry.client.render.shaderpack.NativeSkyView((IrisRenderingPipeline)(Object)this,cmi$programs,ShaderPackSession.current().rift());
-            cmi$targetSky.draw(state.getTickDelta());
+            if (com.iridium126.createmanaindustry.client.allaystorm.rift.RiftVisibility.fullyOccluded()) return;
+            try (var visibility=com.iridium126.createmanaindustry.client.allaystorm.rift.RiftVisibility.depth(
+                    cmi$targetSky!=null&&cmi$targetSky.qualifiedDepth(frame.width(),frame.height()), targets.getDepthTexture())) {
+                if(cmi$targetSky==null)cmi$targetSky=new com.iridium126.createmanaindustry.client.render.shaderpack.NativeSkyView((IrisRenderingPipeline)(Object)this,cmi$programs,ShaderPackSession.current().rift());
+                cmi$targetSky.draw(state.getTickDelta());
+            }
         } catch(Exception error) {
             if(cmi$targetSky!=null){cmi$targetSky.destroy();cmi$targetSky=null;}
             cmi$skyFailure="native target sky rejected: "+error.getMessage();

@@ -13,7 +13,9 @@ import java.util.Map;
 /** Main-frame visibility. Never reuses a historical occlusion result. */
 public final class RiftVisibility {
     private static boolean visible=true,clipping;private static RiftCulling mode=RiftCulling.NONE;
-    private static int flag,fbo,query,program,vao;private static boolean conditional;
+    private static int flag,fbo,query,depthSampler;
+    private static boolean conditional;
+    private static RiftRenderFrame projected;
     private static float[] rectangle;private static String reason="not evaluated";
     private static RiftRenderFrame owner;
     private static String identity="none";
@@ -35,7 +37,7 @@ public final class RiftVisibility {
         try(var timing=com.iridium126.createmanaindustry.client.particles.engine.ParticleFrameStages.begin("rift.visibility.prepare")){evaluate(frame);}
     }
     private static void evaluate(RiftRenderFrame frame){
-        owner=frame;identity="none";clipping=ClientConfig.riftSkyClipping;mode=ClientConfig.riftCulling;rectangle=null;visible=true;reason=mode==RiftCulling.NONE?"disabled":"frustum only";
+        owner=frame;projected=null;identity="none";clipping=ClientConfig.riftSkyClipping;mode=ClientConfig.riftCulling;rectangle=null;visible=true;reason=mode==RiftCulling.NONE?"disabled":"frustum only";
         var mc=Minecraft.getInstance();var snapshot=AllaySkyProvider.rift();var shape=JuliaProjection.shape();
         if(snapshot==null||shape==null||mc.level==null){owner=null;reason="no active Julia bounds";return;}
         identity=snapshot.identity().toString();
@@ -85,48 +87,98 @@ public final class RiftVisibility {
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER,fbo);GL30.glClearBufferfv(GL11.GL_COLOR,0,new float[]{value,0,0,0});
         }finally{GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER,oldDraw);GL30.glColorMaski(0,colors.get(0)!=0,colors.get(1)!=0,colors.get(2)!=0,colors.get(3)!=0);enable(GL11.GL_SCISSOR_TEST,scissor);}
     }
-    /** The caller's framebuffer must contain current opaque depth in the published projection. */
-    public static AutoCloseable depth(boolean qualified){
-        return depth(qualified,0);
-    }
-    public static AutoCloseable depth(boolean qualified,int expectedDepth){
-        try(var timing=com.iridium126.createmanaindustry.client.particles.engine.ParticleFrameStages.begin("rift.visibility.depth")){return testDepth(qualified,expectedDepth);}
-    }
-    private static AutoCloseable testDepth(boolean qualified,int expectedDepth){
-        if(!visible||mode!=RiftCulling.FRUSTUM_DEPTH)return ()->{};
-        if(!qualified||rectangle==null){reason="unqualified depth/projection; frustum fallback";return ()->{};}
-        double[] range=new double[2];GL11.glGetDoublev(GL11.GL_DEPTH_RANGE,range);
-        if(range[0]!=0||range[1]!=1||(GL.getCapabilities().OpenGL45&&GL11.glGetInteger(GL45.GL_CLIP_DEPTH_MODE)!=GL45.GL_NEGATIVE_ONE_TO_ONE)){reason="nonstandard depth mapping; frustum fallback";return ()->{};}
-        if(GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING)==0||GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER,GL30.GL_DEPTH_ATTACHMENT,GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE)==GL11.GL_NONE){reason="opaque framebuffer has no certified depth; frustum fallback";return ()->{};}
-        if(expectedDepth!=0&&(GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER,GL30.GL_DEPTH_ATTACHMENT,GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE)!=GL11.GL_TEXTURE||GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER,GL30.GL_DEPTH_ATTACHMENT,GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME)!=expectedDepth)){reason="opaque depth resource mismatch; frustum fallback";return ()->{};}
-        int[] viewport=new int[4];GL11.glGetIntegerv(GL11.GL_VIEWPORT,viewport);
-        if(owner!=null&&(viewport[0]!=0||viewport[1]!=0||viewport[2]!=owner.width()||viewport[3]!=owner.height())){reason="main viewport mismatch; frustum fallback";return ()->{};}
-        if(GL11.glIsEnabled(GL30.GL_RASTERIZER_DISCARD)||GL15.glGetQueryi(GL33.GL_ANY_SAMPLES_PASSED,GL15.GL_CURRENT_QUERY)!=0||GL15.glGetQueryi(GL15.GL_SAMPLES_PASSED,GL15.GL_CURRENT_QUERY)!=0){reason="incompatible raster/query scope; frustum fallback";return ()->{};}
-        // Core profiles use one mode for both faces; some drivers return only that first value.
-        int[] polygon=new int[2];GL11.glGetIntegerv(GL11.GL_POLYGON_MODE,polygon);
-        if(polygon[0]!=GL11.GL_FILL||GL11.glIsEnabled(GL11.GL_POLYGON_OFFSET_FILL)){reason="nonstandard polygon/depth bias; frustum fallback";return ()->{};}
-        if(program==0){
-            program=link("#version 150\nuniform vec4 Rect;uniform float Depth;void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1);gl_Position=vec4(mix(Rect.xy,Rect.zw,p),Depth*2.-1.,1.);}","#version 150\nout vec4 color;void main(){color=vec4(1);}");
-            vao=GL30.glGenVertexArrays();query=GL15.glGenQueries();
+    static boolean prepareProjection(int shader, org.joml.Matrix4fc projection, int width, int height) {
+        var inputs = com.iridium126.createmanaindustry.client.render.scene.WorldFrameInputs.INSTANCE;
+        var depth = inputs.opaque();
+        var far = inputs.far();
+        boolean useFar = far != null && far.width() == width && far.height() == height
+                && far.projection().isFinite() && far.projection().m23() < 0 && far.projection().m33() == 0;
+        boolean usable = mode == RiftCulling.FRUSTUM_DEPTH && visible && owner != null && depth != null
+                && depth.width() == width && depth.height() == height && GL.getCapabilities().OpenGL45
+                && projection.isFinite() && projection.m23() < 0 && projection.m33() == 0
+                && (far == null || !far.inSceneDepth() || useFar);
+        com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.setIntUniform(shader, "CullOpaque", usable ? 1 : 0);
+        com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.setIntUniform(shader, "OpaqueDepth", 1);
+        com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.setIntUniform(shader, "FarDepth", 2);
+        com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.setIntUniform(shader, "FarBlitDepth", 3);
+        if (!usable) return false;
+        if (depthSampler == 0) {
+            depthSampler = GL45.glCreateSamplers();
+            GL33.glSamplerParameteri(depthSampler, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+            GL33.glSamplerParameteri(depthSampler, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+            GL33.glSamplerParameteri(depthSampler, GL14.GL_TEXTURE_COMPARE_MODE, GL11.GL_NONE);
         }
-        resetFlag(0);
-        int oldProgram=GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM),oldVao=GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING),function=GL11.glGetInteger(GL11.GL_DEPTH_FUNC);
-        boolean test=GL11.glIsEnabled(GL11.GL_DEPTH_TEST),mask=GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK),cull=GL11.glIsEnabled(GL11.GL_CULL_FACE);
-        boolean scissor=GL11.glIsEnabled(GL11.GL_SCISSOR_TEST),stencil=GL11.glIsEnabled(GL11.GL_STENCIL_TEST);
-        boolean sampleMask=GL11.glIsEnabled(GL32.GL_SAMPLE_MASK),sampleCoverage=GL11.glIsEnabled(GL13.GL_SAMPLE_COVERAGE);
-        // Route no fragment outputs to the scene. Preserve independent MRT color masks.
-        int[] drawBuffers=new int[GL11.glGetInteger(GL20.GL_MAX_DRAW_BUFFERS)];
-        for(int i=0;i<drawBuffers.length;i++)drawBuffers[i]=GL11.glGetInteger(GL20.GL_DRAW_BUFFER0+i);
-        try{
-            GL11.glDisable(GL11.GL_SCISSOR_TEST);GL11.glDisable(GL11.GL_STENCIL_TEST);GL11.glDisable(GL32.GL_SAMPLE_MASK);GL11.glDisable(GL13.GL_SAMPLE_COVERAGE);GL11.glDrawBuffer(GL11.GL_NONE);GL11.glDepthMask(false);GL11.glEnable(GL11.GL_DEPTH_TEST);GL11.glDepthFunc(GL11.GL_LEQUAL);GL11.glDisable(GL11.GL_CULL_FACE);
-            com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(program);GL30.glBindVertexArray(vao);float dx=4f/Math.max(1,viewport[2]),dy=4f/Math.max(1,viewport[3]);com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.current4f(GL20.glGetUniformLocation(program,"Rect"),rectangle[0]-dx,rectangle[1]-dy,rectangle[2]+dx,rectangle[3]+dy);com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.current1f(GL20.glGetUniformLocation(program,"Depth"),rectangle[4]);
-            GL15.glBeginQuery(GL33.GL_ANY_SAMPLES_PASSED,query);GL11.glDrawArrays(GL11.GL_TRIANGLE_STRIP,0,4);GL15.glEndQuery(GL33.GL_ANY_SAMPLES_PASSED);
-        }finally{com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(oldProgram);GL30.glBindVertexArray(oldVao);GL11.glDepthMask(mask);GL11.glDepthFunc(function);enable(GL11.GL_DEPTH_TEST,test);enable(GL11.GL_CULL_FACE,cull);enable(GL11.GL_SCISSOR_TEST,scissor);enable(GL11.GL_STENCIL_TEST,stencil);enable(GL32.GL_SAMPLE_MASK,sampleMask);enable(GL13.GL_SAMPLE_COVERAGE,sampleCoverage);GL20.glDrawBuffers(drawBuffers);}
-        GL30.glBeginConditionalRender(query,GL30.GL_QUERY_WAIT);conditional=true;reason="same-frame GPU conditional";resetFlag(1);
-        return ()->{GL30.glEndConditionalRender();conditional=false;};
+        GL45.glBindTextureUnit(1, depth.texture());
+        GL33.glBindSampler(1, depthSampler);
+        com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.setMat4Uniform(shader, "NearInverse",
+                new Matrix4f(projection).invert());
+        com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.setIntUniform(shader, "CullFar",
+                useFar ? (far.zeroToOne() ? 2 : 1) | (far.inSceneDepth() ? 4 : 0) : 0);
+        if (useFar) {
+            GL45.glBindTextureUnit(2, far.opaque());
+            GL33.glBindSampler(2, depthSampler);
+            com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.setMat4Uniform(shader, "FarInverse",
+                    new Matrix4f(far.projection()).invert());
+            if (far.inSceneDepth()) {
+                GL45.glBindTextureUnit(3, far.translucent());
+                GL33.glBindSampler(3, depthSampler);
+            }
+        }
+        GL42.glMemoryBarrier(GL42.GL_FRAMEBUFFER_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
+        return true;
     }
+
+    static void raster(Runnable draw, boolean depthQualified) {
+        if (!depthQualified || GL15.glGetQueryi(GL33.GL_ANY_SAMPLES_PASSED, GL15.GL_CURRENT_QUERY) != 0
+                || GL15.glGetQueryi(GL15.GL_SAMPLES_PASSED, GL15.GL_CURRENT_QUERY) != 0) {
+            draw.run();
+            return;
+        }
+        if (query == 0) query = GL15.glGenQueries();
+        GL15.glBeginQuery(GL33.GL_ANY_SAMPLES_PASSED, query);
+        try {
+            draw.run();
+            projected = owner;
+        } finally {
+            GL15.glEndQuery(GL33.GL_ANY_SAMPLES_PASSED);
+        }
+    }
+
+    /** A ready same-frame query may elide target setup as well as GPU work. */
+    public static boolean fullyOccluded() {
+        if (owner == null || projected != owner
+                || GL15.glGetQueryObjecti(query, GL15.GL_QUERY_RESULT_AVAILABLE) == 0) return false;
+        if (GL15.glGetQueryObjecti(query, GL15.GL_QUERY_RESULT) != 0) return false;
+        reason = "target omitted by same-frame Julia coverage";
+        return true;
+    }
+
+    public static AutoCloseable depth(boolean qualified, int expectedDepth) {
+        if (qualified && expectedDepth > 0 && owner != null && projected == owner) {
+            GL30.glBeginConditionalRender(query, GL30.GL_QUERY_NO_WAIT);
+            conditional = true;
+            reason = "same-frame Julia silhouette, non-blocking GPU predicate";
+            return () -> {
+                GL30.glEndConditionalRender();
+                conditional = false;
+            };
+        }
+        reason = "frustum and available silhouette depth";
+        return () -> {};
+    }
+
+    public static AutoCloseable depth(boolean qualified) { return depth(qualified, 0); }
     public static boolean conditional(){return conditional;}
     private static void enable(int cap,boolean value){if(value)GL11.glEnable(cap);else GL11.glDisable(cap);}
-    private static int link(String v,String f){int p=GL20.glCreateProgram();for(var entry:Map.of(GL20.GL_VERTEX_SHADER,v,GL20.GL_FRAGMENT_SHADER,f).entrySet()){int s=GL20.glCreateShader(entry.getKey());GL20.glShaderSource(s,entry.getValue());GL20.glCompileShader(s);GL20.glAttachShader(p,s);GL20.glDeleteShader(s);}GL20.glLinkProgram(p);if(GL20.glGetProgrami(p,GL20.GL_LINK_STATUS)==0)throw new IllegalStateException(GL20.glGetProgramInfoLog(p));return p;}
-    public static void close(){if(conditional)GL30.glEndConditionalRender();conditional=false;owner=null;if(program!=0)GL20.glDeleteProgram(program);if(vao!=0)GL30.glDeleteVertexArrays(vao);if(query!=0)GL15.glDeleteQueries(query);if(flag!=0)GL11.glDeleteTextures(flag);if(fbo!=0)GL30.glDeleteFramebuffers(fbo);program=vao=query=flag=fbo=0;}
+
+    public static void close() {
+        if (conditional) GL30.glEndConditionalRender();
+        conditional = false;
+        projected = owner = null;
+        if (query != 0) GL15.glDeleteQueries(query);
+        if (depthSampler != 0) GL33.glDeleteSamplers(depthSampler);
+        if (flag != 0) GL11.glDeleteTextures(flag);
+        if (fbo != 0) GL30.glDeleteFramebuffers(fbo);
+        flag = fbo = query = depthSampler = 0;
+    }
 }

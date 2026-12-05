@@ -2,6 +2,12 @@
 
 layout(local_size_x = 16, local_size_y = 8) in;
 layout(binding = 0) uniform sampler2D sourceTexture;
+layout(binding = 1) uniform sampler2D auxGeometry;
+layout(binding = 2) uniform sampler2D farTranslucent;
+uniform int farMode;
+uniform vec2 farExtra;
+layout(std430, binding = 2) readonly buffer CmiVoxyJitter { vec2 farJitter; };
+uniform mat4 farToNear, farToPrevious, nearToCommon, farToCommon;
 layout(std430, binding = 0) buffer FrameTransport {
     uint words[];
 };
@@ -30,6 +36,7 @@ const int APPLY_MOTION = 6;
 const int INITIALIZE_MOTION = 7;
 const int APPLY_GPU_MOTION = 8;
 const int INITIALIZE_GPU_MOTION = 9;
+const int SHARED_GEOMETRY = 10;
 const int SILDUR_RAIN = 5;
 shared vec4 rainDrops[8];
 shared uint hudChanges[128];
@@ -196,6 +203,10 @@ void packFinalWithMask(int y) {
     }
 }
 
+float commonDepth(vec4 clip) {
+    return clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 0.99999994);
+}
+
 void main() {
     ivec2 outputPixel = ivec2(gl_GlobalInvocationID.xy);
     if (mode == FINAL_WITH_MASK) {
@@ -215,12 +226,34 @@ void main() {
     }
     bool gpuMotion = mode == APPLY_GPU_MOTION || mode == INITIALIZE_GPU_MOTION;
     bool applyMotion = mode == APPLY_MOTION || mode == INITIALIZE_MOTION || gpuMotion;
-    if ((mode == DEPTH || applyMotion) && (warpTypes.x == SILDUR_RAIN || warpTypes.y == SILDUR_RAIN)) {
+    if ((mode == DEPTH || mode == SHARED_GEOMETRY || applyMotion) && (warpTypes.x == SILDUR_RAIN || warpTypes.y == SILDUR_RAIN)) {
         if (gl_LocalInvocationIndex == 0u) {
             if (warpTypes.x == SILDUR_RAIN) buildRainDrops(0, warpParameters.x);
             if (warpTypes.y == SILDUR_RAIN) buildRainDrops(4, warpParameters.z);
         }
         barrier();
+    }
+    if (mode == SHARED_GEOMETRY) {
+        if (any(greaterThanEqual(outputPixel, extent))) return;
+        ivec2 worldPixel = ivec2(outputPixel.x, extent.y - 1 - outputPixel.y);
+        vec2 uv = (vec2(worldPixel) + 0.5) / vec2(extent);
+        vec2 scene = sceneCoordinate(uv, warpTypes.x, warpParameters.xy, 0);
+        vec2 sourceExtent = vec2(sourceSize);
+        ivec2 samplePixel = clamp(ivec2(scene * sourceExtent + currentJitter), ivec2(0), sourceSize - 1);
+        ivec2 stored = ivec2(samplePixel.x, sourceSize.y - 1 - samplePixel.y);
+        vec2 velocity = texelFetch(auxGeometry, stored, 0).rg;
+        if (warpTypes != ivec2(0)) {
+            vec2 currentScene = (vec2(samplePixel) + 0.5 - currentJitter) / sourceExtent;
+            vec2 previousScene = currentScene + velocity / vec2(sourceSize.x, -sourceSize.y);
+            vec2 currentDisplay = displayCoordinate(currentScene, uv + currentScene - scene, warpTypes.x, warpParameters.xy, 0);
+            vec2 previousDisplay = displayCoordinate(previousScene, currentDisplay + previousScene - currentScene,
+                                                     warpTypes.y, warpParameters.zw, 4);
+            velocity = (previousDisplay - currentDisplay) * vec2(extent.x, -extent.y);
+        } else velocity *= vec2(extent) / sourceExtent;
+        int address = outputPixel.y * rowWords + outputPixel.x;
+        words[address] = floatBitsToUint(texelFetch(sourceTexture, stored, 0).r);
+        words[offsets[3] + address] = packHalf2x16(clamp(velocity, -vec2(extent), vec2(extent)));
+        return;
     }
     if (applyMotion) {
         if (all(lessThan(outputPixel, extent))) {
@@ -242,7 +275,10 @@ void main() {
                     velocity = clamp((previousDisplay - currentDisplay) * vec2(extent.x, -extent.y),
                                      -vec2(extent), vec2(extent));
                 }
-                words[address] = floatBitsToUint(sampleMotion.z);
+                float depth = sampleMotion.z;
+                if (farMode != 0 && depth < 1.0)
+                    depth = commonDepth(nearToCommon * vec4(0.0, 0.0, depth * 2.0 - 1.0, 1.0));
+                words[address] = floatBitsToUint(depth);
                 words[offsets[3] + address] = packHalf2x16(velocity);
             } else if (mode == INITIALIZE_MOTION || mode == INITIALIZE_GPU_MOTION) {
                 words[offsets[3] + address] = 0x7e007e00u;
@@ -270,6 +306,25 @@ void main() {
     vec2 currentNdc = ((vec2(center) + 0.5 - currentJitter) / sourceExtent) * 2.0 - 1.0;
     vec4 currentClip = vec4(currentNdc, depth * 2.0 - 1.0, 1.0);
     vec4 previous = depth >= 1.0 ? skyToPrevious * currentClip : currentToPrevious * currentClip;
+    if (farMode != 0) {
+        if (depth == 1.0 || (farMode & 8) != 0) {
+            ivec2 farSize = textureSize(auxGeometry, 0);
+            ivec2 farPixel = clamp(ivec2((vec2(center) + 0.5) * vec2(farSize) / sourceExtent), ivec2(0), farSize - 1);
+            float lod = texelFetch(farTranslucent, farPixel, 0).r;
+            if (!(lod > 0.0 && lod < 1.0)) lod = texelFetch(auxGeometry, farPixel, 0).r;
+            if (lod > 0.0 && lod < 1.0) {
+                vec2 lodNdc = (vec2(center) + 0.5) / sourceExtent * 2.0 - 1.0 - farExtra;
+                if ((farMode & 16) != 0) lodNdc -= farJitter;
+                vec4 farClip = vec4(lodNdc, (farMode & 4) != 0 ? lod : lod * 2.0 - 1.0, 1.0);
+                float nearZ = commonDepth(farToNear * farClip);
+                if (depth == 1.0 || abs(depth - nearZ) <= 0.000001) {
+                    depth = commonDepth(farToCommon * farClip);
+                    previous = farToPrevious * farClip;
+                    currentNdc = lodNdc;
+                } else depth = commonDepth(nearToCommon * currentClip);
+            } else if (depth < 1.0) depth = commonDepth(nearToCommon * currentClip);
+        } else depth = commonDepth(nearToCommon * currentClip);
+    }
     vec2 motion = vec2(0.0);
     if (previous.w > 0.00001) {
         vec2 currentScene = currentNdc * 0.5 + 0.5;

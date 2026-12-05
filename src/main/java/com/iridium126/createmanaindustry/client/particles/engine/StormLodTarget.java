@@ -13,7 +13,7 @@ import static com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.*;
 
 /** Private extended-depth MRT. Native pack outputs are copied as encoded attachment values, never alpha-blended. */
 final class StormLodTarget implements AutoCloseable {
-    private int fbo,depth,sceneDepth,width,height;
+    private int fbo,depth,sceneDepth,width,height,depthSampler;
     private final com.iridium126.createmanaindustry.client.gpu.profile.GpuPassTelemetry compositeTiming=new com.iridium126.createmanaindustry.client.gpu.profile.GpuPassTelemetry();
     private boolean profiling;
     private long profileFrame=-1,profileGeneration=-1;
@@ -56,7 +56,11 @@ final class StormLodTarget implements AutoCloseable {
             if(source==0)throw new IllegalStateException("LOD requires an offscreen main framebuffer");
             if(fbo==0||width!=viewport[2]||height!=viewport[3]||!Arrays.equals(next,formats)){
                 close();width=viewport[2];height=viewport[3];System.arraycopy(next,0,formats,0,8);
-                fbo=GL30.glGenFramebuffers();depth=texture(GL30.GL_DEPTH_COMPONENT32F,width,height,true);sceneDepth=texture(GL30.GL_DEPTH_COMPONENT32F,width,height,true);
+                depthSampler=GL33.glGenSamplers();
+                GL33.glSamplerParameteri(depthSampler,GL11.GL_TEXTURE_MIN_FILTER,GL11.GL_NEAREST);
+                GL33.glSamplerParameteri(depthSampler,GL11.GL_TEXTURE_MAG_FILTER,GL11.GL_NEAREST);
+                GL33.glSamplerParameteri(depthSampler,GL14.GL_TEXTURE_COMPARE_MODE,GL11.GL_NONE);
+                fbo=GL30.glGenFramebuffers();depth=texture(GL30.GL_DEPTH_COMPONENT32F,width,height,true);
                 GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER,fbo);
                 GL30.glFramebufferTexture2D(GL30.GL_DRAW_FRAMEBUFFER,GL30.GL_DEPTH_ATTACHMENT,GL11.GL_TEXTURE_2D,depth,0);
                 int[] drawBuffers=new int[8];
@@ -70,8 +74,24 @@ final class StormLodTarget implements AutoCloseable {
             int x=Math.max(0,(int)Math.floor(bounds[0]*width)-2),y=Math.max(0,(int)Math.floor(bounds[1]*height)-2);
             int w=Math.min(width,(int)Math.ceil(bounds[2]*width)+2)-x,h=Math.min(height,(int)Math.ceil(bounds[3]*height)+2)-y;
             if(w<=0||h<=0)return;
-            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER,source);
-            GpuTexture2DState.bind(9,sceneDepth);GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D,0,x,y,viewport[0]+x,viewport[1]+y,w,h);
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER,source);
+            var opaque = com.iridium126.createmanaindustry.client.render.scene.WorldFrameInputs.INSTANCE.opaque();
+            int type = GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT,
+                    GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
+            int liveDepth = type == GL11.GL_TEXTURE
+                    ? GL30.glGetFramebufferAttachmentParameteri(GL30.GL_DRAW_FRAMEBUFFER, GL30.GL_DEPTH_ATTACHMENT,
+                            GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) : 0;
+            boolean direct = liveDepth != 0 && GL.getCapabilities().OpenGL45
+                    && (opaque == null || liveDepth == opaque.texture())
+                    && viewport[0] == 0 && viewport[1] == 0
+                    && GL45.glGetTextureLevelParameteri(liveDepth, 0, GL11.GL_TEXTURE_WIDTH) == width
+                    && GL45.glGetTextureLevelParameteri(liveDepth, 0, GL11.GL_TEXTURE_HEIGHT) == height;
+            if (!direct) {
+                if (sceneDepth == 0) sceneDepth = texture(GL30.GL_DEPTH_COMPONENT32F,width,height,true);
+                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER,source);
+                GpuTexture2DState.bind(9,sceneDepth);
+                GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D,0,x,y,viewport[0]+x,viewport[1]+y,w,h);
+            }
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER,fbo);RenderSystem.viewport(0,0,width,height);RenderSystem.enableScissor(x,y,w,h);
             RenderSystem.depthMask(true);GL30.glClearBufferfv(GL11.GL_DEPTH,0,new float[]{1});
             for(int slot=0;slot<8;slot++)if(colors[slot]!=0)GL30.glClearBufferfv(GL11.GL_COLOR,slot,new float[]{0,0,0,0});
@@ -86,18 +106,25 @@ final class StormLodTarget implements AutoCloseable {
                 setIntUniform(composite,"uColors["+slot+"]",slot);
                 GL30.glDisablei(GL11.GL_BLEND,slot);GL30.glColorMaski(slot,true,true,true,true);
             }
-            GpuTexture2DState.bind(8,depth);GpuTexture2DState.bind(9,sceneDepth);GL33.glBindSampler(8,0);GL33.glBindSampler(9,0);
+            GpuTexture2DState.bind(8,depth);GpuTexture2DState.bind(9,direct ? liveDepth : sceneDepth);
+            GL33.glBindSampler(8,depthSampler);GL33.glBindSampler(9,depthSampler);
             setIntUniform(composite,"uLodDepth",8);setIntUniform(composite,"uSceneDepth",9);
             setMat4Uniform(composite,"uInverseLodProjection",new Matrix4f(lodProjection).invert());setMat4Uniform(composite,"uInverseSceneProjection",new Matrix4f(sceneProjection).invert());setMat4Uniform(composite,"uSceneProjection",sceneProjection);
             RenderSystem.enableDepthTest();RenderSystem.depthFunc(GL11.GL_ALWAYS);RenderSystem.disableCull();
             compositeTiming.begin(profiling,profiling,profileFrame,profileGeneration);
             try{
-                // Copy encoded native outputs without fabricating main-scene depth.
-                setIntUniform(composite,"uDepthOnly",0);RenderSystem.depthMask(false);
+                if (direct) GL45.glTextureBarrier();
+                setIntUniform(composite,"uDepthOnly",0);
+                RenderSystem.depthMask(!direct);
                 GL11.glDrawArrays(GL11.GL_TRIANGLES,0,3);
-                for(int slot=0;slot<8;slot++)GL30.glColorMaski(slot,false,false,false,false);
-                setIntUniform(composite,"uDepthOnly",1);RenderSystem.depthMask(true);
-                GL11.glDrawArrays(GL11.GL_TRIANGLES,0,3);
+                if (direct) {
+                    for (int i = 0; i < colors.length; i++) GL30.glColorMaski(i,false,false,false,false);
+                    RenderSystem.depthMask(true);
+                    RenderSystem.depthFunc(GL11.GL_LESS);
+                    GpuTexture2DState.bind(9,0);
+                    setIntUniform(composite,"uDepthOnly",1);
+                    GL11.glDrawArrays(GL11.GL_TRIANGLES,0,3);
+                }
             }finally{compositeTiming.end();}
         }catch(RuntimeException|LinkageError failure){close();throw failure;}finally{
             GL11.glScissor(scissorBox[0],scissorBox[1],scissorBox[2],scissorBox[3]);
@@ -108,7 +135,8 @@ final class StormLodTarget implements AutoCloseable {
     String report(){return "target="+width+"x"+height+", color attachments="+Arrays.stream(colors).filter(id->id!=0).count()+", composite: "+ParticleDiagnostics.INSTANCE.timing(compositeTiming,true);}
     @Override public void close(){
         if(fbo!=0)GL30.glDeleteFramebuffers(fbo);if(depth!=0)GL11.glDeleteTextures(depth);if(sceneDepth!=0)GL11.glDeleteTextures(sceneDepth);
+        if(depthSampler!=0)GL33.glDeleteSamplers(depthSampler);
         for(int i=0;i<8;i++){if(colors[i]!=0)GL11.glDeleteTextures(colors[i]);colors[i]=0;formats[i]=0;}
-        fbo=depth=sceneDepth=0;width=height=0;compositeTiming.discardPending();
+        fbo=depth=sceneDepth=depthSampler=0;width=height=0;compositeTiming.discardPending();
     }
 }

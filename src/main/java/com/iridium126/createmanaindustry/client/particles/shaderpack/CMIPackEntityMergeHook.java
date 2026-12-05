@@ -171,6 +171,8 @@ public final class CMIPackEntityMergeHook {
 
             if (!ensureCompiledWithListener())
                 return; // sticky failure recorded; the engine's plain AFTER_LEVEL path takes over
+            var captured = CapturedRenderingState.INSTANCE;
+            scene.prepareMainDraw(captured.getGbufferModelView(), captured.getGbufferProjection(), true);
             boolean combined = anchored.prepare(token, publication == null ? 0 : ParticleBuffers.INSTANCE.drawIndirectBuffer());
             if (publication == null && !combined) return;
 
@@ -336,26 +338,19 @@ public final class CMIPackEntityMergeHook {
     private static int configureShadowCulling(ParticleBuffers gpu,Camera camera){
         geometricFallback="";
         var quality=ShadowQualityFrame.current();
+        MODEL_SHADOW.culling(null, 0, 0, 0, false, 0);
         boolean rt=quality==com.iridium126.createmanaindustry.infrastructure.config.ParticleShadowQuality.RT;
-        if(rt&&!ParticleShadowQualification.current()){
-            geometricFallback="; RT light=unqualified pack/options";
-            MODEL_SHADOW.culling(null,0,0,0,false,0);
-            return 0;
-        }
-        if(!rt&&!quality.groupsStorm()){MODEL_SHADOW.culling(null,0,0,0,false,0);return 0;}
-        var captured=CapturedRenderingState.INSTANCE;
-        if(rt)shadowReceiverMatrix.set(ShadowRenderer.PROJECTION).mul(ShadowRenderer.MODELVIEW);
-        else shadowReceiverMatrix.set(captured.getGbufferProjection()).mul(captured.getGbufferModelView());
+        if (!rt || !gpu.hasOrdinaryModelEmitters() || !ParticleShadowQualification.current()) return 0;
+        shadowReceiverMatrix.set(ShadowRenderer.PROJECTION).mul(ShadowRenderer.MODELVIEW);
         for(int i=0;i<6;i++){shadowReceiverMatrix.frustumPlane(i,shadowPlane);int j=i*4;
             shadowReceiverPlanes[j]=shadowPlane.x;shadowReceiverPlanes[j+1]=shadowPlane.y;shadowReceiverPlanes[j+2]=shadowPlane.z;shadowReceiverPlanes[j+3]=shadowPlane.w;}
         shadowInverseMatrix.set(ShadowRenderer.MODELVIEW).invert().transformDirection(shadowRay.set(0,0,-1));shadowRay.normalize();
         boolean finite=Float.isFinite(shadowRay.x)&&Float.isFinite(shadowRay.y)&&Float.isFinite(shadowRay.z)&&shadowRay.lengthSquared()>.5f;
         for(float value:shadowReceiverPlanes)finite&=Float.isFinite(value);
         if(!finite){MODEL_SHADOW.culling(null,0,0,0,false,0);geometricFallback="; visibility=Iris fallback (invalid receiver/light matrices)";return 0;}
-        long generation=com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().generation();
-        MODEL_SHADOW.culling(shadowReceiverPlanes,shadowRay.x,shadowRay.y,shadowRay.z,false,gpu.shadowGroupsBuffer(generation));
-        return rt?com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE
-                .prepareParticleLightVisibility(camera.getPosition(),shadowRay):0;
+        MODEL_SHADOW.culling(shadowReceiverPlanes,shadowRay.x,shadowRay.y,shadowRay.z,false,0);
+        return com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE
+                .prepareParticleLightVisibility(camera.getPosition(),shadowRay);
     }
 
     // ------------------------------------------------------------------

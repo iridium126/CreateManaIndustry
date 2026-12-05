@@ -2,22 +2,20 @@ package com.iridium126.createmanaindustry.mixin.iris;
 
 import com.google.common.collect.ImmutableList;
 import com.iridium126.createmanaindustry.client.dlss.DlssRuntime;
+import com.iridium126.createmanaindustry.client.dlss.RtxFrame;
 import com.iridium126.createmanaindustry.client.dlss.DlssPack;
 import com.iridium126.createmanaindustry.client.dlss.IterationRpNrd;
 import com.iridium126.createmanaindustry.client.dlss.IterationRpPipelineAccess;
 import com.iridium126.createmanaindustry.client.allaystorm.rift.RiftRenderFrame;
 import com.iridium126.createmanaindustry.client.render.shaderpack.IrisWorldEffects;
 import com.iridium126.createmanaindustry.client.render.shaderpack.PackCapabilities;
+import com.iridium126.createmanaindustry.client.render.shaderpack.IterationRpRtxContract;
 import com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession;
 import com.iridium126.createmanaindustry.client.particles.engine.ParticleFrameStages;
 import com.iridium126.createmanaindustry.infrastructure.config.ClientConfig;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.irisshaders.iris.gl.program.ComputeProgram;
-import net.irisshaders.iris.gl.program.Program;
-import net.irisshaders.iris.gl.blending.BlendModeOverride;
-import net.irisshaders.iris.gl.IrisRenderSystem;
-import com.mojang.blaze3d.systems.RenderSystem;
 import net.irisshaders.iris.pipeline.CompositePass;
 import net.irisshaders.iris.pipeline.CompositeRenderer;
 import net.irisshaders.iris.pathways.FullScreenQuadRenderer;
@@ -38,7 +36,7 @@ abstract class DlssIrisCompositeMixin {
     @Unique private DlssIrisAccess.Pass cmi$compositeStage;
     @Unique private boolean cmi$worldEffectPass;
     @Unique private boolean cmi$resetRrHistory;
-    @Unique private java.util.function.Consumer<DlssIrisAccess.Pass> cmi$rrReplay;
+    @Unique private final java.util.Map<ComputeProgram, Boolean> cmi$nativeTracing = new java.util.IdentityHashMap<>();
 
     @WrapOperation(method = "renderAll", at = @At(value = "INVOKE",
             target = "Lcom/google/common/collect/ImmutableList;get(I)Ljava/lang/Object;"))
@@ -46,15 +44,13 @@ abstract class DlssIrisCompositeMixin {
         Object pass = original.call(passes, index);
         if (compositePass == CompositePass.COMPOSITE) {
             var session = ShaderPackSession.current();
-            if (session.rrSources() && cmi$rrReplay == null) cmi$rrReplay = this::cmi$replay;
-            boolean resolved = cmi$rrReplay == null ? DlssRuntime.irisPass(pass, renderTargets)
-                    : DlssRuntime.irisPass(pass, renderTargets, cmi$rrReplay);
+            boolean resolved = !RtxFrame.discarded() && DlssRuntime.irisPass(pass, renderTargets);
             if (resolved) customUniforms.update();
             cmi$postPass = DlssRuntime.irisPost() ? (DlssIrisAccess.Pass) pass : null;
             var stage=(DlssIrisAccess.Pass)pass;
             cmi$compositeStage = stage;
             cmi$resetRrHistory = "composite65".equals(stage.cmi$name()) && session.iterationRpRtxContract()
-                    && !RiftRenderFrame.auxiliary()
+                    && !RiftRenderFrame.auxiliary() && !RtxFrame.discarded()
                     && session.finishIterationRpResolve(resolved && DlssRuntime.irisRrReconstructed(), resolved);
             cmi$worldEffectPass="composite51".equals(stage.cmi$name())
                     && ShaderPackSession.current().capabilities().worldPath()==PackCapabilities.WorldPath.LINEAR_BLEND
@@ -67,80 +63,55 @@ abstract class DlssIrisCompositeMixin {
     @WrapOperation(method = "renderAll", at = @At(value = "INVOKE",
             target = "Lnet/irisshaders/iris/pathways/FullScreenQuadRenderer;renderQuad()V"))
     private void cmi$afterComposite(FullScreenQuadRenderer renderer, Operation<Void> original) {
-        if (DlssRuntime.copyIrisHistory(cmi$postPass)) return;
+        if (RtxFrame.discarded() || DlssRuntime.copyIrisHistory(cmi$postPass)) return;
         var stage = cmi$compositeStage;
         var pack = ShaderPackSession.current();
         boolean mainPack = stage != null && pack.iterationRpRtxContract() && !RiftRenderFrame.auxiliary();
         if (mainPack && "composite45".equals(stage.cmi$name()) && pack.skipEmptyReflectionPass()) return;
-        if (mainPack && DlssRuntime.skipRrSpatialPass(stage.cmi$name())) return;
+        if (mainPack) {
+            int signal = IterationRpNrd.nativeFilterSignal(stage.cmi$name());
+            if (signal >= 0 && (pack.rrFrame() || pack.nrdFrame(signal))) {
+                pack.nativeFilterSkipped(signal);
+                return;
+            }
+            if ("composite10".equals(stage.cmi$name()) || "composite44".equals(stage.cmi$name())) {
+                if (pack.takeNativeFilterReset(signal)) {
+                    cmi$drawWithHistoryReset(stage, () -> original.call(renderer));
+                    return;
+                }
+            }
+        }
         if (mainPack && (cmi$resetRrHistory || ParticleFrameStages.active() || cmi$usesRtx(stage.cmi$name(), pack)))
             cmi$drawIterationRp(stage, () -> original.call(renderer));
         else original.call(renderer);
-        if (cmi$worldEffectPass)
-            IrisWorldEffects.renderLinearComposite(renderTargets.getDepthTexture());
+        if (cmi$worldEffectPass && !RtxFrame.discarded()) {
+            var depth = com.iridium126.createmanaindustry.client.render.scene.WorldFrameInputs.INSTANCE.irisComplete();
+            if (depth != null) IrisWorldEffects.renderLinearComposite(depth.texture());
+        }
+    }
+
+    @Unique
+    private static void cmi$drawWithHistoryReset(DlssIrisAccess.Pass stage, Runnable draw) {
+        int program = stage.cmi$program().getProgramId();
+        int reset = org.lwjgl.opengl.GL45.glGetUniformLocation(program, IterationRpRtxContract.RESET_NATIVE_FILTER);
+        if (reset >= 0) org.lwjgl.opengl.GL45.glProgramUniform1i(program, reset, 1);
+        try {
+            draw.run();
+        } finally {
+            if (reset >= 0) org.lwjgl.opengl.GL45.glProgramUniform1i(program, reset, 0);
+        }
     }
 
     @Unique
     private static boolean cmi$usesRtx(String name, ShaderPackSession pack) {
         if (DlssRuntime.capturesIrisRrStage(name)) return true;
-        if (!pack.rtxOwnsRaster()) return false;
-        var features = ClientConfig.iterationRpRtx();
         return switch (name) {
-            case "composite5" -> pack.dxrSources() && features.dxr() || pack.nrdSources() && features.nrd();
-            case "composite42" -> pack.dxrSources() && features.dxr();
-            case "composite25", "composite43", "composite50" -> pack.nrdSources() && features.nrd();
+            case "composite5", "composite50" -> pack.dxrFrame() || pack.nrdFrame();
+            case "composite25" -> pack.dxrFrame() || pack.nrdFrame() || pack.sigmaFrame();
+            case "composite42" -> pack.dxrFrame();
+            case "composite43" -> pack.nrdFrame();
             default -> false;
         };
-    }
-
-    /** Reuse Iris' live programs and framebuffers to restore the original branches before its cut. */
-    @Unique
-    private void cmi$replay(DlssIrisAccess.Pass pass) {
-        try (var timing = ParticleFrameStages.active() ? ParticleFrameStages.begin("iterationrp.rr.replay." + pass.cmi$name()) : null) {
-            boolean dispatched = false;
-            var targetSize = net.minecraft.client.Minecraft.getInstance().getMainRenderTarget();
-            if (pass.cmi$compute() != null) for (var compute : pass.cmi$compute()) {
-                if (compute == null) continue;
-                compute.use();
-                customUniforms.push(compute);
-                compute.dispatch(targetSize.width, targetSize.height);
-                dispatched = true;
-            }
-            if (dispatched) org.lwjgl.opengl.GL45.glMemoryBarrier(org.lwjgl.opengl.GL45.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT
-                    | org.lwjgl.opengl.GL45.GL_TEXTURE_FETCH_BARRIER_BIT | org.lwjgl.opengl.GL45.GL_SHADER_STORAGE_BARRIER_BIT);
-            Program.unbind();
-            if (pass.cmi$program() == null) return;
-            var viewport = pass.cmi$viewport();
-            for (int index : pass.cmi$mipmapped()) {
-                var target = renderTargets.get(index);
-                if (target == null) continue;
-                int texture = pass.cmi$flipped().contains(index) ? target.getAltTexture() : target.getMainTexture();
-                IrisRenderSystem.generateMipmaps(texture, org.lwjgl.opengl.GL11.GL_TEXTURE_2D);
-                IrisRenderSystem.texParameteri(texture, org.lwjgl.opengl.GL11.GL_TEXTURE_2D, org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER,
-                        target.getInternalFormat().getPixelFormat().isInteger() ? org.lwjgl.opengl.GL11.GL_NEAREST_MIPMAP_NEAREST
-                                : org.lwjgl.opengl.GL11.GL_LINEAR_MIPMAP_LINEAR);
-            }
-            RenderSystem.viewport((int) (pass.cmi$viewWidth() * viewport.viewportX()), (int) (pass.cmi$viewHeight() * viewport.viewportY()),
-                    (int) (pass.cmi$viewWidth() * viewport.scale()), (int) (pass.cmi$viewHeight() * viewport.scale()));
-            pass.cmi$framebuffer().bind();
-            pass.cmi$program().use();
-            if (pass.cmi$blend() == null) RenderSystem.disableBlend(); else pass.cmi$blend().apply();
-            customUniforms.push(pass.cmi$program());
-            try {
-                Object pipeline = net.irisshaders.iris.Iris.getPipelineManager().getPipelineNullable();
-                var nrd = pipeline instanceof IterationRpPipelineAccess access ? access.cmi$nrd() : null;
-                if (nrd == null) FullScreenQuadRenderer.INSTANCE.renderQuad();
-                else {
-                    Runnable draw = FullScreenQuadRenderer.INSTANCE::renderQuad;
-                    nrd.drawSigma(pass, draw, () -> { if (!nrd.draw(pass, draw)) draw.run(); });
-                }
-                if ("composite51".equals(pass.cmi$name())) IrisWorldEffects.replayLinearComposite(renderTargets.getDepthTexture());
-            } finally {
-                BlendModeOverride.restore();
-            }
-            org.lwjgl.opengl.GL45.glMemoryBarrier(org.lwjgl.opengl.GL45.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT
-                    | org.lwjgl.opengl.GL45.GL_TEXTURE_FETCH_BARRIER_BIT | org.lwjgl.opengl.GL45.GL_FRAMEBUFFER_BARRIER_BIT);
-        }
     }
 
     @Unique
@@ -158,7 +129,7 @@ abstract class DlssIrisCompositeMixin {
             var access = pipeline instanceof IterationRpPipelineAccess bridge ? bridge : null;
             var trace = access == null ? null : access.cmi$trace();
             if (trace == null) cmi$drawDenoisers(stage, draw, access);
-            else trace.draw(stage, draw, () -> cmi$drawDenoisers(stage, draw, access));
+            else trace.draw(stage, () -> cmi$drawDenoisers(stage, draw, access));
         } finally {
             if (resetHistory >= 0) org.lwjgl.opengl.GL45.glProgramUniform1i(program, resetHistory, 0);
         }
@@ -173,7 +144,7 @@ abstract class DlssIrisCompositeMixin {
         } else {
             nrd.drawSigma(stage, draw, () -> {
                 if (!DlssRuntime.captureRrDraw(name, draw)
-                        && (DlssRuntime.irisRrCaptureActive() || !nrd.draw(stage, draw))) draw.run();
+                        && (DlssRuntime.irisRrSelected() || !nrd.draw(stage, draw))) draw.run();
             });
         }
     }
@@ -205,6 +176,14 @@ abstract class DlssIrisCompositeMixin {
     @WrapOperation(method = "renderAll", at = @At(value = "INVOKE",
             target = "Lnet/irisshaders/iris/gl/program/ComputeProgram;dispatch(FF)V"))
     private void cmi$postCompute(ComputeProgram compute, float width, float height, Operation<Void> original) {
+        if (RtxFrame.discarded()) return;
+        if (compositePass == CompositePass.COMPOSITE && ShaderPackSession.current().dxrSources()
+                && !RiftRenderFrame.auxiliary()) {
+            Object pipeline = net.irisshaders.iris.Iris.getPipelineManager().getPipelineNullable();
+            if (pipeline instanceof IterationRpPipelineAccess bridge && bridge.cmi$trace() != null
+                    && ShaderPackSession.current().dxrFrame() && cmi$nativeTracing.computeIfAbsent(compute,
+                    program -> org.lwjgl.opengl.GL45.glGetUniformLocation(program.getProgramId(), "cmi_SkipNativeTracing") >= 0)) return;
+        }
         if (DlssRuntime.irisPost()) {
             original.call(compute, (float) DlssRuntime.irisPostWidth((int) width), (float) DlssRuntime.irisPostHeight((int) height));
         } else original.call(compute, width, height);

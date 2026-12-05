@@ -23,9 +23,10 @@ public final class IterationRpRtxContract {
     public static final String CAPTURE = "cmi_RrCapture";
     public static final String NRD_CAPTURE = "cmi_NrdCapture";
     public static final String NRD_OUTPUT = "cmi_NrdOutput";
+    public static final String RESET_NATIVE_FILTER = "cmi_ResetNativeFilter";
     public static final String SIGMA_CAPTURE = "cmi_SigmaCapture", SIGMA_OUTPUT = "cmi_SigmaOutput";
     public static final String DXR_MODE = "cmi_DxrMode";
-    public static final int DXR_COVERAGE_BINDING = 13, DXR_RAYS_BINDING = 14, DXR_HITS_BINDING = 15;
+    public static final int DXR_LOOKUP_BINDING = 13, DXR_RAYS_BINDING = 14, DXR_HITS_BINDING = 15;
     private static final String GUIDE_IMAGES = """
 
             image.cmiRrImage18=cmiRrTex18 RGBA RGBA16F HALF_FLOAT false true 1.0 1.0
@@ -37,112 +38,153 @@ public final class IterationRpRtxContract {
 
     private IterationRpRtxContract() {}
 
-    /** A ray may reach DXR only within a section certified against the active voxel image. */
+    /** Geometry queries are mutually exclusive with the pack's software tracers. */
     public static Map<String, String> dxrSources(ShaderPackInventory inventory) {
         if (!matches(inventory) || inventory.sources().values().stream().anyMatch(source ->
                 DXR_RESERVED.matcher(ShaderPackInventory.code(source)).find())) return Map.of();
         try {
-            String diffuseName = COMPOSITE + "DiffuseTracing_FS.glsl";
-            String traceName = "Lib/PathTracing/Tracer/SpecularTracer.glsl";
-            String specularName = COMPOSITE + "SpecularTracing_FS.glsl";
-            String diffuse = inventory.source(diffuseName), trace = inventory.source(traceName);
-            String specular = inventory.source(specularName);
-            String shapeInclude = "#include \"/Lib/PathTracing/Voxelizer/BlockShape.glsl\"";
-            String tracerInclude = "#include \"/Lib/PathTracing/Tracer/SpecularTracer.glsl\"";
-            if (diffuse == null || trace == null || specular == null) return Map.of();
-            diffuse = change(diffuse, shapeInclude, shapeInclude + "\n" + DXR_CELL);
-            diffuse = wrapDxrMain(dxrStart(diffuse, "PT_DIFFUSE_TRACING_DISTANCE", false));
-            specular = change(specular, tracerInclude, DXR_CELL + "\n#define CMI_DXR_SPECULAR\n" + tracerInclude);
-            specular = wrapDxrMain(specular.replaceAll("(?m)(^[ \\t]*)(imageStore\\(FBIMG_SST_TEMPORAL,)", "$1if (cmi_DxrMode != 1) $2"));
-            trace = dxrStart(trace, "PT_SPECULAR_TRACING_DISTANCE", true);
-            return Map.of(diffuseName, diffuse, traceName, trace, specularName, specular);
+            String tracer = "Lib/PathTracing/Tracer/";
+            String basic = "Lib/BasicFunctions/";
+            var edits = new TreeMap<String, String>();
+            for (String program : List.of("DiffuseTracing", "SpecularTracing", "Soild", "Translucent"))
+                edits.put(COMPOSITE + program + "_FS.glsl", DXR_FRAGMENT + inventory.source(COMPOSITE + program + "_FS.glsl"));
+            String diffuse = COMPOSITE + "DiffuseTracing_FS.glsl";
+            String hitDistance = edits.get(diffuse).contains("out float cmiHitDistance")
+                    ? "cmiHitDistance = hit.a > 0.0 ? hit.a : 65504.0;" : "";
+            edits.put(diffuse, atFunction(edits.get(diffuse), "vec3 DiffuseTracing(", """
+                    if (cmi_DxrMode != 0) {
+                        vec4 hit = cmiDxrSample(0, voxelColor3D, floor(cameraPosition));
+                        %s
+                        return hit.rgb * mix(0.08, 0.6, lightmap.y);
+                    }
+                    """.formatted(hitDistance)));
+            String specular = tracer + "SpecularTracer.glsl";
+            edits.put(specular, change(inventory.source(specular), "//bool totalInternalReflection = texelFetch(FEBTEX_SSR, texelCoord, 0).a > 0.5;", """
+                    if (cmi_DxrMode != 0) {
+                        vec4 hit = cmiDxrSample(1, voxelColor3D, floor(cameraPosition));
+                        #ifdef OCCLUDED_WATER_TRACING
+                            return hit.rgb * mix(0.12, 0.85, lightmap);
+                        #else
+                            if (hit.a <= 0.0) {
+                                #ifdef DIMENSION_OVERWORLD
+                                    return vec4(ComputeFakeSkyReflection(reflect(worldDir, worldNormal)),
+                                        isSmooth || mask.stainedGlass > 0.5 ? -65000.0 : 65000.0);
+                                #else
+                                    return vec4(0.0);
+                                #endif
+                            }
+                            return vec4(hit.rgb * mix(0.12, 0.85, lightmap), hit.a);
+                        #endif
+                    }
+                    """));
+            String shadow = tracer + "ShadowTracing.glsl";
+            String shadowTest = """
+                    #ifdef CMI_DXR_FRAGMENT
+                        if (cmi_DxrMode != 0) return cmiDxrIndex(2) == 0xffffffffu ? 1.0 : cmiDxrVisibility();
+                    #endif
+                    """;
+            edits.put(shadow, atFunction(atFunction(inventory.source(shadow), "float ShadowTracing(", shadowTest),
+                    "float SimpleShadowTracing(", shadowTest));
+            String sunlight = basic + "Sunlight_Shadow.glsl";
+            edits.put(sunlight, atFunction(inventory.source(sunlight), "float ScreenSpaceShadow(", """
+                    #ifdef CMI_DXR_FRAGMENT
+                        if (cmi_DxrMode != 0) return 1.0;
+                    #endif
+                    """));
+            String held = basic + "HeldLight.glsl";
+            edits.put(held, atFunction(inventory.source(held), "float TorchScreenSpaceShadow(", """
+                    #ifdef CMI_DXR_FRAGMENT
+                        if (cmi_DxrMode != 0) return 1.0;
+                    #endif
+                    """));
+            String translucent = COMPOSITE + "Translucent_FS.glsl";
+            String refraction = "vec2 GlassRefraction(";
+            String translucentSource = change(edits.get(translucent), refraction, """
+                    #if !defined PT_OCCLUDED_WATER_SPECULAR || !defined DIMENSION_OVERWORLD
+                        uniform usampler3D voxelColor3D;
+                    #endif
+                    """ + refraction);
+            String rawOpaque = "color = texelFetch(cmiRrOpaque, texelCoord, 0).rgb;";
+            if (translucentSource.contains(rawOpaque)) {
+                translucentSource = change(translucentSource, rawOpaque, rawOpaque + """
+                        if (cmi_DxrMode != 0 && materialMask.stainedGlass + materialMask.water > 0.5) {
+                            vec4 hit = cmiDxrSample(3, voxelColor3D, floor(cameraPosition));
+                            if (hit.a > 0.0) {
+                                color = hit.rgb * 0.5;
+                                opaqueDist = waterDist + hit.a;
+                            }
+                        }
+                        """);
+            }
+            edits.put(translucent, atFunction(translucentSource, refraction, """
+                    if (cmi_DxrMode != 0) {
+                        vec4 hit = cmiDxrSample(3, voxelColor3D, floor(cameraPosition));
+                        color = texelFetch(FBTEX_MAIN_OUTPUT, texelCoord, 0).rgb;
+                        if (hit.a > 0.0 && mask.stainedGlass + mask.water > 0.5) {
+                            color = hit.rgb * 0.5;
+                            opaqueDist = waterDist + hit.a;
+                        }
+                        waterData = texelFetch(FBTEX_GWATER, texelCoord, 0);
+                        return texCoord;
+                    }
+                    """));
+            // These compute stages trace into the native irradiance caches. The
+            // DXR path uses its own geometry samples and has no cache producer.
+            for (String name : List.of("IRC_CS.glsl", "SH_TRACING_CS.glsl")) {
+                String path = COMPOSITE + name;
+                edits.put(path, "uniform bool cmi_SkipNativeTracing;\n" + atFunction(inventory.source(path),
+                        "void main(", "if (cmi_SkipNativeTracing) return;"));
+            }
+            return Map.copyOf(edits);
         } catch (IllegalArgumentException changed) {
             return Map.of();
         }
     }
 
-    private static String wrapDxrMain(String source) {
-        return change(source, "void main(", "void cmiDxrMain(") + "\nvoid main() { cmiDxrMain(); if (cmi_DxrMode == 1) discard; }\n";
+    private static String atFunction(String source, String signature, String body) {
+        if (source == null) throw new IllegalArgumentException(signature);
+        int start = source.indexOf(signature);
+        int brace = start < 0 ? -1 : source.indexOf('{', start);
+        if (brace < 0) throw new IllegalArgumentException(signature);
+        return source.substring(0, brace + 1) + "\n" + body + "\n" + source.substring(brace + 1);
     }
 
-    private static String dxrStart(String source, String limit, boolean sharedInclude) {
-        String original = "for (int i = 0; i < " + limit + "; i++){";
-        String start = """
-                int cmiDxrStart = 0;
-                #if defined CMI_DXR_SPECULAR || defined CMI_DXR_DIFFUSE
-                    cmiDxrStart = cmiDxrPrefix(ray, voxelCoord, totalStep, tracingNext, rayLength, int(%s));
-                #endif
-                for (int i = cmiDxrStart; i < %s; i++){
-                """.formatted(limit, limit);
-        return change(source, original, sharedInclude ? start : "#define CMI_DXR_DIFFUSE\n" + start);
-    }
-
-    private static final String DXR_CELL = """
-            layout(std430, binding = 13) readonly buffer CmiIterationRpCoverage { uint cmiDxrCoverage[]; };
-            layout(std430, binding = 14) writeonly buffer CmiIterationRpRays { vec4 cmiDxrRays[]; };
-            layout(std430, binding = 15) readonly buffer CmiIterationRpHits { uvec4 cmiDxrHits[]; };
+    private static final String DXR_FRAGMENT = """
+            #define CMI_DXR_FRAGMENT
+            layout(std430, binding = 13) readonly buffer CmiDxrLookup { uvec4 cmiDxrPixels[]; };
+            layout(std430, binding = 14) readonly buffer CmiDxrQueue { vec4 cmiDxrSegments[]; };
+            layout(std430, binding = 15) readonly buffer CmiDxrResults { uvec4 cmiDxrHits[]; };
             uniform int cmi_DxrMode;
-            uniform ivec2 cmi_DxrExtent;
+            uniform ivec2 cmi_DxrTiles;
             uniform ivec3 cmi_DxrAnchor;
-            bool cmiDxrTried = false;
 
-            int cmiDxrPrefix(Ray ray, inout vec3 cell, inout vec3 steps, inout vec3 entryAxis,
-                    inout float distance, int budget) {
-                if (cmi_DxrMode == 0 || cmiDxrTried) return 0;
-                cmiDxrTried = true;
-                ivec2 pixel = ivec2(gl_FragCoord.xy);
-                ivec3 grid = textureSize(voxelData3D, 0);
-                ivec3 voxelWorld = ivec3(floor(cameraPosition)) - grid / 2;
-                vec3 localOrigin = ray.ori + vec3(voxelWorld - cmi_DxrAnchor);
-                ivec3 section = (ivec3(floor(localOrigin)) + cmi_DxrAnchor) >> 4;
-                ivec3 base = ivec3(cmiDxrCoverage[0], cmiDxrCoverage[1], cmiDxrCoverage[2]);
-                ivec3 tile = section - base;
-                bool valid = all(greaterThanEqual(tile, ivec3(0))) && all(lessThan(tile, ivec3(5, 3, 5)))
-                    && all(greaterThan(abs(ray.dir), vec3(1e-5))) && all(greaterThanEqual(pixel, ivec2(0)))
-                    && all(lessThan(pixel, cmi_DxrExtent)) && budget > 5;
-                uint row = valid ? uint(tile.x + 5 * (tile.z + 5 * tile.y)) : 0u;
-                valid = valid && cmiDxrCoverage[4u + 130u * row + 1u] != 0u;
-                if (valid) {
-                    float firstBlock = floor(texelFetch(voxelData3D, ivec3(cell), 0).z * 65535.0 - 999.9);
-                    valid = abs(firstBlock) > 5999.0;
-                }
-                vec3 boxMin = vec3(section * 16 - cmi_DxrAnchor);
-                vec3 exitFace = boxMin + max(ray.sdir, 0.0) * 16.0;
-                vec3 farT = (exitFace - localOrigin) * ray.rdir;
-                float limit = min(min(farT.x, min(farT.y, farT.z)) - 0.002, float(budget - 1));
-                valid = valid && limit > 2.0;
-                uint i = uint(pixel.y * cmi_DxrExtent.x + pixel.x);
-                if (cmi_DxrMode == 1) {
-                    if (valid) {
-                        cmiDxrRays[i * 2u] = vec4(localOrigin, 0.0);
-                        cmiDxrRays[i * 2u + 1u] = vec4(ray.dir, limit);
-                    }
-                    discard;
-                }
-                if (!valid) return 0;
-                uvec4 hit = cmiDxrHits[i];
-                if (hit.w == 2u) return 0;
-                float traced = uintBitsToFloat(hit.x);
-                bool miss = hit.y == 0xffffffffu;
-                if (!(traced >= 0.003 && traced <= limit + 0.0002) || (miss && abs(traced - limit) > 0.0002)) return 0;
-                float advance = miss ? traced - 0.002 : traced + 0.002;
-                vec3 nextCell = floor(ray.ori + ray.dir * advance);
-                vec3 advanceCells = (nextCell - cell) * ray.sdir;
-                float count = advanceCells.x + advanceCells.y + advanceCells.z;
-                if (count < 2.0 || count >= float(budget - 1) || any(lessThan(advanceCells, vec3(0.0)))) return 0;
-                float nextBlock = floor(texelFetch(voxelData3D, ivec3(nextCell), 0).z * 65535.0 - 999.9);
-                if (miss ? abs(nextBlock) <= 5999.0 : nextBlock < 0.0 || nextBlock > 1.0) return 0;
-                vec3 updated = steps + advanceCells * abs(ray.rdir);
-                vec3 nearT = mix(vec3(-1.0), updated - abs(ray.rdir), greaterThan(advanceCells, vec3(0.0)));
-                float entry = max(nearT.x, max(nearT.y, nearT.z));
-                vec3 axis = step(vec3(entry - 0.0002), nearT);
-                if (dot(axis, axis) != 1.0 || (!miss && abs(entry - traced) > 0.002)) return 0;
-                cell = nextCell;
-                steps = updated;
-                entryAxis = axis;
-                distance = entry;
-                return int(count);
+            uint cmiDxrIndex(int kind) {
+                if (cmi_DxrMode != 2) return 0xffffffffu;
+                ivec2 tile = ivec2(gl_FragCoord.xy) / cmi_DxrTiles.y;
+                return cmiDxrPixels[tile.y * cmi_DxrTiles.x + tile.x][kind];
             }
+
+            float cmiDxrVisibility() {
+                uint index = cmiDxrIndex(2);
+                return index == 0xffffffffu || cmiDxrHits[index].y == 0xffffffffu ? 1.0 : 0.0;
+            }
+
+            vec4 cmiDxrSample(int kind, usampler3D colors, vec3 cameraBlock) {
+                uint index = cmiDxrIndex(kind);
+                if (index == 0xffffffffu) return vec4(0.0);
+                uvec4 hit = cmiDxrHits[index];
+                if (hit.y == 0xffffffffu) return vec4(0.0);
+                float distance = uintBitsToFloat(hit.x);
+                vec3 pos = cmiDxrSegments[index * 2u].xyz
+                    + cmiDxrSegments[index * 2u + 1u].xyz * (distance + 0.004);
+                ivec3 size = textureSize(colors, 0);
+                ivec3 voxel = ivec3(floor(pos + (vec3(cmi_DxrAnchor) - cameraBlock))) + size / 2;
+                vec3 rgb = vec3(0.5);
+                if (all(greaterThanEqual(voxel, ivec3(0))) && all(lessThan(voxel, size)))
+                    rgb = unpackUnorm4x8(texelFetch(colors, voxel, 0).r).rgb;
+                return vec4(pow(rgb, vec3(2.2)), distance);
+            }
+
             """;
 
     public static boolean matches(ShaderPackInventory inventory) {
@@ -257,6 +299,7 @@ public final class IterationRpRtxContract {
         }
         if (nrd) {
             addGuidePlanes(images, "cmiNrd");
+            if (!rr) addGuide(images, "cmiRrSpecularImage", "cmiRrSpecular", InternalTextureFormat.RGBA16F);
             addGuide(images, "cmiNrdSigmaInImage", "cmiNrdSigmaIn", InternalTextureFormat.RGBA16F);
             addGuide(images, "cmiNrdSigmaOutImage", "cmiNrdSigmaOut", InternalTextureFormat.R16F);
         }
@@ -297,32 +340,14 @@ public final class IterationRpRtxContract {
                     uniform sampler2D cmiRrTex20;
                     layout(rgba16f) writeonly uniform image2D cmiRrOpaqueImage;
                     """, "void main(");
-            solid = change(solid, "vec3 color = vec3(0.0);", """
-                    vec3 color = vec3(0.0);
-                    vec3 cmiFilteredDiffuse = vec3(0.0);
-                    vec3 cmiRawOpaque = vec3(0.0);
+            String nativeDiffuse = "color += texelFetch(FBTEX_MAIN_OUTPUT, texelCoord, 0).rgb * 0.01;";
+            solid = change(solid, nativeDiffuse, """
+                    color += (cmi_RrCapture ? texelFetch(cmiRrTex20, texelCoord, 0).rgb
+                            : texelFetch(FBTEX_MAIN_OUTPUT, texelCoord, 0).rgb) * 0.01;
                     """);
-            solid = change(solid, "color += texelFetch(FBTEX_MAIN_OUTPUT, texelCoord, 0).rgb * 0.01;", """
-                    cmiFilteredDiffuse = texelFetch(FBTEX_MAIN_OUTPUT, texelCoord, 0).rgb * 0.01;
-                    color += cmiFilteredDiffuse;
-                    """);
-            String rawIndirect = "color - cmiFilteredDiffuse + texelFetch(cmiRrTex20, texelCoord, 0).rgb * 0.01";
-            solid = change(solid, "color = color * (1.0 - metalnessMask * METALMASK_STRENGTH) + textureLighting;", """
-                    if (cmi_RrCapture)
-                        cmiRawOpaque = ((%s) * (1.0 - metalnessMask * METALMASK_STRENGTH)
-                            + textureLighting) * gbuffer.albedo + sunlightSpecular;
-                    color = color * (1.0 - metalnessMask * METALMASK_STRENGTH) + textureLighting;
-                    """.formatted(rawIndirect));
-            solid = change(solid, "color = (color * (1.0 - metalnessMask * METALMASK_STRENGTH) + textureLighting) * gbuffer.albedo;", """
-                    if (cmi_RrCapture)
-                        cmiRawOpaque = ((%s) * (1.0 - metalnessMask * METALMASK_STRENGTH)
-                            + textureLighting) * gbuffer.albedo;
-                    color = (color * (1.0 - metalnessMask * METALMASK_STRENGTH) + textureLighting) * gbuffer.albedo;
-                    """.formatted(rawIndirect));
             solid = change(solid, "framebuffer_mainOutput = vec4(max(color, vec3(0.0)), 0.0);", """
                     framebuffer_mainOutput = vec4(max(color, vec3(0.0)), 0.0);
-                    if (cmi_RrCapture)
-                        imageStore(cmiRrOpaqueImage, texelCoord, vec4(max(cmiRawOpaque + materialMask.lightning, 0.0), 0.0));
+                    if (cmi_RrCapture) imageStore(cmiRrOpaqueImage, texelCoord, framebuffer_mainOutput);
                     """);
             solid = change(solid, "framebuffer_mainOutput = texelFetch(FBTEX_ALT_OUTPUT, texelCoord, 0);", """
                     framebuffer_mainOutput = texelFetch(FBTEX_ALT_OUTPUT, texelCoord, 0);
@@ -369,7 +394,7 @@ public final class IterationRpRtxContract {
             translucent = change(translucent, "imageStore(FBIMG_SST_TEMPORAL, texelCoord, vec4(color, referenceDepth));", """
                     if (cmi_RrCapture) {
                         imageStore(cmiRrSceneImage, texelCoord, vec4(color, 0.0));
-                        vec3 solidNormal = DecodeNormal(texelFetch(FBTEX_GSOLID_NORMAL, texelCoord, 0).rg);
+                        vec3 solidNormal = gbuffer.worldNormal;
                         imageStore(cmiRrImage20, texelCoord, vec4(solidNormal, depth == 1.0 ? 0.0 : gbuffer.material.roughness));
                         vec3 filteredOpaque = texelFetch(FBTEX_MAIN_OUTPUT, texelCoord, 0).rgb;
                         imageStore(FBIMG_SST_TEMPORAL, texelCoord, vec4(filteredOpaque, referenceDepth));
@@ -390,6 +415,25 @@ public final class IterationRpRtxContract {
         } catch (IllegalArgumentException changed) {
             return Map.of();
         }
+    }
+
+    public static Map<String, String> nativeFilterHistory(ShaderPackInventory inventory) {
+        try {
+            String diffuse = COMPOSITE + "DiffuseTemporal_FS.glsl";
+            String specular = COMPOSITE + "SpecularTemporal_FS.glsl";
+            return Map.of(diffuse, resetFilter(inventory.source(diffuse),
+                            "DiffuseTemporalFilter(depth, normalData)",
+                            "vec4(texelFetch(FBTEX_MAIN_OUTPUT, texelCoord, 0).rgb, 1.0)"),
+                    specular, resetFilter(inventory.source(specular), "SpecularTemporalFilter(currData)", "currData"));
+        } catch (IllegalArgumentException changed) {
+            return Map.of();
+        }
+    }
+
+    private static String resetFilter(String source, String history, String current) {
+        if (source == null) throw new IllegalArgumentException(history);
+        return "uniform bool " + RESET_NATIVE_FILTER + ";\n"
+                + change(source, history, "(" + RESET_NATIVE_FILTER + " ? " + current + " : " + history + ")");
     }
 
     /** Apply the NRD edits over the RR sources, preserving both sets of uniforms on shared passes. */
@@ -551,11 +595,23 @@ public final class IterationRpRtxContract {
             edits.put(COMPOSITE + "DiffuseTracing_FS.glsl", diffuse);
             String solid = inventory.source(COMPOSITE + "Soild_FS.glsl");
             solid = nrdConsumer(solid, "cmiRrTex19", "void main(");
+            solid = declarationsWithoutCapture(solid,
+                    "uniform sampler2D cmiNrdRawDiffuse;", "void main(")
+                    .replace("cmiNrdRawDiffuse", "cmiRrTex18");
             String cmiDiffuse = "vec4 cmiDiffuse = cmi_NrdOutput ? texelFetch(cmiRrTex19, texelCoord, 0) : vec4(0.0);\n";
             String diffuseInput = "texelFetch(FBTEX_MAIN_OUTPUT, texelCoord, 0).rgb * 0.01;";
-            String selectedDiffuse = "cmiDiffuse.a > 0.0 ? cmiDiffuse.rgb : " + diffuseInput;
-            String diffuseTarget = solid.contains("cmiFilteredDiffuse = " + diffuseInput) ? "cmiFilteredDiffuse = " : "color += ";
-            solid = change(solid, diffuseTarget + diffuseInput, cmiDiffuse + diffuseTarget + selectedDiffuse);
+            String fromNrd = "cmiDiffuse.a > 0.0 ? cmiDiffuse.rgb : texelFetch(cmiRrTex18, texelCoord, 0).rgb";
+            String selectedDiffuse = "cmi_NrdOutput ? (" + fromNrd + ") : " + diffuseInput;
+            String rrDiffuse = "color += (cmi_ExistingRrCapture ? texelFetch(cmiExistingRrTex20, texelCoord, 0).rgb";
+            if (solid.contains(rrDiffuse)) {
+                int begin = solid.indexOf(rrDiffuse);
+                int end = solid.indexOf(';', begin) + 1;
+                String original = solid.substring(begin, end);
+                solid = change(solid, original, cmiDiffuse + "color += cmi_NrdOutput ? "
+                        + "(" + fromNrd + ") : " + original.substring("color += ".length()));
+            } else {
+                solid = change(solid, "color += " + diffuseInput, cmiDiffuse + "color += " + selectedDiffuse);
+            }
             edits.put(COMPOSITE + "Soild_FS.glsl", solid);
 
             String specular = edits.get(COMPOSITE + "SpecularVolumetric_FS.glsl");
@@ -569,15 +625,31 @@ public final class IterationRpRtxContract {
                     "imageStore(cmiRrImage22, texelCoord, vec4(saturate(specular)));");
             specular = change(specular, "layout(rgba16f) writeonly uniform image2D cmiRrImage19;",
                     "layout(rgba16f) writeonly uniform image2D cmiRrImage18;");
+            String rrStore = "if (cmi_ExistingRrCapture) imageStore(cmiExistingRrSpecularImage, texelCoord, framebuffer_altOutput);";
+            if (specular.contains(rrStore)) {
+                specular = change(specular, rrStore, rrStore.replace("cmi_ExistingRrCapture",
+                        "cmi_ExistingRrCapture || cmi_RrCapture"));
+            } else {
+                specular = declarationsWithoutCapture(specular,
+                        "layout(rgba16f) writeonly uniform image2D cmiExistingRrSpecularImage;", "void main(");
+                specular = change(specular, "framebuffer_altOutput = vec4(reflection, framebuffer_altOutput.a);", """
+                        framebuffer_altOutput = vec4(reflection, framebuffer_altOutput.a);
+                        if (cmi_RrCapture) imageStore(cmiExistingRrSpecularImage, texelCoord, framebuffer_altOutput);
+                        """);
+            }
             edits.put(COMPOSITE + "SpecularVolumetric_FS.glsl", specular);
 
             String translucent = inventory.source(COMPOSITE + "Translucent_FS.glsl");
+            if (!translucent.contains("uniform sampler2D cmiExistingRrSpecular;"))
+                translucent = declarationsWithoutCapture(translucent,
+                        "uniform sampler2D cmiExistingRrSpecular;", "void MergeSpecular(");
             translucent = nrdConsumer(translucent, "cmiRrTex19", "void MergeSpecular(");
             String previousSpecular = "texelFetch(FBTEX_ALT_OUTPUT, texelCoord, 0);";
             String reflectionTarget = translucent.contains(": " + previousSpecular) ? ": " : "vec4 reflection = ";
             translucent = change(translucent, reflectionTarget + previousSpecular, reflectionTarget + previousSpecular + """
 
-                    if (cmi_NrdOutput && reflection.a > 0.0) {
+                    if (cmi_NrdOutput) {
+                        reflection = texelFetch(cmiExistingRrSpecular, texelCoord, 0);
                         vec4 cmiSpecular = texelFetch(cmiRrTex19, texelCoord, 0);
                         if (cmiSpecular.a > 0.0) reflection.rgb = cmiSpecular.rgb;
                     }

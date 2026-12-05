@@ -25,16 +25,28 @@ public final class VanillaRiftRenderer {
                 &&net.irisshaders.iris.Iris.getPipelineManager().getPipelineNullable() instanceof net.irisshaders.iris.pipeline.IrisRenderingPipeline; }
     }
     @SubscribeEvent public static void stage(RenderLevelStageEvent event) {
-        if (event.getStage()!=RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES || nativePack() || AllaySkyProvider.dimension() || RiftRenderFrame.auxiliary()) return;
+        if (event.getStage()!=RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES || nativePack() || RiftRenderFrame.auxiliary()) return;
         var mc=Minecraft.getInstance();var main=mc.getMainRenderTarget();float partial=event.getPartialTick().getGameTimeDeltaPartialTick(false);
+        var inputs = com.iridium126.createmanaindustry.client.render.scene.WorldFrameInputs.INSTANCE;
+        if (inputs.wantsOpaqueHierarchy()) {
+            inputs.boundOpaqueWork(event.getModelViewMatrix(), event.getProjectionMatrix(), event.getCamera().getPosition(),
+                    mc.level.getGameTime(), partial);
+            var depth = inputs.opaque(main.getDepthTextureId(), main.width, main.height);
+            com.iridium126.createmanaindustry.client.render.scene.SceneDepthPyramid.INSTANCE.build(depth, event.getProjectionMatrix());
+        }
+        if (AllaySkyProvider.dimension() || AllaySkyProvider.rift()==null) return;
         var frame=RiftRenderFrame.begin(0,main.width,main.height,partial,event.getCamera().getPosition(),event.getModelViewMatrix(),event.getProjectionMatrix());
         RiftVisibility.begin(frame);if(!RiftVisibility.visible())return;
-        try(var visual=com.iridium126.createmanaindustry.client.particles.engine.ParticleFrameStages.begin("rift.visual.whole");var visibility=RiftVisibility.depth(VanillaSkyView.qualifiedDepth(main.width,main.height),main.getDepthTextureId())){
-        JuliaProjection.draw(event.getModelViewMatrix(),event.getProjectionMatrix(),event.getPartialTick().getGameTimeDeltaPartialTick(false));
+        inputs.opaque(main.getDepthTextureId(), main.width, main.height);
+        try(var visual=com.iridium126.createmanaindustry.client.particles.engine.ParticleFrameStages.begin("rift.visual.whole")) {
+        JuliaProjection.draw(event.getModelViewMatrix(),event.getProjectionMatrix(),partial);
+        if (RiftVisibility.fullyOccluded()) return;
+        try(var visibility=RiftVisibility.depth(VanillaSkyView.qualifiedDepth(main.width,main.height),main.getDepthTextureId())) {
         if(!JuliaProjection.ready(frame)){status="vanilla mask not ready (no open summary or Julia resource)";return;}
         VanillaSkyView.draw(event.getModelViewMatrix(),event.getProjectionMatrix(),event.getPartialTick().getGameTimeDeltaPartialTick(false));
         if(!VanillaSkyView.ready(frame)){status="vanilla target sky not published for current frame";return;}
         status=draw(event.getModelViewMatrix(), event.getProjectionMatrix(), event.getCamera(), partial)?"vanilla composed frame="+frame.number():"vanilla composite shader/summary unavailable";
+        }
         }catch(Exception error){throw new IllegalStateException("Rift visibility scope",error);}
     }
     private static boolean draw(Matrix4f view, Matrix4f projection, Camera camera, float partial) {

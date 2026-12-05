@@ -1,6 +1,8 @@
 package com.iridium126.createmanaindustry.client.xessfg;
 
 import com.iridium126.createmanaindustry.CreateManaIndustry;
+import com.iridium126.createmanaindustry.client.gpu.state.GpuTexture2DState;
+import com.iridium126.createmanaindustry.client.render.scene.WorldFrameInputs;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuPrograms;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderCompiler;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderResources;
@@ -27,6 +29,7 @@ final class XessFgCapture implements AutoCloseable {
     private static final int APPLY_GPU_MOTION = 8, INITIALIZE_GPU_MOTION = 9;
     private final int program;
     private final int sourceSize, extent, rowWords, offsets, mode, currentToPrevious, skyToPrevious;
+    private final int farMode, farExtra, farToNear, farToPrevious, nearToCommon, farToCommon;
     private final int sourceScale, currentJitter, warpTypes, warpParameters, transportMode, winnerSize;
 
     XessFgCapture() {
@@ -48,6 +51,12 @@ final class XessFgCapture implements AutoCloseable {
         warpTypes = glGetUniformLocation(program, "warpTypes");
         warpParameters = glGetUniformLocation(program, "warpParameters");
         winnerSize = glGetUniformLocation(program, "winnerSize");
+        farExtra = glGetUniformLocation(program, "farExtra");
+        farMode = glGetUniformLocation(program, "farMode");
+        farToNear = glGetUniformLocation(program, "farToNear");
+        farToPrevious = glGetUniformLocation(program, "farToPrevious");
+        nearToCommon = glGetUniformLocation(program, "nearToCommon");
+        farToCommon = glGetUniformLocation(program, "farToCommon");
     }
 
     void color(XessFgTransport slot, int texture, int sourceWidth, int sourceHeight, int plane, boolean full) {
@@ -81,6 +90,12 @@ final class XessFgCapture implements AutoCloseable {
 
     void depthAndMotion(XessFgTransport slot, int texture, int sourceWidth, int sourceHeight,
                         XessFgView current, XessFgView previous, ByteBuffer reprojection) {
+        depthAndMotion(slot, texture, sourceWidth, sourceHeight, current, previous, reprojection, null, null);
+    }
+
+    void depthAndMotion(XessFgTransport slot, int texture, int sourceWidth, int sourceHeight,
+                        XessFgView current, XessFgView previous, ByteBuffer reprojection,
+                        WorldFrameInputs.FarView far, WorldFrameInputs.FarView priorFar) {
         var withTranslation = current.reproject(previous, true);
         var withoutTranslation = current.reproject(previous, false);
         var now = current.coordinates();
@@ -89,6 +104,7 @@ final class XessFgCapture implements AutoCloseable {
         glProgramUniform2f(program, currentJitter, now.jitterX(), now.jitterY());
         glProgramUniform2i(program, warpTypes, now.warp().ordinal(), then.warp().ordinal());
         glProgramUniform4f(program, warpParameters, now.time(), now.strength(), then.time(), then.strength());
+        glProgramUniform1i(program, farMode, 0);
         if (reprojection != null) {
             matrix(reprojection, 0, withTranslation);
             matrix(reprojection, 64, withoutTranslation);
@@ -101,7 +117,50 @@ final class XessFgCapture implements AutoCloseable {
             glProgramUniformMatrix4fv(program, currentToPrevious, false, withTranslation.get(stack.mallocFloat(16)));
             glProgramUniformMatrix4fv(program, skyToPrevious, false, withoutTranslation.get(stack.mallocFloat(16)));
         }
-        dispatch(slot.geometry, texture, sourceWidth, sourceHeight, DEPTH, 0);
+        var nearProjection = current.projection();
+        float near = nearProjection.m32() / (nearProjection.m22() - 1);
+        float end = far == null ? 0 : far.projection().m32()
+                / (far.projection().m22() + (far.reverseZ() ? (far.zeroToOne() ? 0 : -1) : 1));
+        if (!(near > 0 && end > near && Float.isFinite(end))) {
+            glProgramUniform1i(program, farMode, 0);
+            dispatch(slot.geometry, texture, sourceWidth, sourceHeight, DEPTH, 0);
+            return;
+        }
+        var common = new Matrix4f(nearProjection)
+                .m22((end + near) / (near - end)).m32(2 * end * near / (near - end));
+        var inverseFar = new Matrix4f(far.projection()).invert();
+        try (var textures = new GpuTexture2DState(1, 2); var stack = MemoryStack.stackPush()) {
+            glBindSampler(1, 0);
+            glBindSampler(2, 0);
+            glBindTextureUnit(1, far.opaque());
+            glBindTextureUnit(2, far.translucent());
+            glProgramUniform1i(program, farMode, 1 | (far.zeroToOne() ? 4 : 0)
+                    | (far.inSceneDepth() ? 8 : 0) | (far.jitterBuffer() != 0 ? 16 : 0));
+            glProgramUniform2f(program, farExtra, far.extraX(), far.extraY());
+            glProgramUniformMatrix4fv(program, farToNear, false, new Matrix4f(nearProjection).mul(inverseFar).get(stack.mallocFloat(16)));
+            glProgramUniformMatrix4fv(program, farToPrevious, false, far.toPrevious(priorFar).get(stack.mallocFloat(16)));
+            glProgramUniformMatrix4fv(program, nearToCommon, false, new Matrix4f(common)
+                    .mul(new Matrix4f(nearProjection).invert()).get(stack.mallocFloat(16)));
+            glProgramUniformMatrix4fv(program, farToCommon, false, common.mul(inverseFar).get(stack.mallocFloat(16)));
+            try (var bound = com.iridium126.createmanaindustry.client.render.scene.VoxyJitter.bind(far.jitterBuffer())) {
+                dispatch(slot.geometry, texture, sourceWidth, sourceHeight, DEPTH, 0);
+            }
+        }
+    }
+
+    void sharedGeometry(XessFgTransport slot, WorldFrameInputs.Geometry source,
+                        XessFgCoordinates now, XessFgCoordinates prior) {
+        boolean alreadyWarped = now.warp() == XessFgCoordinates.Warp.BSL_WATER
+                || prior.warp() == XessFgCoordinates.Warp.BSL_WATER;
+        glProgramUniform2i(program, warpTypes, alreadyWarped ? 0 : now.warp().ordinal(),
+                alreadyWarped ? 0 : prior.warp().ordinal());
+        glProgramUniform4f(program, warpParameters, now.time(), now.strength(), prior.time(), prior.strength());
+        glProgramUniform2f(program, currentJitter, now.jitterX(), now.jitterY());
+        try (var textures = new GpuTexture2DState(1)) {
+            glBindSampler(1, 0);
+            glBindTextureUnit(1, source.motion());
+            dispatch(slot.geometry, source.depth(), source.width(), source.height(), 10, 0);
+        }
     }
 
     private void dispatch(XessFgTransport.Group group, int texture, int sourceWidth, int sourceHeight, int plane, int base) {

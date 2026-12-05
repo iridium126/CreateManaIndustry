@@ -9,14 +9,13 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
-import java.nio.IntBuffer;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.phys.Vec3;
 import static com.iridium126.createmanaindustry.client.allaystorm.StormCollisionPages.*;
 
-/** Supplies opaque native-world mesh candidates. The pack's live voxels arbitrate every lookup. */
+/** Maintains a bounded, versioned set of opaque terrain meshes for DXR. */
 public final class IterationRpTraceTerrain implements AutoCloseable {
     private static final long CAPTURE_NANOS = 180_000;
     private static final int[][] FACES = {{0,4,6,2}, {1,3,7,5}, {0,1,5,4}, {2,6,7,3}, {0,2,3,1}, {4,5,7,6}};
@@ -32,7 +31,6 @@ public final class IterationRpTraceTerrain implements AutoCloseable {
     private final java.util.ArrayDeque<Integer> ids = new java.util.ArrayDeque<>();
     private Section focus;
     private int id, x, y, z;
-    private int cameraX, cameraY, cameraZ;
     private record Mesh(int id, long revision) {}
 
     IterationRpTraceTerrain(ClientLevel level, IterationRpDxr device) {
@@ -64,9 +62,6 @@ public final class IterationRpTraceTerrain implements AutoCloseable {
 
     void prepare(Vec3 camera) {
         int cx = (int) Math.floor(camera.x), cy = (int) Math.floor(camera.y), cz = (int) Math.floor(camera.z);
-        cameraX = cx;
-        cameraY = cy;
-        cameraZ = cz;
         var section = new Section(cx >> 4, cy >> 4, cz >> 4);
         if (!section.equals(focus)) {
             focus = section;
@@ -111,27 +106,7 @@ public final class IterationRpTraceTerrain implements AutoCloseable {
     int x() { return x; }
     int y() { return y; }
     int z() { return z; }
-    int cameraX() { return cameraX; }
-    int cameraY() { return cameraY; }
-    int cameraZ() { return cameraZ; }
-    long version() { return cache.version(); }
     boolean hasGeometry() { return !meshes.isEmpty(); }
-
-    void coverage(IntBuffer data) {
-        int x = focus.x() - 2, y = focus.y() - 1, z = focus.z() - 2;
-        data.put(x).put(y).put(z).put(0);
-        for (int dy = 0; dy < 3; dy++) for (int dz = 0; dz < 5; dz++) for (int dx = 0; dx < 5; dx++) {
-            var key = new Section(x + dx, y + dy, z + dz);
-            Page page = cache.fresh(key);
-            boolean empty = page != null && page.kind() == AIR;
-            boolean resident = empty || (page != null && meshes.containsKey(key));
-            data.put(resident ? 1 : 0).put(0);
-            if (!resident || empty) for (int i = 0; i < WORDS; i++) data.put(0);
-            else if (page.words() == null) for (int i = 0; i < WORDS; i++) data.put(-1);
-            else data.put(page.words());
-        }
-        data.flip();
-    }
 
     private float[] transform(Section key) {
         return new float[]{1,0,0,key.x() * 16 - x, 0,1,0,key.y() * 16 - y, 0,0,1,key.z() * 16 - z};

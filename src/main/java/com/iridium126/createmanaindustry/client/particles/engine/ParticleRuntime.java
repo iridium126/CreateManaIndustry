@@ -521,7 +521,6 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         private int finalPerm;
         private long nextGeneration;
         private long stormVersion;
-        private StormShadowSnapshot shadowInput;
         private long packageVersion;
         private com.iridium126.createmanaindustry.client.gpu.frame.GpuFrameCoordinator.Publication candidate;
         private ParticleReadbacks.Slot snapshot;
@@ -784,11 +783,6 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                 capture.inputs(java.util.Map.of("dt",dt,"time",AllayStormRuntime.INSTANCE.timeSec(),"capacity",cap,"input_generation",committedGeneration,"identity_epoch",gpu.identityEpoch(),"previous_counter_slot",lastGoodSlot,"counter_slot",slot,"damage_count",damageCount,"frame_seed",frameSeed));
             }
             spatial=null;
-            shadowInput=null;
-            if(ModelShadowGroups.requested()){
-                var shadowStorm=AllayStormRuntime.INSTANCE;var shadowCenter=shadowStorm.center();
-                shadowInput=StormShadowSnapshot.of(updateGeneration,true,shadowCenter.x,shadowCenter.y,shadowCenter.z,shadowStorm.radius());
-            }
             ParticleDiagnostics.INSTANCE.beginUpdate(ParticleDiagnostics.UpdateStage.INPUT_PREPARE,updateFrame,updateGeneration);boolean inputPrepared=false;try{
             ParticleDiagnostics.INSTANCE.beginPreparation(ParticleDiagnostics.UpdateStage.INPUT_STATE,updateFrame,updateGeneration);
             if(AllayStormRuntime.INSTANCE.active())ParticleRuntime.this.gpu.ensureStormIdentities();

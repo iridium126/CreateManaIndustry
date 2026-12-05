@@ -725,7 +725,6 @@
   "createmanaindustry.configuration.xessFg.surface.borderless_child.tooltip": "F11 uses a borderless fullscreen window at desktop resolution and frame generation stays enabled. Best compatibility.",
   "createmanaindustry.configuration.xessFg.surface.borderless_popup": "Borderless fullscreen (top-level window)",
   "createmanaindustry.configuration.xessFg.surface.borderless_popup.tooltip": "F11 uses a borderless fullscreen window and tries a more direct presentation path, which may reduce latency. Results depend on the GPU driver and display.",
-  "createmanaindustry.configuration.rtCameraOcclusion": "RT camera occlusion",
   "createmanaindustry.configuration.receiveShadows": "Particles receive shadows",
   "createmanaindustry.configuration.shadowQuality.FULL": "FULL — Native shadows",
   "createmanaindustry.configuration.shadowQuality.COARSE": "COARSE — Storm body groups",

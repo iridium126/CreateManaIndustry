@@ -5,7 +5,6 @@ uniform bool uRtVisibleGroups;
 uniform bool uRtVisibilityMeasure;
 void cmiCountRtRejection(){if(uRtVisibilityMeasure)atomicAdd(rtVisibleGroups.counts.w,1u);}
 uint cmiRtGroup(vec3 point){ivec3 cell=ivec3(floor(point/8.));return (uint(cell.x)*92837111u^uint(cell.y)*689287499u^uint(cell.z)*283923481u)&1023u;}
-uint cmiRtVisibility(vec3 point){return uRtVisibleGroups?rtVisibleGroups.rows[cmiRtGroup(point)].flags.x:3u;}
 bool cmiRtShadowVisible(vec3 point,vec3 ray,vec3 camera,vec4 shadowPlanes[6],bool shadowViewValid){
  if(!uRtVisibleGroups||rtVisibleGroups.light.w<.5||!shadowViewValid)return true;
  CmiRtGroupProof proof=rtVisibleGroups.rows[cmiRtGroup(point)];

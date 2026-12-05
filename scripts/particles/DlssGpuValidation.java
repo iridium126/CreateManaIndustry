@@ -91,7 +91,10 @@ public final class DlssGpuValidation {
             for (int i = 0; i < imports.length; ++i)
                 imports[i] = new DlssInterop(session, i, width, height, outputWidth, outputHeight);
             verifyWarp(pass, imports[0], width, height, depth);
-            if (width == 642) verifyFusedInputs(pass, imports[0], width, height, depth);
+            if (width == 642) {
+                verifyFusedInputs(pass, imports[0], width, height, depth);
+                verifyVoxyInputs(pass, imports[0], width, height);
+            }
             var shifted = new Matrix4f().translation(4f / width, 2f / height, 0);
             var stationary = new Matrix4f();
             double totalGpuMs = 0;
@@ -163,6 +166,68 @@ public final class DlssGpuValidation {
             glDeleteTextures(depth);
             glDeleteTextures(handDepth);
         }
+    }
+
+    private static void verifyVoxyInputs(DlssPass pass, DlssInterop slot, int width, int height) throws Exception {
+        int near = glCreateTextures(GL_TEXTURE_2D), opaque = glCreateTextures(GL_TEXTURE_2D);
+        int trans = glCreateTextures(GL_TEXTURE_2D), hand = glCreateTextures(GL_TEXTURE_2D);
+        var outputDirectory = Files.createDirectories(Path.of("build/iterationrp-rtx"));
+        var identity = new Matrix4f();
+        var nearMap = new Matrix4f().m22(0.9f).m32(-0.1f);
+        var farMap = new Matrix4f().m22(0.2f).m32(0.8f);
+        int row = height / 2;
+        try {
+            for (int id : new int[]{near, opaque, trans, hand}) {
+                glTextureStorage2D(id, 1, GL_R32F, width, height);
+                glClearTexImage(id, 0, GL_RED, GL_FLOAT, new float[]{1});
+            }
+            glClearTexSubImage(near, 0, 0, 0, 0, width / 4, height, 1, GL_RED, GL_FLOAT, new float[]{0.5f});
+            glClearTexSubImage(opaque, 0, width / 8, 0, 0, width * 5 / 8, height, 1, GL_RED, GL_FLOAT, new float[]{0.6f});
+            glClearTexSubImage(trans, 0, width / 2, 0, 0, width / 8, height, 1, GL_RED, GL_FLOAT, new float[]{0.3f});
+            glClearTexSubImage(hand, 0, width * 5 / 8, 0, 0, width / 16, height, 1, GL_RED, GL_FLOAT, new float[]{0.2f});
+            var coords = XessFgCoordinates.VANILLA;
+            pass.world(slot, width, height, near, 0, 0, identity, identity, coords, coords, 0, 0, 0);
+            writeDepthMotionPicture(slot, width, height, outputDirectory.resolve("voxy-input-before.png"));
+            for (int frame = 0; frame < 3; frame++) {
+                var previous = new Matrix4f().translation(2f * frame / width, -2f * frame / height, 0);
+                var lod = new DlssPass.VoxyInput(opaque, trans, false, false, nearMap, farMap, previous);
+                pass.world(slot, width, height, near, 0, 0, identity, identity, coords, coords, 0, 0, 0, lod);
+                require(Math.abs(read(slot.textures[DlssInterop.DEPTH], width / 6, row, GL_RED, 1)[0] - 0.45f) < 0.0001,
+                        "Iris foreground must occlude Voxy");
+                require(Math.abs(read(slot.textures[DlssInterop.DEPTH], width / 3, row, GL_RED, 1)[0] - 0.92f) < 0.0001,
+                        "Voxy opaque depth projection");
+                require(Math.abs(read(slot.textures[DlssInterop.DEPTH], width * 9 / 16, row, GL_RED, 1)[0] - 0.86f) < 0.0001,
+                        "Voxy translucent depth projection");
+                require(read(slot.textures[DlssInterop.DEPTH], width * 7 / 8, row, GL_RED, 1)[0] == 1f,
+                        "Sky must stay at the far plane");
+                float[] motion = read(slot.textures[DlssInterop.MOTION], width / 3, row, GL_RG, 2);
+                require(Math.abs(motion[0] - frame) < 0.01 && Math.abs(motion[1] - frame) < 0.01,
+                        "Far motion uses the Voxy projection, including translation and Y inversion");
+                pass.dispatch(slot, width, height, hand, 4, 0, 0, 0, null, null, DlssPack.Encoding.SDR, coords, coords, lod);
+                require(Math.abs(read(slot.textures[DlssInterop.DEPTH], width * 21 / 32, row, GL_RED, 1)[0] - 0.18f) < 0.0001,
+                        "Hand competes in the same depth projection as Voxy");
+            }
+            writeDepthMotionPicture(slot, width, height, outputDirectory.resolve("voxy-input-after.png"));
+            System.out.println("PASS Voxy input GPU: opaque/translucent depth, foreground, hand, sky and three frames of motion");
+        } finally {
+            glDeleteTextures(new int[]{near, opaque, trans, hand});
+        }
+    }
+
+    private static void writeDepthMotionPicture(DlssInterop slot, int width, int height, Path output) throws Exception {
+        var image = new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var depth = new float[width * height];
+        var motion = new float[depth.length * 2];
+        glGetTextureImage(slot.textures[DlssInterop.DEPTH], 0, GL_RED, GL_FLOAT, depth);
+        glGetTextureImage(slot.textures[DlssInterop.MOTION], 0, GL_RG, GL_FLOAT, motion);
+        for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
+            int i = y * width + x;
+            int green = Math.min(255, (int) (Math.abs(motion[2 * i]) * 100));
+            int blue = Math.round((1 - depth[i]) * 255);
+            int red = depth[i] < 1 ? 90 : 0;
+            image.setRGB(x, y, (red << 16) | (green << 8) | blue);
+        }
+        javax.imageio.ImageIO.write(image, "png", output.toFile());
     }
 
     private static void verifyFusedInputs(DlssPass pass, DlssInterop slot, int width, int height, int depth) {

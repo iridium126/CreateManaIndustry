@@ -7,7 +7,7 @@
 - `allayStorm.simulationBackend = "AUTO"` 默认优先用 RT。初始化或运行故障会切到 GL。
 - `"GL"` 使用 OpenGL 模拟。`"RT"` 强制使用 RT，故障时冻结最后一次有效发布。
 - `allayStorm.simulationGpu = "minecraft"` 使用 Minecraft 当前的 GPU。配置页以短型号显示默认选项和可选 CUDA 设备。显式选择存为 `GPU-<UUID>|<型号>`，仅适用于 `AUTO` 和 `RT`。在双卡机器上，可以让 Windows 为游戏 Java 选择 Arc，再在项目配置中选择 RTX。
-- `particles.rtCameraOcclusion` 控制主视图 RT 遮挡。
+- 悦灵风暴成员和远景 LOD 使用同帧共享不透明深度剔除。其他粒子沿用现有距离、视锥与硬件深度测试。
 - `allayStorm.shaderPackShadowQuality` 可选 `FULL`、`COARSE`、`RT`、`OFF`。RT 投影需要通过验证的光影包与有效选项。
 - `particles.receiveShadows` 独立控制粒子接收阴影。部分光影包继续原生接收，状态会显示原因。
 

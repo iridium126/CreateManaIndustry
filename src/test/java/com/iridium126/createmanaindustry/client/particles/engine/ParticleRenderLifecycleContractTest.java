@@ -67,7 +67,7 @@ class ParticleRenderLifecycleContractTest {
             }
         }
         assertTrue(feather>=0);
-        assertTrue(calls(method(read(ENGINE+"ModelRenderPublication"),"prepare"),ENGINE+"AllayFeatherGpu","publishDisplay"));
+        assertTrue(calls(method(read(ENGINE+"ModelRenderPublication"),"prepareMainLists"),ENGINE+"AllayFeatherGpu","publishDisplay"));
         var hook=read("com/iridium126/createmanaindustry/client/particles/shaderpack/CMIPackEntityMergeHook");
         for(String entry:new String[]{"render","renderShadow"})
             assertTrue(calls(method(hook,entry),ENGINE+"ParticleAtlas","ready"),entry+" must skip the unallocated atlas");

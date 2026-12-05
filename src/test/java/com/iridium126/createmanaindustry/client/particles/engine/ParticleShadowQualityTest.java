@@ -11,7 +11,7 @@ class ParticleShadowQualityTest {
         assertEquals(ParticleShadowQuality.FULL,ClientConfig.SPEC.getValues().<net.neoforged.neoforge.common.ModConfigSpec.ConfigValue<?>>get("allayStorm.shaderPackShadowQuality").getDefault());
         assertEquals(com.iridium126.createmanaindustry.infrastructure.config.StormSimulationBackend.AUTO,
                 ClientConfig.SPEC.getValues().<net.neoforged.neoforge.common.ModConfigSpec.ConfigValue<?>>get("allayStorm.simulationBackend").getDefault());
-        assertEquals(true,ClientConfig.SPEC.getValues().<net.neoforged.neoforge.common.ModConfigSpec.ConfigValue<?>>get("particles.rtCameraOcclusion").getDefault());
+        assertNull(ClientConfig.SPEC.getValues().get("particles.rtCameraOcclusion"));
         assertEquals(true,ClientConfig.SPEC.getValues().<net.neoforged.neoforge.common.ModConfigSpec.ConfigValue<?>>get("particles.receiveShadows").getDefault());
         for(var q:ParticleShadowQuality.values()){
             assertEquals(q!=ParticleShadowQuality.OFF,q.castsShadows());

@@ -38,7 +38,8 @@ public final class IterationRpDxrNrdGpuValidation {
             System.out.println(glGetString(GL_RENDERER) + " | " + IterationRpDxr.report(cache));
             checkDxr(cache, adapter.luid());
             checkSharedDxr(cache, adapter.luid());
-            checkDxrVoxelCoverage();
+            checkCompactDxrInputs(cache, adapter.luid());
+            benchmarkCompactSubmission(cache, adapter.luid());
             checkCompaction(cache, adapter.luid());
             if (!Arrays.asList(args).contains("--dxr-only")) {
                 for (int algorithm = 0; algorithm < 7; algorithm++) checkNrd(cache, adapter.luid(), algorithm);
@@ -52,46 +53,128 @@ public final class IterationRpDxrNrdGpuValidation {
         }
     }
 
-    private static void checkDxrVoxelCoverage() throws Exception {
-        final int rowSize = 130, sections = 75;
-        int image = glCreateTextures(GL_TEXTURE_3D);
-        int coverage = glCreateBuffers();
-        int program = GpuShaderCompiler.compute("DXR voxel coverage fixture",
-                Files.readString(Path.of("src/main/resources/assets/createmanaindustry/shaders/dlss/iterationrp_dxr_coverage.comp")));
-        var rows = MemoryUtil.memCallocInt(4 + rowSize * sections);
-        try {
-            glTextureStorage3D(image, 1, GL_RGBA16, 32, 16, 16);
-            glClearTexImage(image, 0, GL_RGBA, GL_FLOAT, new float[]{1, 1, 1, 1});
-            rows.put(4, 1).put(6, 1); // The first world section expects a single opaque voxel.
-            rows.put(4 + rowSize, 1); // The second section expects air.
-            glNamedBufferStorage(coverage, rows, 0);
-            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 13, coverage);
-            glBindTextureUnit(0, image);
-            glProgramUniform3i(program, glGetUniformLocation(program, "cameraBlock"), 16, 8, 8);
-            var output = new int[1];
-            for (int sample = 0; sample < 3; sample++) {
-                glClearTexSubImage(image, 0, 0, 0, 0, 1, 1, 1, GL_RGBA, GL_FLOAT,
-                        new float[]{0, 0, (sample == 0 ? 1000 : sample == 1 ? 1014 : 1000) / 65535.0f, 0});
-                if (sample == 2) glClearTexSubImage(image, 0, 16, 0, 0, 1, 1, 1, GL_RGBA, GL_FLOAT, new float[]{0, 0, 0.71f, 0});
-                glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT);
-                glUseProgram(program);
-                glDispatchCompute(sections, 1, 1);
-                glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
-                glGetNamedBufferSubData(coverage, 5L * Integer.BYTES, output);
-                require((output[0] != 0) == (sample != 1), "Opaque/transparent coverage mismatch");
-                glGetNamedBufferSubData(coverage, (5L + rowSize) * Integer.BYTES, output);
-                require((output[0] != 0) == (sample != 2), "Spare-voxel path was incorrectly certified");
+    private static void checkCompactDxrInputs(Path cache, long luid) throws Exception {
+        int width = 32, height = 16, tilesX = width / 4, tilesY = height / 4;
+        int capacity = tilesX * tilesY * 4;
+        int lookup = glCreateBuffers(), staging = glCreateBuffers();
+        int program = GpuShaderCompiler.compute("DXR compact ray producer",
+                Files.readString(Path.of("src/main/resources/assets/createmanaindustry/shaders/dlss/iterationrp_dxr_rays.comp")));
+        int[] textures = new int[4];
+        glCreateTextures(GL_TEXTURE_2D, textures);
+        try (var dxr = new IterationRpDxr(cache, luid)) {
+            dxr.update(10, 1, new float[]{-8, -8, 1, 8, -8, 1, 0, 8, 1},
+                    new float[]{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0});
+            dxr.allocateRaySlots(capacity);
+            for (int i = 0; i < textures.length; i++) {
+                glTextureStorage2D(textures[i], 1, i < 2 ? GL_R32F : GL_RGBA16F, width, height);
+                glBindTextureUnit(i, textures[i]);
+                glClearTexImage(textures[i], 0, i < 2 ? GL_RED : GL_RGBA, GL_FLOAT,
+                        i < 2 ? new float[]{1f} : new float[]{0.5f, 0.5f, 0.5f, 0.5f});
             }
+            for (int i = 0; i < 2; i++)
+                glClearTexSubImage(textures[i], 0, 0, 0, 0, width / 2, height, 1, GL_RED, GL_FLOAT, new float[]{0.5f});
+            glNamedBufferStorage(lookup, (long) capacity * 4, 0);
+            glNamedBufferStorage(staging, (long) capacity * IterationRpDxr.HIT_BYTES, 0);
+            glProgramUniform2i(program, glGetUniformLocation(program, "extent"), width, height);
+            glProgramUniform2i(program, glGetUniformLocation(program, "tileExtent"), tilesX, tilesY);
+            glProgramUniform1i(program, glGetUniformLocation(program, "stride"), 4);
+            glProgramUniform1i(program, glGetUniformLocation(program, "header"), capacity * 8);
+            var identity = new Matrix4f().get(new float[16]);
+            glProgramUniformMatrix4fv(program, glGetUniformLocation(program, "inverseProjection"), false, identity);
+            glProgramUniformMatrix4fv(program, glGetUniformLocation(program, "inverseView"), false, identity);
+            glProgramUniform3f(program, glGetUniformLocation(program, "lightDirection"), 0, 0, 1);
+            int slot = dxr.availableRaySlot(capacity);
+            require(slot >= 0, "Compacted DXR slot unavailable");
+            var batch = dxr.traceCompact(slot, capacity, rays -> {
+                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 13, lookup);
+                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 14, rays);
+                glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT);
+                glUseProgram(program);
+                glDispatchCompute(1, 1, 1);
+            });
+            glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+            int[] header = new int[4];
+            glGetNamedBufferSubData(batch.rays(), (long) capacity * IterationRpDxr.SEGMENT_BYTES, header);
+            require(header[3] == tilesX / 2 * tilesY * 3 && header[0] == 1, "DXR indirect work interpreted the inactive pixels as rays");
+            int[] ids = new int[capacity];
+            glGetNamedBufferSubData(lookup, 0, ids);
+            require(ids[tilesX / 2 * 4] == -1 && ids[2] >= 0, "DXR tile lookup lost coverage");
+            glCopyNamedBufferSubData(batch.hits(), staging, 0, 0, (long) header[3] * IterationRpDxr.HIT_BYTES);
+            int[] hit = new int[4];
+            glGetNamedBufferSubData(staging, (long) ids[2] * IterationRpDxr.HIT_BYTES, hit);
+            require(hit[1] == 10 && Math.abs(Float.intBitsToFloat(hit[0]) - 0.965f) < 0.01f,
+                    "Indirect DXR result was not published from the GPU queue");
         } finally {
-            MemoryUtil.memFree(rows);
-            glBindTextureUnit(0, 0);
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 13, 0);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 14, 0);
             glUseProgram(0);
-            glDeleteBuffers(coverage);
-            glDeleteTextures(image);
+            glDeleteBuffers(new int[]{lookup, staging});
+            glDeleteTextures(textures);
             glDeleteProgram(program);
         }
-        System.out.println("PASS DXR voxel certification, opaque/transparent classification and spare-cell fallback");
+        System.out.println("PASS GL compact ray queue, D3D12 indirect dispatch, sky omission and shared DXR hit");
+    }
+
+    private static void benchmarkCompactSubmission(Path cache, long luid) throws Exception {
+        int capacity = ((1707 + 3) / 4) * ((1067 + 3) / 4) * 4;
+        int activeRays = 16384;
+        long bytes = (long) capacity * IterationRpDxr.SEGMENT_BYTES;
+        int source = glCreateBuffers();
+        int[] timer = {glGenQueries(), glGenQueries()};
+        double[][] gpu = new double[3][SAMPLES], cpu = new double[3][SAMPLES];
+        try (var dxr = new IterationRpDxr(cache, luid)) {
+            dxr.update(10, 1, new float[]{-8, -8, 1, 8, -8, 1, 0, 8, 1},
+                    new float[]{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0});
+            dxr.allocateRaySlots(capacity);
+            float[] rays = new float[activeRays * 8];
+            for (int i = 0; i < activeRays; i++) {
+                int index = i * 8;
+                rays[index] = (i % 113) * 0.06f - 3.2f;
+                rays[index + 1] = (i % 101) * 0.06f - 3.2f;
+                rays[index + 6] = 1;
+                rays[index + 7] = 12;
+            }
+            glNamedBufferStorage(source, rays, 0);
+            for (int sample = -5; sample < SAMPLES; sample++) {
+                for (int order = 0; order < 3; order++) {
+                    int variant = Math.floorMod(order + sample, 3);
+                    boolean compact = variant == 2;
+                    int slot = dxr.availableRaySlot(capacity);
+                    require(slot >= 0, "Benchmark requires a retired DXR slot");
+                    IterationRpDxr.EmitRays fill = target -> {
+                        if (!compact) glClearNamedBufferSubData(target, GL_R32UI, 0, bytes,
+                                GL_RED_INTEGER, GL_UNSIGNED_INT, (java.nio.ByteBuffer) null);
+                        glCopyNamedBufferSubData(source, target, 0, 0, (long) activeRays * IterationRpDxr.SEGMENT_BYTES);
+                        if (compact) glNamedBufferSubData(target, bytes, new int[]{activeRays / 64, 1, 1, activeRays});
+                    };
+                    glQueryCounter(timer[0], GL_TIMESTAMP);
+                    long start = System.nanoTime();
+                    if (compact) dxr.traceCompact(slot, capacity, fill);
+                    else dxr.traceShared(slot, capacity, fill);
+                    long end = System.nanoTime();
+                    glQueryCounter(timer[1], GL_TIMESTAMP);
+                    long stopGpu = glGetQueryObjectui64(timer[1], GL_QUERY_RESULT);
+                    long startGpu = glGetQueryObjectui64(timer[0], GL_QUERY_RESULT);
+                    if (sample >= 0) {
+                        cpu[variant][sample] = (end - start) * 1e-6;
+                        gpu[variant][sample] = (stopGpu - startGpu) * 1e-6;
+                    }
+                }
+            }
+            for (int i = 0; i < 3; i++) {
+                Arrays.sort(cpu[i]);
+                Arrays.sort(gpu[i]);
+                int p50 = (SAMPLES - 1) / 2;
+                int p95 = (int) Math.ceil(SAMPLES * 0.95) - 1;
+                System.out.printf(java.util.Locale.ROOT,
+                        "DXR sparse shared batch %s, %,d valid / %,d slots: CPU P50/P95 %.3f/%.3f ms; GPU P50/P95 %.3f/%.3f ms%n",
+                        new String[]{"A1 fixed", "A2 fixed", "B indirect"}[i], activeRays, capacity,
+                        cpu[i][p50], cpu[i][p95], gpu[i][p50], gpu[i][p95]);
+            }
+        } finally {
+            glDeleteQueries(timer);
+            glDeleteBuffers(source);
+        }
     }
 
     private static void checkSharedDxr(Path cache, long luid) throws Exception {
@@ -131,7 +214,7 @@ public final class IterationRpDxrNrdGpuValidation {
             MemoryUtil.memFree(input);
             MemoryUtil.memFree(output);
         }
-        System.out.println("PASS shared DXR buffers, slot reuse, instance update, uncovered rays and empty-scene fallback");
+        System.out.println("PASS shared DXR buffers, slot reuse, instance update, uncovered rays and empty-scene admission");
     }
 
     private static void checkTransfer(long luid, boolean reblur) throws Exception {

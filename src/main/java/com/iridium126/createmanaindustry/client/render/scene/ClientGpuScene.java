@@ -46,7 +46,8 @@ public final class ClientGpuScene {
     private long simulationEpoch;
     private final ModelRenderPublication modelDisplay=new ModelRenderPublication();
     private com.iridium126.createmanaindustry.client.gpu.frame.GpuFrameCoordinator.Publication previousSimulation;
-    private float displayTimeSec;
+    private float displayTimeSec, displayAlpha;
+    private boolean mainPrepared;
     private long displayPublicationId=-1;
     public float displayTimeSec(){return displayTimeSec;}
     public long displayPublicationId(){return displayPublicationId;}
@@ -101,6 +102,10 @@ public final class ClientGpuScene {
     private final GpuComputeState computeState = new GpuComputeState(false,true);
     private final org.joml.Matrix4f levelView = new org.joml.Matrix4f();
     private final org.joml.Matrix4f levelProjection = new org.joml.Matrix4f();
+    private final Matrix4f levelInverseView = new Matrix4f();
+    private final Matrix4f levelInverseProjection = new Matrix4f();
+    private final Matrix4f levelViewProjection = new Matrix4f();
+    private boolean cameraDerived;
     private Camera levelCamera;
     private DeltaTracker levelDelta;
     private net.minecraft.client.multiplayer.ClientLevel frameLevel;
@@ -108,11 +113,14 @@ public final class ClientGpuScene {
     public void enterLevelFrame(boolean mainRenderer) {
         var mc = Minecraft.getInstance();
         if (levelFrame.enter(mainRenderer && mc.level != null)) {
+            WorldFrameInputs.INSTANCE.begin(renderFrameToken());
+            if (CreateManaIndustry.SABLE_ACTIVE)
+                com.iridium126.createmanaindustry.client.xessfg.SableMotion.begin(mc.level);
             measurementBoundary();
             levelCamera = null;
             levelDelta = null;
             frameLevel = mc.level;
-            frameAttempted = frameArmed = false;
+            frameAttempted = frameArmed = mainPrepared = false;
             frameCoordinator.abort();
         }
     }
@@ -123,6 +131,7 @@ public final class ClientGpuScene {
         levelDelta = delta;
         levelView.set(view);
         levelProjection.set(projection);
+        cameraDerived = false;
         ClientFrameCapture.INSTANCE.camera(renderFrameToken(),camera,projection);
     }
 
@@ -135,13 +144,16 @@ public final class ClientGpuScene {
             }
         } finally {
             if (primary) {
-                frameAttempted = frameArmed = false;
+                frameAttempted = frameArmed = mainPrepared = false;
                 frameCoordinator.abort();
                 levelCamera = null;
                 levelDelta = null;
                 frameLevel = null;
             }
-            if(primary)modelDisplay.endFrame();
+            if (primary) {
+                WorldFrameInputs.INSTANCE.end();
+                modelDisplay.endFrame();
+            }
             levelFrame.leave();
         }
     }
@@ -154,15 +166,25 @@ public final class ClientGpuScene {
     }
     public boolean applyWorldEffectCamera(com.iridium126.createmanaindustry.client.render.shaderpack.WorldEffectProgram shader){
         if(!levelFrame.primary()||levelCamera==null||frameLevel!=Minecraft.getInstance().level)return false;
-        var projection=shader.getUniform("CmiWorldCamera.IProjMat");if(projection!=null)projection.setMatrix(new org.joml.Matrix4f(levelProjection).invert());
-        var view=shader.getUniform("CmiWorldCamera.IViewMat");if(view!=null)view.setMatrix(new org.joml.Matrix4f(levelView).invert());
+        deriveCamera();
+        var projection=shader.getUniform("CmiWorldCamera.IProjMat");if(projection!=null)projection.setMatrix(levelInverseProjection);
+        var view=shader.getUniform("CmiWorldCamera.IViewMat");if(view!=null)view.setMatrix(levelInverseView);
         var camera=shader.getUniform("CmiWorldCamera.CameraPosition");var p=levelCamera.getPosition();if(camera!=null)camera.setVector((float)p.x,(float)p.y,(float)p.z);
         return true;
     }
     public boolean worldEffectViewProjection(org.joml.Matrix4f destination) {
         if(!levelFrame.primary()||levelCamera==null||frameLevel!=Minecraft.getInstance().level)return false;
-        destination.set(levelProjection).mul(levelView);
+        deriveCamera();
+        destination.set(levelViewProjection);
         return true;
+    }
+
+    private void deriveCamera() {
+        if (cameraDerived) return;
+        levelInverseProjection.set(levelProjection).invert();
+        levelInverseView.set(levelView).invert();
+        levelViewProjection.set(levelProjection).mul(levelView);
+        cameraDerived = true;
     }
 
     private boolean preparedFrameReady(){return levelFrame.ready()&&frameCoordinator.publication()!=null&&frameLevel==Minecraft.getInstance().level;}
@@ -208,6 +230,7 @@ public final class ClientGpuScene {
         this.frameAttempted = false;
         this.frameArmed = false;
         this.displayPublicationId = -1;
+        this.mainPrepared = false;
         this.frameCoordinator.abort();
         budgets.begin(renderFrameToken(),frameDetails);
         com.iridium126.createmanaindustry.client.particles.engine.spatial.SpatialQueryRuntime.INSTANCE.poll();
@@ -250,9 +273,7 @@ public final class ClientGpuScene {
                 com.iridium126.createmanaindustry.client.packages.render.PackageRuntime.INSTANCE.freezeDisplay(display.id());
                 frameCoordinator.display(lastSimulation,display.pool(),display.commands(),display.counter(),display.permutation());frameArmed=true;
                 ClientFrameCapture.INSTANCE.displayPublication(renderFrameToken(),display.id(),lastSimulation.generation());
-                StormLodGpu.INSTANCE.prepare(particles.currentGeneration(),camera,view,projectionMatrix,simulationClock.completedTick()-1,display.alpha());
-                StormLodGpu.INSTANCE.commit(particles.currentGeneration());
-                modelDisplay.captureCounts();
+                displayAlpha=display.alpha();
             }
             computeSucceeded=true;
         } catch (RuntimeException | LinkageError e) {
@@ -272,6 +293,28 @@ public final class ClientGpuScene {
             ParticleDiagnostics.INSTANCE.pauseCpu();
         }
     }
+    public void prepareMainDraw(org.joml.Matrix4fc view, org.joml.Matrix4fc projection, boolean iris) {
+        if (!preparedFrameReady() || mainPrepared || levelCamera == null) return;
+        mainPrepared = true;
+        var inputs = WorldFrameInputs.INSTANCE;
+        if (!iris && inputs.opaque() == null) {
+            var target = Minecraft.getInstance().getMainRenderTarget();
+            inputs.opaque(target.getDepthTextureId(), target.width, target.height);
+        }
+        var depth = inputs.opaque();
+        inputs.boundOpaqueWork(view, projection, levelCamera.getPosition(), simulationClock.completedTick()-1, displayAlpha);
+        computeState.capture();
+        try {
+            modelDisplay.prepareMain(depth, projection);
+            StormLodGpu.INSTANCE.prepare(particles.currentGeneration(),levelCamera,view,projection,
+                    simulationClock.completedTick()-1,displayAlpha);
+            StormLodGpu.INSTANCE.commit(particles.currentGeneration());
+            modelDisplay.captureCounts();
+        } finally {
+            computeState.restore();
+        }
+    }
+
     private void finishComputedFrame(ParticleRuntime.FrameCandidate work){
         frameCoordinator.generate();work.generate();frameCoordinator.cullSort();work.cullSort();
         var publication=work.preparePublication();
@@ -290,6 +333,8 @@ public final class ClientGpuScene {
         if(camera!=Minecraft.getInstance().gameRenderer.getMainCamera()||levelFrame.active()&&!levelFrame.primary())return;
         if (!particles.available() || !ClientConfig.particleEnabled || !this.frameAttempted)
             return;
+        prepareMainDraw(view, projectionMatrix, com.iridium126.createmanaindustry.CreateManaIndustry.IRIS_ACTIVE
+                && dev.engine_room.flywheel.lib.util.ShadersModHelper.isShaderPackInUse());
         long drawStartNanos = cpuFallback?System.nanoTime():0;
         ParticleDiagnostics.INSTANCE.resumeCpu();
         ParticleDiagnostics.INSTANCE.mark("draw");
@@ -346,7 +391,7 @@ public final class ClientGpuScene {
     }
     public void requestProgramRebuild() {
         thrusterPlumes.close();
-        simulationClock.reset();lastSimulation=previousSimulation=null;modelDisplay.close();ParticleBuffers.INSTANCE.clearDisplayResources();
+        simulationClock.reset();lastSimulation=previousSimulation=null;modelDisplay.close();SceneDepthPyramid.INSTANCE.close();ParticleBuffers.INSTANCE.clearDisplayResources();
         com.iridium126.createmanaindustry.client.render.mist.MistClientHandler.refreshPalette();
         com.iridium126.createmanaindustry.client.render.shaderpack.IrisWorldEffects.reload();
         frameCoordinator.abort();frameArmed=false;
@@ -360,7 +405,7 @@ public final class ClientGpuScene {
     }
     public void onLevelChanged() {
         thrusterPlumes.resetWorld();
-        simulationClock.reset();lastSimulation=previousSimulation=null;modelDisplay.close();ParticleBuffers.INSTANCE.clearDisplayResources();
+        simulationClock.reset();lastSimulation=previousSimulation=null;modelDisplay.close();SceneDepthPyramid.INSTANCE.close();ParticleBuffers.INSTANCE.clearDisplayResources();
         if(CreateManaIndustry.IRIS_ACTIVE)com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook.invalidatePrograms();
         com.iridium126.createmanaindustry.client.render.shaderpack.IrisWorldEffects.clear();
         com.iridium126.createmanaindustry.client.allaystorm.visual.StormVisualFrame.clear();
@@ -376,7 +421,7 @@ public final class ClientGpuScene {
     }
     public void close() {
         thrusterPlumes.close();
-        simulationClock.reset();lastSimulation=previousSimulation=null;modelDisplay.close();ParticleBuffers.INSTANCE.clearDisplayResources();
+        simulationClock.reset();lastSimulation=previousSimulation=null;modelDisplay.close();SceneDepthPyramid.INSTANCE.close();ParticleBuffers.INSTANCE.clearDisplayResources();
         com.iridium126.createmanaindustry.client.render.shaderpack.IrisWorldEffects.clear();
         com.iridium126.createmanaindustry.client.allaystorm.visual.StormVisualFrame.clear();
         com.iridium126.createmanaindustry.client.allaystorm.visual.StormVisualProbe.clear();
@@ -396,7 +441,7 @@ public final class ClientGpuScene {
     }
 
     private void resetMeasurements() {
-        simulationClock.reset();lastSimulation=previousSimulation=null;modelDisplay.close();ParticleBuffers.INSTANCE.clearDisplayResources();
+        simulationClock.reset();lastSimulation=previousSimulation=null;modelDisplay.close();SceneDepthPyramid.INSTANCE.close();ParticleBuffers.INSTANCE.clearDisplayResources();
         computeTimer.close();drawTimer.close();externalHookGpuMs=0;profiler.reset();
         frameTiming=frameDetails=frameThrottle=cpuFallback=false;
         budgets.reset();

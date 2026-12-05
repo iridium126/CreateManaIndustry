@@ -29,7 +29,6 @@ public final class ClientConfig {
     public static final boolean DEFAULT_STORM_GEODE_IMPACT_ENABLED = true;
     public static final GeodeImpactQuality DEFAULT_STORM_GEODE_IMPACT_QUALITY = GeodeImpactQuality.MED;
     public static final boolean DEFAULT_SHADER_PACK_INTEGRATION = true;
-    public static final boolean DEFAULT_RT_CAMERA_OCCLUSION = true;
     public static final boolean DEFAULT_PARTICLE_RECEIVE_SHADOWS = true;
     public static final int DEFAULT_ALLAY_FEATHER_RATE = 1000;
     public static final int DEFAULT_ALLAY_GOLD_RATE = 2000;
@@ -70,7 +69,7 @@ public final class ClientConfig {
     private static final ModConfigSpec.DoubleValue DLSS_RENDER_SCALE;
     private static final double DEFAULT_DLSS_RENDER_SCALE = 0.6666667;
     private static final ModConfigSpec.BooleanValue RTX_DXR, RTX_RR, RTX_NRD;
-    private static ModConfigSpec.BooleanValue RT_CAMERA_OCCLUSION, PARTICLE_RECEIVE_SHADOWS;
+    private static ModConfigSpec.BooleanValue PARTICLE_RECEIVE_SHADOWS;
     private static ModConfigSpec.IntValue ALLAY_FEATHER_RATE, ALLAY_GOLD_RATE, STORM_LOD_1_DISTANCE, STORM_LOD_DISTANCE;
     private static ModConfigSpec.BooleanValue PARTICLE_HEX_REDIRECT, PARTICLE_HEX_PATTERN_REDIRECT;
     private static ModConfigSpec.IntValue HEX_PATTERN_GPU_BUDGET;
@@ -150,8 +149,6 @@ public final class ClientConfig {
         PARTICLE_SHADER_PACK_INTEGRATION = BUILDER
                 .comment("Enable shader pack integration for model particles.")
                 .define("shaderPackIntegration", DEFAULT_SHADER_PACK_INTEGRATION);
-        RT_CAMERA_OCCLUSION = BUILDER.comment("Use hardware RT for particle camera occlusion.")
-                .define("rtCameraOcclusion", DEFAULT_RT_CAMERA_OCCLUSION);
         PARTICLE_RECEIVE_SHADOWS = BUILDER.comment("Receive native shader-pack shadows on particles.")
                 .define("receiveShadows", DEFAULT_PARTICLE_RECEIVE_SHADOWS);
         PARTITION_MAX_PARTICLES = BUILDER.comment("Maximum Partition membrane/edge samples within the shared GPU pool; 0 disables samples.")
@@ -253,7 +250,7 @@ public final class ClientConfig {
     }
     private static volatile IterationRpRtx iterationRpRtx = new IterationRpRtx(true, true, true);
     public static IterationRpRtx iterationRpRtx() { return iterationRpRtx; }
-    public static volatile boolean rtCameraOcclusion = DEFAULT_RT_CAMERA_OCCLUSION, particleReceiveShadows = DEFAULT_PARTICLE_RECEIVE_SHADOWS;
+    public static volatile boolean particleReceiveShadows = DEFAULT_PARTICLE_RECEIVE_SHADOWS;
     public static int allayFeatherMaxSpawnPerSecond = DEFAULT_ALLAY_FEATHER_RATE, allayGoldMaxSpawnPerSecond = DEFAULT_ALLAY_GOLD_RATE;
     public static int stormLod1Distance = DEFAULT_STORM_LOD_1_DISTANCE, stormLodDistance = DEFAULT_STORM_LOD_DISTANCE;
     public static boolean hexParticleRedirect = DEFAULT_HEX_PARTICLE_REDIRECT, hexPatternRedirect = DEFAULT_HEX_PATTERN_REDIRECT;
@@ -292,8 +289,7 @@ public final class ClientConfig {
             sameFateMaxParticles = SAME_FATE_MAX_PARTICLES.get();
             shaderPackShadowQuality = STORM_SHADOW_QUALITY.get();
             stormSimulation = new StormSimulation(STORM_BACKEND.get(), StormSimulationGpu.parse(STORM_GPU.get()));
-            rtCameraOcclusion = RT_CAMERA_OCCLUSION.get();
-            particleReceiveShadows = PARTICLE_RECEIVE_SHADOWS.get();
+                particleReceiveShadows = PARTICLE_RECEIVE_SHADOWS.get();
             allayFeatherMaxSpawnPerSecond = ALLAY_FEATHER_RATE.get();
             allayGoldMaxSpawnPerSecond = ALLAY_GOLD_RATE.get();
             stormLod1Distance = STORM_LOD_1_DISTANCE.get();

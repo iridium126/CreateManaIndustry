@@ -28,6 +28,9 @@ class XessFgMotionGpuValidation {
             verifyGpuHistory("terrain");
             int exporter = program(stage("export.comp", GL_COMPUTE_SHADER));
             verifyMotionMerge(exporter);
+            verifySharedGeometry(exporter);
+            verifySable();
+            verifyVoxyExport(exporter);
             verifyDepthExport(exporter);
             glDeleteProgram(exporter);
             require(glGetError() == GL_NO_ERROR, "OpenGL error during motion probe");
@@ -35,6 +38,146 @@ class XessFgMotionGpuValidation {
             if (window != 0) glfwDestroyWindow(window);
             glfwTerminate();
         }
+    }
+
+    private static void verifySharedGeometry(int exporter) {
+        int depth=glCreateTextures(GL_TEXTURE_2D), motion=glCreateTextures(GL_TEXTURE_2D), buffer=glCreateBuffers();
+        glTextureStorage2D(depth,1,GL_R32F,2,2);
+        glTextureStorage2D(motion,1,GL_RG16F,2,2);
+        glTextureSubImage2D(depth,0,0,0,2,2,GL_RED,GL_FLOAT,new float[]{.15f,.9f,.2f,1});
+        glTextureSubImage2D(motion,0,0,0,2,2,GL_RG,GL_FLOAT,new float[]{1,0,0,0,0,-1,0,0});
+        glNamedBufferData(buffer,32*Integer.BYTES,GL_DYNAMIC_DRAW);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,0,buffer);
+        glBindTextureUnit(0,depth);glBindTextureUnit(1,motion);
+        glUseProgram(exporter);
+        glUniform2i(glGetUniformLocation(exporter,"extent"),4,4);
+        glUniform2i(glGetUniformLocation(exporter,"sourceSize"),2,2);
+        glUniform1i(glGetUniformLocation(exporter,"rowWords"),4);
+        glUniform4i(glGetUniformLocation(exporter,"offsets"),0,16,0,16);
+        glUniform2i(glGetUniformLocation(exporter,"warpTypes"),0,0);
+        glUniform2f(glGetUniformLocation(exporter,"currentJitter"),0,0);
+        glUniform1i(glGetUniformLocation(exporter,"mode"),10);
+        glDispatchCompute(1,1,1);
+        glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT|GL_BUFFER_UPDATE_BARRIER_BIT);
+        int[] values=new int[32];glGetNamedBufferSubData(buffer,0,values);
+        require(Float.intBitsToFloat(values[0])==.15f&&Float.intBitsToFloat(values[2])==.9f
+                &&Float.intBitsToFloat(values[8])==.2f&&Float.intBitsToFloat(values[15])==1f,
+                "shared depth orientation and nearest-surface selection");
+        require(values[16]==0x00004000&&values[18]==0&&values[24]==0xc0000000,
+                "shared motion stays on that surface and is converted to output-pixel units");
+        glBindTextureUnit(1,0);glDeleteBuffers(buffer);glDeleteTextures(depth);glDeleteTextures(motion);
+        System.out.println("PASS: one temporal geometry export, scaled depth and motion stay on the same surface");
+    }
+
+    private static void verifyVoxyExport(int program) {
+        int width=4,height=2,words=width*height;
+        int scene=texture(GL_R32F,width,height,GL_RED,new float[]{1f});
+        int opaque=texture(GL_R32F,width,height,GL_RED,new float[]{.6f});
+        int translucent=texture(GL_R32F,width,height,GL_RED,new float[]{.6f});
+        int output=glCreateBuffers();
+        glNamedBufferData(output,words*8L,GL_DYNAMIC_DRAW);
+        glTextureSubImage2D(scene,0,0,0,1,height,GL_RED,GL_FLOAT,new float[]{.4f,.4f});
+        glTextureSubImage2D(translucent,0,2,0,1,height,GL_RED,GL_FLOAT,new float[]{.3f,.3f});
+        for (int id : new int[]{opaque,translucent})
+            glTextureSubImage2D(id,0,3,0,1,height,GL_RED,GL_FLOAT,new float[]{1f,1f});
+        float[] checkOpaque=new float[words];glGetTextureImage(opaque,0,GL_RED,GL_FLOAT,checkOpaque);
+        require(checkOpaque[1]==.6f&&checkOpaque[3]==1f,"valid opaque texture and clear: "+Arrays.toString(checkOpaque));
+        glBindTextureUnit(0,scene);glBindTextureUnit(1,opaque);glBindTextureUnit(2,translucent);
+        for (int i = 0; i < 3; i++) glBindSampler(i,0);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER,0,output);
+        glUseProgram(program);
+        glUniform2i(glGetUniformLocation(program,"extent"),width,height);
+        glUniform2i(glGetUniformLocation(program,"sourceSize"),width,height);
+        glUniform2f(glGetUniformLocation(program,"sourceScale"),1,1);
+        glUniform2f(glGetUniformLocation(program,"currentJitter"),0,0);
+        glUniform2f(glGetUniformLocation(program,"farExtra"),0,0);
+        glUniform2i(glGetUniformLocation(program,"warpTypes"),0,0);
+        glUniform4i(glGetUniformLocation(program,"offsets"),0,0,0,words);
+        glUniform1i(glGetUniformLocation(program,"rowWords"),width);
+        glUniform1i(glGetUniformLocation(program,"mode"),2);
+        for (String name : new String[]{"currentToPrevious","skyToPrevious","nearToCommon","farToCommon","farToNear"})
+            glUniformMatrix4fv(glGetUniformLocation(program,name),false,new org.joml.Matrix4f().get(new float[16]));
+        glUniformMatrix4fv(glGetUniformLocation(program,"farToPrevious"),false,
+                new org.joml.Matrix4f().translation(.5f,0,0).get(new float[16]));
+        var values=new int[words*2];
+        int modeLocation=glGetUniformLocation(program,"farMode");
+        require(modeLocation>=0,"far mode remains live");
+        glUniform1i(glGetUniformLocation(program,"sourceTexture"),0);
+        glUniform1i(glGetUniformLocation(program,"auxGeometry"),1);
+        glUniform1i(glGetUniformLocation(program,"farTranslucent"),2);
+        for (int mode : new int[]{1,0,1}) {
+            glProgramUniform1i(program,modeLocation,mode);
+            require(glGetUniformi(program,modeLocation)==mode,"OpenGL selected the requested far input");
+            glClearNamedBufferData(output,GL_R32UI,GL_RED_INTEGER,GL_UNSIGNED_INT,new int[]{-1});
+            glDispatchCompute(1,1,1);
+            glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT|GL_BUFFER_UPDATE_BARRIER_BIT);
+            glFinish();
+            glGetNamedBufferSubData(output,0,values);
+            require(Math.abs(Float.intBitsToFloat(values[0])-.4f)<.000001f&&Float.intBitsToFloat(values[3])==1f
+                            && (values[words+3] & 0x7fff7fff)==0,
+                    "near geometry and sky remain independent from Voxy: mode="+mode+" "+Arrays.toString(values));
+            require(Math.abs(Float.intBitsToFloat(values[1])-(mode==0?1f:.6f))<.000001f
+                    && Math.abs(Float.intBitsToFloat(values[2])-(mode==0?1f:.3f))<.000001f
+                    && (values[words+1] & 0x7fff7fff)==(mode==0?0:0x00003c00)
+                    && (values[words+2] & 0x7fff7fff)==(mode==0?0:0x00003c00),
+                    "standalone FG uses matching Voxy opaque and transparent depth and motion: mode="+mode
+                            +" GL="+glGetError()+" "+Arrays.toString(values));
+        }
+        glUniform1i(glGetUniformLocation(program,"farMode"),0);
+        glDeleteBuffers(output);glDeleteTextures(scene);glDeleteTextures(opaque);glDeleteTextures(translucent);
+        System.out.println("PASS: standalone XeSS-FG Voxy opaque and translucent reprojection");
+    }
+
+    private static void verifySable() throws Exception {
+        String vertex = """
+                #version 150
+                void main() {
+                    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+                    gl_Position = vec4(p * 2.0 - 1.0, 0, 1);
+                }
+                """;
+        String fragment = com.iridium126.createmanaindustry.client.xessfg.XessFgGpuShaderSources.sable("""
+                #version 150
+                out vec4 color;
+                void main() {
+                    if (gl_FragCoord.x < 2.0) discard;
+                    color = vec4(0.5);
+                }
+                """);
+        int program = program(stageText(vertex, GL_VERTEX_SHADER), stageText(fragment, GL_FRAGMENT_SHADER));
+        int width = 16, height = 8;
+        int grid = glCreateBuffers(), winners = glCreateBuffers(), vao = glCreateVertexArrays();
+        glNamedBufferStorage(grid, 64, GL_DYNAMIC_STORAGE_BIT);
+        glNamedBufferStorage(winners, width * height * 16L, GL_DYNAMIC_STORAGE_BIT);
+        glNamedBufferSubData(grid, 0, new int[]{1, 0, width, height, Float.floatToIntBits(width),
+                Float.floatToIntBits(height), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+        glBindBufferBase(GL_UNIFORM_BUFFER, 31, grid);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 34, winners);
+        glBindVertexArray(vao);
+        glViewport(0,0,width,height);
+        glUseProgram(program);
+        glUniformMatrix4fv(glGetUniformLocation(program,"cmiSableToPrevious"),false,
+                new org.joml.Matrix4f().translation(.125f,0,0).rotateZ(.18f).get(new float[16]));
+        var image = new java.awt.image.BufferedImage(width * 2, height, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        for(int mode=0;mode<=1;mode++){
+            glClearNamedBufferData(winners,GL_R32UI,GL_RED_INTEGER,GL_UNSIGNED_INT,new int[]{0});
+            glUniform1i(glGetUniformLocation(program,"cmiSableEnabled"),mode);
+            glDrawArrays(GL_TRIANGLES,0,3);
+            glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+            int[] pixels=new int[width*height*2];glGetNamedBufferSubData(winners,0,pixels);
+            require(pixels[1]==0&&pixels[(width+1)*2+1]==0,"Sable material discard must not publish motion");
+            require((pixels[(width+8)*2+1]!=0)==(mode==1),"Sable motion only on the actual sublevel draw");
+            for(int y=0;y<height;y++)for(int x=0;x<width;x++){
+                int word=pixels[(y*width+x)*2];
+                int red=Math.min(255,(int)(Math.abs(Float.float16ToFloat((short)word))*150));
+                int green=Math.min(255,(int)(Math.abs(Float.float16ToFloat((short)(word>>>16)))*150));
+                image.setRGB(mode*width+x,height-1-y,red<<16|green<<8);
+            }
+        }
+        Path output=Files.createDirectories(Path.of("build/shared-frame"));
+        javax.imageio.ImageIO.write(image,"PNG",output.resolve("sable-motion-comparison.png").toFile());
+        glDeleteVertexArrays(vao);glDeleteBuffers(winners);glDeleteBuffers(grid);glDeleteProgram(program);
+        System.out.println("PASS: Sable rigid motion and native material cutout on the shared GPU grid");
     }
 
     private static void verifyGpuHistory(String kind) throws Exception {

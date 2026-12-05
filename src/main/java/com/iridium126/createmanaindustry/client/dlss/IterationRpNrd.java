@@ -27,6 +27,14 @@ import static org.lwjgl.opengl.GL45.*;
 public final class IterationRpNrd implements AutoCloseable {
     private static final String[] PRODUCERS = {"composite5", "composite43"};
     private static final String[] CONSUMERS = {"composite25", "composite50"};
+    public static int nativeFilterSignal(String name) {
+        return switch (name) {
+            case "composite10", "composite11", "composite12", "composite13", "composite14",
+                 "composite15", "composite16", "composite17", "composite18", "composite19" -> 0;
+            case "composite44", "composite46", "composite47", "composite48" -> 1;
+            default -> -1;
+        };
+    }
     private static final int[] REBLUR_ALGORITHMS = {3, 5};
     private final NativeSkyPipelineAccess iris;
     private final ShaderPackSession pack;
@@ -37,7 +45,7 @@ public final class IterationRpNrd implements AutoCloseable {
     private final boolean[] unavailable = new boolean[2];
     private final long luid;
     private Uniform sigmaCapture, sigmaOutput;
-    private GlImage sigmaInput, sigmaResult;
+    private GlImage sigmaInput, sigmaResult, rawSpecular;
     private int sigmaTransfer;
     private int sigmaExtentUniform, sigmaPublishUniform;
     private Signal sigma;
@@ -101,6 +109,7 @@ public final class IterationRpNrd implements AutoCloseable {
         for (var image : iris.cmi$images()) {
             for (int i = 0; i < guides.length; i++)
                 if (("cmiNrdTex" + (18 + i)).equals(image.getSamplerName())) guides[i] = image;
+            if ("cmiRrSpecular".equals(image.getSamplerName())) rawSpecular = image;
             if ("cmiNrdSigmaIn".equals(image.getSamplerName())) sigmaInput = image;
             if ("cmiNrdSigmaOut".equals(image.getSamplerName())) sigmaResult = image;
         }
@@ -121,7 +130,7 @@ public final class IterationRpNrd implements AutoCloseable {
             for (int i = 0; i < signals.length; i++) {
                 captures[i] = find(composites, PRODUCERS[i], IterationRpRtxContract.NRD_CAPTURE, i == 0 ? 6 : 8);
                 outputs[i] = find(composites, CONSUMERS[i], IterationRpRtxContract.NRD_OUTPUT, i == 0 ? 6 : 0);
-                unavailable[i] = captures[i] == null || outputs[i] == null;
+                unavailable[i] = captures[i] == null || outputs[i] == null || i == 1 && rawSpecular == null;
             }
             if (sigmaInput != null && sigmaResult != null) {
                 sigmaCapture = find(composites, "composite25", IterationRpRtxContract.SIGMA_CAPTURE, 6);
@@ -157,8 +166,14 @@ public final class IterationRpNrd implements AutoCloseable {
         return null;
     }
 
+    public boolean replaces(int signal) {
+        return captures[signal] != null && !unavailable[signal];
+    }
+
+    public boolean hasSigma() { return sigmaTransfer != 0 && !sigmaUnavailable; }
+
     public boolean hasRadiance() {
-        return captures[0] != null && !unavailable[0] || captures[1] != null && !unavailable[1];
+        return replaces(0) || replaces(1);
     }
 
     public boolean matches(ShaderPackSession active, int w, int h) {
@@ -191,7 +206,7 @@ public final class IterationRpNrd implements AutoCloseable {
     }
 
     public void end() {
-        if (ownsMotion) XessFgRuntime.finishDlssMotion(current != null);
+        if (ownsMotion) XessFgRuntime.finishDlssMotion(current != null && !RtxFrame.discarded());
         ownsMotion = false;
         for (int i = 0; i < signals.length; i++) {
             Signal signal = signals[i];
@@ -203,13 +218,19 @@ public final class IterationRpNrd implements AutoCloseable {
             } else if (!signal.ready) signal.reset = true;
         }
         if (sigma != null && !sigma.ready) sigma.reset = true;
-        previous = current;
+        previous = RtxFrame.discarded() ? null : current;
         current = null;
         frameReady = false;
     }
 
     public boolean draw(DlssIrisAccess.Pass stage, Runnable draw) {
-        if (current == null) return false;
+        if (current == null) {
+            int signal = PRODUCERS[0].equals(stage.cmi$name()) ? 0 : PRODUCERS[1].equals(stage.cmi$name()) ? 1 : -1;
+            if (signal < 0 || !replaces(signal)) return false;
+            unavailable[signal] = true;
+            failRadiance(signal != 0, new IllegalStateException("No camera pose for NRD"));
+            return true;
+        }
         for (int i = 0; i < signals.length; i++) {
             Signal signal = signals[i];
             if (PRODUCERS[i].equals(stage.cmi$name()) && signal == null && captures[i] != null && !unavailable[i]) {
@@ -218,7 +239,8 @@ public final class IterationRpNrd implements AutoCloseable {
                     signal = signals[i] = new Signal(captures[i], outputs[i], luid, width, height, algorithm);
                 } catch (RuntimeException | LinkageError failure) {
                     unavailable[i] = true;
-                    pack.nrdStatus("native " + (i == 0 ? "diffuse: " : "specular: ") + failure.getMessage());
+                    failRadiance(i != 0, failure);
+                    return true;
                 }
             }
             if (signal == null || signal.failed) continue;
@@ -235,13 +257,14 @@ public final class IterationRpNrd implements AutoCloseable {
 
     /** The capture draw discards its ordinary scene output. Only the subsequent shaded draw may publish. */
     public void drawSigma(DlssIrisAccess.Pass stage, Runnable capture, Runnable shaded) {
-        if (current == null || sigmaTransfer == 0 || sigmaUnavailable || !"composite25".equals(stage.cmi$name())) {
+        if (sigmaTransfer == 0 || sigmaUnavailable || !"composite25".equals(stage.cmi$name())) {
             shaded.run();
             return;
         }
         if (!sigmaAttempted) {
             sigmaAttempted = true;
             try (var timing = ParticleFrameStages.begin("iterationrp.nrd.sigma")) {
+                if (current == null) throw new IllegalStateException("No camera pose for SIGMA");
                 if (sigma == null) sigma = new Signal(sigmaCapture, sigmaOutput, luid, width, height, 2);
                 int index = (int) (sigma.serial % sigma.slots.length);
                 if (DlssNative.available(sigma.nativeSession, index)) {
@@ -252,14 +275,16 @@ public final class IterationRpNrd implements AutoCloseable {
                     evaluateSigma(sigma, index);
                     sigma.ready = true;
                     pack.sigmaStatus("SIGMA output available for opaque shadow receivers" + elapsed("shadow", sigma));
-                } else pack.sigmaStatus("native shadow: shared NRD slot is in flight");
+                } else throw new IllegalStateException("No available SIGMA slot");
             } catch (RuntimeException | LinkageError failure) {
                 sigmaUnavailable = true;
                 if (sigma != null) {
                     sigma.close();
                     sigma = null;
                 }
-                pack.sigmaStatus("native shadow: " + failure.getMessage());
+                pack.sigmaStatus("frame discarded; native next: " + failure.getMessage());
+                RtxFrame.fail("SIGMA", width, height, "native opaque shadow filtering", failure);
+                return;
             }
         }
         if (sigma == null || !sigma.ready) {
@@ -274,7 +299,8 @@ public final class IterationRpNrd implements AutoCloseable {
     private void evaluateSigma(Signal signal, int index) {
         var slot = signal.slots[index];
         boolean historyReset = reset || signal.reset;
-        int depth = iris.cmi$targets().getDepthTextureNoTranslucents().getTextureId();
+        var solid = com.iridium126.createmanaindustry.client.render.scene.WorldFrameInputs.INSTANCE.irisSolid();
+        int depth = solid == null ? iris.cmi$targets().getDepthTextureNoTranslucents().getTextureId() : solid.texture();
         var raster = current.raster;
         View prior = historyReset ? current : previous;
         boolean profile = ParticleFrameStages.active();
@@ -335,17 +361,15 @@ public final class IterationRpNrd implements AutoCloseable {
         signal.attempted = true;
         int index = (int) (signal.serial % signal.slots.length);
         try {
-            if (!DlssNative.available(signal.nativeSession, index)) {
-                signal.reset = true;
-                pack.nrdStatus("native filter retained: NRD resources busy or resized");
-                return false;
-            }
+            if (!DlssNative.available(signal.nativeSession, index))
+                throw new IllegalStateException("No available NRD slot");
             glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
             glClearTexImage(guides[0].getId(), 0, GL_RGBA, GL_FLOAT, (java.nio.ByteBuffer) null);
             glClearTexImage(guides[3].getId(), 0, GL_RED, GL_FLOAT, (java.nio.ByteBuffer) null);
+            if (specular) glClearTexImage(rawSpecular.getId(), 0, GL_RGBA, GL_FLOAT, (java.nio.ByteBuffer) null);
         } catch (RuntimeException | LinkageError failure) {
             reject(signal, failure, specular);
-            return false;
+            return true;
         }
         signal.capture.set(true);
         try { draw.run(); } finally { signal.capture.set(false); }
@@ -353,7 +377,7 @@ public final class IterationRpNrd implements AutoCloseable {
             evaluate(signal, index, specular);
             signal.ready = true;
             pack.nrdStatus((signal.reblur ? "REBLUR" : "RELAX") + " published " + (specular ? "specular" : "diffuse")
-                    + " RGB; native histories retained" + elapsed("diffuse", signals[0]) + elapsed("specular", signals[1]));
+                    + " RGB" + elapsed("diffuse", signals[0]) + elapsed("specular", signals[1]));
         } catch (RuntimeException | LinkageError failure) {
             reject(signal, failure, specular);
         }
@@ -366,8 +390,13 @@ public final class IterationRpNrd implements AutoCloseable {
 
     private void reject(Signal signal, Throwable failure, boolean specular) {
         signal.failed = true;
-        pack.nrdStatus("native " + (specular ? "specular" : "diffuse") + ": " + failure.getMessage());
-        CreateManaIndustry.LOGGER.warn("[CMI/IterationRP] NRD diagnostic rejected for this pipeline", failure);
+        failRadiance(specular, failure);
+    }
+
+    private void failRadiance(boolean specular, Throwable failure) {
+        String signal = specular ? "specular" : "diffuse";
+        pack.nrdStatus("frame discarded; native next (" + signal + "): " + failure.getMessage());
+        RtxFrame.fail("NRD " + signal, width, height, "native " + signal + " filtering", failure);
     }
 
     private void evaluate(Signal signal, int index, boolean specular) {
@@ -377,7 +406,10 @@ public final class IterationRpNrd implements AutoCloseable {
         boolean profile = ParticleFrameStages.active();
         signal.gpuMs = profile && signal.serial >= signal.slots.length ? DlssNative.pollGpuTime(signal.nativeSession, index) : -1;
         RenderTargets targets = iris.cmi$targets();
-        int depth = specular ? targets.getDepthTexture() : targets.getDepthTextureNoTranslucents().getTextureId();
+        var inputs = com.iridium126.createmanaindustry.client.render.scene.WorldFrameInputs.INSTANCE;
+        var scene = specular ? inputs.irisComplete() : inputs.irisSolid();
+        int depth = scene != null ? scene.texture()
+                : specular ? targets.getDepthTexture() : targets.getDepthTextureNoTranslucents().getTextureId();
         var raster = current.raster;
         XessFgRuntime.dlssWorldMotion(historyReset, depth, width, height, raster, (opaque, winners, translucent) ->
                 motion.world(slot, width, height, depth, raster.jitterX(), raster.jitterY(),

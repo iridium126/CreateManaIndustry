@@ -1,5 +1,6 @@
 package com.iridium126.createmanaindustry.client.xessfg;
 
+import com.iridium126.createmanaindustry.client.render.scene.WorldFrameInputs;
 import com.iridium126.createmanaindustry.client.dlss.DlssRuntime;
 import java.util.function.IntConsumer;
 
@@ -62,6 +63,8 @@ public final class XessFgRuntime {
         @Override void close();
     }
     private XessFgView current, previous;
+    private WorldFrameInputs.FarView far, previousFar;
+    private boolean sharedGeometry, previousSharedGeometry;
     private ClientLevel level, previousLevel;
     private RenderTarget deferredBlit;
     private long renderLuid, generationLuid;
@@ -116,6 +119,8 @@ public final class XessFgRuntime {
     private void beginFrame(Minecraft minecraft, boolean render) {
         if (gpuMotion != null) gpuMotion.discardUnfinishedFrame();
         current = null;
+        far = null;
+        sharedGeometry = false;
         worldScope = geometryStaged = motionOverrides = false;
         stagedReprojection = null;
         slotDeferred = depthReady = hudReady = iris = fullInputs = false;
@@ -395,11 +400,6 @@ public final class XessFgRuntime {
         if (vectors != 0) object.accept(vectors);
     }
 
-    public static void finishDlssHand(RenderTarget scene) {
-        var owner = INSTANCE;
-        if (!owner.iris && owner.canCapture()) owner.finishGeometry(scene.getDepthTextureId());
-    }
-
     public static void resetDlssFrameGeneration() {
         var owner = INSTANCE;
         owner.depthReady = false;
@@ -412,6 +412,23 @@ public final class XessFgRuntime {
         owner.dlssMotionFinished = true;
         if (owner.motion != null) owner.motion.finish(keep);
         if (owner.gpuMotion != null) owner.gpuMotion.finish(keep);
+    }
+
+    public static boolean acceptsVoxyDepth() { return INSTANCE.canCapture() && INSTANCE.iris; }
+
+    public static boolean acceptsSableMotion() {
+        var owner = INSTANCE;
+        return owner.gpuMotion != null && owner.captureObjects() && !RiftRenderFrame.auxiliary();
+    }
+
+    public static VertexConsumer sableBlockMotion(VertexConsumer consumer, Object block,
+                                                 Object version, boolean transparent) {
+        var owner = INSTANCE;
+        return owner.captureObjects() ? owner.motion.sableBlock(consumer, block, version, transparent) : consumer;
+    }
+
+    public static void sableMotionWritten() {
+        if (INSTANCE.gpuMotion != null) INSTANCE.gpuMotion.terrain();
     }
 
     public static MotionScope entityMotion(Object entity) {
@@ -521,18 +538,56 @@ public final class XessFgRuntime {
         }
     }
 
-    public static void irisDepth(int texture, int handDepth, int width, int height, Camera camera, Matrix4fc view,
-                                 Matrix4fc projection, XessFgCoordinates coordinates) {
+    public static void irisDepth(WorldFrameInputs.WorldDepth input) {
         var owner = INSTANCE;
         if (!owner.canCapture() || !owner.iris) return;
-        owner.current = new XessFgView(new Matrix4f(view), new Matrix4f(projection), camera.getPosition(), coordinates);
-        owner.captureDepth(texture, width, height);
-        owner.finishGeometry(handDepth);
+        owner.current = new XessFgView(input.modelView(), DlssRuntime.stableProjection(input.projection()),
+                input.camera(), input.coordinates());
+        owner.far = WorldFrameInputs.INSTANCE.far();
+        if (owner.far != null && !owner.far.temporal()) owner.far = null;
+        if (DlssRuntime.irisActive()) return;
+        var depth = input.world();
+        owner.captureDepth(depth.texture(), depth.width(), depth.height());
+        owner.finishGeometry(input.hand() == null ? 0 : input.hand().texture());
+    }
+
+    public static void sharedGeometry(WorldFrameInputs.Geometry input) {
+        var owner = INSTANCE;
+        if (input == null || !owner.canCapture() || owner.current == null || owner.geometryStaged) return;
+        var profile = XessFgFrameStats.current();
+        try {
+            if (!owner.ensureSlot(Minecraft.getInstance(), profile)) return;
+            owner.reset = input.reset() || !owner.previousSharedGeometry || owner.historyCut();
+            owner.sharedGeometry = true;
+            var slot = owner.slots[owner.slot];
+            slot.geometry.acquire();
+            XessFgCoordinates now = owner.current.coordinates();
+            XessFgCoordinates prior = owner.reset ? now : owner.previous.coordinates();
+            owner.capture.sharedGeometry(slot, input, now, prior);
+            WorldFrameInputs.INSTANCE.exportedFg(true);
+            owner.geometryStaged = true;
+            owner.motionOverrides = true;
+            owner.finishGeometry(0);
+        } catch (RuntimeException | LinkageError failure) {
+            owner.fail(failure);
+        }
+    }
+
+    private boolean historyCut() {
+        float elapsed = (frameStart - previousFrameStart) / 1_000_000f;
+        return previous == null || previousLevel != level || previousCameraMode != cameraMode
+                || previousIrisGeneration != irisGeneration || elapsed > MAX_CONTIGUOUS_FRAME_MS
+                || current.coordinates().warp() != previous.coordinates().warp()
+                || current.camera().distanceToSqr(previous.camera()) > 8 * 8
+                || current.modelView().m02() * previous.modelView().m02()
+                    + current.modelView().m12() * previous.modelView().m12()
+                    + current.modelView().m22() * previous.modelView().m22() < 0.5f
+                || (far != null ? !far.continuous(previousFar) : previousFar != null);
     }
 
     public static void vanillaDepth(RenderTarget target, boolean rendersHand) {
         var owner = INSTANCE;
-        if (owner.canCapture() && !owner.iris) {
+        if (owner.canCapture() && !owner.iris && !DlssRuntime.active()) {
             owner.captureDepth(target.getDepthTextureId(), target.width, target.height);
             if (!rendersHand) owner.finishGeometry(0);
         }
@@ -552,18 +607,13 @@ public final class XessFgRuntime {
         boolean gpu = profile != null && profile.startGpu(DEPTH_MOTION);
         ByteBuffer reprojection = null;
         try {
-            float elapsed = (frameStart - previousFrameStart) / 1_000_000f;
-            reset = previous == null || previousLevel != level || previousCameraMode != cameraMode
-                    || previousIrisGeneration != irisGeneration || elapsed > MAX_CONTIGUOUS_FRAME_MS
-                    || current.coordinates().warp() != previous.coordinates().warp()
-                    || current.camera().distanceToSqr(previous.camera()) > 8 * 8
-                    || current.modelView().m02() * previous.modelView().m02()
-                        + current.modelView().m12() * previous.modelView().m12()
-                        + current.modelView().m22() * previous.modelView().m22() < 0.5f;
+            reset = previousSharedGeometry || historyCut();
             slots[slot].geometry.acquire();
             var priorView = reset ? current : previous;
-            if (capture.canReproject(slots[slot], current, priorView)) reprojection = reprojectionConstants;
-            capture.depthAndMotion(slots[slot], texture, w, h, current, priorView, reprojection);
+            if (far == null && capture.canReproject(slots[slot], current, priorView)) reprojection = reprojectionConstants;
+            capture.depthAndMotion(slots[slot], texture, w, h, current, priorView, reprojection,
+                    far, reset ? far : previousFar);
+            WorldFrameInputs.INSTANCE.exportedFg(false);
             stagedReprojection = reprojection;
             applyObjectMotion(XessFgMotion.Layer.WORLD, texture);
             if (gpuMotion != null && gpuMotion.hasWinners(reset)) {
@@ -745,6 +795,8 @@ public final class XessFgRuntime {
                 if (gpuMotion != null) gpuMotion.finish(interpolate);
             }
             previous = interpolate ? current : null;
+            previousFar = interpolate ? far : null;
+            previousSharedGeometry = interpolate && sharedGeometry;
             previousLevel = interpolate ? level : null;
             previousCameraMode = cameraMode;
             previousFrameStart = frameStart;
@@ -828,6 +880,8 @@ public final class XessFgRuntime {
         constants = null;
         reprojectionConstants = null;
         previous = current = null;
+        far = previousFar = null;
+        sharedGeometry = previousSharedGeometry = false;
         previousLevel = null;
         deferredBlit = null;
         window = sequence = 0;

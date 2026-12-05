@@ -82,10 +82,14 @@ uniform vec4 uFrustum[6]; // normalized planes, distances vs camera-relative poi
 #if !defined(CMI_KEYGEN_DOMAIN) || CMI_KEYGEN_DOMAIN == 2
 #pragma cmi_include chunks/model_carrier.glsl
 #pragma cmi_include chunks/model_shadow_groups_write.glsl
-#pragma cmi_include chunks/rt_visibility_read.glsl
 #endif
 
 #pragma cmi_include chunks/frustum_culling.glsl
+#if defined(CMI_DISPLAY_LOD_COVERAGE)
+#pragma cmi_include chunks/scene_depth_culling.glsl
+uniform vec4 cmiStormCullBounds;
+shared bool cmiStormGroupHidden;
+#endif
 #endif
 
 #ifndef CMI_KEYGEN_DOMAIN
@@ -123,6 +127,13 @@ uint depthKey(vec3 position,bool relative) {
 #endif
 
 void main() {
+#if defined(CMI_DISPLAY_LOD_COVERAGE)
+    if (cmiDepthCull) {
+        if (gl_LocalInvocationIndex == 0u)
+            cmiStormGroupHidden = cmiDepthHidden((uView * vec4(cmiStormCullBounds.xyz,1.0)).xyz,cmiStormCullBounds.w);
+        barrier();
+    }
+#endif
     uint rank=gl_GlobalInvocationID.x;
 #if defined(CMI_KEYGEN_DOMAIN) && CMI_KEYGEN_DOMAIN == 1
     if(rank>=cmiOrdinaryCount(counter.writeSlot))return;
@@ -212,8 +223,15 @@ void main() {
     bool sharedFate = (abs(emitters.u[hb + 17u].y - 8.0) < .25 || abs(emitters.u[hb + 17u].y - 9.0) < .25);
     if (!sphereVisible(sharedFate ? p0.xyz : p0.xyz - uCamPos, radius))
         return;
-#if !defined(CMI_KEYGEN_DOMAIN) || CMI_KEYGEN_DOMAIN == 2
-    if(matId>=1.5&&matId<2.5&&(cmiRtVisibility(p0.xyz)&1u)==0u){cmiCountRtRejection();return;}
+#if defined(CMI_DISPLAY_LOD_COVERAGE)
+    // The existing model/sword envelope accounts for wing and pose excursions.
+    if (storm && matId >= 1.5 && matId < 2.5 && cmiDepthCull) {
+        vec3 inView = (uView * vec4(p0.xyz - uCamPos, 1.0)).xyz;
+        float envelope = 8.0 * keySize + 1.0;
+        if (cmiStormGroupHidden && all(lessThanEqual(abs(inView - (uView * vec4(cmiStormCullBounds.xyz,1.0)).xyz)
+                + envelope, vec3(cmiStormCullBounds.w)))) return;
+        if (cmiDepthHidden(inView, envelope)) return;
+    }
 #endif
     if(isFeather){
         if(uFeatherEnabled){

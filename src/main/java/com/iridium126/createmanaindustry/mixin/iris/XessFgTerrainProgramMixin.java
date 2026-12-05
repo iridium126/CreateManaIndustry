@@ -18,8 +18,19 @@ abstract class XessFgTerrainProgramMixin {
     @ModifyReturnValue(method = "patchVanilla", at = @At("RETURN"))
     private static Map<PatchShaderType, String> cmi$mergedMotion(Map<PatchShaderType, String> stages,
                                                                @Local(argsOnly = true, ordinal = 0) String name) {
-        if (name == null || !name.startsWith("cmi_model_entities") || !XessFgGpuMotion.shaderSupport()
-                || !vertexFragmentOnly(stages)) return stages;
+        if (name == null || !XessFgGpuMotion.shaderSupport() || stages == null) return stages;
+        String route = name.toLowerCase(Locale.ROOT);
+        if (com.iridium126.createmanaindustry.CreateManaIndustry.SABLE_ACTIVE && !route.contains("shadow")
+                && (route.contains("terrain") || route.contains("water") || route.contains("translucent"))
+                && stages.get(PatchShaderType.FRAGMENT) != null) {
+            String fragment = XessFgGpuShaderSources.sable(stages.get(PatchShaderType.FRAGMENT));
+            if (fragment == null) return stages;
+            var result = new EnumMap<PatchShaderType, String>(PatchShaderType.class);
+            result.putAll(stages);
+            result.put(PatchShaderType.FRAGMENT, fragment);
+            return result;
+        }
+        if (!name.startsWith("cmi_model_entities") || !vertexFragmentOnly(stages)) return stages;
         return withMotion(stages, XessFgGpuShaderSources.mergedParticles(stages.get(PatchShaderType.VERTEX),
                 stages.get(PatchShaderType.FRAGMENT)));
     }

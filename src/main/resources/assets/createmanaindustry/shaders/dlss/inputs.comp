@@ -3,6 +3,8 @@ layout(local_size_x = 16, local_size_y = 8) in;
 layout(binding = 0) uniform sampler2D source;
 layout(binding = 1) uniform sampler2D opaqueMotion;
 layout(binding = 2) uniform sampler2D translucentMotion;
+layout(binding = 3) uniform sampler2D voxyOpaque;
+layout(binding = 4) uniform sampler2D voxyTranslucent;
 layout(rgba16f, binding = 0) writeonly uniform image2D sceneColor;
 layout(r32f, binding = 1) uniform image2D sceneDepth;
 layout(rg16f, binding = 2) writeonly uniform image2D sceneMotion;
@@ -16,6 +18,13 @@ uniform int mode;
 uniform int motionLayers;
 uniform vec2 colorEncoding;
 uniform vec4 water;
+uniform int voxyMode;
+uniform mat4 nearDepthToCommon;
+uniform mat4 voxyDepthToCommon;
+uniform mat4 voxyToPrevious;
+uniform mat4 voxyToNear;
+uniform vec2 voxyExtra;
+layout(std430, binding = 2) readonly buffer CmiVoxyJitter { vec2 voxyJitter; };
 
 vec2 waterScene(vec2 uv, vec2 parameters) {
     vec2 mapped = uv + parameters.y * vec2(cos(uv.y * 32.0 + parameters.x * 3.0),
@@ -47,27 +56,55 @@ bool readGpuMotion(ivec2 motionPixel, float depth, out vec2 velocity) {
     return false;
 }
 
+float depthInCommonProjection(mat4 transform, vec4 clip) {
+    vec4 position = transform * clip;
+    return clamp(position.z / position.w * 0.5 + 0.5, 0.0, 0.99999994);
+}
+
+float nearDepth(float depth) {
+    return voxyMode == 0 || depth >= 1.0 ? depth
+        : depthInCommonProjection(nearDepthToCommon, vec4(0.0, 0.0, depth * 2.0 - 1.0, 1.0));
+}
+
+vec2 cameraMotion(vec4 previous, vec2 scene, vec2 units) {
+    if (previous.w <= 0.00001) return vec2(0.0);
+    return (previous.xy / previous.w * 0.5 + 0.5 - scene) * units;
+}
+
 vec3 worldDepthMotion(ivec2 depthPixel, ivec2 motionPixel, vec2 scene, vec2 units) {
     // Match the separate passes' last writer: translucent, GPU winner, opaque, then camera.
     if ((motionLayers & 4) != 0) {
         vec4 motion = texelFetch(translucentMotion, motionPixel, 0);
-        if (motion.a >= 0.5) return motion.xyz;
+        if (motion.a >= 0.5) return vec3(motion.xy, nearDepth(motion.z));
     }
     float depth = texelFetch(source, depthPixel, 0).r;
     vec2 velocity;
-    if ((motionLayers & 2) != 0 && readGpuMotion(motionPixel, depth, velocity)) return vec3(velocity, depth);
+    if ((motionLayers & 2) != 0 && readGpuMotion(motionPixel, depth, velocity)) return vec3(velocity, nearDepth(depth));
     if ((motionLayers & 1) != 0) {
         vec4 motion = texelFetch(opaqueMotion, motionPixel, 0);
-        if (motion.a >= 0.5) return motion.xyz;
+        if (motion.a >= 0.5) return vec3(motion.xy, nearDepth(motion.z));
+    }
+    if (voxyMode != 0 && (depth == 1.0 || (voxyMode & 8) != 0)) {
+        vec2 rasterUv = (vec2(depthPixel) + 0.5) / vec2(extent);
+        ivec2 lodSize = textureSize(voxyOpaque, 0);
+        ivec2 lodPixel = clamp(ivec2(rasterUv * vec2(lodSize)), ivec2(0), lodSize - 1);
+        float lod = texelFetch(voxyTranslucent, lodPixel, 0).r;
+        if (!(lod > 0.0 && lod < 1.0)) lod = texelFetch(voxyOpaque, lodPixel, 0).r;
+        if (lod > 0.0 && lod < 1.0) {
+            vec2 voxelClip = rasterUv * 2.0 - 1.0 - voxyExtra;
+            if ((voxyMode & 16) != 0) voxelClip -= voxyJitter;
+            vec4 clip = vec4(voxelClip, (voxyMode & 4) != 0 ? lod : lod * 2.0 - 1.0, 1.0);
+            vec4 inNear = voxyToNear * clip;
+            float nearZ = inNear.z / inNear.w * 0.5 + 0.5;
+            if (depth == 1.0 || (nearZ < 1.0 && abs(depth - nearZ) <= 0.000001)) {
+                float merged = depthInCommonProjection(voxyDepthToCommon, clip);
+                return vec3(cameraMotion(voxyToPrevious * clip, voxelClip * 0.5 + 0.5, units), merged);
+            }
+        }
     }
     vec4 clip = vec4(scene * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
     vec4 previous = depth == 1.0 ? skyToPrevious * clip : toPrevious * clip;
-    velocity = vec2(0);
-    if (previous.w > 0.00001) {
-        vec2 delta = previous.xy / previous.w * 0.5 + 0.5 - scene;
-        velocity = delta * units;
-    }
-    return vec3(velocity, depth);
+    return vec3(cameraMotion(previous, scene, units), nearDepth(depth));
 }
 
 void main() {
@@ -95,7 +132,7 @@ void main() {
         velocity = result.xy;
         depth = result.z;
     } else if (mode == 4) {
-        depth = texelFetch(source, depthPixel, 0).r;
+        depth = nearDepth(texelFetch(source, depthPixel, 0).r);
         // The complete depth texture also contains all world geometry. Only a
         // nearer fragment identifies a hand sample and replaces world motion.
         if (depth >= imageLoad(sceneDepth, p).r - 0.000002) return;
@@ -103,7 +140,7 @@ void main() {
         vec4 sampleMotion = texelFetch(source, motionPixel, 0);
         if (sampleMotion.a < 0.5) return;
         velocity = sampleMotion.xy;
-        depth = sampleMotion.z;
+        depth = nearDepth(sampleMotion.z);
     } else {
         depth = texelFetch(source, depthPixel, 0).r;
         if (!readGpuMotion(motionPixel, depth, velocity)) return;

@@ -245,12 +245,39 @@ public final class NativeRiftPackValidation {
                         && family == com.iridium126.createmanaindustry.client.xessfg.XessFgPack.SILDUR)
                     name = sources.containsKey("gbuffers_textured_lit.vsh") ? "gbuffers_textured_lit" : "gbuffers_textured";
                 if (!sources.containsKey(name + ".vsh") || !sources.containsKey(name + ".fsh")) continue;
-                String vertex = preprocess(root, name + ".vsh");
-                String geometry = sources.containsKey(name + ".gsh") ? preprocess(root, name + ".gsh") : null;
-                String fragment = preprocess(root, name + ".fsh");
+                var materialDefines = List.of(new StringPair("MC_NORMAL_MAP", "1"), new StringPair("MC_SPECULAR_MAP", "1"));
+                String vertex = preprocess(root, name + ".vsh", materialDefines);
+                String geometry = sources.containsKey(name + ".gsh") ? preprocess(root, name + ".gsh", materialDefines) : null;
+                String fragment = preprocess(root, name + ".fsh", materialDefines);
                 var result = net.irisshaders.iris.pipeline.transform.TransformPatcher.patchSodium(name,
                         vertex, geometry, null, null, fragment, net.irisshaders.iris.gl.blending.AlphaTests.ONE_TENTH_ALPHA,
                         new it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap<>());
+                var vanilla = net.irisshaders.iris.pipeline.transform.TransformPatcher.patchVanilla(name + "_sable",
+                        vertex, geometry, null, null, fragment, net.irisshaders.iris.gl.blending.AlphaTests.ONE_TENTH_ALPHA,
+                        false, true, new net.irisshaders.iris.gl.state.ShaderAttributeInputs(true, true, false, true, true),
+                        new it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap<>());
+                var vertexStage = net.irisshaders.iris.pipeline.transform.PatchShaderType.VERTEX;
+                var fragmentStage = net.irisshaders.iris.pipeline.transform.PatchShaderType.FRAGMENT;
+                var geometryStage = net.irisshaders.iris.pipeline.transform.PatchShaderType.GEOMETRY;
+                var sable = com.iridium126.createmanaindustry.client.xessfg.XessFgGpuShaderSources.sable(vanilla.get(fragmentStage));
+                check(sable != null, name + " Sable fragment insertion");
+                int sableProgram = GL20.glCreateProgram();
+                int sableVertex = linkStage(vanilla.get(vertexStage), GL20.GL_VERTEX_SHADER, root.resolve(pass + "-sable.vert"));
+                int sableFragment = linkStage(sable, GL20.GL_FRAGMENT_SHADER, root.resolve(pass + "-sable.frag"));
+                GL20.glAttachShader(sableProgram, sableVertex);
+                GL20.glAttachShader(sableProgram, sableFragment);
+                if (vanilla.get(geometryStage) != null) {
+                    int sableGeometry = linkStage(vanilla.get(geometryStage), GL32.GL_GEOMETRY_SHADER, root.resolve(pass + "-sable.geom"));
+                    GL20.glAttachShader(sableProgram, sableGeometry);
+                    GL20.glDeleteShader(sableGeometry);
+                }
+                GL20.glLinkProgram(sableProgram);
+                check(GL20.glGetProgrami(sableProgram, GL20.GL_LINK_STATUS) != 0,
+                        name + " Sable G-buffer link: " + GL20.glGetProgramInfoLog(sableProgram));
+                check(GL20.glGetUniformLocation(sableProgram, "cmiSableToPrevious") >= 0, name + " Sable motion inactive");
+                GL20.glDeleteShader(sableVertex);
+                GL20.glDeleteShader(sableFragment);
+                GL20.glDeleteProgram(sableProgram);
                 String forwarded = null;
                 if (geometry != null) {
                     forwarded = com.iridium126.createmanaindustry.client.xessfg.XessFgGpuShaderSources.terrainGeometry(family,
@@ -674,9 +701,13 @@ public final class NativeRiftPackValidation {
         }
         if (dxr) {
             var edits = IterationRpRtxContract.dxrSources(ShaderPackInventory.of(sources));
-            check(edits.size() == 3, "Live DXR source contract");
+            check(edits.keySet().containsAll(List.of("Lib/Programs/Composite/DiffuseTracing_FS.glsl",
+                    "Lib/PathTracing/Tracer/SpecularTracer.glsl", "Lib/Programs/Composite/Translucent_FS.glsl",
+                    "Lib/PathTracing/Tracer/ShadowTracing.glsl", "Lib/Programs/Composite/IRC_CS.glsl",
+                    "Lib/Programs/Composite/SH_TRACING_CS.glsl")), "Live DXR geometry and cache source contract");
             sources.putAll(edits);
         }
+        if (rr || nrd) sources.putAll(IterationRpRtxContract.nativeFilterHistory(ShaderPackInventory.of(sources)));
         return sources;
     }
 
@@ -701,7 +732,7 @@ public final class NativeRiftPackValidation {
             var stock = new net.irisshaders.iris.shaderpack.properties.ShaderProperties(
                     sources.get("shaders.properties"), options, List.of()).getIrisCustomImages();
             var registered = IterationRpRtxContract.addGuideImages(stock, rr, nrd);
-            int extra = (rr ? 8 : 0) + (nrd ? 7 : 0);
+            int extra = (rr ? 8 : 0) + (nrd ? (rr ? 7 : 8) : 0);
             check(stock.stream().anyMatch(image -> "voxelData3D".equals(image.samplerName())), "Native IterationRP custom images were parsed");
             check(registered.size() == stock.size() + extra && registered.subList(0, stock.size()).equals(stock),
                     "Guide registration preserves all stock images");
@@ -719,24 +750,48 @@ public final class NativeRiftPackValidation {
                                     == image.internalTextureFormat().getGlFormat(), "Iris allocates " + image.name());
                 }
                 for (String world : List.of("", "world-1/", "world1/")) {
-                    for (int pass : new int[]{5, 25, 42, 43, 50, 51, 53}) {
+                    for (int pass : new int[]{5, 10, 25, 42, 43, 44, 50, 51, 53}) {
                         String name = world + "composite" + pass;
                         var defines = pass == 53 ? List.of(new StringPair("DOF", "1")) : List.<StringPair>of();
                         var pair = net.irisshaders.iris.pipeline.transform.TransformPatcher.patchComposite(
                                 name, preprocess(root, name + ".vsh", defines), null, preprocess(root, name + ".fsh", defines), stage, map);
                         int link = linkRtxProgram(pair, output, name.replace('/', '_') + "-runtime-" + combination);
                         try {
+                            if (pass == 10 || pass == 44) {
+                                check((GL20.glGetUniformLocation(link, IterationRpRtxContract.RESET_NATIVE_FILTER) >= 0)
+                                        == (rr || nrd), name + " resets its history on the first native frame");
+                                continue;
+                            }
                             if (pass != 42) check((GL20.glGetUniformLocation(link, IterationRpRtxContract.CAPTURE) >= 0) == rr,
                                     name + " independent RR binding " + combination);
                             if (pass == 5 || pass == 43)
                                 check((GL20.glGetUniformLocation(link, IterationRpRtxContract.NRD_CAPTURE) >= 0) == nrd,
                                         name + " independent NRD binding " + combination);
-                            if (pass == 5 || pass == 42)
+                            if (pass == 5 || pass == 42 || pass == 50)
                                 check((GL20.glGetUniformLocation(link, IterationRpRtxContract.DXR_MODE) >= 0) == dxr,
                                         name + " independent DXR binding " + combination);
                             checkPrivateImageBindings(link, textures, name);
                         } finally {
                             GL20.glDeleteProgram(link);
+                        }
+                    }
+                    for (String compute : List.of("composite4.csh", "composite4_a.csh")) {
+                        String name = world + compute;
+                        var optionsForStage = compute.contains("_a")
+                                ? List.of(new StringPair("DECREASE_HAND_GHOSTING", "1")) : List.<StringPair>of();
+                        String body = net.irisshaders.iris.pipeline.transform.TransformPatcher.patchCompute(
+                                name, preprocess(root, name, optionsForStage), stage, map);
+                        int shader = compile(body, GL43.GL_COMPUTE_SHADER, name, output.resolve(name.replace('/', '_') + "-rtx.glsl"));
+                        int link = GL20.glCreateProgram();
+                        try {
+                            GL20.glAttachShader(link, shader);
+                            GL20.glLinkProgram(link);
+                            check(GL20.glGetProgrami(link, GL20.GL_LINK_STATUS) != 0, name + " " + GL20.glGetProgramInfoLog(link));
+                            check((GL20.glGetUniformLocation(link, "cmi_SkipNativeTracing") >= 0) == dxr,
+                                    name + " native irradiance dispatch ownership");
+                        } finally {
+                            GL20.glDeleteProgram(link);
+                            GL20.glDeleteShader(shader);
                         }
                     }
                 }
