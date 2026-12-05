@@ -92,13 +92,17 @@ CMI_GEODE_FN bool cmiGeodeAtWaypoint(vec3 position,vec3 waypoint) {
     return dot(gap,gap)<=.16f*.16f;
 }
 
+CMI_GEODE_FN float cmiGeodeBrakingCap(float remaining,float passSpeed,float maxSpeed) {
+    return min(maxSpeed,sqrt(passSpeed*passSpeed+36.f*max(0.f,remaining-.01f)));
+}
+
 CMI_GEODE_FN vec3 cmiGeodeDesired(vec3 position,vec3 target,vec3 reference,bool entering,
         CMI_GEODE_OUT(float) cap) {
     vec3 delta=target-position;
     float remaining=length(delta);
     // Leave speed in reserve for the turn at the mouth. Only the final target brakes to a hover.
     float passSpeed=entering?1.5f:0.f;
-    float approach=min(13.f,sqrt(passSpeed*passSpeed+36.f*max(0.f,remaining-.01f)));
+    float approach=cmiGeodeBrakingCap(remaining,passSpeed,13.f);
     cap=approach+length(reference);
     float speed=min(approach,max(3.2f*remaining,passSpeed));
     return reference+delta*(speed/max(remaining,.000001f));
@@ -109,12 +113,17 @@ CMI_GEODE_FN vec3 cmiGeodeVelocity(vec3 velocity,vec3 desired,float dt) {
     return velocity+change*min(1.f,18.f*dt/max(length(change),.000001f));
 }
 
-CMI_GEODE_FN vec3 cmiGeodeAscent(vec3 position,vec3 waypoint,CMI_GEODE_OUT(float) cap) {
+CMI_GEODE_FN vec3 cmiGeodeReturnDesired(vec3 position,vec3 waypoint,bool ascending,float maxSpeed,CMI_GEODE_OUT(float) cap) {
     vec3 offset=waypoint-position;
-    float remaining=length(offset),u=min(1.f,remaining);
+    float remaining=length(offset);
+    if(!ascending){
+        cap=cmiGeodeBrakingCap(remaining,0.f,maxSpeed);
+        return offset*(min(cap,3.2f*remaining)/max(remaining,.000001f));
+    }
     // Ease into the upward exit tangent and keep speed through the mouth.
+    float u=min(1.f,remaining);
     offset.y+=.65f*(1.f-u*u*(3.f-2.f*u));
-    cap=min(13.f,sqrt(16.f+36.f*remaining));
+    cap=min(maxSpeed,sqrt(16.f+36.f*remaining));
     float speed=min(cap,4.f+3.2f*remaining);
     return offset*(speed/max(length(offset),.000001f));
 }

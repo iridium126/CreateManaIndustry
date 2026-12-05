@@ -932,8 +932,7 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
         }else{
             member.shaftGuide=target.row(float(next));
             float cap;
-            vec3 desired=next==2u?cmiGeodeAscent(position,target,cap)
-                    :cmiGeodeDesired(position,target,vec3(0.f),false,cap);
+            vec3 desired=cmiGeodeReturnDesired(position,target,next==2u,tick.speed,cap);
             vec3 motion=cmiGeodeVelocity(velocity,desired,dt);
             velocity=motion;
             if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
