@@ -3,6 +3,7 @@ package com.iridium126.createmanaindustry.client.render.shaderpack;
 import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.client.allaystorm.visual.StormVisualProbe;
 import com.iridium126.createmanaindustry.client.dlss.DlssRuntime;
+import com.iridium126.createmanaindustry.client.gpu.profile.GpuTimingObserver;
 import com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene;
 import com.iridium126.createmanaindustry.client.allaystorm.rift.RiftRenderFrame;
 import com.iridium126.createmanaindustry.accessor.CMIPackageIrisPipeline;
@@ -18,7 +19,7 @@ public final class IrisWorldEffects {
     private static final class Entry {
         final WorldEffectPass pass;
         long updated=-1,drawn=-1,failed=-1;
-        long prepareNanos,session=-1;
+        long prepareNanos=-1,session=-1;
         String path="idle",error="",reason="",lastReport="";
         Entry(WorldEffectPass pass){this.pass=pass;}
     }
@@ -35,6 +36,14 @@ public final class IrisWorldEffects {
     /** The active composite has already written the chosen main/alt colortex6. Its FBO stays bound. */
     public static void renderLinearComposite(int depth){
         if(depth!=0)render(false,depth);
+    }
+    /** The speculative scene was discarded. Draw onto the restored scene with the same prepared sources. */
+    public static void replayLinearComposite(int depth){
+        if(depth==0)return;
+        long frame=ClientGpuScene.INSTANCE.renderFrameToken();
+        for(Entry entry:passes.values())
+            if(entry.drawn==frame&&entry.path.equals(PackCapabilities.WorldPath.LINEAR_BLEND.name()))entry.drawn=-1;
+        render(false,depth);
     }
     private static void render(boolean baselineStage,int compositeDepth){
         var mc=Minecraft.getInstance();
@@ -69,9 +78,9 @@ public final class IrisWorldEffects {
             try {
                 if(entry.updated!=frame){
                     entry.updated=frame;
-                    long start=System.nanoTime();
+                    long start=GpuTimingObserver.active()?System.nanoTime():0;
                     pass.update().run();
-                    entry.prepareNanos=System.nanoTime()-start;
+                    entry.prepareNanos=start==0?-1:System.nanoTime()-start;
                 }
                 if(!pass.enabled().getAsBoolean())continue;
                 int color=0, depth=compositeDepth, width=size.width, height=size.height;
@@ -112,7 +121,7 @@ public final class IrisWorldEffects {
             boolean running=current&&e.drawn>=0&&!path.equals("inactive");active|=running;pending|=path.equals("pending");
             if(current&&!path.equals("inactive")&&(!e.error.isEmpty()||running&&path.equals("BASELINE")&&!e.reason.equals("vanilla"))){fallback=true;reasons.add(e.pass.id()+": "+(e.error.isEmpty()?e.reason:e.error));}
             fields.add(ShaderPackStatusReport.field(e.pass.id()+" reason",current?e.reason:"awaiting current session"));
-            fields.add(ShaderPackStatusReport.field(e.pass.id()+" CPU prepare",ShaderPackStatusReport.milliseconds(current&&e.updated>=0,e.prepareNanos/1e6)));
+            fields.add(ShaderPackStatusReport.field(e.pass.id()+" CPU prepare",ShaderPackStatusReport.milliseconds(current&&e.updated>=0&&e.prepareNanos>=0,e.prepareNanos/1e6)));
             fields.add(ShaderPackStatusReport.field(e.pass.id()+" GPU copy+draw",ShaderPackStatusReport.milliseconds(current&&WorldEffectRenderer.gpuSampled(e.pass.id()),WorldEffectRenderer.gpuMs(e.pass.id()))));
         }
         return new ShaderPackStatusReport.Section("World",fallback?ShaderPackStatusReport.State.FALLBACK:active?ShaderPackStatusReport.State.ACTIVE:pending?ShaderPackStatusReport.State.PENDING:ShaderPackStatusReport.State.INACTIVE,

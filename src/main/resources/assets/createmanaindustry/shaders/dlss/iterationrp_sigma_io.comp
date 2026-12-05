@@ -1,0 +1,25 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 8) in;
+
+layout(binding = 0) uniform sampler2D sourceImage;
+layout(r32f, binding = 0) writeonly uniform image2D depthTarget;
+layout(r32f, binding = 1) writeonly uniform image2D penumbraTarget;
+layout(r16f, binding = 2) writeonly uniform image2D visibilityTarget;
+
+uniform ivec2 extent;
+uniform bool publish;
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, extent))) return;
+    ivec2 source = ivec2(pixel.x, extent.y - 1 - pixel.y);
+    vec4 sampleValue = texelFetch(sourceImage, source, 0);
+    if (publish) {
+        float visibility = clamp(sampleValue.x, 0.0, 1.0);
+        imageStore(visibilityTarget, pixel, vec4(visibility * visibility));
+    } else {
+        bool valid = sampleValue.z > 0.0 && sampleValue.y > 0.0;
+        imageStore(depthTarget, pixel, vec4(valid ? sampleValue.y : 1e6));
+        imageStore(penumbraTarget, pixel, vec4(valid ? sampleValue.x : 65504.0));
+    }
+}

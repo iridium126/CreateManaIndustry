@@ -45,6 +45,7 @@ public final class DlssGpuValidation {
             verify(adapter.luid(), directory, cache, 640, 360, 960, 540, null, DlssPack.Encoding.SILDUR);
             verifyIrisTargets();
             verifyIrisHistoryOverwrite();
+            verifyIrisCutHistoryCopy();
             verifyIrisMutableDepth(GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, GL_DEPTH_ATTACHMENT);
             verifyIrisMutableDepth(GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, GL_DEPTH_STENCIL_ATTACHMENT);
             if (flags.contains("--optix")) verifyOptixInterop();
@@ -359,6 +360,54 @@ public final class DlssGpuValidation {
             glDeleteQueries(query);
             glDeleteTextures(main);
             glDeleteTextures(alt);
+        }
+    }
+
+    private static void verifyIrisCutHistoryCopy() {
+        int width = 1707, height = 1067, outputWidth = 2560, outputHeight = 1600;
+        int scene = glCreateTextures(GL_TEXTURE_2D), history = glCreateTextures(GL_TEXTURE_2D);
+        int framebuffer = glCreateFramebuffers(), query = glGenQueries();
+        var attachments = new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap();
+        attachments.put(0, history);
+        double[][] samples = new double[3][40];
+        try (var targets = new DlssIrisTargets()) {
+            glTextureStorage2D(scene, 1, GL_RGBA16F, width, height);
+            glTextureStorage2D(history, 1, GL_RGBA16F, width, height);
+            glClearTexImage(scene, 0, GL_RGBA, GL_FLOAT, new float[]{.25f, .5f, 1, .75f});
+            glNamedFramebufferTexture(framebuffer, GL_COLOR_ATTACHMENT0, history, 0);
+            targets.register(scene, outputWidth, outputHeight, false, false);
+            targets.register(history, outputWidth, outputHeight, false, true);
+            for (int iteration = -6; iteration < samples[0].length; iteration++) {
+                for (int i = 0; i < samples.length; i++) {
+                    int route = Math.floorMod(iteration + i, samples.length);
+                    targets.nextFrame();
+                    int source = targets.texture(scene);
+                    if (route == 2) targets.prepareHistoryCopy(framebuffer, source, outputWidth, outputHeight);
+                    glBeginQuery(GL_TIME_ELAPSED, query);
+                    targets.framebuffer(framebuffer, false, attachments, true);
+                    if (route != 2) {
+                        int promoted = targets.texture(history);
+                        glCopyImageSubData(source, GL_TEXTURE_2D, 0, 0, 0, 0, promoted, GL_TEXTURE_2D,
+                                0, 0, 0, 0, outputWidth, outputHeight, 1);
+                    } else require(targets.copyPreparedHistory(), "A complete history overwrite must publish at the cut");
+                    glEndQuery(GL_TIME_ELAPSED);
+                    double duration = glGetQueryObjectui64(query, GL_QUERY_RESULT) / 1e6;
+                    if (iteration >= 0) samples[route][iteration] = duration;
+                    targets.finish();
+                    float[] pixel = read(history, width - 1, height - 1, GL_RGBA, 4);
+                    require(pixel[0] == .25f && pixel[1] == .5f && pixel[2] == 1 && pixel[3] == .75f,
+                            "Direct history overwrite must preserve RGBA at the far corner");
+                }
+            }
+            require(glGetError() == GL_NO_ERROR, "Unexpected GL error in Iris cut history copy");
+            for (var durations : samples) java.util.Arrays.sort(durations);
+            System.out.printf("PASS full Iris history overwrite GPU P50/P95 A1 %.3f/%.3f A2 %.3f/%.3f B %.3f/%.3f ms%n",
+                    samples[0][19], samples[0][37], samples[1][19], samples[1][37], samples[2][19], samples[2][37]);
+        } finally {
+            glDeleteQueries(query);
+            glDeleteFramebuffers(framebuffer);
+            glDeleteTextures(scene);
+            glDeleteTextures(history);
         }
     }
 

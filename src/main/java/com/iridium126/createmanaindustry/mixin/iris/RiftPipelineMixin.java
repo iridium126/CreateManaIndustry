@@ -19,7 +19,9 @@ public abstract class RiftPipelineMixin implements RiftIrisPipeline {
     @Unique private String cmi$skyFailure="";
     @Inject(method="<init>(Lnet/irisshaders/iris/shaderpack/programs/ProgramSet;)V",at=@At("TAIL"))
     private void cmi$skyPrograms(ProgramSet programs,CallbackInfo ci) {
-        var session=ShaderPackSession.current();session.verifyRiftPrograms(programs);cmi$riftGeneration=session.generation();cmi$programs=programs;
+        var session=ShaderPackSession.current();session.verifyRiftPrograms(programs);
+        session.verifyIterationRpPrograms(programs);
+        cmi$riftGeneration=session.generation();cmi$programs=programs;
     }
     @Override public long cmi$riftGeneration(){return cmi$riftGeneration;}
     @Override public com.iridium126.createmanaindustry.client.render.shaderpack.NativeSkyView cmi$targetSky(){return cmi$targetSky;}

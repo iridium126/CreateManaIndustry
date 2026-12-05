@@ -188,6 +188,83 @@ public final class WorldEffectsGpuValidation {
                 GL20.glUniform1i(GL20.glGetUniformLocation(program,name),0);
         }
     }
+    static void halfMistKeepsSceneRaster(int program, int size, boolean iris) throws Exception {
+        var targetsClass = Class.forName("com.iridium126.createmanaindustry.client.render.shaderpack.MistRenderTargets");
+        var constructor = targetsClass.getDeclaredConstructor();
+        var bindHalf = targetsClass.getDeclaredMethod("bindHalf", int.class, int.class);
+        var volume = targetsClass.getDeclaredMethod("volume");
+        var halfDepth = targetsClass.getDeclaredMethod("depth");
+        for (var member : new java.lang.reflect.AccessibleObject[]{constructor, bindHalf, volume, halfDepth})
+            member.setAccessible(true);
+        int color = texture(size, GL30.GL_RGBA16F, 0), scene = texture(size, GL30.GL_RGBA16F, 0),
+                depth = texture(size, GL30.GL_R32F, 1), framebuffer = GL30.glGenFramebuffers();
+        int vao = GL30.glGenVertexArrays(), buffer = GL45.glCreateBuffers(), tiles = GL45.glCreateTextures(GL31.GL_TEXTURE_BUFFER);
+        int tileCount = ((size + 15) / 16) * ((size + 15) / 16);
+        int[] masks = new int[tileCount];
+        java.util.Arrays.fill(masks, 1);
+        GL45.glNamedBufferData(buffer, masks, GL15.GL_STATIC_DRAW);
+        GL45.glTextureBuffer(tiles, GL30.GL_R32UI, buffer);
+        try (var targets = (AutoCloseable) constructor.newInstance()) {
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
+            GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, color, 0);
+            RenderSystem.viewport(0, 0, size, size);
+            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            GL11.glScissor(5, 7, 9, 11);
+            try (var state = new WorldEffectState(true, 10, true, true)) {
+                GL20.glUseProgram(program);
+                GL30.glBindVertexArray(vao);
+                GL11.glDisable(GL11.GL_DEPTH_TEST);
+                GL11.glDisable(GL11.GL_BLEND);
+                matrix(program,"CmiWorldCamera.IProjMat",new Matrix4f().perspective((float)Math.PI/2,1,.1f,100).invert());
+                matrix(program,"CmiWorldCamera.IViewMat",new Matrix4f().lookAt(0,0,0,0,1,0,0,0,-1).invert());
+                bind(program, "DiffuseDepthSampler", 1, depth);
+                bind(program, "DiffuseSampler0", 0, scene);
+                GL45.glBindTextureUnit(6, tiles);
+                GL20.glUniform1i(GL20.glGetUniformLocation(program,"CmiMistTiles"),6);
+                GL20.glUniform1i(GL20.glGetUniformLocation(program,"AtomizerCount"),1);
+                GL20.glUniform1i(GL20.glGetUniformLocation(program,"PaletteCount"),1);
+                GL20.glUniform1fv(GL20.glGetUniformLocation(program,"AtomizerData"),new float[]{0,3,0,1f/49,0,1});
+                GL20.glUniform4fv(GL20.glGetUniformLocation(program,"MistPalette"),new float[]{1,0.75f,0.5f,1});
+                GL20.glUniform2i(GL20.glGetUniformLocation(program, "CmiMistExtent"), size, size);
+                int pass = GL20.glGetUniformLocation(program, "CmiMistPass");
+                GL20.glUniform1i(GL20.glGetUniformLocation(program, "MistTargetMode"), iris ? 4 : 0);
+                GL20.glUniform1f(GL20.glGetUniformLocation(program, "CmiRadianceScale"), 1);
+                GL20.glUniform1f(GL20.glGetUniformLocation(program, "CmiSceneGamma"), 1);
+                bindHalf.invoke(targets, size, size);
+                int[] viewport = new int[4];
+                GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
+                check(java.util.Arrays.equals(viewport, new int[]{0, 0, size, size}), "half integration keeps scene viewport");
+                GL11.glEnable(GL11.GL_SCISSOR_TEST);
+                GL11.glScissor(0, 0, (size + 1) / 2, (size + 1) / 2);
+                GL20.glUniform1i(pass, 1);
+                GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+                GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer);
+                GL11.glScissor(0, 0, size, size);
+                bind(program, "CmiMistHalfVolume", 8, (int) volume.invoke(targets));
+                bind(program, "CmiMistHalfDepth", 9, (int) halfDepth.invoke(targets));
+                GL20.glUniform1i(pass, 2);
+                GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+                float[] pixels = new float[size * size * 4];
+                GL11.glReadPixels(0, 0, size, size, GL11.GL_RGBA, GL11.GL_FLOAT, pixels);
+                for (int y : new int[]{size / 4, size * 3 / 4}) for (int x : new int[]{size / 4, size * 3 / 4})
+                    check(pixels[(y * size + x) * 4] > 0.001f, "resolved fog covers quadrant " + x + "/" + y);
+            }
+            int[] viewport = new int[4], scissor = new int[4];
+            GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
+            GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, scissor);
+            check(java.util.Arrays.equals(viewport, new int[]{0, 0, size, size}), "next draw receives full scene viewport");
+            check(!GL11.glIsEnabled(GL11.GL_SCISSOR_TEST) && java.util.Arrays.equals(scissor,new int[]{5,7,9,11}),
+                    "next draw receives caller scissor");
+            check(GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING) == framebuffer
+                    && GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING) == framebuffer, "next draw receives scene framebuffer");
+        } finally {
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+            GL30.glDeleteFramebuffers(framebuffer);
+            GL30.glDeleteVertexArrays(vao);
+            GL15.glDeleteBuffers(buffer);
+            for (int texture : new int[]{color, scene, depth, tiles}) GL11.glDeleteTextures(texture);
+        }
+    }
     static float[] mistImage(int program,int size,SceneColorCopy copy,float background,float gamma){
         GL30.glClearBufferfv(GL11.GL_COLOR,0,new float[]{background,background,background,background});
         GL13.glActiveTexture(GL13.GL_TEXTURE0);int scene=copy.capture(size,size);bind(program,"DiffuseSampler0",0,scene);
@@ -198,7 +275,7 @@ public final class WorldEffectsGpuValidation {
         long window=GpuValidationSupport.open("CMI world effects validation");check(window!=0,"OpenGL context");
         try{
             RenderSystem.initRenderThread();System.out.println(GL11.glGetString(GL11.GL_RENDERER));
-            for(String name:new String[]{"mist_volumetric_iris","storm_visual_probe","geode_impact_iris","geode_impact_bloom"}){int p=program(name);try{check(p!=0,"production fragment "+name);try(var copy=new SceneColorCopy()){if(name.equals("storm_visual_probe")){probe(p,32,copy);probe(p,64,copy);}if(name.equals("mist_volumetric_iris"))mistLighting(p,copy);}}finally{GL20.glDeleteProgram(p);}}
+            for(String name:new String[]{"mist_volumetric_iris","storm_visual_probe","geode_impact_iris","geode_impact_bloom"}){int p=program(name);try{check(p!=0,"production fragment "+name);try(var copy=new SceneColorCopy()){if(name.equals("storm_visual_probe")){probe(p,32,copy);probe(p,64,copy);}if(name.equals("mist_volumetric_iris")){mistLighting(p,copy);for(int size:new int[]{32,35}) for(boolean iris:new boolean[]{false,true}) halfMistKeepsSceneRaster(p,size,iris);}}}finally{GL20.glDeleteProgram(p);}}
             check(GL11.glGetError()==GL11.GL_NO_ERROR,"GL errors");System.out.println("World effects GPU: "+checks+" assertions passed");
         }finally{GpuValidationSupport.close(window);}
     }

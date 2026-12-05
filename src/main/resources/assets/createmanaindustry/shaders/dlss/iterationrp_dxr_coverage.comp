@@ -1,0 +1,39 @@
+#version 450
+
+layout(local_size_x = 128) in;
+layout(binding = 0) uniform sampler3D voxels;
+layout(std430, binding = 13) buffer CmiIterationRpCoverage { uint rows[]; };
+uniform ivec3 cameraBlock;
+shared uint mismatch;
+
+void main() {
+    uint index = gl_WorkGroupID.x;
+    uint offset = 4u + index * 130u;
+    if (rows[offset] == 0u) return;
+    uint lane = gl_LocalInvocationID.x;
+    if (lane == 0u) mismatch = 0u;
+    barrier();
+
+    ivec3 section = ivec3(rows[0], rows[1], rows[2])
+        + ivec3(int(index % 5u), int(index / 25u), int((index / 5u) % 5u));
+    ivec3 size = textureSize(voxels, 0);
+    ivec3 origin = section * 16 - cameraBlock + size / 2;
+    if (all(greaterThanEqual(origin, ivec3(0))) && all(lessThanEqual(origin + 16, size))) {
+        uint expected = rows[offset + 2u + lane];
+        for (uint bit = 0u; bit < 32u; bit++) {
+            uint cell = lane * 32u + bit;
+            ivec3 pos = origin + ivec3(int(cell & 15u), int(cell >> 8u), int((cell >> 4u) & 15u));
+            float material = texelFetch(voxels, pos, 0).z;
+            float id = floor(material * 65535.0 - 999.9);
+            // Spare-voxel jumps, emissive shapes, and translucency must keep the original DDA.
+            bool cube = id >= 0.0 && id <= 1.0;
+            bool empty = abs(id) > 5999.0 && abs(material - 0.76) >= 0.16;
+            if (((expected >> bit) & 1u) != 0u ? !cube : !empty) {
+                atomicOr(mismatch, 1u);
+                break;
+            }
+        }
+    } else if (lane == 0u) atomicOr(mismatch, 1u);
+    barrier();
+    if (lane == 0u) rows[offset + 1u] = mismatch == 0u ? 1u : 0u;
+}

@@ -21,6 +21,8 @@ public final class ShaderPackStatusSnapshot {
         sections.add(IrisWorldEffects.diagnostics());
         if(iris)sections.add(ShaderPackSession.current().skyStatus(active));
         else sections.add(new Section("Sky/Cloud",State.INACTIVE,"vanilla",""));
+        if(active && ShaderPackSession.current().iterationRpRtxContract())
+            sections.add(ShaderPackSession.current().iterationRpRtxStatus());
         if(iris){
             sections.add(active?com.iridium126.createmanaindustry.client.packages.render.PackageShaderHook.diagnostics():new Section("Packages",State.INACTIVE,"Create",""));
             if(CreateManaIndustry.HEX_ACTIVE)sections.add(active?com.iridium126.createmanaindustry.client.particles.shaderpack.HexIrisHook.diagnostics():new Section("Hex",State.INACTIVE,"native",""));

@@ -69,6 +69,7 @@ public final class ClientConfig {
     private static final ModConfigSpec.BooleanValue DLSS_ENABLED;
     private static final ModConfigSpec.DoubleValue DLSS_RENDER_SCALE;
     private static final double DEFAULT_DLSS_RENDER_SCALE = 0.6666667;
+    private static final ModConfigSpec.BooleanValue RTX_DXR, RTX_RR, RTX_NRD;
     private static ModConfigSpec.BooleanValue RT_CAMERA_OCCLUSION, PARTICLE_RECEIVE_SHADOWS;
     private static ModConfigSpec.IntValue ALLAY_FEATHER_RATE, ALLAY_GOLD_RATE, STORM_LOD_1_DISTANCE, STORM_LOD_DISTANCE;
     private static ModConfigSpec.BooleanValue PARTICLE_HEX_REDIRECT, PARTICLE_HEX_PATTERN_REDIRECT;
@@ -100,6 +101,15 @@ public final class ClientConfig {
         DLSS_RENDER_SCALE = BUILDER.comment("Scene render scale per axis. Lower values raise frame rate; 1.0 renders at native resolution (DLAA). The GUI stays at full resolution. Takes effect immediately.")
                 .translation("createmanaindustry.configuration.dlss.renderScale")
                 .defineInRange("renderScale", DEFAULT_DLSS_RENDER_SCALE, 0.50, 1.0);
+        BUILDER.pop();
+
+        BUILDER.push("iterationRpRtx");
+        RTX_DXR = BUILDER.comment("Enable the DXR backend for IterationRP on supported NVIDIA hardware. Reload Iris after changing.")
+                .translation("createmanaindustry.configuration.iterationRpRtx.enableDxr").define("enableDxr", true);
+        RTX_RR = BUILDER.comment("Enable DLSS Ray Reconstruction for IterationRP on supported NVIDIA hardware. Uses the selected DLSS ratio when Super Resolution is enabled. Reload Iris after changing.")
+                .translation("createmanaindustry.configuration.iterationRpRtx.enableRayReconstruction").define("enableRayReconstruction", true);
+        RTX_NRD = BUILDER.comment("Enable NVIDIA Real-Time Denoisers for IterationRP on supported NVIDIA hardware. Reload Iris after changing.")
+                .translation("createmanaindustry.configuration.iterationRpRtx.enableNrd").define("enableNrd", true);
         BUILDER.pop();
 
         BUILDER.push("xessFg");
@@ -238,6 +248,11 @@ public final class ClientConfig {
     public static Dlss dlss() {
         return dlss;
     }
+    public record IterationRpRtx(boolean dxr, boolean rayReconstruction, boolean nrd) {
+        public boolean enabled() { return dxr || rayReconstruction || nrd; }
+    }
+    private static volatile IterationRpRtx iterationRpRtx = new IterationRpRtx(true, true, true);
+    public static IterationRpRtx iterationRpRtx() { return iterationRpRtx; }
     public static volatile boolean rtCameraOcclusion = DEFAULT_RT_CAMERA_OCCLUSION, particleReceiveShadows = DEFAULT_PARTICLE_RECEIVE_SHADOWS;
     public static int allayFeatherMaxSpawnPerSecond = DEFAULT_ALLAY_FEATHER_RATE, allayGoldMaxSpawnPerSecond = DEFAULT_ALLAY_GOLD_RATE;
     public static int stormLod1Distance = DEFAULT_STORM_LOD_1_DISTANCE, stormLodDistance = DEFAULT_STORM_LOD_DISTANCE;
@@ -258,6 +273,7 @@ public final class ClientConfig {
         if (event.getConfig().getSpec() == SPEC
                 && (event instanceof ModConfigEvent.Loading || event instanceof ModConfigEvent.Reloading)) {
             dlss = new Dlss(DLSS_ENABLED.get(), DLSS_RENDER_SCALE.get());
+            iterationRpRtx = new IterationRpRtx(RTX_DXR.get(), RTX_RR.get(), RTX_NRD.get());
             xessFg = new XessFg(XESS_FG_ENABLED.get(), XessFgGpu.parse(XESS_FG_GPU.get()),
                     XessFgTransportMode.parse(XESS_FG_TRANSPORT.get()), XessFgSurfaceMode.parse(XESS_FG_SURFACE.get()),
                     XESS_FG_MULTIPLIER.get());
