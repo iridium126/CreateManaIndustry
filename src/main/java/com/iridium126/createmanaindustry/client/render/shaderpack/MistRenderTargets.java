@@ -43,7 +43,6 @@ final class MistRenderTargets implements AutoCloseable {
             }
         }
         GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer);
-        GL11.glViewport(0, 0, width, height);
     }
 
     int volume() { return volume; }

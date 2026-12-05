@@ -17,7 +17,7 @@ public record ShaderPackStatusReport(List<Section> sections) {
         public Section {name=clean(name);Objects.requireNonNull(state);path=clean(path);reason=clean(reason);fields=List.copyOf(fields);}
         public Section(String name,State state,String path,String reason,Field... fields){this(name,state,path,reason,List.of(fields));}
     }
-    private static final List<String> ORDER=List.of("Pack","MODEL","World","Sky/Cloud","Packages","Hex","Probe");
+    private static final List<String> ORDER=List.of("Pack","MODEL","World","Sky/Cloud","IterationRP RTX","Packages","Hex","Probe");
     public ShaderPackStatusReport {
         var copy=new ArrayList<>(sections);copy.sort(Comparator.comparingInt(s->ORDER.indexOf(s.name())));sections=List.copyOf(copy);
     }

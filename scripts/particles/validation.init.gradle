@@ -107,7 +107,8 @@ allprojects {
         }
         def dlssHarness = tasks.register('compileDlssGpuHarness', JavaCompile) {
             dependsOn tasks.named('classes')
-            source = files('scripts/particles/DlssGpuValidation.java', 'scripts/particles/XessFgDlssValidation.java')
+            source = files('scripts/particles/DlssGpuValidation.java', 'scripts/particles/XessFgDlssValidation.java',
+                    'scripts/particles/RayReconstructionGpuValidation.java', 'scripts/particles/IterationRpDxrNrdGpuValidation.java')
             classpath = validationClasspath
             destinationDirectory = layout.buildDirectory.dir('dlss-gpu-harness')
             options.encoding = 'UTF-8'
@@ -118,6 +119,18 @@ allprojects {
             mainClass = 'com.iridium126.createmanaindustry.client.dlss.DlssGpuValidation'
             if (project.hasProperty('dlssArc')) args '--arc'
             if (project.hasProperty('dlssOptix')) args '--optix'
+        }
+        tasks.register('validateRayReconstructionGpu', JavaExec) {
+            dependsOn dlssHarness
+            classpath = files(dlssHarness.flatMap { it.destinationDirectory }) + validationClasspath
+            mainClass = 'com.iridium126.createmanaindustry.client.dlss.RayReconstructionGpuValidation'
+            if (project.hasProperty('rrRuntime')) args file(project.property('rrRuntime')).absolutePath
+        }
+        tasks.register('validateIterationRpDxrNrdGpu', JavaExec) {
+            dependsOn dlssHarness
+            classpath = files(dlssHarness.flatMap { it.destinationDirectory }) + validationClasspath
+            mainClass = 'com.iridium126.createmanaindustry.client.dlss.IterationRpDxrNrdGpuValidation'
+            if (project.hasProperty('iterationRpDxrOnly')) args '--dxr-only'
         }
         tasks.register('validateSceneFrameGpu', JavaExec) {
             dependsOn tasks.named('classes')
@@ -695,6 +708,7 @@ allprojects {
             mainClass = 'scripts/particles/NativeRiftPackValidation.java'
             if (project.hasProperty('shaderPackSample')) systemProperty 'cmi.shaderpack.sample', project.property('shaderPackSample')
             if (project.hasProperty('dlssIris')) args '--dlss'
+            else if (project.hasProperty('iterationRpRtxIris')) args '--iteration-rp-rtx'
             else if (project.hasProperty('xessTerrain')) args '--xess-terrain'
         }
         tasks.register('validateHexSharedIrisGpu', JavaExec) {

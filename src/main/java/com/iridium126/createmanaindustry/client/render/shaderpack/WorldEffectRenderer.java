@@ -3,6 +3,7 @@ package com.iridium126.createmanaindustry.client.render.shaderpack;
 import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.client.gpu.profile.GpuTimestampRing;
 import com.iridium126.createmanaindustry.client.gpu.profile.GpuTimingObserver;
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleFrameStages;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderCompiler;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderResources;
@@ -58,7 +59,7 @@ public final class WorldEffectRenderer {
         return framebuffer;
     }
     public static boolean draw(WorldEffectPass pass,PackCapabilities.WorldPath path,int color,int depth,int width,int height,boolean iris) {
-        var scope=com.iridium126.createmanaindustry.client.particles.engine.ParticleFrameStages.begin("world.effect.whole."+pass.id());boolean success=false;
+        var scope=ParticleFrameStages.active()?ParticleFrameStages.begin("world.effect.whole."+pass.id()):null;boolean success=false;
         try{boolean result=drawInternal(pass,path,color,depth,width,height,iris);success=true;return result;}finally{if(scope!=null)scope.end(success);}
     }
     private static boolean drawInternal(WorldEffectPass pass,PackCapabilities.WorldPath path,int color,int depth,int w,int h,boolean iris) {
@@ -96,8 +97,8 @@ public final class WorldEffectRenderer {
         boolean half=coverage!=null && coverage.half();
         boolean timed=false,completed=false;
         boolean profile=GpuTimingObserver.active();
-        var timer=profile||!pass.timingOptIn()?timers.computeIfAbsent(pass.id(),id->new GpuTimestampRing(4,null,(frame,generation,ms)->GpuTimingObserver.sample("world.effect."+id,frame,generation,Double.NaN,ms))):null;
-        long sourceFrame=com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.renderFrameToken();long cpuBegan=profile?System.nanoTime():0;
+        var timer=profile?timers.computeIfAbsent(pass.id(),id->new GpuTimestampRing(4,null,(frame,generation,ms)->GpuTimingObserver.sample("world.effect."+id,frame,generation,Double.NaN,ms))):null;
+        long sourceFrame=profile?ClientGpuScene.INSTANCE.renderFrameToken():0;long cpuBegan=profile?System.nanoTime():0;
         try(var state=new WorldEffectState(true,half?10:8,half,pass.mist())) {
             WorldEffectProgram shader=program(pass.shader());
             WorldEffectProgram bloom=!iris && impact?program("geode_impact_bloom"):null;
@@ -154,7 +155,7 @@ public final class WorldEffectRenderer {
                 GpuUniforms.sampler(shader.id(),"CmiMistTiles",6);
                 GpuUniforms.sampler(shader.id(),"CmiMistHalfVolume",8);
                 GpuUniforms.sampler(shader.id(),"CmiMistHalfDepth",9);
-                if(half)drawMistHalf(shader,target,rasterWidth,rasterHeight,region,linear,sourceFrame);
+                if(half)drawMistHalf(shader,target,rasterWidth,rasterHeight,region,linear,profile,sourceFrame);
             }
             if(half&&profile)timedMistDraw("mist.resolve",sourceFrame);
             else screenTriangle();
@@ -221,7 +222,7 @@ public final class WorldEffectRenderer {
     }
 
     private static void drawMistHalf(WorldEffectProgram shader,int target,int w,int h,
-            ScreenEffectBounds.Rect region,boolean linear,long frame) {
+            ScreenEffectBounds.Rect region,boolean linear,boolean profile,long frame) {
         int halfWidth=(w+1)/2,halfHeight=(h+1)/2;
         var halfRegion=new ScreenEffectBounds.Rect(region.x0()/2,region.y0()/2,(region.x1()+1)/2,(region.y1()+1)/2)
                 .pad(2,halfWidth,halfHeight);
@@ -231,10 +232,12 @@ public final class WorldEffectRenderer {
         GL30.glDisablei(GL11.GL_BLEND,1);
         GL30.glColorMaski(1,true,true,true,true);
         setInt(shader,"CmiMistPass",1);
-        if(GpuTimingObserver.active())timedMistDraw("mist.integrate",frame);
-        else screenTriangle();
-        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER,target);
-        RenderSystem.viewport(0,0,w,h);
+        try {
+            if(profile)timedMistDraw("mist.integrate",frame);
+            else screenTriangle();
+        } finally {
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER,target);
+        }
         scissor(region);
         if(linear)GL30.glEnablei(GL11.GL_BLEND,0);
         bind(shader,"CmiMistHalfVolume",8,mistTargets.volume());

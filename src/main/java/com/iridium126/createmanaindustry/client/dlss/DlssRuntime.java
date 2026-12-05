@@ -14,6 +14,7 @@ import com.iridium126.createmanaindustry.client.xessfg.XessFgPack;
 import com.iridium126.createmanaindustry.client.xessfg.XessFgRuntime;
 import com.iridium126.createmanaindustry.infrastructure.config.ClientConfig;
 import com.iridium126.createmanaindustry.mixin.iris.DlssIrisAccess;
+import com.iridium126.createmanaindustry.mixin.iris.NativeSkyPipelineAccess;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import java.io.IOException;
@@ -43,6 +44,11 @@ public final class DlssRuntime {
     private long session, token, previousTime;
     private RenderTarget scene, override, output;
     private DlssPass pass;
+    private IterationRpRayReconstruction rr;
+    private boolean rrPrepared, rrPublished;
+    private long fallbackSession;
+    private DlssInterop fallbackSlot;
+    private Request rejectedRr;
     private DlssIrisTargets irisTargets;
     private IrisCut irisCut;
     private ParticleFrameStages.Scope irisWorldTiming, irisPostTiming;
@@ -61,7 +67,11 @@ public final class DlssRuntime {
     private boolean reset, depthPrepared, disableNext, rendersHand, reportedIris, reportedInterop;
 
     private record Request(int width, int height, int outputWidth, int outputHeight, long luid, long packGeneration,
-                           float rasterScale, DlssPack.Encoding encoding, boolean stencil) {}
+                           float rasterScale, DlssPack.Encoding encoding, boolean stencil, boolean rayReconstruction) {
+        Request superResolution() {
+            return new Request(width, height, outputWidth, outputHeight, luid, packGeneration, rasterScale, encoding, stencil, false);
+        }
+    }
     private record IrisCut(DlssPack pack, long generation, DlssIrisAccess.Pass pass, int program, int uniform,
                            boolean stockJitter, float rasterScale) {}
     private record View(Matrix4fc modelView, Matrix4fc projection, Vec3 position) {
@@ -86,7 +96,36 @@ public final class DlssRuntime {
     }
 
     public static boolean requested() {
-        return INSTANCE.session != 0 || ClientConfig.dlss().enabled();
+        return INSTANCE.session != 0 || ClientConfig.dlss().enabled()
+                || CreateManaIndustry.IRIS_ACTIVE && ClientConfig.iterationRpRtx().rayReconstruction()
+                        && ShaderPackSession.current().rrSources();
+    }
+
+    /** Called while Iris prepares the pack on the render thread. No device or GL allocations. */
+    public static boolean rrSourceSupport() {
+        if (Platform.get() != Platform.WINDOWS) return false;
+        try {
+            return DlssInterop.supported() && "NVIDIA Corporation".equals(glGetString(GL_VENDOR));
+        } catch (IllegalStateException noContext) {
+            return false;
+        }
+    }
+
+    public static boolean irisRrReconstructed() { return INSTANCE.rrPublished && INSTANCE.irisReconstructed; }
+    public static boolean irisRrCaptureActive() {
+        return irisActive() && INSTANCE.rr != null && INSTANCE.slot >= 0 && !INSTANCE.disableNext;
+    }
+    public static boolean capturesIrisRrStage(String name) {
+        return irisRrCaptureActive() && INSTANCE.rr.stage(name);
+    }
+
+    public static String probeIterationRpAdapter() {
+        if (!rrSourceSupport()) return "NVIDIA GL/D3D12 interop unavailable";
+        try {
+            return IterationRpDxr.report(Minecraft.getInstance().gameDirectory.toPath());
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            return "adapter probe failed: " + failure.getMessage();
+        }
     }
 
     public static boolean active() {
@@ -102,11 +141,12 @@ public final class DlssRuntime {
     }
 
     public static String measurementContext() {
-        if (!ClientConfig.dlss().enabled()) return "off";
+        if (!requested()) return "off";
         Request request = INSTANCE.configured;
         if (INSTANCE.reportedIris) return "original shaderpack reconstruction";
         if (request == null || INSTANCE.disableNext) return "original renderer";
         return (INSTANCE.irisCut == null ? "" : "Iris " + INSTANCE.irisCut.pack.pass() + " ")
+                + (request.rayReconstruction ? "RR " : "")
                 + request.width + "x" + request.height + " -> " + request.outputWidth + "x" + request.outputHeight;
     }
 
@@ -176,22 +216,54 @@ public final class DlssRuntime {
     }
 
     public static boolean irisPass(Object pass, RenderTargets targets) {
+        return irisPass(pass, targets, ignored -> {});
+    }
+
+    public static boolean irisPass(Object pass, RenderTargets targets, java.util.function.Consumer<DlssIrisAccess.Pass> replay) {
         var owner = INSTANCE;
         if (!irisActive() || owner.irisTransitioned || pass != owner.irisCut.pass || RiftRenderFrame.auxiliary()) return false;
         try {
-            owner.resolveIris(targets, owner.irisCut.pass.cmi$flipped());
+            owner.resolveIris(targets, owner.irisCut.pass.cmi$flipped(), replay);
         } catch (RuntimeException | LinkageError failure) {
             owner.fail(failure);
             owner.endIrisTargets();
+            if (owner.rr != null && owner.rrPrepared) {
+                owner.rrPrepared = false;
+                owner.rr.recover(replay);
+            }
         }
         return owner.irisTransitioned;
+    }
+
+    /** The draw runs exactly once, including when the captures are disabled during this frame. */
+    public static boolean captureRrDraw(String name, Runnable draw) {
+        var owner = INSTANCE;
+        if (!irisRrCaptureActive() || !owner.rr.stage(name)) return false;
+        if (!owner.rrPrepared) {
+            try (var timing = ParticleFrameStages.begin("rr.iris.clear_guides")) {
+                Object pipeline = net.irisshaders.iris.Iris.getPipelineManager().getPipelineNullable();
+                var nrd = pipeline instanceof IterationRpPipelineAccess access ? access.cmi$nrd() : null;
+                owner.rr.begin(owner.configured.width, owner.configured.height, nrd != null && nrd.hasRadiance());
+                owner.rrPrepared = true;
+            } catch (RuntimeException | LinkageError failure) {
+                owner.fail(failure);
+                return false;
+            }
+        }
+        owner.rr.draw(name, draw);
+        return true;
+    }
+
+    public static boolean skipRrSpatialPass(String name) {
+        var owner = INSTANCE;
+        return irisRrCaptureActive() && owner.rrPrepared && owner.rr.skip(name);
     }
 
     public static boolean irisFinal(RenderTargets targets, Set<Integer> flipped) {
         var owner = INSTANCE;
         if (!irisActive() || owner.irisTransitioned || owner.irisCut.pass != null || RiftRenderFrame.auxiliary()) return false;
         try {
-            owner.resolveIris(targets, flipped);
+            owner.resolveIris(targets, flipped, ignored -> {});
             if (owner.irisTransitioned) owner.output.bindWrite(true);
         } catch (RuntimeException | LinkageError failure) {
             owner.fail(failure);
@@ -200,7 +272,7 @@ public final class DlssRuntime {
         return owner.irisTransitioned;
     }
 
-    private void resolveIris(RenderTargets targets, Set<Integer> flipped) {
+    private void resolveIris(RenderTargets targets, Set<Integer> flipped, java.util.function.Consumer<DlssIrisAccess.Pass> replay) {
         stopWorldTiming();
         var pack = irisCut.pack;
         var input = targets.get(pack.color());
@@ -213,38 +285,44 @@ public final class DlssRuntime {
         try {
             prepareDepth(irisDepth);
             if (depthPrepared) {
-                if (irisHand != 0) {
-                    dispatch(irisHand, HAND_DEPTH, 0);
-                    XessFgRuntime.dlssHandMotion(reset, irisHand, configured.width, configured.height, irisCoordinates,
-                            motion -> dispatch(motion, OBJECT_MOTION, 0));
-                }
+                prepareIrisHand(slots[slot], reset);
                 try (var timing = ParticleFrameStages.begin("dlss.inputs.iris.color")) {
-                    pass.dispatch(slots[slot], configured.width, configured.height, color, COLOR, 0, jitterX, jitterY,
-                            null, null, pack.encoding());
+                    if (rr != null) rr.transfer(slots[slot], color, configured.width, configured.height);
+                    else pass.dispatch(slots[slot], configured.width, configured.height, color, COLOR, 0, jitterX, jitterY,
+                                null, null, pack.encoding());
                 }
                 evaluation = submitEvaluation();
             }
         } catch (RuntimeException | LinkageError failure) {
             fail(failure);
         }
-        if (evaluation == 0) return;
-        try (var timing = ParticleFrameStages.begin("dlss.iris.prepare_output")) {
-            copyDepth(output, configured.width, configured.height);
-        }
         if (evaluation != 0) {
             try {
                 acquireEvaluation(evaluation);
                 rebuilt = slots[slot].textures[DlssInterop.OUTPUT];
+                rrPublished = rr != null;
             } catch (RuntimeException | LinkageError failure) {
                 fail(failure);
             }
         }
+        if (rebuilt == 0 && rr != null) {
+            if (rrPrepared) {
+                rrPrepared = false;
+                rr.recover(replay);
+            }
+            if (ClientConfig.dlss().enabled()) rebuilt = resolveWithSuperResolution(color);
+        }
         if (rebuilt == 0) return;
+        try (var timing = ParticleFrameStages.begin("dlss.iris.prepare_output")) {
+            copyDepth(output, configured.width, configured.height);
+        }
         try (var timing = ParticleFrameStages.begin("dlss.iris.promote")) {
             if (irisTargets == null) irisTargets = new DlssIrisTargets();
             irisTargets.begin(targets, output.width, output.height, ShaderPackSession.current().xessFgPack());
-            irisTargets.resolve(color, rebuilt, configured.width, configured.height, pack.encoding());
+            irisTargets.resolve(color, rebuilt, configured.width, configured.height,
+                    rrPublished ? DlssPack.Encoding.ITERATION_RP_RR : pack.encoding());
             irisResolvedColor = irisTargets.texture(color);
+            prepareIrisHistoryCopy();
         }
         if (irisCut.uniform >= 0) {
             irisResolveProgram = irisCut.program;
@@ -252,37 +330,65 @@ public final class DlssRuntime {
         }
         irisPost = irisTransitioned = true;
         irisReconstructed = true;
+        if (rrPublished) ShaderPackSession.current().rrStatus("NGX reconstructed current frame");
         override = null;
         irisPostTiming = ParticleFrameStages.begin("dlss.iris.post");
     }
 
-    /** Iris has already selected the write plane for this pass, including its flip and DLSS promotion. */
-    public static boolean copyIrisHistory(DlssIrisAccess.Pass pass) {
-        var owner=INSTANCE;
-        if(pass==null||!irisPost()||!owner.irisReconstructed||pass!=owner.irisCut.pass
-                ||ShaderPackSession.current().xessFgPack()!=XessFgPack.ITERATION_RP) return false;
-        var level=Minecraft.getInstance().level;
-        if(level==null || (level.dimension()!=net.minecraft.world.level.Level.OVERWORLD
-                && level.dimension()!=net.minecraft.world.level.Level.END
-                && !com.iridium126.createmanaindustry.dimension.AllvrDimensions.isAllay(level))) return false;
-        var viewport=pass.cmi$viewport();
-        var buffers=pass.cmi$drawBuffers();
-        if(buffers.length!=1||buffers[0]!=7||viewport.scale()!=1||viewport.viewportX()!=0||viewport.viewportY()!=0)return false;
-        int source=owner.irisResolvedColor;
-        int target=glGetFramebufferAttachmentParameteri(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,
-                GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
-        int width=owner.output.width,height=owner.output.height;
-        if(source==target||!isIrisHistoryPlane(source,width,height)||!isIrisHistoryPlane(target,width,height))return false;
-        try(var timing=ParticleFrameStages.begin("dlss.iris.history-copy")){
-            glCopyImageSubData(source,GL_TEXTURE_2D,0,0,0,0,target,GL_TEXTURE_2D,0,0,0,0,width,height,1);
+    /** Separate NGX history and shared resources for the frame that falls back after reaching the RR cut. */
+    private int resolveWithSuperResolution(int color) {
+        if (current == null || irisDepth == 0 || fallbackSession != 0) return 0;
+        try (var timing = ParticleFrameStages.begin("iterationrp.rr.sr_fallback")) {
+            var request = configured;
+            var directory = DlssNative.load(Minecraft.getInstance().gameDirectory.toPath());
+            fallbackSession = DlssNative.create(request.luid, request.width, request.height, request.outputWidth,
+                    request.outputHeight, request.encoding.hdr, directory.toString(),
+                    Files.createDirectories(directory.resolve("ngx")).toString());
+            fallbackSlot = new DlssInterop(fallbackSession, 0, request.width, request.height,
+                    request.outputWidth, request.outputHeight);
+            renderMotion(fallbackSlot, irisDepth, true);
+            prepareIrisHand(fallbackSlot, true);
+            pass.dispatch(fallbackSlot, request.width, request.height, color, COLOR, 0, jitterX, jitterY,
+                    null, null, request.encoding);
+            long stamp = 2; // The shared fence's bootstrap owns value 1.
+            fallbackSlot.publish(stamp);
+            DlssNative.evaluate(fallbackSession, 0, stamp, jitterX, -jitterY, 0, true, false);
+            fallbackSlot.acquire(stamp);
+            ShaderPackSession.current().rrStatus("RR unavailable for this frame; DLSS Super Resolution published");
+            return fallbackSlot.textures[DlssInterop.OUTPUT];
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            ShaderPackSession.current().rrStatus("RR and SR unavailable; native reconstruction: " + failure.getMessage());
+            return 0;
         }
-        return true;
     }
 
-    private static boolean isIrisHistoryPlane(int texture,int width,int height){
-        return texture!=0&&glGetTextureLevelParameteri(texture,0,GL_TEXTURE_INTERNAL_FORMAT)==GL_RGBA16F
-                &&glGetTextureLevelParameteri(texture,0,GL_TEXTURE_WIDTH)==width
-                &&glGetTextureLevelParameteri(texture,0,GL_TEXTURE_HEIGHT)==height;
+    private void prepareIrisHistoryCopy() {
+        var pass = irisCut.pass;
+        if (pass == null || ShaderPackSession.current().xessFgPack() != XessFgPack.ITERATION_RP) return;
+        if (level == null || (level.dimension() != net.minecraft.world.level.Level.OVERWORLD
+                && level.dimension() != net.minecraft.world.level.Level.END
+                && !com.iridium126.createmanaindustry.dimension.AllvrDimensions.isAllay(level))) return;
+        var viewport = pass.cmi$viewport();
+        var buffers = pass.cmi$drawBuffers();
+        if (buffers.length != 1 || buffers[0] != 7 || viewport.scale() != 1
+                || viewport.viewportX() != 0 || viewport.viewportY() != 0 || hasIrisCompute(pass)) return;
+        irisTargets.prepareHistoryCopy(pass.cmi$framebuffer().getId(), irisResolvedColor, output.width, output.height);
+    }
+
+    static boolean hasIrisCompute(DlssIrisAccess.Pass pass) {
+        var computes = pass.cmi$compute();
+        if (computes == null) return false;
+        for (var compute : computes) if (compute != null) return true;
+        return false;
+    }
+
+    /** Iris has bound the selected write plane. */
+    public static boolean copyIrisHistory(DlssIrisAccess.Pass pass) {
+        var owner = INSTANCE;
+        if (pass == null || !irisPost() || !owner.irisReconstructed || pass != owner.irisCut.pass) return false;
+        try (var timing = ParticleFrameStages.begin("dlss.iris.history-copy")) {
+            return owner.irisTargets.copyPreparedHistory();
+        }
     }
 
     public static boolean irisPost() {
@@ -350,7 +456,8 @@ public final class DlssRuntime {
     }
 
     public static void renderWorld(Minecraft client, Runnable render) {
-        INSTANCE.render(client, render);
+        if (requested()) INSTANCE.render(client, render);
+        else render.run();
     }
 
     private void render(Minecraft client, Runnable render) {
@@ -365,6 +472,7 @@ public final class DlssRuntime {
             XessFgRuntime.beginDlssMotion(level, configured.width, configured.height);
             this.output = output;
             irisTransitioned = irisReconstructed = irisPost = false;
+            rrPrepared = rrPublished = false;
             irisCoordinates = XessFgCoordinates.VANILLA;
             irisDepth = irisHand = irisResolveProgram = irisResolvedColor = 0;
             override = scene;
@@ -392,6 +500,7 @@ public final class DlssRuntime {
             override = null;
             this.output = null;
             endIrisTargets();
+            closeFallback();
             if (rendered && !completed) {
                 if (!irisTransitioned) blitScene(output, -1);
                 if (irisCut != null && !irisTransitioned) fail(new IllegalStateException("Iris did not produce a DLSS reconstruction"));
@@ -409,9 +518,10 @@ public final class DlssRuntime {
 
     private boolean begin(Minecraft client, RenderTarget output) {
         var settings = ClientConfig.dlss();
-        if (!settings.enabled() || Platform.get() != Platform.WINDOWS) {
+        if (Platform.get() != Platform.WINDOWS) {
             close();
             rejected = null;
+            rejectedRr = null;
             reportedIris = reportedInterop = false;
             return false;
         }
@@ -425,6 +535,8 @@ public final class DlssRuntime {
         boolean packActive = CreateManaIndustry.IRIS_ACTIVE && IrisRoute.active();
         irisCut = packActive ? IrisRoute.cut() : null;
         if (packActive && irisCut == null) {
+            if (ShaderPackSession.current().rrSources())
+                ShaderPackSession.current().rrStatus("Iris pack layout, rendering options or output color space retain reconstruction control");
             if (!reportedIris) CreateManaIndustry.LOGGER.info("[CMI/DLSS] Using the shader pack's original reconstruction");
             reportedIris = true;
             if (configured != null) {
@@ -446,16 +558,38 @@ public final class DlssRuntime {
             adapter = StormGpuDevices.renderAdapter();
         }
         if (adapter.luid() == 0 || adapter.nodes() != 1) return false;
-        Request request = new Request(renderExtent(output.width, settings.renderScale()),
-                renderExtent(output.height, settings.renderScale()), output.width, output.height, adapter.luid(),
+        var packSession = ShaderPackSession.current();
+        double scale = settings.enabled() ? settings.renderScale() : 1;
+        int width = renderExtent(output.width, scale), height = renderExtent(output.height, scale);
+        boolean requestRr = irisCut != null && packSession.rrSources() && packSession.rtxOwnsRaster()
+                && ClientConfig.iterationRpRtx().rayReconstruction();
+        if (!requestRr && !settings.enabled()) {
+            close();
+            return false;
+        }
+        Request request = new Request(width, height, output.width, output.height, adapter.luid(),
                 irisCut == null ? 0 : irisCut.generation, irisCut == null ? 1 : irisCut.rasterScale,
-                irisCut == null ? DlssPack.Encoding.SDR : irisCut.pack.encoding(), output.isStencilEnabled());
+                irisCut == null ? DlssPack.Encoding.SDR : irisCut.pack.encoding(), output.isStencilEnabled(), requestRr);
+        if (!requestRr) rejectedRr = null;
+        if (request.equals(rejectedRr)) {
+            if (!settings.enabled()) return false;
+            request = request.superResolution();
+        }
         if (request.equals(rejected)) return false;
         try {
             if (!request.equals(configured)) {
                 close();
                 configured = request;
-                open(client, request);
+                try {
+                    open(client, request);
+                } catch (IOException | RuntimeException | LinkageError error) {
+                    if (!request.rayReconstruction || !settings.enabled()) throw error;
+                    fail(error);
+                    close();
+                    request = request.superResolution();
+                    configured = request;
+                    open(client, request);
+                }
                 XessFgRuntime.resetDlssFrameGeneration();
             }
             slot = -1;
@@ -467,11 +601,12 @@ public final class DlssRuntime {
                     if (!profiling) break;
                     if (profileFrames[candidate] != 0) {
                         double elapsed = DlssNative.pollGpuTime(session, candidate);
-                        if (elapsed >= 0) GpuTimingObserver.sample("dlss.ngx", profileFrames[candidate], -1, Double.NaN, elapsed);
+                        if (elapsed >= 0) GpuTimingObserver.sample(rr == null ? "dlss.ngx" : "rr.ngx", profileFrames[candidate], -1, Double.NaN, elapsed);
                         profileFrames[candidate] = 0;
                     }
                 }
             }
+            if (rr != null && slot < 0) packSession.rrStatus("No RR slot available for this frame; using the original reconstruction");
         } catch (IOException | RuntimeException | LinkageError failure) {
             fail(failure);
             close();
@@ -507,15 +642,24 @@ public final class DlssRuntime {
     }
 
     private void open(Minecraft client, Request request) throws IOException {
-        var directory = DlssNative.load(client.gameDirectory.toPath());
-        session = DlssNative.create(request.luid, request.width, request.height, request.outputWidth, request.outputHeight,
-                request.encoding.hdr, directory.toString(), Files.createDirectories(directory.resolve("ngx")).toString());
+        var directory = request.rayReconstruction ? DlssNative.loadRayReconstruction(client.gameDirectory.toPath())
+                : DlssNative.load(client.gameDirectory.toPath());
+        String runtime = directory.toString(), cache = Files.createDirectories(directory.resolve("ngx")).toString();
+        if (request.rayReconstruction) {
+            Object pipeline = net.irisshaders.iris.Iris.getPipelineManager().getPipelineNullable();
+            rr = new IterationRpRayReconstruction((NativeSkyPipelineAccess) pipeline,
+                    (DlssIrisAccess.Composites) ((DlssIrisAccess.Pipeline) pipeline).cmi$composites());
+            session = DlssNative.createRayReconstruction(request.luid, request.width, request.height,
+                    request.outputWidth, request.outputHeight, runtime, cache);
+        } else session = DlssNative.create(request.luid, request.width, request.height, request.outputWidth, request.outputHeight,
+                request.encoding.hdr, runtime, cache);
         scene = new TextureTarget(rasterContainer(request.width, request.rasterScale),
                 rasterContainer(request.height, request.rasterScale), true, Minecraft.ON_OSX);
         if (request.stencil) scene.enableStencil();
         pass = new DlssPass();
         for (int i = 0; i < slots.length; i++) {
-            slots[i] = new DlssInterop(session, i, request.width, request.height, request.outputWidth, request.outputHeight);
+            slots[i] = new DlssInterop(session, i, request.width, request.height, request.outputWidth, request.outputHeight,
+                    request.rayReconstruction);
             int framebuffer = glCreateFramebuffers();
             outputFramebuffers[i] = framebuffer;
             glNamedFramebufferTexture(framebuffer, GL_COLOR_ATTACHMENT0, slots[i].textures[DlssInterop.OUTPUT], 0);
@@ -539,14 +683,28 @@ public final class DlssRuntime {
     private void prepareDepth(int depth) {
         if (slot < 0 || current == null || depthPrepared || disableNext) return;
         try (var timing = ParticleFrameStages.begin("dlss.inputs.geometry")) {
-            View prior = reset ? current : previous;
-            XessFgRuntime.dlssWorldMotion(reset, depth, configured.width, configured.height,
-                    irisActive() ? irisCoordinates : coordinates(),
-                    (opaque, winners, translucent) -> pass.world(slots[slot], configured.width, configured.height,
-                            depth, jitterX, jitterY, current.toPrevious(prior, true), current.toPrevious(prior, false),
-                            irisCoordinates, historyCoordinates(), opaque, winners, translucent));
+            renderMotion(slots[slot], depth, reset);
             depthPrepared = true;
         }
+    }
+
+    private void renderMotion(DlssInterop input, int depth, boolean resetHistory) {
+        View prior = resetHistory ? current : previous;
+        XessFgRuntime.dlssWorldMotion(resetHistory, depth, configured.width, configured.height,
+                irisActive() ? irisCoordinates : coordinates(),
+                (opaque, winners, translucent) -> pass.world(input, configured.width, configured.height,
+                        depth, jitterX, jitterY, current.toPrevious(prior, true), current.toPrevious(prior, false),
+                        irisCoordinates, resetHistory ? irisCoordinates : historyCoordinates(), opaque, winners, translucent));
+    }
+
+    private void prepareIrisHand(DlssInterop input, boolean resetHistory) {
+        if (irisHand == 0) return;
+        var previousRaster = resetHistory ? irisCoordinates : historyCoordinates();
+        pass.dispatch(input, configured.width, configured.height, irisHand, HAND_DEPTH, 0, jitterX, jitterY,
+                null, null, DlssPack.Encoding.SDR, irisCoordinates, previousRaster);
+        XessFgRuntime.dlssHandMotion(resetHistory, irisHand, configured.width, configured.height, irisCoordinates,
+                motion -> pass.dispatch(input, configured.width, configured.height, motion, OBJECT_MOTION, 0, jitterX, jitterY,
+                        null, null, DlssPack.Encoding.SDR, irisCoordinates, previousRaster));
     }
 
     private boolean reconstruct(RenderTarget output) {
@@ -574,8 +732,16 @@ public final class DlssRuntime {
             long stamp = ++token;
             boolean profile = ParticleFrameStages.active();
             input.publish(stamp);
-            DlssNative.evaluate(session, slot, stamp, jitterX, -jitterY,
-                    reset ? 0 : (now - previousTime) * 1e-6f, reset, profile);
+            float elapsedMs = reset ? 0 : (now - previousTime) * 1e-6f;
+            if (rr == null) DlssNative.evaluate(session, slot, stamp, jitterX, -jitterY, elapsedMs, reset, profile);
+            else {
+                var matrices = new float[32];
+                // NGX's rows correspond to the columns of JOML's GL matrices.
+                current.modelView.get(matrices, 0);
+                current.projection.get(matrices, 16);
+                DlssNative.evaluateRayReconstruction(session, slot, stamp, jitterX, -jitterY, elapsedMs,
+                        reset, profile, matrices, rr.dof());
+            }
             if (profile) profileFrames[slot] = ClientGpuScene.INSTANCE.renderFrameToken();
             return stamp;
         }
@@ -627,13 +793,17 @@ public final class DlssRuntime {
 
     private void fail(Throwable failure) {
         if (!disableNext) CreateManaIndustry.LOGGER.warn("[CMI/DLSS] Using the original scene renderer", failure);
-        rejected = configured;
+        if (configured != null && configured.rayReconstruction) {
+            rejectedRr = configured;
+            ShaderPackSession.current().rrStatus("native fallback: " + failure.getMessage());
+        } else rejected = configured;
         disableNext = true;
         previous = null;
     }
 
     private void close() {
         override = null;
+        closeFallback();
         if (session != 0) DlssNative.destroy(session);
         session = 0;
         for (int i = 0; i < slots.length; ++i) {
@@ -645,14 +815,23 @@ public final class DlssRuntime {
         }
         if (scene != null) scene.destroyBuffers();
         if (pass != null) pass.close();
+        if (rr != null) rr.close();
         if (irisTargets != null) irisTargets.close();
         irisTargets = null;
         scene = null;
         pass = null;
+        rr = null;
         configured = null;
         previous = null;
         previousLevel = null;
         disableNext = false;
+    }
+
+    private void closeFallback() {
+        if (fallbackSession != 0) DlssNative.destroy(fallbackSession);
+        if (fallbackSlot != null) fallbackSlot.close();
+        fallbackSession = 0;
+        fallbackSlot = null;
     }
 
     public static void shutdown() {

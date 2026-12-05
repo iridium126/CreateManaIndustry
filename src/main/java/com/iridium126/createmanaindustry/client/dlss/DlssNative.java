@@ -20,8 +20,10 @@ final class DlssNative {
     private static final String ROOT = "/native/dlss/windows-x86_64/";
     private static final String SDK = "310.6.0";
     private static final String BRIDGE = "CmiDlssSr.dll";
+    private static final String RR = "nvngx_dlssd.dll";
     private static final List<String> LIBRARIES = List.of("nvngx_dlss.dll", BRIDGE);
     private static Path installed;
+    private static boolean installedRr;
 
     private DlssNative() {}
 
@@ -44,6 +46,21 @@ final class DlssNative {
         }
         System.load(path.resolve(BRIDGE).toString());
         installed = path;
+        return path;
+    }
+
+    static synchronized Path loadRayReconstruction(Path gameDir) throws IOException {
+        Path path = load(gameDir);
+        if (installedRr) return path;
+        Properties release = new Properties();
+        try (InputStream source = asset("release.properties")) {
+            release.load(source);
+        }
+        try (var file = FileChannel.open(path.resolve("install.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             var lock = file.lock()) {
+            install(path, RR, checksum(release, RR));
+        }
+        installedRr = true;
         return path;
     }
 
@@ -87,11 +104,19 @@ final class DlssNative {
 
     static native long create(long luid, int width, int height, int outputWidth, int outputHeight,
                               boolean hdr, String runtimePath, String cachePath);
+    static native long createRayReconstruction(long luid, int width, int height, int outputWidth, int outputHeight,
+                                               String runtimePath, String cachePath);
     static native void destroy(long session);
     static native void exportTextures(long session, int slot, long[] output);
     static native void closeHandle(long handle);
     static native boolean available(long session, int slot);
     static native void evaluate(long session, int slot, long token, float jitterX, float jitterY, float elapsedMs,
                                 boolean reset, boolean profile);
+    static native void evaluateRayReconstruction(long session, int slot, long token, float jitterX, float jitterY,
+                                                 float elapsedMs, boolean reset, boolean profile,
+                                                 float[] worldToViewAndViewToClip, boolean depthOfField);
     static native double pollGpuTime(long session, int slot);
+    static native long createNrd(long luid, int width, int height, int denoiser);
+    static native void evaluateNrd(long session, int slot, long token, float jitterX, float jitterY, float elapsedMs,
+                                   boolean reset, boolean profile, float[] matrices);
 }

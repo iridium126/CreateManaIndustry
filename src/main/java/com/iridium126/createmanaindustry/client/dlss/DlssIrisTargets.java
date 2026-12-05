@@ -25,6 +25,10 @@ final class DlssIrisTargets implements AutoCloseable {
     private RenderTargets owner;
     private Vector2i[] outputSizes;
     private Set<Integer> finalFlips;
+    private int historyFramebuffer;
+    private Plane historyWritePlane;
+    private int historyCopySource;
+    private boolean historyAttached;
     private final IntOpenHashSet overwrittenMainTextures = new IntOpenHashSet();
 
     private static final class Plane {
@@ -146,6 +150,8 @@ final class DlssIrisTargets implements AutoCloseable {
 
     void nextFrame() {
         ++frame;
+        historyCopySource = 0;
+        historyAttached = false;
     }
 
     void register(int low, int width, int height, boolean depth, boolean persistent) {
@@ -195,6 +201,32 @@ final class DlssIrisTargets implements AutoCloseable {
         return plane.high;
     }
 
+    /** The full-history copy will fill the cut's draw attachment before it can be sampled. */
+    void prepareHistoryCopy(int framebuffer, int source, int width, int height) {
+        if (historyFramebuffer != framebuffer) {
+            historyFramebuffer = framebuffer;
+            int output = glGetNamedFramebufferAttachmentParameteri(framebuffer, GL_COLOR_ATTACHMENT0,
+                    GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+            historyWritePlane = planes.get(output);
+        }
+        var input = highPlanes.get(source);
+        var target = historyWritePlane;
+        if (input != null && target != null && input != target && input.format == GL_RGBA16F
+                && target.format == GL_RGBA16F && input.outputWidth == width && input.outputHeight == height
+                && target.outputWidth == width && target.outputHeight == height)
+            historyCopySource = source;
+    }
+
+    boolean copyPreparedHistory() {
+        if (!historyAttached) return false;
+        var target = historyWritePlane;
+        int texture = target.high == 0 ? target.low : target.high;
+        glCopyImageSubData(historyCopySource, GL_TEXTURE_2D, 0, 0, 0, 0,
+                texture, GL_TEXTURE_2D, 0, 0, 0, 0, target.outputWidth, target.outputHeight, 1);
+        historyAttached = false;
+        return true;
+    }
+
     void framebuffer(GlFramebuffer framebuffer, it.unimi.dsi.fastutil.ints.Int2IntMap attachments, boolean write) {
         framebuffer(framebuffer.getId(), framebuffer.hasDepthAttachment(), attachments, write);
     }
@@ -204,6 +236,13 @@ final class DlssIrisTargets implements AutoCloseable {
         var replaced = substitutions.computeIfAbsent(fb, ignored -> new HashMap<>());
         for (var entry : attachments.int2IntEntrySet()) {
             var plane = planes.get(entry.getIntValue());
+            if (write && historyCopySource != 0 && fb == historyFramebuffer && plane == historyWritePlane) {
+                historyAttached = true;
+                if (needsPromotion(plane)) {
+                    allocate(plane);
+                    plane.initialized = frame;
+                }
+            }
             if (!needsPromotion(plane)) continue;
             int attachment = GL_COLOR_ATTACHMENT0 + entry.getIntKey();
             if (!replaced.containsKey(attachment)) {
@@ -380,6 +419,8 @@ final class DlssIrisTargets implements AutoCloseable {
     }
 
     private void deletePlanes() {
+        historyFramebuffer = 0;
+        historyWritePlane = null;
         planes.values().forEach(Plane::close);
         planes.clear();
         highPlanes.clear();

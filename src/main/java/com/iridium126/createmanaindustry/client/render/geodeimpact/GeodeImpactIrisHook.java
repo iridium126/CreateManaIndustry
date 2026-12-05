@@ -25,7 +25,7 @@ public final class GeodeImpactIrisHook {
         IrisWorldEffects.register(new WorldEffectPass(PASS_ID, "geode_impact_iris",
                 GeodeImpactRuntime.INSTANCE::irisEnabled,
                 () -> {},
-                GeodeImpactIrisHook::uniforms, false, false, true));
+                GeodeImpactIrisHook::uniforms, false, false));
     }
 
     private static void uniforms(WorldEffectProgram shader) {

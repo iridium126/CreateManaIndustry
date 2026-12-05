@@ -2,8 +2,10 @@ package com.iridium126.createmanaindustry.client.render.shaderpack;
 
 import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.client.dlss.DlssPack;
+import com.iridium126.createmanaindustry.client.xessfg.XessFgIrisOptions;
 import com.iridium126.createmanaindustry.client.xessfg.XessFgPack;
 import net.irisshaders.iris.Iris;
+import net.irisshaders.iris.shaderpack.ImageInformation;
 import net.irisshaders.iris.shaderpack.option.ShaderPackOptions;
 import net.irisshaders.iris.shaderpack.materialmap.*;
 import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
@@ -11,6 +13,7 @@ import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import java.nio.file.Path;
 import java.util.*;
 import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
+import com.iridium126.createmanaindustry.infrastructure.config.ClientConfig;
 
 /** One loading/pipeline generation. All source IO is performed by begin(), never by draw callers. */
 public final class ShaderPackSession {
@@ -28,6 +31,28 @@ public final class ShaderPackSession {
     private final XessFgPack xessFgPack;
     private final DlssPack dlssPack;
     private final boolean xessFgHandDeformation;
+    private final boolean iterationRpRtx;
+    private final boolean rtxInterop;
+    private boolean rtxOwnsRaster, rrPublished, nrdPublished, nrdAvailable, sigmaPublished;
+    private final Map<String, String> rrSources;
+    private final Map<String, String> nrdSources;
+    private final Map<String, String> dxrSources;
+    private String nrdStatus = "awaiting eligible composite stages";
+    private String sigmaStatus = "awaiting eligible opaque shadow receivers";
+    private String rrStatus = "waiting for a compatible reconstruction frame";
+    private boolean rrHistory;
+    private String rayError = "";
+    private DxrResult diffuseRayStatus, specularRayStatus;
+    public enum DxrResult {
+        SUBMITTED("DXR submitted"), NO_MESH("native DDA, waiting for opaque chunk geometry"),
+        BUSY("native DDA, all shared slots are in flight"),
+        RASTER("native DDA, stage viewport differs from the shared raster"),
+        NO_PROGRAM("native DDA, DXR shader bindings unavailable");
+
+        final String description;
+        DxrResult(String description) { this.description = description; }
+    }
+    private boolean emptyReflectionPass;
     private boolean terrainMotion;
     private ShaderPackOptions options;
     private Object pipeline;
@@ -93,6 +118,20 @@ public final class ShaderPackSession {
         xessFgPack = XessFgPack.detect(inventory, rift.family());
         dlssPack = bypass ? null : DlssPack.detect(ShaderPackInventory.of(combined), xessFgPack);
         xessFgHandDeformation = xessFgPack != null && xessFgPack.hasHandDeformation(inventory);
+        iterationRpRtx = !bypass && xessFgPack == XessFgPack.ITERATION_RP && IterationRpRtxContract.matches(inventory);
+        var requested = ClientConfig.iterationRpRtx();
+        rtxInterop = iterationRpRtx && root != null && requested.enabled()
+                && com.iridium126.createmanaindustry.client.dlss.DlssRuntime.rrSourceSupport();
+        rrSources = rtxInterop && requested.rayReconstruction()
+                ? IterationRpRtxContract.liveRayReconstructionSources(ShaderPackInventory.of(combined)) : Map.of();
+        combined.putAll(rrSources);
+        nrdSources = rtxInterop && requested.nrd()
+                ? IterationRpRtxContract.nrdSources(ShaderPackInventory.of(combined)) : Map.of();
+        combined.putAll(nrdSources);
+        dxrSources = rtxInterop && requested.dxr()
+                && org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS)
+                        > IterationRpRtxContract.DXR_HITS_BINDING
+                ? IterationRpRtxContract.dxrSources(ShaderPackInventory.of(combined)) : Map.of();
     }
     private static ShaderPackSession empty(){return new ShaderPackSession(null,ShaderPackInventory.of(Map.of()),true);}
     public static ShaderPackSession current(){return current;}
@@ -107,7 +146,14 @@ public final class ShaderPackSession {
         if(bypass||omitClouds)current.failure=cause;
         CreateManaIndustry.LOGGER.info(CMILog.SHADERPACK + "generation {}: {} ({})",current.generation,current.capabilities.family(),current.patch.reason());
     }
-    public static void options(ShaderPackOptions options){current.options=options;}
+    public static void options(ShaderPackOptions options){
+        current.options=options;
+        if (!current.rtxInterop) return;
+        var effective = new XessFgIrisOptions(options);
+        current.rtxOwnsRaster = effective.number("SR_ENABLE", 0) == 0 && !effective.flag("SR_ENABLE", false)
+                && !effective.flag("SCREENSHOT_MODE", false) && !effective.flag("CUSTOM_RENDER_RESOLUTION", false)
+                && !effective.flag("RENDERING_MODE", false) && effective.number("FSR2_SCALE", -1) < 0;
+    }
     public long generation(){return generation;}
     public long revision(){return generation*1_000_003L+revision;}
     public long pipelineRevision(){return generation*1_000_003L+pipelineRevision;}
@@ -140,6 +186,84 @@ public final class ShaderPackSession {
     public boolean xessFgHandDeformation() { return xessFgHandDeformation; }
     public void terrainMotionPatched() { terrainMotion = true; }
     public boolean terrainMotion() { return terrainMotion; }
+
+    public void verifyIterationRpPrograms(net.irisshaders.iris.shaderpack.programs.ProgramSet programs) {
+        if (!iterationRpRtx) return;
+        var composites = programs.getComposite(net.irisshaders.iris.shaderpack.loading.ProgramArrayId.Composite);
+        var pass = composites.length > 45 ? composites[45] : null;
+        emptyReflectionPass = pass != null && pass.isValid() && pass.getGeometrySource().isEmpty()
+                && pass.getTessControlSource().isEmpty() && pass.getTessEvalSource().isEmpty()
+                && IterationRpRtxContract.emptyReflectionPass(pass.getVertexSource().orElse(""),
+                        pass.getFragmentSource().orElse(""));
+    }
+
+    public boolean skipEmptyReflectionPass() {
+        return emptyReflectionPass && ClientConfig.iterationRpRtx().dxr();
+    }
+
+    public boolean iterationRpRtxContract() {
+        return iterationRpRtx;
+    }
+
+    public boolean rrSources() { return !rrSources.isEmpty(); }
+    public boolean nrdSources() { return !nrdSources.isEmpty(); }
+    public boolean dxrSources() { return !dxrSources.isEmpty(); }
+    public boolean rtxOwnsRaster() { return rtxOwnsRaster; }
+    public void nrdStatus(String status) { nrdStatus = status; }
+    public void sigmaStatus(String status) { sigmaStatus = status; }
+    public void beginIterationRpRtxFrame() {
+        rrPublished = nrdPublished = nrdAvailable = sigmaPublished = false;
+        diffuseRayStatus = specularRayStatus = null;
+    }
+    public void nrdPublished() { nrdPublished = true; }
+    public void nrdAvailable(boolean available) { nrdAvailable = available; }
+    public void sigmaPublished() { sigmaPublished = true; }
+    public void dxrResult(boolean diffuse, DxrResult result) {
+        if (diffuse) diffuseRayStatus = result;
+        else specularRayStatus = result;
+    }
+
+    public List<ImageInformation> customImages(List<ImageInformation> stock) {
+        return rtxOwnsRaster ? IterationRpRtxContract.addGuideImages(stock, rrSources(), nrdSources()) : stock;
+    }
+
+    public void rrStatus(String status) { rrStatus = status; }
+    public boolean finishIterationRpResolve(boolean rrResolved, boolean dlssResolved) {
+        boolean reset = rrHistory && !dlssResolved;
+        rrPublished = rrHistory = rrResolved;
+        return reset;
+    }
+    public void rayStatus(String status) { rayError = status; }
+
+    private String rayStatus() {
+        if (!rayError.isEmpty()) return rayError;
+        return "composite5 " + dxrDescription(diffuseRayStatus) + "; composite42 " + dxrDescription(specularRayStatus);
+    }
+
+    private static String dxrDescription(DxrResult result) {
+        return result == null ? "not reached" : result.description;
+    }
+
+    public ShaderPackStatusReport.Section iterationRpRtxStatus() {
+        var requested = ClientConfig.iterationRpRtx();
+        boolean skip = skipEmptyReflectionPass();
+        boolean active = requested.rayReconstruction() && rrPublished || requested.nrd() && (nrdPublished || sigmaPublished)
+                || requested.dxr() && (diffuseRayStatus == DxrResult.SUBMITTED || specularRayStatus == DxrResult.SUBMITTED);
+        String reason = !rtxInterop ? "NVIDIA GL/D3D12 interop unavailable"
+                : !rtxOwnsRaster ? "pack options retain control of the scene raster"
+                : active ? "RTX work submitted for the current frame" : "native fallback for the current frame";
+        String inactive = rtxInterop && rtxOwnsRaster ? "required shader or interop path unavailable" : reason;
+        String radiance = rrPublished && nrdAvailable && !nrdPublished ? "RR handles radiance; NRD available for fallback" : nrdStatus;
+        return new ShaderPackStatusReport.Section("IterationRP RTX",
+                !requested.enabled() ? ShaderPackStatusReport.State.OFF : active ? ShaderPackStatusReport.State.ACTIVE
+                        : ShaderPackStatusReport.State.FALLBACK,
+                "Iris", requested.enabled() ? reason : "all RTX features disabled",
+                ShaderPackStatusReport.field("composite45", skip ? "empty draw skipped" : "Iris schedule"),
+                ShaderPackStatusReport.field("RR", !requested.rayReconstruction() ? "disabled" : rrSources() && rtxOwnsRaster ? rrStatus : inactive),
+                ShaderPackStatusReport.field("NRD", !requested.nrd() ? "disabled" : nrdSources() && rtxOwnsRaster ? radiance : inactive),
+                ShaderPackStatusReport.field("SIGMA", !requested.nrd() ? "disabled" : nrdSources() && rtxOwnsRaster ? sigmaStatus : inactive),
+                ShaderPackStatusReport.field("DXR", !requested.dxr() ? "disabled" : dxrSources() && rtxOwnsRaster ? rayStatus() : inactive));
+    }
     /** A cached inventory is not evidence that its pipeline is still rendering. */
     public boolean ownsPipeline(Object active){
         return this==current&&active!=null&&pipeline==active&&root!=null
@@ -181,7 +305,9 @@ public final class ShaderPackSession {
         if(root==null||!path.getFileSystem().equals(root.getFileSystem())||!path.normalize().startsWith(root.normalize()))return original;
         String relative=root.relativize(path).toString();
         String effective = clouds.transform(relative,rift.transform(relative,patch.transform(relative,original)));
-        return dlssPack == null ? effective : dlssPack.transform(relative, effective);
+        String key = ShaderPackInventory.normalize(relative);
+        String withGuides = dxrSources.getOrDefault(key, nrdSources.getOrDefault(key, rrSources.getOrDefault(key, effective)));
+        return dlssPack == null ? withGuides : dlssPack.transform(relative, withGuides);
     }
     /** Copies maps before validation. A rejection aborts this candidate, never publishes a partial map. */
     public BlockIdMapContext apply(BlockIdMapContext original) {

@@ -10,9 +10,10 @@ import java.util.regex.Pattern;
 /** Source and scene-color contracts for the pass that normally accumulates scene history. */
 public record DlssPack(String pass, int color, Encoding encoding, Map<String, String> sources) {
     public static final String RESOLVE = "cmi_DlssResolve";
+    public static final String RESET_ITERATION_RP_HISTORY = "cmi_RrResetNativeHistory";
 
     public enum Encoding {
-        SDR(false, 1, 1), HDR(true, 1, 1),
+        SDR(false, 1, 1), HDR(true, 1, 1), ITERATION_RP_RR(true, 1.0f / 16.0f, 1),
         SILDUR(true, 1, 0.454f), SUNDIAL(false, 10, 1);
 
         public final boolean hdr;
@@ -114,9 +115,9 @@ public record DlssPack(String pass, int color, Encoding encoding, Map<String, St
         String start = "void main(){";
         if (!source.contains("framebuffer_mainTemporal = taa;")
                 || !source.contains("vec4 taa = texelFetch(FBTEX_MAIN_OUTPUT, texelCoord, 0);")) return null;
-        return replace(source, start, start + """
+        return replace(source, start, "uniform bool " + RESET_ITERATION_RP_HISTORY + ";\n" + start + """
 
-                if (cmi_DlssResolve) {
+                if (cmi_DlssResolve || cmi_RrResetNativeHistory) {
                     vec4 resolved = texelFetch(FBTEX_MAIN_OUTPUT, texelCoord, 0);
                     #ifdef DIMENSION_NETHER
                     resolved.a = Pack2xU16_to_F32(saturate(vec2(resolved.a / 1024.0, 0.0)));

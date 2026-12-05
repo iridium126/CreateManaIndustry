@@ -510,6 +510,7 @@ public final class XessFgRuntime {
                                  boolean terrainHistory) {
         var owner = INSTANCE;
         if (!owner.canCapture() && !owner.dlssMotion) return;
+        if (owner.dlssMotion) owner.worldScope = true;
         owner.iris = true;
         owner.irisGeneration = generation;
         owner.current = null;

@@ -449,9 +449,11 @@ vec4 resolveMist(vec2 uv, float depth, uint tiles) {
 }
 
 void main() {
-    float sceneDepth = texture(DiffuseDepthSampler, texCoord * CmiSceneRaster.xy).r;
-    uint mask = sourceMask(texCoord);
-    vec4 accumulatedMist = resolveMist(texCoord, sceneDepth, mask);
+    // The half-size framebuffer clips the integration while the scene viewport stays intact.
+    vec2 uv = CmiMistPass == 1 ? gl_FragCoord.xy / vec2((CmiMistExtent + 1) / 2) : texCoord;
+    float sceneDepth = texture(DiffuseDepthSampler, uv * CmiSceneRaster.xy).r;
+    uint mask = sourceMask(uv);
+    vec4 accumulatedMist = resolveMist(uv, sceneDepth, mask);
     if (CmiMistPass == 1) {
         fragColor = accumulatedMist;
         CmiMistDepth = linearDepth(sceneDepth);

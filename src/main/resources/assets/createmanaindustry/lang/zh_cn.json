@@ -1,5 +1,12 @@
 {
   "createmanaindustry.configuration.dlss": "DLSS 超分辨率",
+  "createmanaindustry.configuration.iterationRpRtx": "IterationRP RTX",
+  "createmanaindustry.configuration.iterationRpRtx.enableDxr": "DXR 光线追踪",
+  "createmanaindustry.configuration.iterationRpRtx.enableDxr.tooltip": "对符合条件的射线区间使用 DXR 后端。修改后请重载光影包。",
+  "createmanaindustry.configuration.iterationRpRtx.enableRayReconstruction": "DLSS Ray Reconstruction",
+  "createmanaindustry.configuration.iterationRpRtx.enableRayReconstruction.tooltip": "按原生分辨率或已选的 DLSS 超分比例重建画面。修改后请重载光影包。",
+  "createmanaindustry.configuration.iterationRpRtx.enableNrd": "NVIDIA Real-Time Denoisers",
+  "createmanaindustry.configuration.iterationRpRtx.enableNrd.tooltip": "对符合条件的光照信号执行降噪。修改后请重载光影包。",
   "createmanaindustry.configuration.dlss.enabled": "启用 DLSS",
   "createmanaindustry.configuration.dlss.enabled.tooltip": "让 RTX 显卡先以较低分辨率渲染，再用 AI 重建出清晰画面，从而提高帧率。可与 XeSS 帧生成同时使用。",
   "createmanaindustry.configuration.dlss.renderScale": "渲染比例",
