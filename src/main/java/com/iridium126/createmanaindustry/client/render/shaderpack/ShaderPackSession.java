@@ -37,17 +37,19 @@ public final class ShaderPackSession {
     private final Map<String, String> rrSources;
     private final Map<String, String> nrdSources;
     private final Map<String, String> dxrSources;
+    private final Map<String, String> nativeFilterSources;
     private String nrdStatus = "awaiting eligible composite stages";
     private String sigmaStatus = "awaiting eligible opaque shadow receivers";
     private String rrStatus = "waiting for a compatible reconstruction frame";
     private boolean rrHistory;
+    private int skippedNativeFilters;
+    private boolean dxrFrame, rrFrame, sigmaFrame;
+    private int nrdFrameSignals;
     private String rayError = "";
-    private DxrResult diffuseRayStatus, specularRayStatus;
+    private DxrResult rayResult;
     public enum DxrResult {
-        SUBMITTED("DXR submitted"), NO_MESH("native DDA, waiting for opaque chunk geometry"),
-        BUSY("native DDA, all shared slots are in flight"),
-        RASTER("native DDA, stage viewport differs from the shared raster"),
-        NO_PROGRAM("native DDA, DXR shader bindings unavailable");
+        SUBMITTED("compact DXR batch submitted for diffuse, specular, shadows and refraction"),
+        NO_MESH("DXR selected; no resident opaque geometry");
 
         final String description;
         DxrResult(String description) { this.description = description; }
@@ -132,6 +134,8 @@ public final class ShaderPackSession {
                 && org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS)
                         > IterationRpRtxContract.DXR_HITS_BINDING
                 ? IterationRpRtxContract.dxrSources(ShaderPackInventory.of(combined)) : Map.of();
+        nativeFilterSources = rrSources.isEmpty() && nrdSources.isEmpty() ? Map.of()
+                : IterationRpRtxContract.nativeFilterHistory(ShaderPackInventory.of(combined));
     }
     private static ShaderPackSession empty(){return new ShaderPackSession(null,ShaderPackInventory.of(Map.of()),true);}
     public static ShaderPackSession current(){return current;}
@@ -198,7 +202,7 @@ public final class ShaderPackSession {
     }
 
     public boolean skipEmptyReflectionPass() {
-        return emptyReflectionPass && ClientConfig.iterationRpRtx().dxr();
+        return emptyReflectionPass && dxrFrame;
     }
 
     public boolean iterationRpRtxContract() {
@@ -213,14 +217,40 @@ public final class ShaderPackSession {
     public void sigmaStatus(String status) { sigmaStatus = status; }
     public void beginIterationRpRtxFrame() {
         rrPublished = nrdPublished = nrdAvailable = sigmaPublished = false;
-        diffuseRayStatus = specularRayStatus = null;
+        rayResult = null;
+        dxrFrame = rrFrame = sigmaFrame = false;
+        nrdFrameSignals = 0;
     }
+
+    public void selectIterationRpRoutes(boolean dxr, boolean rr, boolean diffuse, boolean specular, boolean sigma) {
+        dxrFrame = dxr;
+        rrFrame = rr;
+        nrdFrameSignals = rr ? 0 : (diffuse ? 1 : 0) | (specular ? 2 : 0);
+        sigmaFrame = sigma;
+    }
+
+    public boolean dxrFrame() { return dxrFrame; }
+    public boolean rrFrame() { return rrFrame; }
+    public boolean nrdFrame(int signal) { return (nrdFrameSignals & 1 << signal) != 0; }
+    public boolean nrdFrame() { return nrdFrameSignals != 0; }
+    public boolean sigmaFrame() { return sigmaFrame; }
+
+    public void nativeFilterSkipped(int signal) {
+        skippedNativeFilters |= 1 << signal;
+    }
+
+    public boolean takeNativeFilterReset(int signal) {
+        int bit = 1 << signal;
+        boolean reset = (skippedNativeFilters & bit) != 0;
+        skippedNativeFilters &= ~bit;
+        return reset;
+    }
+
     public void nrdPublished() { nrdPublished = true; }
     public void nrdAvailable(boolean available) { nrdAvailable = available; }
     public void sigmaPublished() { sigmaPublished = true; }
-    public void dxrResult(boolean diffuse, DxrResult result) {
-        if (diffuse) diffuseRayStatus = result;
-        else specularRayStatus = result;
+    public void dxrResult(DxrResult result) {
+        rayResult = result;
     }
 
     public List<ImageInformation> customImages(List<ImageInformation> stock) {
@@ -228,32 +258,37 @@ public final class ShaderPackSession {
     }
 
     public void rrStatus(String status) { rrStatus = status; }
+    public void reconstructionFailed(String reason) {
+        rrStatus = "frame discarded; native next: " + reason;
+    }
+
+    public void worldFrameDiscarded() {
+        rrHistory = true;
+        skippedNativeFilters = 3;
+    }
     public boolean finishIterationRpResolve(boolean rrResolved, boolean dlssResolved) {
         boolean reset = rrHistory && !dlssResolved;
-        rrPublished = rrHistory = rrResolved;
+        rrPublished = rrResolved;
+        rrHistory = dlssResolved;
         return reset;
     }
     public void rayStatus(String status) { rayError = status; }
 
     private String rayStatus() {
         if (!rayError.isEmpty()) return rayError;
-        return "composite5 " + dxrDescription(diffuseRayStatus) + "; composite42 " + dxrDescription(specularRayStatus);
-    }
-
-    private static String dxrDescription(DxrResult result) {
-        return result == null ? "not reached" : result.description;
+        return rayResult == null ? "not reached" : rayResult.description;
     }
 
     public ShaderPackStatusReport.Section iterationRpRtxStatus() {
         var requested = ClientConfig.iterationRpRtx();
         boolean skip = skipEmptyReflectionPass();
         boolean active = requested.rayReconstruction() && rrPublished || requested.nrd() && (nrdPublished || sigmaPublished)
-                || requested.dxr() && (diffuseRayStatus == DxrResult.SUBMITTED || specularRayStatus == DxrResult.SUBMITTED);
+                || requested.dxr() && dxrFrame;
         String reason = !rtxInterop ? "NVIDIA GL/D3D12 interop unavailable"
                 : !rtxOwnsRaster ? "pack options retain control of the scene raster"
-                : active ? "RTX work submitted for the current frame" : "native fallback for the current frame";
+                : active ? "RTX selected for the current frame" : "native routes selected for the current frame";
         String inactive = rtxInterop && rtxOwnsRaster ? "required shader or interop path unavailable" : reason;
-        String radiance = rrPublished && nrdAvailable && !nrdPublished ? "RR handles radiance; NRD available for fallback" : nrdStatus;
+        String radiance = rrPublished && nrdAvailable && !nrdPublished ? "RR owns radiance; NRD radiance idle" : nrdStatus;
         return new ShaderPackStatusReport.Section("IterationRP RTX",
                 !requested.enabled() ? ShaderPackStatusReport.State.OFF : active ? ShaderPackStatusReport.State.ACTIVE
                         : ShaderPackStatusReport.State.FALLBACK,
@@ -306,7 +341,8 @@ public final class ShaderPackSession {
         String relative=root.relativize(path).toString();
         String effective = clouds.transform(relative,rift.transform(relative,patch.transform(relative,original)));
         String key = ShaderPackInventory.normalize(relative);
-        String withGuides = dxrSources.getOrDefault(key, nrdSources.getOrDefault(key, rrSources.getOrDefault(key, effective)));
+        String withGuides = nativeFilterSources.getOrDefault(key,
+                dxrSources.getOrDefault(key, nrdSources.getOrDefault(key, rrSources.getOrDefault(key, effective))));
         return dlssPack == null ? withGuides : dlssPack.transform(relative, withGuides);
     }
     /** Copies maps before validation. A rejection aborts this candidate, never publishes a partial map. */

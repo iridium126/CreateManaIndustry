@@ -34,7 +34,7 @@ final class IterationRpDxr implements AutoCloseable {
             exportRaySlot(device, index, capacity, handles);
             try {
                 GpuGlErrors.begin("Importing shared IterationRP DXR buffers");
-                rays = importBuffer(handles[0], handles[4], (long) capacity * SEGMENT_BYTES);
+                rays = importBuffer(handles[0], handles[4], (long) capacity * SEGMENT_BYTES + 16);
                 hits = importBuffer(handles[1], handles[5], (long) capacity * HIT_BYTES);
                 published = glGenSemaphoresEXT();
                 evaluated = glGenSemaphoresEXT();
@@ -66,7 +66,7 @@ final class IterationRpDxr implements AutoCloseable {
             }
         }
 
-        void trace(long device, int count, long token) {
+        void trace(long device, int count, long token, boolean indirect) {
             try (var stack = MemoryStack.stackPush()) {
                 long buffers = memAddress(stack.ints(rays, hits));
                 GpuGlErrors.begin("Submitting shared IterationRP DXR rays");
@@ -75,7 +75,7 @@ final class IterationRpDxr implements AutoCloseable {
                 nglSignalSemaphoreEXT(published, 2, buffers, 0, 0, 0);
                 glFlush();
                 GpuGlErrors.check("Publishing IterationRP DXR ray segments");
-                traceSharedRays(device, index, count, token);
+                traceSharedRays(device, index, count, token, indirect);
                 glSemaphoreParameterui64EXT(evaluated, GL_D3D12_FENCE_VALUE_EXT, token);
                 nglWaitSemaphoreEXT(evaluated, 2, buffers, 0, 0, 0);
                 GpuGlErrors.check("Acquiring IterationRP DXR hits");
@@ -89,6 +89,8 @@ final class IterationRpDxr implements AutoCloseable {
             if (evaluated != 0) glDeleteSemaphoresEXT(evaluated);
         }
     }
+
+    record Batch(int rays, int hits) {}
 
     @FunctionalInterface interface EmitRays { void write(int segments); }
 
@@ -145,11 +147,20 @@ final class IterationRpDxr implements AutoCloseable {
     }
 
     int traceShared(int index, int count, EmitRays producer) {
+        return traceBatch(index, count, producer, false).hits;
+    }
+
+    Batch traceCompact(int slot, int capacity, EmitRays producer) {
+        return traceBatch(slot, capacity, producer, true);
+    }
+
+    private Batch traceBatch(int index, int count, EmitRays producer, boolean indirect) {
         RaySlot slot = raySlots[index];
+        if (indirect) glNamedBufferSubData(slot.rays, (long) slot.capacity * SEGMENT_BYTES, new int[]{0, 1, 1, 0});
         producer.write(slot.rays);
-        slot.trace(handle(), count, ++nextToken);
+        slot.trace(handle(), count, ++nextToken, indirect);
         nextSlot = (index + 1) % raySlots.length;
-        return slot.hits;
+        return new Batch(slot.rays, slot.hits);
     }
 
     static String report(Path gameDir) throws IOException {
@@ -185,6 +196,6 @@ final class IterationRpDxr implements AutoCloseable {
     private static native void trace(long device, ByteBuffer segments, ByteBuffer hits, int count, double[] metrics);
     private static native void exportRaySlot(long device, int index, int count, long[] handles);
     private static native boolean sharedRaysAvailable(long device, int index);
-    private static native void traceSharedRays(long device, int index, int count, long token);
+    private static native void traceSharedRays(long device, int index, int count, long token, boolean indirect);
     private static native void close(long device);
 }

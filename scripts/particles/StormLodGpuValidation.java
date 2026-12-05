@@ -436,7 +436,7 @@ public class StormLodGpuValidation extends ModelPopulationGpuValidation {
   }
  }
  static void target()throws Exception{
-  com.mojang.blaze3d.systems.RenderSystem.initRenderThread();
+  GL20.glUseProgram(0);
   int render=graphics("storm_lod.vsh","model.fsh"),composite=graphics("storm_lod_composite.vsh","storm_lod_composite.fsh");
   var field=ParticlePrograms.class.getDeclaredField("lodComposite");field.setAccessible(true);field.setInt(ParticlePrograms.INSTANCE,composite);
   var type=Class.forName("com.iridium126.createmanaindustry.client.particles.engine.StormLodTarget");var constructor=type.getDeclaredConstructor();constructor.setAccessible(true);Object target=constructor.newInstance();
@@ -452,15 +452,196 @@ public class StormLodGpuValidation extends ModelPopulationGpuValidation {
    GL30.glClearBufferfv(GL11.GL_DEPTH,0,new float[]{obstructed?.5f:1});GL30.glClearBufferfv(GL11.GL_COLOR,0,new float[]{0,0,0,1});GL30.glClearBufferfv(GL11.GL_COLOR,1,new float[]{0,0,0,0});
    draw.invoke(target,scene,extended,probe);check(GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING)==fbo,"Target did not restore framebuffer");
    FloatBuffer pixel=org.lwjgl.BufferUtils.createFloatBuffer(4);GL11.glReadBuffer(GL30.GL_COLOR_ATTACHMENT0);GL11.glReadPixels(8,8,1,1,GL11.GL_RGBA,GL11.GL_FLOAT,pixel);
-   check(Math.abs(pixel.get(0)-(obstructed?0:.2))<.001,"Far visibility or foreground obstruction");
+   check(Math.abs(pixel.get(0)-(obstructed?0:.2))<.001,"Far visibility or foreground obstruction at "+distance
+           +" obstructed="+obstructed+" color="+pixel.get(0));
    GL11.glReadBuffer(GL30.GL_COLOR_ATTACHMENT1);GL11.glReadPixels(8,8,1,1,GL11.GL_RGBA,GL11.GL_FLOAT,pixel);check(Math.abs(pixel.get(3)-(obstructed?0:.75))<.0001,"Native MRT metadata was changed");
    GL11.glReadPixels(8,8,1,1,GL11.GL_DEPTH_COMPONENT,GL11.GL_FLOAT,pixel);check(obstructed?pixel.get(0)==.5f:distance>128?pixel.get(0)==1f:pixel.get(0)>0&&pixel.get(0)<1,"Mapped or unrepresentable main depth is wrong");
   }
   }
   ((AutoCloseable)target).close();field.setInt(ParticlePrograms.INSTANCE,0);for(int t:new int[]{color,metadata,depth})GL11.glDeleteTextures(t);GL30.glDeleteFramebuffers(fbo);GL30.glDeleteVertexArrays(vao);for(int p:new int[]{render,composite,geometry})deleteProgram(p);
  }
+ static void sharedOpaqueDepth() throws Exception {
+  var frames=com.iridium126.createmanaindustry.client.render.scene.WorldFrameInputs.INSTANCE;
+  var pyramid=new com.iridium126.createmanaindustry.client.render.scene.SceneDepthPyramid(
+          () -> source("scene_depth_reduce.comp"));
+  var begin=frames.getClass().getDeclaredMethod("begin",long.class);begin.setAccessible(true);
+  var end=frames.getClass().getDeclaredMethod("end");end.setAccessible(true);
+  int width=65,height=49;
+  var projection=new Matrix4f().perspective(1.0f,(float)width/height,.1f,400);
+  var shader="#version 450 core\n"+source("chunks/scene_depth_culling.glsl")+"""
+   layout(local_size_x=1) in;
+   layout(std430,binding=0) buffer Result { uint accepted[]; };
+   void main() {
+       accepted[0] = cmiDepthHidden(vec3(0,0,-25),2) ? 1u : 0u;
+       accepted[1] = cmiDepthHidden(vec3(0,0,-0.12),0.04) ? 1u : 0u;
+       float edgeX = 25.0 * 0.99 / cmiCullProjection[0][0];
+       accepted[2] = cmiDepthHidden(vec3(edgeX,0,-25),0.3) ? 1u : 0u;
+       accepted[3] = cmiDepthHidden(vec3(0,0,-1),0.1) ? 1u : 0u;
+   }
+   """;
+  int program=GpuShaderCompiler.compute("opaque depth coverage",shader);
+  int depth=GL45.glCreateTextures(GL11.GL_TEXTURE_2D),far=GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
+  int farTranslucent=GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
+  // Minecraft and Iris allocate a mutable base depth level and sample it without mipmaps.
+  for(int texture:new int[]{depth,far,farTranslucent}){
+   GL11.glBindTexture(GL11.GL_TEXTURE_2D,texture);
+   GL11.glTexImage2D(GL11.GL_TEXTURE_2D,0,GL30.GL_DEPTH_COMPONENT32F,width,height,0,GL11.GL_DEPTH_COMPONENT,GL11.GL_FLOAT,0L);
+   GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_MIN_FILTER,GL11.GL_NEAREST);
+   GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_MAG_FILTER,GL11.GL_NEAREST);
+  }
+  GL11.glBindTexture(GL11.GL_TEXTURE_2D,0);
+  int result=buffer(bytes(16));
+  var image=new java.awt.image.BufferedImage(width*5,height,java.awt.image.BufferedImage.TYPE_INT_RGB);
+  for(int scene=0;scene<7;scene++){
+   begin.invoke(frames, 1000L+scene);
+   int target=scene==3?far:depth;
+   GL44.glClearTexImage(depth,0,GL11.GL_DEPTH_COMPONENT,GL11.GL_FLOAT,new float[]{scene==3||scene==5?1f:.96f});
+   GL44.glClearTexImage(far,0,GL11.GL_DEPTH_COMPONENT,GL11.GL_FLOAT,new float[]{scene==4?1f:.96f});
+   GL44.glClearTexImage(farTranslucent,0,GL11.GL_DEPTH_COMPONENT,GL11.GL_FLOAT,new float[]{.96f});
+   if(scene==1||scene==2||scene==6)GL45.glTextureSubImage2D(depth,0,width/2,height/2,1,1,GL11.GL_DEPTH_COMPONENT,GL11.GL_FLOAT,
+           new float[]{scene==1?1f:scene==2?Float.NaN:0f});
+   if(scene==3||scene==4)frames.far(far,farTranslucent,width,height,projection,new Matrix4f(),net.minecraft.world.phys.Vec3.ZERO,
+                          false,false,1,1,false,scene==4,0,0,0,null);
+   var source=frames.opaque(depth,width,height);
+   check(source==frames.opaque(target,width,height),"one immutable stage publication");
+   int texture=pyramid.build(source,projection);
+   check(texture==pyramid.build(source,projection),"one hierarchy per published depth");
+   GL45.glBindTextureUnit(0,texture);GL33.glBindSampler(0,pyramid.sampler());
+   GL41.glProgramUniformMatrix4fv(program,GL20.glGetUniformLocation(program,"cmiCullProjection"),false,projection.get(new float[16]));
+   GL41.glProgramUniform2i(program,GL20.glGetUniformLocation(program,"cmiDepthExtent"),width,height);
+   bool(program,"cmiDepthCull",true);bind(0,result);dispatch(program,1);
+   var bits=read(result,16);
+   check(bits.getInt(0)==((scene==0||scene==3)?1:0),"center visibility with mutable depth, scene "+scene);
+   check(bits.getInt(4)==0&&bits.getInt(8)==0,"near clipping and viewport edges conservatively retain geometry");
+   check(bits.getInt(12)==0,"nearby center geometry in front of the wall, scene "+scene);
+   if(scene==0||scene==5) sharedDepthDrawCounts(width,height,projection,scene==0);
+   if(scene>=5){end.invoke(frames);continue;}
+   int mipWidth=(width+1)/2,mipHeight=(height+1)/2;
+   float[] depthProbe=new float[mipWidth*mipHeight];
+   GL45.glGetTextureImage(texture,0,GL11.GL_RED,GL11.GL_FLOAT,depthProbe);
+   for(int y=0;y<height;y++)for(int x=0;x<width;x++){
+    int color=depthProbe[Math.min(mipHeight-1,y*mipHeight/height)*mipWidth+Math.min(mipWidth-1,x*mipWidth/width)]>1e20f?0xe8c979:0x286385;
+    if(bits.getInt(0)==0&&x>=28&&x<=36&&y>=20&&y<=28)color=0xff715d;
+    image.setRGB(scene*width+x,height-1-y,color);
+   }
+   end.invoke(frames);
+  }
+  GL33.glBindSampler(0,0);GL45.glBindTextureUnit(0,0);
+  Path png=Files.createDirectories(Path.of("build/shared-frame")).resolve("storm-depth-comparison.png");
+  javax.imageio.ImageIO.write(image,"PNG",png.toFile());
+  pyramid.close();GL11.glDeleteTextures(depth);GL11.glDeleteTextures(far);GL11.glDeleteTextures(farTranslucent);
+  GL15.glDeleteBuffers(result);deleteProgram(program);
+  System.out.println("PASS shared opaque depth: mutable single-level textures, clear sky, foreground, odd viewport, one-pixel opening, invalid depth and Voxy transparent writeback");
+ }
+ static void sharedDepthDrawCounts(int width,int height,Matrix4f projection,boolean hidden){
+  int model=compile("keygen_model.comp");
+  try(var q=new Fixture(1,1,1);var lod=new Lod()){
+   for(int consumer:new int[]{model,lod.program}){
+    bool(consumer,"cmiDepthCull",true);
+    GL41.glProgramUniform2i(consumer,GL20.glGetUniformLocation(consumer,"cmiDepthExtent"),width,height);
+    GL41.glProgramUniformMatrix4fv(consumer,GL20.glGetUniformLocation(consumer,"cmiCullProjection"),false,projection.get(new float[16]));
+   }
+   var member=bytes(64);particle(member,0,2,0,-25,20);put(q.pool,member);
+   put(q.pop,bytes(40).putInt(0,1)); // modelCount=1, pool slot=0, animation slot=0
+   put(q.counter,bytes(16).putInt(0,1));
+   q.bindings();
+   ui(model,"uUpper",1);f(model,"uMaxDepth",128);f(model,"uDepthLogRange",7);
+   GL41.glProgramUniformMatrix4fv(model,GL20.glGetUniformLocation(model,"uView"),false,new Matrix4f().get(new float[16]));
+   GL41.glProgramUniform4f(model,GL20.glGetUniformLocation(model,"cmiStormCullBounds"),0,0,-25,4);
+   dispatch(model,1);
+   check(read(q.commands,ParticleBuffers.INDIRECT_UINTS*4).getInt(ParticleBuffers.IDX_CNT_MODELOP*4)==(hidden?0:1),
+           "resident model draw count with mutable scene depth");
+   GL41.glProgramUniformMatrix4fv(lod.program,GL20.glGetUniformLocation(lod.program,"cmiLodView"),false,new Matrix4f().get(new float[16]));
+   lod.run(64,-500);lod.verify(hidden?0:64,1);
+   lod.run(64,-2000);lod.verify(hidden?0:64,2);
+  } finally {deleteProgram(model);}
+ }
+ static void benchmarkSharedDepth() throws Exception {
+  Path frozen=Path.of("build/shared-frame/baseline.jar");
+  if(!Files.isRegularFile(frozen))return;
+  String baseline;
+  try(var outer=new java.util.zip.ZipFile(frozen.toFile());
+      var inner=new java.util.zip.ZipInputStream(outer.getInputStream(outer.getEntry("META-INF/jars/createmanaindustry.jar")))) {
+   var entries=new HashMap<String,String>();
+   for(var e=inner.getNextEntry();e!=null;e=inner.getNextEntry()) {
+    if(e.getName().startsWith("assets/createmanaindustry/shaders/particles/") && !e.isDirectory())
+     entries.put(e.getName(),new String(inner.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));
+   }
+   baseline=ParticleShaderSource.loadParticle("storm_lod.comp",name->entries.get("assets/createmanaindustry/"+name));
+  }
+  var frames=com.iridium126.createmanaindustry.client.render.scene.WorldFrameInputs.INSTANCE;
+  var begin=frames.getClass().getDeclaredMethod("begin",long.class);begin.setAccessible(true);
+  var end=frames.getClass().getDeclaredMethod("end");end.setAccessible(true);
+  var bounds=frames.getClass().getDeclaredField("opaqueWorkBounds");bounds.setAccessible(true);
+  int w=2560,h=1600,depth=GL45.glCreateTextures(GL11.GL_TEXTURE_2D),query=GL15.glGenQueries();
+  int color=GL45.glCreateTextures(GL11.GL_TEXTURE_2D),fbo=GL45.glCreateFramebuffers(),vao=GL45.glCreateVertexArrays();
+  GL45.glTextureStorage2D(depth,1,GL30.GL_DEPTH_COMPONENT32F,w,h);
+  GL45.glTextureStorage2D(color,1,GL11.GL_RGBA8,w,h);
+  GL45.glNamedFramebufferTexture(fbo,GL30.GL_DEPTH_ATTACHMENT,depth,0);
+  GL45.glNamedFramebufferTexture(fbo,GL30.GL_COLOR_ATTACHMENT0,color,0);
+  GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER,fbo);GL30.glBindVertexArray(vao);GL11.glViewport(0,0,w,h);
+  GL11.glEnable(GL11.GL_DEPTH_TEST);GL11.glDepthFunc(GL11.GL_LESS);GL11.glDepthMask(false);
+  GL11.glDisable(GL11.GL_CULL_FACE);GL11.glDisable(GL11.GL_BLEND);
+  var field=AllayModelGeometry.class.getDeclaredField("VERTICES");field.setAccessible(true);
+  float[] vertices=(float[])field.get(null);var mesh=bytes(vertices.length*4);mesh.asFloatBuffer().put(vertices);
+  int geometry=buffer(mesh),indices=GL15.glGenBuffers();
+  field=AllayModelGeometry.class.getDeclaredField("INDICES");field.setAccessible(true);
+  GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER,indices);
+  GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER,(int[])field.get(null),GL15.GL_STATIC_DRAW);
+  int body=graphics("storm_lod.vsh","model.fsh"),atlas=assetTexture();
+  var projection=new Matrix4f().perspective(1f,(float)w/h,.1f,4096);
+  for(String matrix:List.of("ModelViewMat","cmi_LodInverseView"))
+   GL41.glProgramUniformMatrix4fv(body,GL20.glGetUniformLocation(body,matrix),false,new Matrix4f().get(new float[16]));
+  GL41.glProgramUniformMatrix4fv(body,GL20.glGetUniformLocation(body,"ProjMat"),false,projection.get(new float[16]));
+  GL41.glProgramUniform1i(body,GL20.glGetUniformLocation(body,"uSprite"),1);
+  GL41.glProgramUniform1i(body,GL20.glGetUniformLocation(body,"cmi_LodPass"),1);
+  GL45.glBindTextureUnit(1,atlas);
+  var rows=new ArrayList<String>();rows.add("scene,route,run,CPU_ms,GPU_ms,instances");
+  long frame=0x10_0000;
+  try(var a=new Lod(compileText("frozen storm LOD",baseline));var b=new Lod();
+      var pyramid=new com.iridium126.createmanaindustry.client.render.scene.SceneDepthPyramid(()->source("scene_depth_reduce.comp"))) {
+   bool(b.program,"cmiDepthCull",true);
+   GL41.glProgramUniform2i(b.program,GL20.glGetUniformLocation(b.program,"cmiDepthExtent"),w,h);
+   GL41.glProgramUniformMatrix4fv(b.program,GL20.glGetUniformLocation(b.program,"cmiCullProjection"),false,projection.get(new float[16]));
+   GL41.glProgramUniformMatrix4fv(b.program,GL20.glGetUniformLocation(b.program,"cmiLodView"),false,new Matrix4f().get(new float[16]));
+   for(String scene:List.of("wall","sky")) {
+    GL44.glClearTexImage(depth,0,GL11.GL_DEPTH_COMPONENT,GL11.GL_FLOAT,new float[]{scene.equals("wall")?.99f:1f});
+    for(int run=-12;run<42;run++) {
+     int route=Math.floorMod(run,3);
+     boolean enabled=route==2;
+     begin.invoke(frames,frame++);
+     if(enabled)bounds.set(frames,new float[]{-.15f,.30f,.15f,.83f});
+     GL15.glBeginQuery(GL33.GL_TIME_ELAPSED,query);
+     long start=System.nanoTime();
+     if(enabled) {
+      int hierarchy=pyramid.build(frames.opaque(depth,w,h),projection);
+      GL45.glBindTextureUnit(0,hierarchy);GL33.glBindSampler(0,pyramid.sampler());
+     }
+     Lod lod=enabled?b:a;
+     lod.run(N,-500);
+     GL20.glUseProgram(body);
+     bind(0,lod.records);bind(1,lod.order);bind(ParticleBuffers.MODELGEO_BINDING,geometry);
+     GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER,lod.commands);
+     GL40.glDrawElementsIndirect(GL11.GL_TRIANGLES,GL11.GL_UNSIGNED_INT,0L);
+     double cpu=(System.nanoTime()-start)/1e6;
+     GL15.glEndQuery(GL33.GL_TIME_ELAPSED);
+     double gpu=GL33.glGetQueryObjectui64(query,GL15.GL_QUERY_RESULT)/1e6;
+     end.invoke(frames);
+     int visible=read(lod.commands,40).getInt(4);
+     check(visible==(enabled&&scene.equals("wall")?0:N),"benchmark coverage agrees with reference");
+     if(run>=0)rows.add(scene+","+List.of("A1","A2","B").get(route)+","+run+","+cpu+","+gpu+","+visible);
+    }
+   }
+  } finally {
+   GL33.glBindSampler(0,0);GL45.glBindTextureUnit(0,0);GL11.glDeleteTextures(depth);GL15.glDeleteQueries(query);
+   GL11.glDepthMask(true);
+   GL11.glDeleteTextures(color);GL11.glDeleteTextures(atlas);GL30.glDeleteFramebuffers(fbo);GL30.glDeleteVertexArrays(vao);
+   GL15.glDeleteBuffers(geometry);GL15.glDeleteBuffers(indices);deleteProgram(body);
+  }
+  Files.write(frozen.resolveSibling("storm-depth-aaa-b.csv"),rows);
+ }
  public static void main(String[] args)throws Exception{
   long window=GpuValidationSupport.open("Storm LOD validation");
-  try{System.out.println(GL11.glGetString(GL11.GL_RENDERER));members();nearCoverage();check(GL11.glGetError()==0,"Member GL error");target();mergedBindings();hardCutoff();projection();if(Arrays.asList(args).contains("--benchmark")){computeBenchmark();residentBenchmark();renderBenchmark();}check(GL11.glGetError()==0,"Final GL error");System.out.println("Storm LOD GPU: "+checks+" assertions passed");}finally{GpuValidationSupport.close(window);}
+  try{com.mojang.blaze3d.systems.RenderSystem.initRenderThread();System.out.println(GL11.glGetString(GL11.GL_RENDERER));members();nearCoverage();sharedOpaqueDepth();check(GL11.glGetError()==0,"Member GL error");target();mergedBindings();hardCutoff();projection();if(Arrays.asList(args).contains("--benchmark")){benchmarkSharedDepth();computeBenchmark();residentBenchmark();renderBenchmark();}check(GL11.glGetError()==0,"Final GL error");System.out.println("Storm LOD GPU: "+checks+" assertions passed");}finally{GpuValidationSupport.close(window);}
  }
 }

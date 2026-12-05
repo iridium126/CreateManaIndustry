@@ -55,6 +55,7 @@ enum MixinGroups {
             Map.entry("packages.sable", PACKAGE_SABLE),
             Map.entry("particles", CORE),
             Map.entry("render", CORE),
+            Map.entry("sable", SABLE_COLLISION_CLIENT),
             Map.entry("sodium", SODIUM),
             Map.entry("trickster", TRICKSTER),
             Map.entry("vanilla", CORE),

@@ -139,8 +139,12 @@ public final class AmethystPlumeGpu implements AutoCloseable {
 
     /** Caller scopes blend, depth, texture, VAO and program state. */
     public void draw(Matrix4fc viewProjection, float elapsed, int count) {
+        draw(viewProjection, elapsed, count, depthCopy);
+    }
+
+    public void draw(Matrix4fc viewProjection, float elapsed, int count, int sceneDepth) {
         if (count == 0) return;
-        if (depthCopy == 0) throw new IllegalStateException("Missing plume scene depth");
+        if (sceneDepth == 0) throw new IllegalStateException("Missing plume scene depth");
         try (MemoryStack stack = MemoryStack.stackPush()) {
             FloatBuffer vp = viewProjection.get(stack.mallocFloat(16));
             FloatBuffer inverse = new Matrix4f(viewProjection).invert().get(stack.mallocFloat(16));
@@ -150,7 +154,7 @@ public final class AmethystPlumeGpu implements AutoCloseable {
             // Multibind leaves the generic SSBO target untouched.
             GL44.glBindBuffersBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, stack.ints(emitters));
             try {
-                drawBound(vp, inverse, elapsed, count);
+                drawBound(vp, inverse, elapsed, count, sceneDepth);
             } finally {
                 if (size > 0) {
                     GL44.glBindBuffersRange(GL43.GL_SHADER_STORAGE_BUFFER, 0,
@@ -162,8 +166,8 @@ public final class AmethystPlumeGpu implements AutoCloseable {
         }
     }
 
-    private void drawBound(FloatBuffer vp, FloatBuffer inverse, float elapsed, int count) {
-        GL45.glBindTextureUnit(0, depthCopy);
+    private void drawBound(FloatBuffer vp, FloatBuffer inverse, float elapsed, int count, int sceneDepth) {
+        GL45.glBindTextureUnit(0, sceneDepth);
         GL33.glBindSampler(0, 0);
         GL30.glBindVertexArray(vao);
         RenderSystem.blendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ZERO, GL11.GL_ONE);

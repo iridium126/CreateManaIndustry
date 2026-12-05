@@ -2,6 +2,7 @@
 
 layout(binding = 0) uniform sampler2D sceneDepth;
 layout(binding = 1) uniform sampler2D particleAtlas;
+layout(binding = 2) uniform sampler2D blockAtlas;
 uniform bool translucent;
 uniform vec2 extent;
 uniform vec2 sourceScale;
@@ -19,7 +20,9 @@ void main() {
     float tolerance = max(0.000002, fwidth(gl_FragCoord.z) * 0.5);
     if (previousPosition.w <= 0.00001) discard;
     if (translucent) {
-        if (gl_FragCoord.z > visible + tolerance || texture(particleAtlas, sprite.xy).a * sprite.z < 0.1) discard;
+        float coverage = sprite.z < 0.0 ? texture(blockAtlas, sprite.xy).a * (-1.0 - sprite.z)
+                                         : texture(particleAtlas, sprite.xy).a * sprite.z;
+        if (gl_FragCoord.z > visible + tolerance || coverage < 0.1) discard;
     } else if (abs(visible - gl_FragCoord.z) > tolerance) discard;
     vec2 displacement = (previousPosition.xy / previousPosition.w * 0.5 + 0.5 - uv) * extent;
     motionDepth = vec4(clamp(displacement * vec2(1, -1), -extent, extent), visible, 1.0);

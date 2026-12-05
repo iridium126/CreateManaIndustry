@@ -16,11 +16,12 @@ struct Hit {
 
 StructuredBuffer<Segment> segments : register(t1);
 RWStructuredBuffer<Hit> intersections : register(u0);
-cbuffer Batch : register(b0) { uint count; }
+ByteAddressBuffer metadata : register(t2);
+cbuffer Batch : register(b0) { uint count; uint indirect; }
 
 [numthreads(64, 1, 1)]
 void trace(uint index : SV_DispatchThreadID) {
-    if (index >= count) return;
+    if (index >= count || (indirect != 0 && index >= metadata.Load(12))) return;
     Segment segment = segments[index];
     if (!all(isfinite(float4(segment.origin, segment.minimum)))
             || !all(isfinite(float4(segment.direction, segment.maximum)))

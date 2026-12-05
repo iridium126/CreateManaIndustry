@@ -15,17 +15,22 @@ void main(){
     float depth=texture(uLodDepth,texCoord).r;
     if(depth>=1.)discard;
     vec4 hit=uInverseLodProjection*vec4(texCoord*2.-1.,depth*2.-1.,1);hit/=hit.w;
-    float scene=texture(uSceneDepth,texCoord).r;
+    vec4 projected=uSceneProjection*hit;
+    float sceneDepth=projected.z/projected.w*.5+.5;
+    bool representable=projected.w>0. && sceneDepth>=0. && sceneDepth<1.;
+    if(uDepthOnly!=0){
+        if(!representable)discard;
+        gl_FragDepth=sceneDepth;
+        return;
+    }
+    float scene=texelFetch(uSceneDepth,ivec2(texCoord*vec2(textureSize(uSceneDepth,0))),0).r;
     if(scene<1.){
         vec4 obstacle=uInverseSceneProjection*vec4(texCoord*2.-1.,scene*2.-1.,1);obstacle/=obstacle.w;
         if(dot(obstacle.xyz,obstacle.xyz)<=dot(hit.xyz,hit.xyz))discard;
     }
-    vec4 projected=uSceneProjection*hit;
-    float sceneDepth=projected.z/projected.w*.5+.5;
     // Far colors remain visible, but an unrepresentable hit must never become
     // a false surface at the main camera's far plane.
-    if(uDepthOnly!=0 && (projected.w<=0. || sceneDepth<0. || sceneDepth>=1.))discard;
-    gl_FragDepth=clamp(sceneDepth,0.,1.);
+    gl_FragDepth=representable ? sceneDepth : scene;
     color0=texture(uColors[0],texCoord);color1=texture(uColors[1],texCoord);
     color2=texture(uColors[2],texCoord);color3=texture(uColors[3],texCoord);
     color4=texture(uColors[4],texCoord);color5=texture(uColors[5],texCoord);

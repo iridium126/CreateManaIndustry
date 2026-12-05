@@ -725,7 +725,6 @@
   "createmanaindustry.configuration.xessFg.surface.borderless_child.tooltip": "按 F11 使用桌面分辨率的无边框全屏，帧生成保持开启。兼容性最好。",
   "createmanaindustry.configuration.xessFg.surface.borderless_popup": "无边框全屏（顶层窗口）",
   "createmanaindustry.configuration.xessFg.surface.borderless_popup.tooltip": "按 F11 使用桌面分辨率的无边框全屏，并尝试更直接的显示路径，可能降低延迟。实际效果取决于显卡驱动和显示器。",
-  "createmanaindustry.configuration.rtCameraOcclusion": "主视图 RT 遮挡",
   "createmanaindustry.configuration.receiveShadows": "粒子接收阴影",
   "createmanaindustry.configuration.shadowQuality.FULL": "FULL：完整阴影",
   "createmanaindustry.configuration.shadowQuality.COARSE": "COARSE：风暴主体粗剔除",

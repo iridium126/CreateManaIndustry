@@ -37,14 +37,6 @@ public final class IrisWorldEffects {
     public static void renderLinearComposite(int depth){
         if(depth!=0)render(false,depth);
     }
-    /** The speculative scene was discarded. Draw onto the restored scene with the same prepared sources. */
-    public static void replayLinearComposite(int depth){
-        if(depth==0)return;
-        long frame=ClientGpuScene.INSTANCE.renderFrameToken();
-        for(Entry entry:passes.values())
-            if(entry.drawn==frame&&entry.path.equals(PackCapabilities.WorldPath.LINEAR_BLEND.name()))entry.drawn=-1;
-        render(false,depth);
-    }
     private static void render(boolean baselineStage,int compositeDepth){
         var mc=Minecraft.getInstance();
         if(mc.level==null || !ClientGpuScene.INSTANCE.primaryLevelFrame() || RiftRenderFrame.auxiliary())return;
@@ -58,6 +50,7 @@ public final class IrisWorldEffects {
         ShaderPackSession.current().observe(pipeline, size.width, size.height);
         if(pipeline instanceof CMIPackageIrisPipeline bridge)ShaderPackSession.current().verifyNativePrograms(bridge.cmi$packageProgramSet());
         var capability=ShaderPackSession.current().capabilities();
+        var sharedDepth = com.iridium126.createmanaindustry.client.render.scene.WorldFrameInputs.INSTANCE.irisComplete();
         for(Entry entry:passes.values()){
             if(entry.session!=ShaderPackSession.current().generation()){entry.session=ShaderPackSession.current().generation();entry.updated=entry.drawn=entry.failed=-1;entry.path="pending";entry.error="";entry.reason="";}
             var pass=entry.pass;
@@ -95,7 +88,8 @@ public final class IrisWorldEffects {
                     int attachment=path==PackCapabilities.WorldPath.RAW?(pass.mist()?capability.mistBuffer():capability.glowBuffer()):capability.sceneBuffer();
                     var target=bridge.cmi$targets().getOrCreate(attachment);
                     color=nativePipeline.getFlippedAfterTranslucent().contains(attachment)?target.getAltTexture():target.getMainTexture();
-                    depth=bridge.cmi$targets().getDepthTexture();width=target.getWidth();height=target.getHeight();
+                    depth=sharedDepth==null?bridge.cmi$targets().getDepthTexture():sharedDepth.texture();
+                    width=target.getWidth();height=target.getHeight();
                 }
                 if(WorldEffectRenderer.draw(pass,path,color,depth,width,height,iris)){
                     entry.drawn=frame;entry.path=path.name();entry.reason=reason;

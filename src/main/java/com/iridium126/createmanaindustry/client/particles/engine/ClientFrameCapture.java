@@ -85,6 +85,7 @@ public final class ClientFrameCapture {
         final List<String> stormSamples=new ArrayList<>();
         final List<String> stormDisplay=new ArrayList<>();
         final List<String> stormInputs=new ArrayList<>();
+        final List<String> sharedInputs=new ArrayList<>();
         long displayRepeated,displayLastSequence=-1,displayExhausted,displayHoldEvents,displaySlotsUnavailable;
         boolean displayHeld;
         int draining,stageEntries;
@@ -216,7 +217,6 @@ public final class ClientFrameCapture {
             m.put("shadow_path_at_start",com.iridium126.createmanaindustry.CreateManaIndustry.IRIS_ACTIVE?com.iridium126.createmanaindustry.client.particles.shaderpack.CMIPackEntityMergeHook.performanceShadowPath():"Iris unavailable");
             m.put("engine_source_sha256",ParticlePrograms.INSTANCE.diagnosticSourceDigest());m.put("native_module_version",com.iridium126.createmanaindustry.client.particles.engine.spatial.SpatialNative.loadedVersion());
             m.put("profile_context_file",ParticleDiagnostics.INSTANCE.exportActiveProfileContext());
-            m.put("rt_camera_requested",com.iridium126.createmanaindustry.infrastructure.config.ClientConfig.rtCameraOcclusion);
             m.put("receiving_requested",com.iridium126.createmanaindustry.infrastructure.config.ClientConfig.particleReceiveShadows);
             m.put("rt_visibility_start",com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.particleVisibilityStatus());
             m.put("gold_visible","unavailable: additive command combines materials; no same-generation material census");
@@ -297,7 +297,6 @@ public final class ClientFrameCapture {
         window.metadata.put("scalar_vector_uniform_submissions",uniforms.submissions()-window.uniformsStart);
         window.metadata.put("scalar_vector_uniforms_avoided",uniforms.avoided()-window.uniformsAvoidedStart);
         window.metadata.put("storm_state_copied_bytes",com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE.copiedStateBytes()-window.copiedStateStart);
-        window.metadata.put("rt_camera_empty_queries",window.emptyCameraQueries);
         window.metadata.put("native_display_time_domain","native input logical ticks; age excludes server world-time corrections");
         window.metadata.put("native_display_missing_sequences",window.nativeDisplayGaps);
         window.metadata.put("native_display_repeated_sample_frames",window.displayRepeated);
@@ -310,7 +309,6 @@ public final class ClientFrameCapture {
         window.metadata.put("storm_staged_display_gl_submit_ms",window.stagedDisplayUploadNanos*1e-6);
         window.metadata.put("storm_staged_display_peak_pending",window.stagedDisplayBacklog);
     }
-    public void emptyCameraQuery(){if(collecting())window.emptyCameraQueries++;}
     void nativeDisplayGap(long count){if(collecting())window.nativeDisplayGaps+=count;}
     public void nativeDisplaySlotUnavailable(){if(collecting())window.displaySlotsUnavailable++;}
     public void stormDisplayBacklog(int slots){if(collecting())window.stagedDisplayBacklog=Math.max(window.stagedDisplayBacklog,slots);}
@@ -322,6 +320,13 @@ public final class ClientFrameCapture {
         window.stagedDisplayUploadNanos+=glNanos;
     }
     public void stormInputCaptured(long tick,double ms){if(collecting()&&window.stormInputs.size()<100_000)window.stormInputs.add(frameId+","+tick+","+ms);}
+    public void sharedInputs(long scene, boolean opaque, boolean irisSolid, boolean irisComplete, boolean world,
+                             boolean hand, boolean far, boolean farJitter, int hierarchy, int motionRasters,
+                             int fgStandalone, int fgShared) {
+        if (!collecting() || window.sharedInputs.size() >= CAPACITY) return;
+        window.sharedInputs.add(frameId+","+scene+","+(opaque?1:0)+","+(irisSolid?1:0)+","+(irisComplete?1:0)+","+(world?1:0)
+                +","+(hand?1:0)+","+(far?1:0)+","+(farJitter?1:0)+","+hierarchy+","+motionRasters+","+fgStandalone+","+fgShared);
+    }
     void nativeDisplayReceived(long sequence,long tick,long completedNanos){
         if(!collecting())return;var w=window;
         if(w.stormDisplay.size()<CAPACITY)w.stormDisplay.add(frameId+",received,"+sequence+","+tick+",NaN,false,false,"+(completedNanos==0?Double.NaN:(System.nanoTime()-completedNanos)*1e-6));
@@ -498,7 +503,10 @@ public final class ClientFrameCapture {
                         java.util.stream.Stream.of("frame,event,sequence,logical_tick,sample_age_ticks,buffer_exhausted,paused,completion_observed_to_ingest_ms"),w.stormDisplay.stream()).toList(),StandardOpenOption.CREATE_NEW);
                 Files.write(directory.resolve(name+"-storm-input.csv"),java.util.stream.Stream.concat(
                         java.util.stream.Stream.of("frame,game_tick,owner_thread_capture_ms"),w.stormInputs.stream()).toList(),StandardOpenOption.CREATE_NEW);
-                try(var out=Files.newBufferedWriter(directory.resolve(name+"-camera.csv"),StandardOpenOption.CREATE_NEW)){
+                  Files.write(directory.resolve(name+"-shared-inputs.csv"), java.util.stream.Stream.concat(
+                          java.util.stream.Stream.of("frame,scene_frame,opaque,iris_solid,iris_complete,world,hand,voxy_depth,voxy_jitter,opaque_pyramids,motion_rasters,fg_standalone_exports,fg_shared_exports"),
+                          w.sharedInputs.stream()).toList(),StandardOpenOption.CREATE_NEW);
+                  try(var out=Files.newBufferedWriter(directory.resolve(name+"-camera.csv"),StandardOpenOption.CREATE_NEW)){
                     out.write("frame,scene_frame,x,y,z,yaw_degrees,pitch_degrees,vertical_fov_degrees\n");
                     for(int i=0;i<w.size;i++){out.write(w.frames[i]+","+w.sceneFrames[i]);for(var values:w.camera)out.write(","+values[i]);out.write("\n");}
                 }

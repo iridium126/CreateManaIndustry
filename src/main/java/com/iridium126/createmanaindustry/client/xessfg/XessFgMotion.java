@@ -119,7 +119,7 @@ final class XessFgMotion implements AutoCloseable {
         float[] vertices = new float[12 * FLOATS_PER_POINT];
         float[] coverage;
         int count;
-        boolean complete = true;
+        boolean complete = true, blockAtlas;
 
         Stream(LayerBuffer layer, Matrix4f clipFromVertex, Matrix4f instancePose, Consumer<Vector4f> deformation) {
             this.layer = layer;
@@ -206,11 +206,22 @@ final class XessFgMotion implements AutoCloseable {
                 DlssRuntime.stableProjection(RenderSystem.getProjectionMatrix()).mul(RenderSystem.getModelViewMatrix()), null);
     }
 
+    VertexConsumer sableBlock(VertexConsumer source, Object block, Object version, boolean transparent) {
+        return track(source, new Key(block, version, transparent ? Layer.TRANSLUCENT : Layer.WORLD),
+                DlssRuntime.stableProjection(RenderSystem.getProjectionMatrix()), null, true);
+    }
+
     private VertexConsumer track(VertexConsumer source, Key key, Matrix4f matrices, Consumer<Vector4f> deformation) {
+        return track(source, key, matrices, deformation, false);
+    }
+
+    private VertexConsumer track(VertexConsumer source, Key key, Matrix4f matrices,
+                                 Consumer<Vector4f> deformation, boolean blockAtlas) {
         if (vertices >= MAX_VERTICES) return source;
         var stream = current.computeIfAbsent(key, ignored -> {
             var result = new Stream(layers[key.layer.ordinal()], matrices, null, deformation);
             if (key.layer == Layer.TRANSLUCENT) result.coverage = new float[result.vertices.length];
+            result.blockAtlas = blockAtlas;
             return result;
         });
         return sodium ? SodiumConsumer.wrap(this, source, stream) : new TrackingConsumer(source, stream);
@@ -345,7 +356,16 @@ final class XessFgMotion implements AutoCloseable {
         glVertexArrayVertexBuffer(vao, 0, buffer.vbo, 0, STRIDE);
         int atlas = layer == Layer.TRANSLUCENT ? net.minecraft.client.Minecraft.getInstance().getTextureManager()
                 .getTexture(net.minecraft.resources.ResourceLocation.withDefaultNamespace("textures/atlas/particles.png")).getId() : 0;
-        render(grid, sceneDepth, buffer.count, coordinates, atlas);
+        if (atlas != 0 && com.iridium126.createmanaindustry.CreateManaIndustry.SABLE_ACTIVE) {
+            int blocks = net.minecraft.client.Minecraft.getInstance().getTextureManager()
+                    .getTexture(net.minecraft.client.renderer.texture.TextureAtlas.LOCATION_BLOCKS).getId();
+            try (var textures = new com.iridium126.createmanaindustry.client.gpu.state.GpuTexture2DState(2)) {
+                glBindTextureUnit(2, blocks);
+                glBindSampler(2, 0);
+                render(grid, sceneDepth, buffer.count, coordinates, atlas);
+            }
+        } else render(grid, sceneDepth, buffer.count, coordinates, atlas);
+        com.iridium126.createmanaindustry.client.render.scene.WorldFrameInputs.INSTANCE.rasterizedMotion();
         raster.depthVersion = sharedDepth ? depthVersion : 0;
         raster.meshVersion = buffer.meshVersion;
         raster.sourceDepth = sceneDepth;
@@ -390,7 +410,11 @@ final class XessFgMotion implements AutoCloseable {
         upload.put(now.x).put(now.y).put(now.z).put(now.w);
         upload.put(then.x).put(then.y).put(then.z).put(then.w);
         if (current.coverage == null) upload.put(0).put(0).put(1);
-        else upload.put(current.coverage[index]).put(current.coverage[index + 1]).put(current.coverage[index + 2]);
+        else {
+            float alpha = current.coverage[index + 2];
+            upload.put(current.coverage[index]).put(current.coverage[index + 1])
+                    .put(current.blockAtlas ? -1.0f - alpha : alpha);
+        }
     }
 
     private static void transform(Vector4f result, Stream stream, int index) {

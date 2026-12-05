@@ -70,6 +70,7 @@ class Dxr {
     ComPtr<ID3D12Fence> fence;
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12PipelineState> compute;
+    ComPtr<ID3D12CommandSignature> indirectDispatch;
     ComPtr<ID3D12QueryHeap> timestamps;
     std::map<UINT, Node> chunks;
     std::vector<Resource> scratch;
@@ -219,13 +220,15 @@ class Dxr {
     }
 
     void createKernel() {
-        std::array<D3D12_ROOT_PARAMETER, 4> params{};
+        std::array<D3D12_ROOT_PARAMETER, 5> params{};
         params[0].ParameterType = params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
         params[0].Descriptor.ShaderRegister = 0;
         params[1].Descriptor.ShaderRegister = 1;
         params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
         params[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        params[3].Constants.Num32BitValues = 1;
+        params[3].Constants.Num32BitValues = 2;
+        params[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+        params[4].Descriptor.ShaderRegister = 2;
         D3D12_ROOT_SIGNATURE_DESC signature{};
         signature.NumParameters = static_cast<UINT>(params.size());
         signature.pParameters = params.data();
@@ -238,6 +241,14 @@ class Dxr {
         pipeline.pRootSignature = root.Get();
         pipeline.CS = {IterationRpTraceShader, sizeof(IterationRpTraceShader)};
         check(device->CreateComputePipelineState(&pipeline, IID_PPV_ARGS(&compute)), "Creating IterationRP DXR ray query");
+        D3D12_INDIRECT_ARGUMENT_DESC argument{};
+        argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+        D3D12_COMMAND_SIGNATURE_DESC dispatch{};
+        dispatch.ByteStride = sizeof(D3D12_DISPATCH_ARGUMENTS);
+        dispatch.NumArgumentDescs = 1;
+        dispatch.pArgumentDescs = &argument;
+        check(device->CreateCommandSignature(&dispatch, nullptr, IID_PPV_ARGS(&indirectDispatch)),
+              "Creating IterationRP indirect dispatch");
     }
 
     void wait() {
@@ -308,7 +319,7 @@ public:
         auto& slot = shared.at(index);
         if (compactBlas || slot.count != 0 || count == 0 || count > 64u * 65535u)
             throw std::invalid_argument("Invalid IterationRP shared DXR slot");
-        slot.rays = buffer(UINT64(count) * sizeof(Segment), D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON,
+        slot.rays = buffer(UINT64(count) * sizeof(Segment) + 16, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON,
                 D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_HEAP_FLAG_SHARED);
         slot.hits = buffer(UINT64(count) * sizeof(Hit), D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON,
                 D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_HEAP_FLAG_SHARED);
@@ -341,7 +352,7 @@ public:
         return slot.count != 0 && !chunks.empty() && slot.sequence <= completed;
     }
 
-    void traceShared(UINT index, UINT count, UINT64 token) {
+    void traceShared(UINT index, UINT count, UINT64 token, bool indirect) {
         auto& slot = shared.at(index);
         if (!slotAvailable(index) || count == 0 || count > slot.count || token <= slot.token)
             throw std::invalid_argument("Invalid or unavailable IterationRP shared ray batch");
@@ -353,6 +364,7 @@ public:
         barriers[0].Type = barriers[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         barriers[0].Transition = {slot.rays.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
                 D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};
+        if (indirect) barriers[0].Transition.StateAfter |= D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
         barriers[1].Transition = {slot.hits.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
                 D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS};
         commands->ResourceBarrier(2, barriers);
@@ -360,8 +372,12 @@ public:
         commands->SetComputeRootShaderResourceView(0, tlas->GetGPUVirtualAddress());
         commands->SetComputeRootShaderResourceView(1, slot.rays->GetGPUVirtualAddress());
         commands->SetComputeRootUnorderedAccessView(2, slot.hits->GetGPUVirtualAddress());
+        const UINT64 header = UINT64(slot.count) * sizeof(Segment);
         commands->SetComputeRoot32BitConstant(3, count, 0);
-        commands->Dispatch((count + 63) / 64, 1, 1);
+        commands->SetComputeRoot32BitConstant(3, indirect ? 1 : 0, 1);
+        commands->SetComputeRootShaderResourceView(4, slot.rays->GetGPUVirtualAddress() + (indirect ? header : 0));
+        if (indirect) commands->ExecuteIndirect(indirectDispatch.Get(), 1, slot.rays.Get(), header, nullptr, 0);
+        else commands->Dispatch((count + 63) / 64, 1, 1);
         for (auto& barrier : barriers) std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
         commands->ResourceBarrier(2, barriers);
         check(commands->Close(), "Closing the IterationRP shared ray batch");
@@ -408,6 +424,8 @@ public:
         commands->SetComputeRootShaderResourceView(1, input->GetGPUVirtualAddress());
         commands->SetComputeRootUnorderedAccessView(2, result->GetGPUVirtualAddress());
         commands->SetComputeRoot32BitConstant(3, count, 0);
+        commands->SetComputeRoot32BitConstant(3, 0, 1);
+        commands->SetComputeRootShaderResourceView(4, input->GetGPUVirtualAddress());
         commands->Dispatch((count + 63) / 64, 1, 1);
         commands->EndQuery(timestamps.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 2);
         D3D12_RESOURCE_BARRIER copy{};
@@ -542,11 +560,11 @@ JNIEXPORT jboolean JNICALL JAVA(sharedRaysAvailable)(JNIEnv* env, jclass, jlong 
     } catch (const std::exception& failure) { error(env, failure); return false; }
 }
 
-JNIEXPORT void JNICALL JAVA(traceSharedRays)(JNIEnv* env, jclass, jlong value, jint index, jint count, jlong token) {
+JNIEXPORT void JNICALL JAVA(traceSharedRays)(JNIEnv* env, jclass, jlong value, jint index, jint count, jlong token, jboolean indirect) {
     try {
         if (!value || index < 0 || index >= LIVE_SLOTS || count <= 0 || token <= 0)
             throw std::invalid_argument("Invalid IterationRP DXR submission arguments");
-        reinterpret_cast<Dxr*>(value)->traceShared(index, count, token);
+        reinterpret_cast<Dxr*>(value)->traceShared(index, count, token, indirect);
     } catch (const std::exception& failure) { error(env, failure); }
 }
 

@@ -63,15 +63,6 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
     private boolean allayAnimationRequested;
     public AllayAnimationGpu allayAnimation(){return allayAnimation;}
     private int displayEmitter,displayAnimation,displayPoseStamp;
-    private int displayVisibility;
-    public void displayVisibility(int buffer){displayVisibility=buffer;}
-    public int displayVisibility(){return displayVisibility;}
-    public void bindVisibility(int program){
-        com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1i(program,com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.loc(program,"uRtVisibleGroups"),displayVisibility!=0?1:0);
-        com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.setIntUniform(program,"uRtVisibilityMeasure",
-                displayVisibility!=0&&ClientFrameCapture.INSTANCE.collecting()?1:0);
-        if(displayVisibility!=0)GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,29,displayVisibility);
-    }
     private int displayPool,displayCommands,displayAdd,displayOpaque,displayPermutation,displayGroups;
     private float displayAlpha=-1;
     public void bindAllayAnimation(int program){
@@ -89,7 +80,7 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
     }
     public void displayFrozenInputs(int emitters,int animation,int poseStamp){displayEmitter=emitters;displayAnimation=animation;displayPoseStamp=poseStamp;beginBindings();}
     public int particleDrawEmitterBufferId(){return displayEmitter!=0?displayEmitter:emitterSSBO;}
-    public void clearDisplayResources(){AllayFeatherGpu.INSTANCE.clearDisplay();com.iridium126.createmanaindustry.client.greattrick.sharedfate.SharedFateGpu.INSTANCE.clearDisplay();displayEmitter=displayAnimation=displayPoseStamp=displayVisibility=0;displayPool=displayCommands=displayAdd=displayOpaque=displayPermutation=displayGroups=0;displayAlpha=-1;beginBindings();}
+    public void clearDisplayResources(){AllayFeatherGpu.INSTANCE.clearDisplay();com.iridium126.createmanaindustry.client.greattrick.sharedfate.SharedFateGpu.INSTANCE.clearDisplay();displayEmitter=displayAnimation=displayPoseStamp=0;displayPool=displayCommands=displayAdd=displayOpaque=displayPermutation=displayGroups=0;displayAlpha=-1;beginBindings();}
     public void setDisplayResources(int pool,int commands,int add,int opaque,int permutation,int groups,float alpha){displayPool=pool;displayCommands=commands;displayAdd=add;displayOpaque=opaque;displayPermutation=permutation;displayGroups=groups;displayAlpha=alpha;beginBindings();}
     public int particleDrawBufferId(){return displayPool!=0?displayPool:particleReadBufferId();}
     public int displayPermutation(){return displayPermutation;}
@@ -1170,6 +1161,7 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
 
     /** Upload only changed, adjacent header ranges. */
     public void uploadDirtyEmitters() { this.emitterUploads.upload(this.emitterSSBO); }
+    public boolean hasOrdinaryModelEmitters(){return emitterUploads!=null&&emitterUploads.hasOrdinaryModels();}
     long emitterRevision(){return emitterUploads.revision();}
     long uploadedEmitterBytes(){return emitterUploads.uploadedBytes();}
 

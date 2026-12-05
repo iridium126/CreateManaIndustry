@@ -1,6 +1,7 @@
 package com.iridium126.createmanaindustry.mixin.render;
 
 import com.iridium126.createmanaindustry.client.dlss.DlssRuntime;
+import com.iridium126.createmanaindustry.client.dlss.RtxFrame;
 import com.iridium126.createmanaindustry.client.xessfg.XessFgRuntime;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -22,11 +23,24 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class XessFgWorldMixin {
     @Shadow private boolean renderHand;
 
+    @Inject(method = "render", at = @At("HEAD"))
+    private void cmi$beginWorldFrame(DeltaTracker delta, boolean renderLevel, CallbackInfo ci) {
+        var target = Minecraft.getInstance().getMainRenderTarget();
+        RtxFrame.begin(target.width, target.height);
+    }
+
     @WrapOperation(method = "render", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/renderer/GameRenderer;renderLevel(Lnet/minecraft/client/DeltaTracker;)V"))
     private void cmi$renderDlssScene(GameRenderer game, DeltaTracker delta, Operation<Void> original) {
-        if (DlssRuntime.requested()) DlssRuntime.renderWorld(Minecraft.getInstance(), () -> original.call(game, delta));
-        else original.call(game, delta);
+        boolean rendered = false;
+        try {
+            if (DlssRuntime.requested()) DlssRuntime.renderWorld(Minecraft.getInstance(), () -> original.call(game, delta));
+            else original.call(game, delta);
+            rendered = !RtxFrame.discarded();
+        } finally {
+            if (com.iridium126.createmanaindustry.CreateManaIndustry.SABLE_ACTIVE)
+                com.iridium126.createmanaindustry.client.xessfg.SableMotion.finish(rendered);
+        }
     }
 
     @WrapOperation(method = {"renderLevel", "renderItemInHand"}, at = @At(value = "INVOKE",
@@ -63,6 +77,6 @@ abstract class XessFgWorldMixin {
     @Inject(method = "render", at = @At(value = "INVOKE",
             target = "Lcom/mojang/blaze3d/systems/RenderSystem;clear(IZ)V", ordinal = 0))
     private void cmi$hudless(DeltaTracker delta, boolean renderLevel, CallbackInfo ci) {
-        XessFgRuntime.hudless(Minecraft.getInstance().getMainRenderTarget());
+        if (!RtxFrame.discarded()) XessFgRuntime.hudless(Minecraft.getInstance().getMainRenderTarget());
     }
 }

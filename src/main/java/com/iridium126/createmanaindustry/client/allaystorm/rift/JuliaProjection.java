@@ -69,7 +69,11 @@ public final class JuliaProjection {
             com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.current4f(GL20.glGetUniformLocation(program,"Shape"),rift.x,rift.y,rift.z,(float)shape.scale(frame.radius(),frame.y(),snapshot.planeY(),rift.w));
             var style=JuliaShape.projection(Math.sqrt((double)rift.x*rift.x+(double)rift.y*rift.y+(double)rift.z*rift.z));
             com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.current2f(GL20.glGetUniformLocation(program,"ProjectionStyle"),style.weak(),style.gain());
-            GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP,0,258,shape.segments.length/4);
+            try (var textures = new com.iridium126.createmanaindustry.client.gpu.state.GpuTexture2DState(1, 2, 3)) {
+                boolean occlusion = RiftVisibility.prepareProjection(program, projection, width, height);
+                RiftVisibility.raster(() -> GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP,0,258,shape.segments.length/4),
+                        occlusion);
+            }
             published=RiftRenderFrame.current();
         } finally {
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER,oldFbo);GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER,oldRead);GL11.glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);

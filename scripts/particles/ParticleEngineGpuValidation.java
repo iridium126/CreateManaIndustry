@@ -182,6 +182,7 @@ public final class ParticleEngineGpuValidation {
             check(frame.alpha()==1&&Math.abs(frame.timeSec()-1.025f)<1e-6,"missing history uses matching current pose clock");
             var commands=read(frame.commands(),ParticleBuffers.INDIRECT_UINTS*4);check(commands.getInt(ParticleBuffers.IDX_CNT_ADD*4)==1,"display additive list");check(commands.getInt(ParticleBuffers.IDX_CNT_ALPHA*4)==1,"display alpha list");check(commands.getInt(ParticleBuffers.IDX_CNT_MODELOP*4)==2,"display MODEL list");
             check(read(frame.permutation(),(gpu.metaSlotIndex()+1)*8).getInt(gpu.metaSlotIndex()*8)==2,"display permutation metadata");check(read(gpu.particleReadBufferId(),rows.capacity()).equals(rows),"publication preserves simulation bytes");
+            deferredStormPublication(display,gpu,shaders,publication,camera,matrix);
             int playback=buffer(bytes(64).putFloat(0,-.5f).putFloat(16,.25f).putFloat(32,.5f).putInt(44,7));
             int playbackTexture=GL45.glCreateTextures(GL31.GL_TEXTURE_BUFFER);
             try{
@@ -201,6 +202,41 @@ public final class ParticleEngineGpuValidation {
             try{gpu.bindAllayAnimation(animationProbe);int old=GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);GL13.glActiveTexture(GL13.GL_TEXTURE0+SAMPLER_ANIMATION_DRAW);int texture=GL11.glGetInteger(GL31.GL_TEXTURE_BINDING_BUFFER);GL13.glActiveTexture(old);int frozenAnimation=GL45.glGetTextureLevelParameteri(texture,0,GL31.GL_TEXTURE_BUFFER_DATA_STORE_BINDING);check(frozenAnimation!=0&&frozenAnimation!=gpu.allayAnimation().buffer(gpu.allayAnimation().readBank()),"display owns candidate pose records");}finally{GL20.glDeleteProgram(animationProbe);}
             gpu.clearDisplayResources();cases.add(Map.of("case","display complete publication","passed",true));
         }finally{shaders.delete();gpu.free();}
+    }
+    static void deferredStormPublication(ModelRenderPublication display,ParticleBuffers gpu,ParticlePrograms shaders,
+            com.iridium126.createmanaindustry.client.gpu.frame.GpuFrameCoordinator.Publication publication,
+            net.minecraft.client.Camera camera,org.joml.Matrix4f projection)throws Exception{
+        var storm=com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE;
+        var active=storm.getClass().getDeclaredField("stormActive");active.setAccessible(true);
+        boolean wasActive=active.getBoolean(storm);
+        int foreignFeathers=buffer(bytes(128).putInt(11*4,77));
+        int foreignParameters=buffer(bytes(DisplayParameters.BYTES));
+        var state=new com.iridium126.createmanaindustry.client.gpu.state.GpuComputeState(false,true);
+        try{
+            active.setBoolean(storm,true);
+            GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER,DisplayParameters.BINDING,foreignParameters);
+            bind(20,foreignFeathers);
+            state.capture();
+            ModelRenderPublication.Frame frame;
+            try{frame=display.prepare(gpu,shaders,publication,null,.5f,1,camera,new org.joml.Matrix4f(),projection);}
+            finally{state.restore();}
+            check(read(frame.commands(),ParticleBuffers.INDIRECT_UINTS*4).getInt(ParticleBuffers.IDX_CNT_MODELOP*4)==0,
+                    "active storm defers the resident draw list until the main pass");
+            display.prepareMain(null,projection);
+            var commands=read(frame.commands(),ParticleBuffers.INDIRECT_UINTS*4);
+            check(commands.getInt(ParticleBuffers.IDX_CNT_MODELOP*4)==2,"deferred storm model draw count");
+            var sorted=read(frame.permutation(),(gpu.metaSlotIndex()+1)*8);
+            check(sorted.getInt(gpu.metaSlotIndex()*8)==2,"deferred main pass publishes the model draw list metadata");
+            check(Set.of(sorted.getInt(4)>>>2,sorted.getInt(12)>>>2).equals(Set.of(2,3)),"deferred storm permutation contains both members");
+            check(read(foreignFeathers,128).getInt(11*4)==77,"deferred main pass leaves foreign feather storage alone");
+            check(GL30.glGetIntegeri(GL31.GL_UNIFORM_BUFFER_BINDING,DisplayParameters.BINDING)==foreignParameters
+                    &&GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,20)==foreignFeathers,
+                    "deferred main pass restores foreign world bindings");
+            check(GL11.glGetError()==0,"deferred main pass has no GL error");
+        }finally{
+            active.setBoolean(storm,wasActive);
+            GL15.glDeleteBuffers(foreignFeathers);GL15.glDeleteBuffers(foreignParameters);
+        }
     }
     static void modelEmission(List<Object> cases)throws Exception{
         var gpu=new ParticleBuffers();
@@ -913,17 +949,19 @@ public final class ParticleEngineGpuValidation {
     public static void main(String[] args)throws Exception{
         Path out=Path.of(ParticleFixtureOptions.parse(args).getOrDefault("output","build/particle-engine/verify"));Files.createDirectories(out);var result=new LinkedHashMap<String,Object>();var cases=new ArrayList<Object>();result.put("passed",false);
         var options=Arrays.asList(args);
+        boolean publicationOnly=options.contains("--display-publication-only");
+        boolean modelDisplay=publicationOnly||options.contains("--model-display-only");
         check(GLFW.glfwInit(),"GLFW");GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE,0);GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR,4);GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR,6);
-        if(options.contains("--model-display-only")){
+        if(modelDisplay){
             GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_PROFILE,GLFW.GLFW_OPENGL_CORE_PROFILE);
             GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_FORWARD_COMPAT,GLFW.GLFW_TRUE);
         }
         long window=GLFW.glfwCreateWindow(32,32,"particle engine driver checks",0,0);check(window!=0,"GL context");GLFW.glfwMakeContextCurrent(window);GL.createCapabilities();
         try{
-            if(options.contains("--model-display-only")){
+            if(modelDisplay){
                 com.mojang.blaze3d.systems.RenderSystem.initRenderThread();
                 System.out.println(GL11.glGetString(GL11.GL_RENDERER)+" / "+GL11.glGetString(GL11.GL_VERSION));
-                modelEmission(cases);
+                if(!publicationOnly)modelEmission(cases);
                 displayPublication(cases);
             }else{
             compactPoses(cases);

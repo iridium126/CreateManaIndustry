@@ -15,7 +15,7 @@ import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.system.MemoryStack;
 
-/** Render-thread owner of the optional plume pass and its depth snapshot. */
+/** Render-thread owner of the optional plume pass and its scene depth input. */
 public final class AmethystThrusterPlumes implements AutoCloseable {
     private final AmethystPlumeBatch batch = new AmethystPlumeBatch();
     private final Matrix4f viewProjection = new Matrix4f();
@@ -32,8 +32,8 @@ public final class AmethystThrusterPlumes implements AutoCloseable {
         ClientLevel level = mc.level;
         if (level == null || !GpuCapabilities.current().openGl45()) return;
         var target = mc.getMainRenderTarget();
-        if (target.viewWidth != target.width || target.viewHeight != target.height
-                || target.getDepthTextureId() <= 0) return;
+        int sceneDepth = target.getDepthTextureId();
+        if (target.viewWidth != target.width || target.viewHeight != target.height || sceneDepth <= 0) return;
 
         batch.clear();
         viewProjection.set(event.getProjectionMatrix()).mul(event.getModelViewMatrix());
@@ -59,7 +59,6 @@ public final class AmethystThrusterPlumes implements AutoCloseable {
                 if (gpu == null) {
                     gpu = new AmethystPlumeGpu(GpuShaderResources.loader(CreateManaIndustry.MODID, "shaders/amethystthruster/"));
                 }
-                if (!gpu.copySceneDepth(target.frameBufferId, target.getDepthTextureId(), target.width, target.height)) return;
                 gpu.upload(batch.write(stack.mallocFloat(count * AmethystPlumeGpu.WORDS_PER_PLUME), steps, sparks), count);
                 target.bindWrite(true);
                 RenderSystem.disableDepthTest();
@@ -69,7 +68,9 @@ public final class AmethystThrusterPlumes implements AutoCloseable {
                 RenderSystem.colorMask(true, true, true, true);
                 GL11.glDisable(GL11.GL_SCISSOR_TEST);
                 GL20.glBlendEquationSeparate(GL14.GL_FUNC_ADD, GL14.GL_FUNC_ADD);
-                gpu.draw(viewProjection, elapsed(level, partial), count);
+                // This pass only writes color. Publish the completed depth attachment for sampling.
+                org.lwjgl.opengl.GL45.glTextureBarrier();
+                gpu.draw(viewProjection, elapsed(level, partial), count, sceneDepth);
             }
         } catch (RuntimeException | LinkageError failure) {
             close();

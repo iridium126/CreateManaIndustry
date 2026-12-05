@@ -10,7 +10,14 @@ uniform float uNear, uMiddle, uFar;
 uniform vec3 uCenter;
 uniform vec4 uFrustum[6];
 #pragma cmi_include chunks/allay_storm.glsl
+#pragma cmi_include chunks/scene_depth_culling.glsl
+uniform mat4 cmiLodView;
+shared bool cmiGroupHidden;
 void main(){
+    if (gl_LocalInvocationIndex == 0u)
+        cmiGroupHidden = cmiDepthCull && cmiDepthHidden((cmiLodView * vec4(uCenter,1.0)).xyz, 1.2 * uRadius + 16.0);
+    barrier();
+    if (cmiGroupHidden) return;
     uint id=gl_GlobalInvocationID.x;
     if(id>=uCount || ((dead[id>>5u]|covered[id>>5u])&(1u<<(id&31u)))!=0u)return;
     precise float seed=cmiStormMemberSeed(uSeed,id);
@@ -21,6 +28,7 @@ void main(){
     // .3 centre offset + sqrt(2)*.3 corner reach < .75, including camera roll.
     float bound=distance<uMiddle?.65:.75;
     for(int plane=0;plane<6;plane++)if(dot(uFrustum[plane].xyz,position)+uFrustum[plane].w < -bound)return;
+    if(cmiDepthCull && cmiDepthHidden((cmiLodView * vec4(position,1.0)).xyz,bound))return;
     records[id*2u]=vec4(position,.3);
     records[id*2u+1u]=vec4(velocity,seed);
     bool body=distance<uMiddle;

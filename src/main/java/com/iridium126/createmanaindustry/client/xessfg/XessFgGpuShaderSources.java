@@ -100,6 +100,25 @@ public final class XessFgGpuShaderSources {
         return decoratedVertex == null || decoratedFragment == null ? null : new Pair(decoratedVertex, decoratedFragment);
     }
 
+    public static String sable(String fragment) {
+        if (fragment == null || fragment.contains("cmiSableEnabled")) return fragment;
+        String outputs = Grid.FRAGMENT.replace("in vec4 cmiFgPriorClip;", "vec4 cmiFgPriorClip;")
+                .replace("in float cmiFgMatched;", "float cmiFgMatched;");
+        return wrap(fragment, EXTENSIONS + ATOMICS, Grid.GRID + outputs + """
+                uniform int cmiSableEnabled;
+                uniform mat4 cmiSableToPrevious;
+                """, """
+                cmiFgStockMain();
+                if (cmiSableEnabled != 0 && cmiFgFrame.x != 0u) {
+                    vec2 scene = (gl_FragCoord.xy - cmiFgSource.zw) / cmiFgSource.xy;
+                    vec4 clip = vec4(scene * 2.0 - 1.0, gl_FragCoord.z * 2.0 - 1.0, 1.0);
+                    cmiFgPriorClip = cmiSableToPrevious * clip;
+                    cmiFgMatched = 1.0;
+                    cmiFgPublish(1.0, cmiSableEnabled == 2, true);
+                }
+                """);
+    }
+
     /** Position before deformation comes from Iris's transformed Sodium vertex input. */
     public static Pair terrain(XessFgPack pack, String vertex, String fragment, boolean translucent, boolean throughGeometry) {
         if (!vertex.contains("getVertexPosition") || !vertex.contains("iris_ProjectionMatrix")

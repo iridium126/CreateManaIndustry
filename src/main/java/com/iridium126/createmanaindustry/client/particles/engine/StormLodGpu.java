@@ -92,7 +92,23 @@ public final class StormLodGpu implements AutoCloseable {
         Vector4f plane=new Vector4f();
         for(int i=0;i<6;i++){vp.frustumPlane(i,plane);planes[i*4]=plane.x;planes[i*4+1]=plane.y;planes[i*4+2]=plane.z;planes[i*4+3]=plane.w;}
         GL20.glUniform4fv(loc(program,"uFrustum"),planes);
-        com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.dispatchCompute(Math.max(1,((int)sample.count()+63)/64),1,1);
+        var inputs = com.iridium126.createmanaindustry.client.render.scene.WorldFrameInputs.INSTANCE;
+        var depth = inputs.opaque();
+        var pyramid = com.iridium126.createmanaindustry.client.render.scene.SceneDepthPyramid.INSTANCE;
+        int depthTexture = pyramid.build(depth, projection);
+        setIntUniform(program,"cmiDepthCull",depthTexture == 0 ? 0 : 1);
+        try (var textures = depthTexture == 0 ? null : new GpuTexture2DState(4)) {
+            if (depthTexture != 0) {
+                GL45.glBindTextureUnit(4, depthTexture);
+                GL33.glBindSampler(4, pyramid.sampler());
+                setIntUniform(program,"cmiOpaqueDepth",4);
+                GL41.glProgramUniform2i(program,loc(program,"cmiDepthExtent"),depth.width(),depth.height());
+                setMat4Uniform(program,"cmiCullProjection",projection);
+                setMat4Uniform(program,"cmiLodView",view);
+            }
+            com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.dispatchCompute(
+                    Math.max(1,((int)sample.count()+63)/64),1,1);
+        }
         com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT|GL42.GL_COMMAND_BARRIER_BIT|GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
         candidateActive=true;
     }
