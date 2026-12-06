@@ -44,6 +44,8 @@ allprojects {
                 classpath=files(layout.buildDirectory.dir('particle-gpu'))+sourceSets.main.runtimeClasspath+configurations.compileClasspath+kotlin
                 mainClass=entry
                 if(entry=='ModelMaterialGpuValidation'){
+                    if(project.hasProperty('modelNativeShadowRaster')) args '--shadow-raster'
+                    if(project.hasProperty('modelInheritedShadowRaster')) systemProperty 'cmi.shadow.inheritRaster',true
                     def services=layout.buildDirectory.dir('particle-offscreen-platform')
                     classpath=files(services)+classpath.filter{!it.name.startsWith('glsl-transformer-')}+files(services.map{it.file('jcpp-1.4.14.jar')},services.map{it.file('glsl-transformer-3.0.0-pre3.jar')})
                     doFirst{
