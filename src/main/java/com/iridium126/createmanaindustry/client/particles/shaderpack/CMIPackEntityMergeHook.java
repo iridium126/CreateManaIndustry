@@ -248,7 +248,7 @@ public final class CMIPackEntityMergeHook {
             // The enclosing compute snapshot already restores the shadow pass resource bindings.
             if(shadowComputeState==null){shadowComputeState=new GpuComputeState();shadowDrawState=new PackageRenderState(false);}
             shadowComputeState.capture();
-            try(var modelState=new ModelRenderState()) {
+            try(var modelState=new ModelRenderState();var targetState=new ModelShadowRasterState()) {
             shadowDrawState.capture();
             try{
                 // First-use shader construction belongs inside the same boundary as drawing.
@@ -272,8 +272,9 @@ public final class CMIPackEntityMergeHook {
                 gpu.bindMergedTbos(ShaderPackProgramCompiler.MERGED_SAMPLER_UNIT_BASE,gpu.particleDrawBufferId(),MODEL_SHADOW.instances());gpu.bindVao();GpuBindings.bind(GL40.GL_DRAW_INDIRECT_BUFFER,MODEL_SHADOW.commands());
                 ShaderInstance shader=COMPILER.shadowShader();boolean applied=false;
                 try(var textures=com.iridium126.createmanaindustry.client.gpu.state.GpuTexture2DState.withSamplerRange(net.irisshaders.iris.gl.IrisRenderSystem::bindSamplerToUnit,net.irisshaders.iris.gl.sampler.SamplerLimits.get().getMaxTextureUnits(),0,1,2,COMPILER.shadowGtextureUnit())){
-                    try{bindAtlas(COMPILER.shadowGtextureUnit());applied=true;GpuPrograms.applyExternal(shader);uploadShadowUniforms(shader.getId());setInt(shader.getId(),"cmi_ShadowPass",1);
-                    RenderSystem.enableDepthTest();RenderSystem.disableBlend();RenderSystem.depthMask(true);RenderSystem.enableCull();bindAtlas(COMPILER.shadowGtextureUnit());
+                    try{bindAtlas(COMPILER.shadowGtextureUnit());applied=true;GpuPrograms.applyExternal(shader);uploadShadowUniforms(shader.getId(),camera);setInt(shader.getId(),"cmi_ShadowPass",1);
+                    targetState.begin(ShadowRenderer.RESOLUTION);
+                    RenderSystem.disableBlend();bindAtlas(COMPILER.shadowGtextureUnit());
                     uploadSegmentMode(shader.getId(),0);gpu.drawModelCutout();uploadSegmentMode(shader.getId(),2);COMPILER.entityContext().upload(shader.getId(),true);gpu.drawModelCarrier();uploadSegmentMode(shader.getId(),0);COMPILER.entityContext().upload(shader.getId(),false);gpu.drawModelGhost();
                     }finally{if(applied)GpuPrograms.clearExternal(shader);}
                 }
@@ -300,13 +301,13 @@ public final class CMIPackEntityMergeHook {
      * per-section offsets). So cmi_CameraPos here feeds exactly what the gbuffer
      * path feeds, and our vertex main needs no shadow variant at all.
      */
-    private static void uploadShadowUniforms(int progId) {
+    private static void uploadShadowUniforms(int progId,Camera camera) {
         setInt(progId,"cmi_FeatherPass",0);setInt(progId,"cmi_LodPass",0);
         Matrix4f projection = shadowProjectionUpload.set(ShadowRenderer.PROJECTION);
         Matrix4f modelView = shadowViewUpload.set(ShadowRenderer.MODELVIEW);
         uploadIrisMatrices(progId, projection, modelView);
         uploadNeutralEntityUniforms(progId);
-        var camPos = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+        var camPos = camera.getPosition();
         setFloat3(progId, "cmi_CameraPos", (float) camPos.x, (float) camPos.y, (float) camPos.z);
         setFloat(progId, "cmi_FadeDist", (float) ClientConfig.particleFadeDistance);
         // the shared simulation clock — without it the wave-claim window test
