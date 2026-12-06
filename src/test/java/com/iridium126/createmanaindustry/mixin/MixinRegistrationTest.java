@@ -112,6 +112,23 @@ class MixinRegistrationTest {
         assertFalse(MixinGroups.BIOTECH.enabled(false, server, mods("2.0.1", "create")));
     }
 
+    @Test
+    void modelShadowFrustumAccessorsLoadWithIrisAndGpuPackagesOff() {
+        var off = new Settings(false, false, HexJitMode.OFF);
+        var irisOnly = mods("99.0", "iris");
+        var noIris = mods("99.0");
+        for (String name : List.of("PackageAdvancedFrustumAccessor", "PackageBoxFrustumAccessor",
+                "PackageSafeFrustumAccessor", "PackageBoxCullerAccessor")) {
+            var group = MixinGroups.of(MixinGroups.ROOT + "iris." + name);
+            assertTrue(group.enabled(true, off, irisOnly), name);
+            assertFalse(group.enabled(false, off, irisOnly), name);
+            assertFalse(group.enabled(true, off, noIris), name);
+        }
+
+        var packageShadow = MixinGroups.of(MixinGroups.ROOT + "iris.PackageShadowRenderMixin");
+        assertFalse(packageShadow.enabled(true, off, mods("99.0", "iris", "create")));
+    }
+
     private static Function<String, IModFileInfo> mods(String version, String... ids) {
         var present = Set.of(ids);
         return id -> present.contains(id) ? modFile(id, version) : null;
