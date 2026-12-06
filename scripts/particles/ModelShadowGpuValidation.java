@@ -1,3 +1,5 @@
+import com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants;
+import com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms;
 import com.iridium126.createmanaindustry.client.gpu.state.GpuComputeState;
 import java.nio.*;
 import java.nio.file.*;
@@ -201,8 +203,17 @@ public class ModelShadowGpuValidation {
         int[] buffers={buffer(geometry),buffer(particle),buffer(headers(2,.3f,false,false)),buffer(bytes(16).putInt(8,1)),buffer(bytes(16))};
         int[] formats={GL30.GL_RGBA32F,GL30.GL_RGBA32F,GL30.GL_RGBA32F,GL30.GL_RG32UI};int[] textures=new int[4];
         try{
-            GL20.glUseProgram(program);String[] names={"cmi_Geo","cmi_Pool","cmi_Emitters","cmi_Sorted"};
-            for(int i=0;i<4;i++){textures[i]=GL11.glGenTextures();GL13.glActiveTexture(GL13.GL_TEXTURE0+10+i);GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER,textures[i]);GL31.glTexBuffer(GL31.GL_TEXTURE_BUFFER,formats[i],buffers[i]);GL20.glUniform1i(GL20.glGetUniformLocation(program,names[i]),10+i);}
+            GL20.glUseProgram(program);
+            String[] names={"cmi_Geo","cmi_Pool","cmi_Emitters","cmi_Sorted"};
+            int[] units={GpuResourceConstants.SAMPLER_MERGED_GEOMETRY, GpuResourceConstants.SAMPLER_MERGED_PARTICLES,
+                    GpuResourceConstants.SAMPLER_MERGED_EMITTERS, GpuResourceConstants.SAMPLER_MERGED_PERMUTATION};
+            for(int i=0;i<units.length;i++){
+                textures[i]=GL11.glGenTextures();
+                GL13.glActiveTexture(GL13.GL_TEXTURE0+units[i]);
+                GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER,textures[i]);
+                GL31.glTexBuffer(GL31.GL_TEXTURE_BUFFER,formats[i],buffers[i]);
+                GL20.glUniform1i(GL20.glGetUniformLocation(program,names[i]),units[i]);
+            }
             GL20.glUniform1i(GL20.glGetUniformLocation(program,"cmi_MetaSlot"),1);GL20.glUniform1f(GL20.glGetUniformLocation(program,"cmi_FadeDist"),10);
             GL30.glBindBufferBase(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,0,buffers[4]);
             int anchorAttribute = com.iridium126.createmanaindustry.client.particles.engine.BurnerAllayGpu.INSTANCE_ATTRIBUTE;
@@ -269,9 +280,16 @@ public class ModelShadowGpuValidation {
                 star.rebuild(snapshots);star.prepare(1);star.commit();
                 if(attackKind==1){com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.keys();for(int frame=0;!star.domeReady()&&frame<128;frame++){star.prepare(2+frame);star.commit();}check(star.domeReady(),"Dome shadow resource did not publish");}
                 if(attackKind==1){star.prepare(1000);star.bind(program,true);int state=GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,28);GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,state);GL15.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER,(com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.DOME_POSE+12287*2)*4L,bytes(8).putInt(0,0x8000bfff).putInt(4,0x8c00b333));star.commit();}
-                star.bindTexture(14);star.bindPose(program);
+                check(star.committedBuffer() != 0, "Attack data was not published for kind="+attackKind);
+                int starfallUnit=GpuResourceConstants.SAMPLER_MERGED_STARFALL;
+                star.bindTexture(starfallUnit);
+                star.bindPose(program);
                 particle.putFloat(12,attackKind==1?12288:1).putFloat(20,-6).putFloat(28,attackKind==3?-1.5f:attackKind==2||attackKind==1?-4:0).putFloat(52,20);put(buffers[1],particle);put(buffers[2],headers(2,.3f,false,true));
-                GL20.glUseProgram(program);GL20.glUniform1i(GL20.glGetUniformLocation(program,"uStarfallEnabled"),1);GL20.glUniform1i(GL20.glGetUniformLocation(program,"cmi_Starfall"),14);GL20.glUniform1i(GL20.glGetUniformLocation(program,"cmi_DomePose"),15);GL20.glUniform1f(GL20.glGetUniformLocation(program,"uTimeSec"),12);GL20.glUniform1i(GL20.glGetUniformLocation(program,"cmi_ShadowPass"),1);
+                GL20.glUseProgram(program);
+                GpuUniforms.setIntUniform(program,"uStarfallEnabled",1);
+                GpuUniforms.sampler(program,"cmi_Starfall",starfallUnit);
+                GL20.glUniform1f(GL20.glGetUniformLocation(program,"uTimeSec"),12);
+                GL20.glUniform1i(GL20.glGetUniformLocation(program,"cmi_ShadowPass"),1);
                 GL11.glEnable(GL30.GL_RASTERIZER_DISCARD);GL30.glBeginTransformFeedback(GL11.GL_POINTS);GL31.glDrawArraysInstanced(GL11.GL_POINTS,0,1,1);GL30.glEndTransformFeedback();GL11.glDisable(GL30.GL_RASTERIZER_DISCARD);var merged=read(buffers[4],16);
                 if(attackKind>=3){
                     for(float[] v:new float[][]{{0,0,0},{.001f,-6,-.001f},{-6,6,.06f},{6,-6,-.06f}}){
@@ -286,7 +304,7 @@ public class ModelShadowGpuValidation {
                     float[] identity=new org.joml.Matrix4f().get(new float[16]);GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(nativeProgram,"ModelViewMat"),false,identity);GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(nativeProgram,"ProjMat"),false,identity);GL20.glUniform1f(GL20.glGetUniformLocation(nativeProgram,"uTimeSec"),12);GL20.glUniform1f(GL20.glGetUniformLocation(nativeProgram,"uFadeDist"),1000);
                     GL11.glEnable(GL30.GL_RASTERIZER_DISCARD);GL30.glBeginTransformFeedback(GL11.GL_POINTS);GL31.glDrawArraysInstanced(GL11.GL_POINTS,0,1,1);GL30.glEndTransformFeedback();GL11.glDisable(GL30.GL_RASTERIZER_DISCARD);var nativePose=read(buffers[4],16);
                     for(int component=0;component<4;component++)check(Math.abs(merged.getFloat(component*4)-nativePose.getFloat(component*4))<.0001,"attack native/Iris pose mismatch kind="+attackKind);
-                    // The shared animation TBO replaces the Dome view on the same reserved unit.
+                    // The animation buffer overrides the procedural pose when its record is valid.
                     try(var animation=new com.iridium126.createmanaindustry.client.particles.engine.AllayAnimationGpu()){
                         animation.ensure(1);var pose=bytes(64);
                         pose.putInt(0,0x80008000).putInt(4,0x6000a000).putInt(8,0x40008000).putInt(12,0xc000a000);
@@ -298,12 +316,17 @@ public class ModelShadowGpuValidation {
                         GL11.glEnable(GL30.GL_RASTERIZER_DISCARD);GL30.glBeginTransformFeedback(GL11.GL_POINTS);GL31.glDrawArraysInstanced(GL11.GL_POINTS,0,1,1);GL30.glEndTransformFeedback();GL11.glDisable(GL30.GL_RASTERIZER_DISCARD);var nativeAnimated=read(buffers[4],16);
                         double changed=0;for(int component=0;component<4;component++){check(Math.abs(mergedAnimated.getFloat(component*4)-nativeAnimated.getFloat(component*4))<.0001,"Animated native/Iris pose mismatch kind="+attackKind);changed+=Math.abs(nativeAnimated.getFloat(component*4)-nativePose.getFloat(component*4));}
                         check(changed>.001,"MODEL rendering ignored committed animation state");
-                    }finally{GL41.glProgramUniform1i(program,GL20.glGetUniformLocation(program,"uAllayAnimationEnabled"),0);GL41.glProgramUniform1i(nativeProgram,GL20.glGetUniformLocation(nativeProgram,"uAllayAnimationEnabled"),0);particle.putFloat(48,1);put(buffers[1],particle);put(buffers[3],bytes(16).putInt(8,1));}
-                }finally{com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.clearUniformProgram(nativeProgram);GL20.glDeleteProgram(nativeProgram);}
+                    }finally{
+                        GpuUniforms.setIntUniform(program,"uAllayAnimationEnabled",0);
+                        particle.putFloat(48,1);
+                        put(buffers[1],particle);
+                        put(buffers[3],bytes(16).putInt(8,1));
+                    }
+                }finally{GpuUniforms.clearUniformProgram(nativeProgram);GL20.glDeleteProgram(nativeProgram);}
             }
             // Resource/source rebuild must produce both overlay variants with the same shadow flag.
             int overlayProgram=vertexProgram(injector.patch(pack,(String)build.invoke(compiler,true),"MODEL overlay validation"));GL20.glDeleteProgram(overlayProgram);
-        }finally{GL20.glUseProgram(0);for(int id:buffers)GL15.glDeleteBuffers(id);for(int id:textures)com.iridium126.createmanaindustry.client.gpu.state.GpuObjectNames.deleteTexture(id);com.iridium126.createmanaindustry.client.gpu.state.GpuObjectNames.deleteVertexArray(vao);GL20.glDeleteProgram(program);}
+        }finally{GL20.glUseProgram(0);for(int id:buffers)GL15.glDeleteBuffers(id);for(int id:textures)com.iridium126.createmanaindustry.client.gpu.state.GpuObjectNames.deleteTexture(id);com.iridium126.createmanaindustry.client.gpu.state.GpuObjectNames.deleteVertexArray(vao);GpuUniforms.clearUniformProgram(program);GL20.glDeleteProgram(program);}
     }
     static double percentile(double[] input,double q){var copy=input.clone();Arrays.sort(copy);return copy[(int)Math.ceil(copy.length*q)-1];}
     static void benchmark()throws Exception {

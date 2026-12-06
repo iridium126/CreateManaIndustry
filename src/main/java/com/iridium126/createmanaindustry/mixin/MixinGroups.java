@@ -78,11 +78,8 @@ enum MixinGroups {
             Map.entry("packages.PackageNozzleMixin", PACKAGE_CLIENT),
             Map.entry("render.PackageCameraFrustumAccessor", PACKAGE_CLIENT),
             Map.entry("particles.PackageLightChunkMixin", PACKAGE_CLIENT),
+            // The shadow frustum accessors stay in IRIS because MODEL particles also use them.
             Map.entry("iris.PackageMainRenderMixin", PACKAGE_IRIS),
-            Map.entry("iris.PackageAdvancedFrustumAccessor", PACKAGE_IRIS),
-            Map.entry("iris.PackageBoxFrustumAccessor", PACKAGE_IRIS),
-            Map.entry("iris.PackageSafeFrustumAccessor", PACKAGE_IRIS),
-            Map.entry("iris.PackageBoxCullerAccessor", PACKAGE_IRIS),
             Map.entry("iris.PackageShadowRenderMixin", PACKAGE_IRIS),
             Map.entry("iris.HexShadowRenderMixin", IRIS_HEX),
             Map.entry("iris.FeatherLeafPipelineMixin", FEATHER_SHADOWS),

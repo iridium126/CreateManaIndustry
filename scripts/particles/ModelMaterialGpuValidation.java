@@ -6,6 +6,7 @@ import com.iridium126.createmanaindustry.client.particles.engine.AllayModelGeome
 import com.iridium126.createmanaindustry.client.particles.engine.ModelShadowGpu;
 import com.iridium126.createmanaindustry.client.particles.engine.ParticleBuffers;
 import com.iridium126.createmanaindustry.client.packages.render.PackageDrawCulling;
+import com.iridium126.createmanaindustry.client.packages.render.PackageRenderState;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderCompiler;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuPrograms;
 import com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants;
@@ -930,31 +931,54 @@ public final class ModelMaterialGpuValidation {
         GL41.glProgramUniform1f(program,GL20.glGetUniformLocation(program,"alphaTestRef"),.1f);
         gpu.bindMergedTbos(base,gpu.particleDrawBufferId(),shadow.instances());gpu.bindVao();
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER,shadow.commands());GL20.glUseProgram(program);
-        for(int source:new int[]{atlas,emptyAtlas}){
-            GL11.glDepthMask(true);GL45.glClearNamedFramebufferfv(target,GL11.GL_DEPTH,0,new float[]{1});
-            GL45.glBindTextureUnit(0,source);
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER,oldTarget);
-            GL11.glViewport(1,2,16,16);
-            GL11.glDepthFunc(GL11.GL_GREATER);
-            GL11.glScissor(0,0,1,1);GL11.glEnable(GL11.GL_SCISSOR_TEST);
-            try(var state=(AutoCloseable)raster.newInstance()){
-                // ExtendedShader.apply() binds the pack's shadow framebuffer.
-                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER,target);
-                if(Boolean.getBoolean("cmi.shadow.inheritRaster")){
-                    GL11.glEnable(GL11.GL_DEPTH_TEST);GL11.glDepthMask(true);GL11.glEnable(GL11.GL_CULL_FACE);
-                }else begin.invoke(state,size);
-                gpu.drawModelCutout();gpu.drawModelGhost();
+        var drawState=new PackageRenderState(false);
+        int previousCullMode=GL11.glGetInteger(GL11.GL_CULL_FACE_MODE);
+        boolean previousCull=GL11.glIsEnabled(GL11.GL_CULL_FACE);
+        // Reject either winding unless the MODEL pass explicitly disables face culling.
+        GL11.glCullFace(GL11.GL_FRONT_AND_BACK);
+        GL11.glEnable(GL11.GL_CULL_FACE);
+        try{
+            for(int source:new int[]{atlas,emptyAtlas}){
+                GL11.glDepthMask(true);GL45.glClearNamedFramebufferfv(target,GL11.GL_DEPTH,0,new float[]{1});
+                GL45.glBindTextureUnit(0,source);
+                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER,oldTarget);
+                GL11.glViewport(1,2,16,16);
+                GL11.glDepthFunc(GL11.GL_GREATER);
+                GL11.glScissor(0,0,1,1);GL11.glEnable(GL11.GL_SCISSOR_TEST);
+                try(var state=(AutoCloseable)raster.newInstance()){
+                    drawState.capture();
+                    try{
+                        // ExtendedShader.apply() binds the pack's shadow framebuffer.
+                        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER,target);
+                        if(Boolean.getBoolean("cmi.shadow.inheritRaster")){
+                            GL11.glEnable(GL11.GL_DEPTH_TEST);GL11.glDepthMask(true);
+                        }else begin.invoke(state,size);
+                        gpu.drawModelCutout();gpu.drawModelGhost();
+                    }finally{
+                        drawState.restoreVanillaState();
+                        drawState.restore();
+                    }
+                }
+                check(GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING)==oldTarget
+                        &&GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING)==oldTarget
+                        &&GL11.glGetInteger(GL11.GL_DEPTH_FUNC)==GL11.GL_GREATER
+                        &&GL11.glIsEnabled(GL11.GL_SCISSOR_TEST),"shadow restores incoming framebuffer, depth and scissor state");
+                check(GL11.glIsEnabled(GL11.GL_CULL_FACE)
+                        &&GL11.glGetInteger(GL11.GL_CULL_FACE_MODE)==GL11.GL_FRONT_AND_BACK,
+                        "shadow restores incoming face culling state");
+                GL11.glDisable(GL11.GL_SCISSOR_TEST);
+                float[] pixels=new float[size*size];
+                GL45.glGetTextureImage(depth,0,GL11.GL_DEPTH_COMPONENT,GL11.GL_FLOAT,pixels);
+                boolean wrote=false;for(float pixel:pixels)if(pixel<1){wrote=true;break;}
+                check(GL11.glGetError()==0,pack+" shadow indirect draw has no GL error");
+                check(wrote==(source==atlas),pack+" "+(storm?"storm":"debug")+" opaque/cutout shadow depth");
             }
-            check(GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING)==oldTarget
-                    &&GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING)==oldTarget
-                    &&GL11.glGetInteger(GL11.GL_DEPTH_FUNC)==GL11.GL_GREATER
-                    &&GL11.glIsEnabled(GL11.GL_SCISSOR_TEST),"shadow restores incoming framebuffer, depth and scissor state");
-            GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            float[] pixels=new float[size*size];
-            GL45.glGetTextureImage(depth,0,GL11.GL_DEPTH_COMPONENT,GL11.GL_FLOAT,pixels);
-            boolean wrote=false;for(float pixel:pixels)if(pixel<1){wrote=true;break;}
-            check(GL11.glGetError()==0,pack+" shadow indirect draw has no GL error");
-            check(wrote==(source==atlas),pack+" "+(storm?"storm":"debug")+" opaque/cutout shadow depth");
+        }finally{
+            GL11.glCullFace(previousCullMode);
+            if(!previousCull){
+                com.mojang.blaze3d.systems.RenderSystem.disableCull();
+                GL11.glDisable(GL11.GL_CULL_FACE);
+            }
         }
     }
 
