@@ -18,7 +18,7 @@ public final class ClientConfig {
 
     // ---- defaults (single source for the spec and the runtime fields) ------
 
-    public static final Boolean DEFAULT_CLIENT_PACKAGES = false;
+    public static final boolean DEFAULT_CLIENT_PACKAGES = false;
     public static final double DEFAULT_MIST_GLOW_STRENGTH = 0.5;
     public static final boolean DEFAULT_MIST_DEBUG_SHADOW = false;
     public static final boolean DEFAULT_PARTICLE_ENABLED = true;
@@ -185,8 +185,8 @@ public final class ClientConfig {
 
         BUILDER.comment("Experimental client features and startup switches. Startup switches are read before any config is loaded; changing one requires restarting the game.").push("experimental");
         // The runtime value is read from the raw TOML by ExperimentalStartup before Mixins load;
-        // this entry only writes the file and renders the toggle. Changing it does not affect the
-        // running process until the game restarts.
+        // this entry only writes the file. ClientConfigScreen renders it read-only, because an
+        // in-game edit could not affect the running process before the game restarts.
         BUILDER.comment("Enable client GPU package simulation and its Mixins. Requires a participating server and compatible GPU resources.")
                 .gameRestart().define("clientPackages", DEFAULT_CLIENT_PACKAGES);
 
@@ -259,7 +259,7 @@ public final class ClientConfig {
     public static int stormLod1Distance = DEFAULT_STORM_LOD_1_DISTANCE, stormLodDistance = DEFAULT_STORM_LOD_DISTANCE;
     public static boolean hexParticleRedirect = DEFAULT_HEX_PARTICLE_REDIRECT, hexPatternRedirect = DEFAULT_HEX_PATTERN_REDIRECT;
     public static int hexPatternGpuBudgetMiB = DEFAULT_HEX_PATTERN_GPU_BUDGET_MIB;
-    public static boolean packageGpuAuthority = Boolean.TRUE.equals(DEFAULT_CLIENT_PACKAGES);
+    public static boolean packageGpuAuthority = DEFAULT_CLIENT_PACKAGES;
     public static double packageMainThreadBudgetMs = DEFAULT_PACKAGE_MAIN_THREAD_BUDGET_MS;
     public static int packageCollisionMaxSections = DEFAULT_PACKAGE_COLLISION_MAX_SECTIONS;
     public static double gridSnapThreshold = DEFAULT_GRID_SNAP_THRESHOLD;
