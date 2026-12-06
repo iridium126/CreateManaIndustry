@@ -65,9 +65,9 @@ public final class ClientConfigScreen {
     }
 
     /**
-     * The startup switch is a plain {@code ConfigValue<Boolean>}, so NeoForge has no editor for it.
-     * Show its file value without the "cannot be edited in the UI" warning: the switch is
-     * intentionally restart-only and is read from the raw TOML before Mixins load.
+     * The experimental startup switch is read from the raw TOML before Mixins load, so it must not be
+     * edited in-game: NeoForge's boolean editor for it is replaced by read-only text showing the file
+     * value. The value itself stays a regular {@code BooleanValue}; only this screen hides its editor.
      */
     private static final class ExperimentalSection extends ConfigurationSectionScreen {
         ExperimentalSection(Context context, Screen parent, Map<String, Object> specs, String key,
@@ -78,10 +78,11 @@ public final class ClientConfigScreen {
         ConfigurationSectionScreen build() { return rebuild(); }
 
         @Override
-        protected Element createOtherValue(String key, ModConfigSpec.ConfigValue<?> value) {
-            if (!key.equals("clientPackages")) return super.createOtherValue(key, value);
+        protected Element createBooleanValue(String key, ModConfigSpec.ValueSpec spec,
+                                             Supplier<Boolean> source, Consumer<Boolean> target) {
+            if (!key.equals("clientPackages")) return super.createBooleanValue(key, spec, source, target);
             var label = new StringWidget(Button.DEFAULT_WIDTH, Button.DEFAULT_HEIGHT,
-                    Component.literal(String.valueOf(value.getRaw())), font).alignLeft();
+                    Component.literal(String.valueOf(source.get())), font).alignLeft();
             return new Element(getTranslationComponent(key), getTooltipComponent(key, null), label, false);
         }
     }
