@@ -99,45 +99,6 @@ public class ModelShadowGpuValidation {
             }finally{for(int id:new int[]{pool,emit,count})GL15.glDeleteBuffers(id);}
         }
     }
-    static float[] receiverBox(float minX,float maxX){return new float[]{1,0,0,-minX,-1,0,0,maxX,0,1,0,20,0,-1,0,20,0,0,1,20,0,0,-1,20};}
-    static void qualityGroups(){
-        var data=bytes(3*64);particle(data,0,0,0,0,1,1);particle(data,1,0,0,2,1,1);particle(data,2,9,0,0,1,1);
-        var population=bytes(32+3*8);population.putInt(0,3).putInt(8,3).putInt(12,1).putLong(16,7).putInt(24,3);
-        for(int i=0;i<3;i++)population.putInt(32+i*8,i).putInt(36+i*8,10+i);
-        var groups=bytes(64+3*8);groups.putInt(0,2).putInt(4,1).putInt(8,3).putInt(12,1).putLong(16,7);
-        groups.putFloat(44,3).putFloat(48,-3).putFloat(52,3);
-        for(int i=0;i<3;i++)groups.putInt(64+i*8,i).putInt(68+i*8,10+i);
-        int pool=buffer(data),emit=buffer(headers(2,.3f,false,false)),counter=buffer(bytes(16).putInt(0,3)),pop=buffer(population),group=buffer(groups);
-        try(var gpu=new ModelShadowGpu(3,ModelShadowGpuValidation::source)){
-            var c=new PackageDrawCulling();c.clear();
-            gpu.culling(receiverBox(8,12),0,0,1,false,group);
-            gpu.prepare(pool,emit,counter,c,0,0,0,.35f,.6f,1,0,new float[16],new float[16],new float[4],pop,7);
-            check(models(gpu)==1,"whole cylinder did not skip only its body rows");
-            check(read(gpu.commands(),commandBytes()).getInt(ParticleBuffers.INDIRECT_UINTS*4)==1,"outside dispatch count");
-            check(read(gpu.instances(),8).getInt(4)==8,"outside identity changed");
-            check(read(gpu.instances(),8).getInt(0)==(12<<9),"outside animation slot changed");
-            gpu.culling(receiverBox(-2,12),0,0,1,false,group);
-            gpu.prepare(pool,emit,counter,c,0,0,0,.35f,.6f,1,0,new float[16],new float[16],new float[4],pop,7);
-            check(models(gpu)==3,"partially visible cylinder was culled");
-            groups.putLong(16,6);put(group,groups);
-            gpu.culling(receiverBox(8,12),0,0,1,false,group);
-            gpu.prepare(pool,emit,counter,c,0,0,0,.35f,.6f,1,0,new float[16],new float[16],new float[4],pop,7);
-            check(models(gpu)==3,"stale grouping did not fall back");
-            gpu.culling(receiverBox(8,12),0,0,1,true,0);
-            gpu.prepare(pool,emit,counter,c,0,0,0,.35f,.6f,1,0,new float[16],new float[16],new float[4],pop,7);
-            check(models(gpu)==1,"per-member shadow-volume culling");
-            gpu.culling(receiverBox(8,12),1,0,0,true,0);
-            gpu.prepare(pool,emit,counter,c,0,0,0,.35f,.6f,1,0,new float[16],new float[16],new float[4],pop,7);
-            check(models(gpu)==3,"offscreen casters whose shadow enters view were removed");
-            gpu.culling(null,0,0,0,false,0);
-            prepare(gpu,pool,emit,counter,c);check(models(gpu)==3,"switching back to FULL retained culling");
-            groups.putLong(16,7).putInt(0,3).putInt(4,0);put(group,groups);
-            gpu.culling(receiverBox(8,12),0,0,1,false,group);
-            gpu.prepare(pool,emit,counter,c,0,0,0,.35f,.6f,1,0,new float[16],new float[16],new float[4],pop,7);
-            check(models(gpu)==0,"all-body reject retained output");
-            check(read(gpu.commands(),commandBytes()).getInt(ParticleBuffers.INDIRECT_UINTS*4)==0,"all-body reject dispatched members");
-        }finally{for(int id:new int[]{pool,emit,counter,pop,group})GL15.glDeleteBuffers(id);}
-    }
     static void stateBoundary(){
         com.mojang.blaze3d.systems.RenderSystem.initRenderThread();
         var state=new GpuComputeState();int alignment=GL11.glGetInteger(GL43.GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT);
@@ -387,7 +348,6 @@ public class ModelShadowGpuValidation {
             }
             validation();
             sizeBoundaries();
-            qualityGroups();
             stateBoundary();
             if (Arrays.asList(args).contains("--iris-transform")) mergedVertices(false);
             if (Arrays.asList(args).contains("--benchmark")) benchmark();

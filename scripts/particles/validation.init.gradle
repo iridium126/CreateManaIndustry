@@ -269,7 +269,7 @@ allprojects {
         }
         tasks.register('compileShadowQualityHarness', JavaCompile) {
             dependsOn tasks.named('classes')
-            source = files('scripts/particles/ModelShadowGpuValidation.java','scripts/particles/ShadowQualityGpuValidation.java','scripts/particles/ShadowCollectGpuValidation.java', 'scripts/particles/ModelPopulationGpuValidation.java', 'scripts/particles/UpdateDomainGpuValidation.java','scripts/particles/UpdateStorageGpuValidation.java','scripts/particles/UpdateInputsGpuValidation.java','scripts/particles/NativeShadowDepthGpuValidation.java')
+            source = files('scripts/particles/ModelShadowGpuValidation.java','scripts/particles/ShadowQualityGpuValidation.java','scripts/particles/ShadowCollectGpuValidation.java', 'scripts/particles/ModelPopulationGpuValidation.java', 'scripts/particles/UpdateDomainGpuValidation.java','scripts/particles/UpdateStorageGpuValidation.java','scripts/particles/UpdateInputsGpuValidation.java')
             classpath = validationClasspath
             destinationDirectory = layout.buildDirectory.dir('shadow-quality/harness')
             options.release = 21
@@ -285,7 +285,7 @@ allprojects {
             classpath = files(layout.buildDirectory.dir('shadow-quality/harness')) + validationClasspath
             mainClass = 'UpdateStorageGpuValidation'
         }
-        ['validateUpdateInputsGpu':'UpdateInputsGpuValidation','validateNativeShadowDepthGpu':'NativeShadowDepthGpuValidation'].each { taskName, entry ->
+        ['validateUpdateInputsGpu':'UpdateInputsGpuValidation'].each { taskName, entry ->
             tasks.register(taskName, JavaExec) {
                 dependsOn 'compileShadowQualityHarness'
                 classpath = files(layout.buildDirectory.dir('shadow-quality/harness')) + validationClasspath

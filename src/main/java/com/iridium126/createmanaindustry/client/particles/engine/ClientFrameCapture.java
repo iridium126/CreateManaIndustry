@@ -58,10 +58,10 @@ public final class ClientFrameCapture {
         }catch(java.io.IOException failure){return "unavailable";}
     }
     private static final class ShadowSlot {com.iridium126.createmanaindustry.client.gpu.buffer.GpuReadbackBuffer storage;long fence,frame,generation,display;Window owner;}
-    private static final class VisibilitySlot {
+    private static final class PoseSlot {
         com.iridium126.createmanaindustry.client.gpu.buffer.GpuReadbackBuffer storage;
         long fence,frame;
-        boolean light,pose;
+        boolean light;
         Window owner;
     }
     private record SpatialKey(long worker,int kind,long scene,long nonce) {}
@@ -69,8 +69,8 @@ public final class ClientFrameCapture {
     private record StormSubmission(long frame,long identity,long tick,int slot,int members,int terrain,int queued,
                                    int inFlight,int inputBytes,double cpuMs,double inputMs,double releaseMs,double enqueueMs) {}
     private final ShadowSlot[] shadowSlots={new ShadowSlot(),new ShadowSlot(),new ShadowSlot()};
-    private final VisibilitySlot[] visibilitySlots=java.util.stream.Stream.generate(VisibilitySlot::new).limit(12).toArray(VisibilitySlot[]::new);
-    private final java.nio.ByteBuffer visibilityBytes=org.lwjgl.BufferUtils.createByteBuffer(16);
+    private final PoseSlot[] poseSlots=java.util.stream.Stream.generate(PoseSlot::new).limit(12).toArray(PoseSlot[]::new);
+    private final java.nio.ByteBuffer poseBytes=org.lwjgl.BufferUtils.createByteBuffer(16);
     private static final class Window {
         final XessFgFrameStats xess = new XessFgFrameStats();
         record StageKey(String name,long generation) {}
@@ -79,7 +79,7 @@ public final class ClientFrameCapture {
         final Map<Integer,Map<StageKey,Stage>> stages=new TreeMap<>();
         final Map<Integer,Map<String,Object>> riftVisibility=new TreeMap<>();
         final List<String> spatial=new ArrayList<>();
-        final List<String> visibility=new ArrayList<>(),poses=new ArrayList<>();
+        final List<String> poses=new ArrayList<>();
         final Set<SpatialKey> spatialTickets=new HashSet<>();
         final Map<StormKey,StormSubmission> stormTickets=new HashMap<>();
         final List<String> stormSamples=new ArrayList<>();
@@ -176,7 +176,7 @@ public final class ClientFrameCapture {
         if(window==null&&requestedSeconds==0)return;
         frameId++;head=System.nanoTime();active=-1;
         pollShadow();
-        pollVisibility(false);
+        pollPoses(false);
         if(window!=null)XessFgRuntime.pollProfile(window.xess,false);
         if(timer!=null){
             timer.poll();
@@ -207,7 +207,7 @@ public final class ClientFrameCapture {
             m.put("camera_scope","current primary level camera and projection; FOV is vertical degrees derived from the actual projection; unavailable values are NaN; compare each orientation independently");
             m.put("build_sha256",buildIdentity());
             m.put("measurement_mode","instrumented-frame-window");
-            m.put("shadow_quality",ShadowQualityFrame.current().label());
+            m.put("shadow_quality",ModelShadowFrame.diagnosticLabel());
             m.put("rift_visibility_at_start",com.iridium126.createmanaindustry.client.allaystorm.rift.RiftVisibility.metadata());
             m.put("rift_config",Map.of("clipping",com.iridium126.createmanaindustry.infrastructure.config.ClientConfig.riftSkyClipping,"culling",com.iridium126.createmanaindustry.infrastructure.config.ClientConfig.riftCulling.name()));
             m.put("rift_stage_hierarchy","rift.visibility.prepare is at the main frame boundary, outside rift.visual.whole; rift.visual.whole contains rift.visibility.depth, Julia projection and rift.target.whole; Iris places the visual whole inside iris.translucents.begin; CPU submission counts do not establish GPU conditional execution; depth result remains GPU-only/unknown on CPU");
@@ -218,7 +218,6 @@ public final class ClientFrameCapture {
             m.put("engine_source_sha256",ParticlePrograms.INSTANCE.diagnosticSourceDigest());m.put("native_module_version",com.iridium126.createmanaindustry.client.particles.engine.spatial.SpatialNative.loadedVersion());
             m.put("profile_context_file",ParticleDiagnostics.INSTANCE.exportActiveProfileContext());
             m.put("receiving_requested",com.iridium126.createmanaindustry.infrastructure.config.ClientConfig.particleReceiveShadows);
-            m.put("rt_visibility_start",com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.particleVisibilityStatus());
             m.put("gold_visible","unavailable: additive command combines materials; no same-generation material census");
             m.put("stage_scope","same scene-frame tagged asynchronous ranges; ranges may nest and must not be summed; absent stages are unavailable/inactive, not zero");
             m.put("stage_hierarchy","world.render contains world.section.*, world.terrain.*, iris.shadow.whole and integrated CMI work; world.section.* are sequential submission sections (may include batch flushes and CMI hooks), terrain and effects are children, never add them to sections; iris.shadow.whole contains draw.pack.model-shadow; submission.pack.merge-whole contains draw.pack.merge and state capture/restore; iris.translucents.begin contains rift.target.whole, iris.translucents.depth-copy and existing deferred; rift.target.whole contains rift.target.prepare/sky/depth-copy/deferred/clouds/composite/history-publish/restore; missing optional children remain unknown; solid_particles.native.* are children of world.section.solid_particles only; batch.type may be nested in batch.all; update.input_state contains starfall.prepare.*; world.effect.whole.<id> contains world.effect.<id>. cpu_ranges/gpu_ranges count repeated executions; when CPU calls are recorded, unequal counts make GPU totals unknown; GPU-only producers have no CPU count; missing ranges remain unknown.");
@@ -378,37 +377,29 @@ public final class ClientFrameCapture {
         }
     }
     private void closeShadow(){for(var slot:shadowSlots){if(slot.fence!=0)org.lwjgl.opengl.GL32.glDeleteSync(slot.fence);slot.fence=0;slot.owner=null;if(slot.storage!=null)slot.storage.close();slot.storage=null;}}
-    public void visibilitySubmitted(int buffer,boolean light){
-        viewStatsSubmitted(buffer,light,false);
-    }
     public void poseSubmitted(int buffer,boolean light){
-        viewStatsSubmitted(buffer,light,true);
-    }
-    private void viewStatsSubmitted(int buffer,boolean light,boolean pose){
         if(buffer==0||!collecting()||active<0)return;
-        for(var slot:visibilitySlots)if(slot.fence==0){
+        for(var slot:poseSlots)if(slot.fence==0){
             if(slot.storage==null)slot.storage=new com.iridium126.createmanaindustry.client.gpu.buffer.GpuReadbackBuffer(16);
             com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(org.lwjgl.opengl.GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
-            com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.copyNamedBufferSubData(buffer,slot.storage.id(),pose?12:16,0,pose?8:16);
+            com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.copyNamedBufferSubData(buffer,slot.storage.id(),12,0,8);
             slot.fence=org.lwjgl.opengl.GL32.glFenceSync(org.lwjgl.opengl.GL32.GL_SYNC_GPU_COMMANDS_COMPLETE,0);
-            slot.frame=window.sceneFrames[active];slot.light=light;slot.pose=pose;slot.owner=window;
+            slot.frame=window.sceneFrames[active];slot.light=light;slot.owner=window;
             return;
         }
     }
-    private void pollVisibility(boolean closing){
-        for(var slot:visibilitySlots){
+    private void pollPoses(boolean closing){
+        for(var slot:poseSlots){
             if(slot.fence!=0){
                 int status=org.lwjgl.opengl.GL32.glClientWaitSync(slot.fence,0,0);
                 if(status==org.lwjgl.opengl.GL32.GL_TIMEOUT_EXPIRED&&!closing)continue;
                 if(slot.owner==window&&(status==org.lwjgl.opengl.GL32.GL_ALREADY_SIGNALED
                         ||status==org.lwjgl.opengl.GL32.GL_CONDITION_SATISFIED)){
-                    visibilityBytes.clear();
-                    slot.storage.readCompleted(0,slot.pose?8:16,visibilityBytes);
-                    String view=slot.frame+","+(slot.light?"light":"camera")+","+visibilityBytes.getInt(0)+","+visibilityBytes.getInt(4);
-                    if(slot.pose){
-                        long bytes=(long)visibilityBytes.getInt(4)*(com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.POSE_ROWS_PER_INSTANCE+3)*16;
-                        window.poses.add(view+","+bytes);
-                    }else window.visibility.add(view+","+visibilityBytes.getInt(8)+","+visibilityBytes.getInt(12));
+                    poseBytes.clear();
+                    slot.storage.readCompleted(0,8,poseBytes);
+                    String view=slot.frame+","+(slot.light?"light":"camera")+","+poseBytes.getInt(0)+","+poseBytes.getInt(4);
+                    long bytes=(long)poseBytes.getInt(4)*(com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.POSE_ROWS_PER_INSTANCE+3)*16;
+                    window.poses.add(view+","+bytes);
                 }
                 org.lwjgl.opengl.GL32.glDeleteSync(slot.fence);slot.fence=0;slot.owner=null;
             }
@@ -444,7 +435,7 @@ public final class ClientFrameCapture {
         w.metadata.put("xessfg_clock_samples",w.xess.clockSamples());
         pollShadow();
         closeShadow();
-        pollVisibility(true);
+        pollPoses(true);
         com.iridium126.createmanaindustry.client.gpu.profile.GpuTimingObserver.install(null);
         ParticleDiagnostics.INSTANCE.frameSampling(false);
         ParticleFrameStages.close();
@@ -462,7 +453,6 @@ public final class ClientFrameCapture {
         w.metadata.put("storm_unconsumed_at_export",w.stormTickets.size());
         w.metadata.put("storm_gpu_scope","Native Storm tick segments may overlap OpenGL and frame intervals");
         w.metadata.put("rt_native_owned_bytes",com.iridium126.createmanaindustry.client.particles.engine.spatial.SpatialNative.bytes());
-        w.metadata.put("rt_visibility_end",com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.particleVisibilityStatus());
         w.metadata.put("spatial_scope","submissions created during this window; lifecycle receipts drain after stop");
         w.metadata.put("interval_ms",statistics(w.interval,w.size));w.metadata.put("cpu_submit_ms",statistics(w.cpu,w.size));w.metadata.put("gpu_ms",statistics(w.gpu,w.size));
         double total=0;for(int i=0;i<w.size;i++)total+=w.interval[i];w.metadata.put("measured_seconds",total/1000);w.metadata.put("average_fps",total>0?w.size*1000/total:0);
@@ -490,9 +480,6 @@ public final class ClientFrameCapture {
                     for(int i=0;i<w.size;i++){out.write(w.frames[i]+","+w.sceneFrames[i]+","+w.generations[i]);for(var counts:w.submissions)out.write(","+counts[i]);out.write(","+w.shadowGenerations[i]+"\n");}
                 }
                 Files.write(directory.resolve(name+"-spatial.csv"),java.util.stream.Stream.concat(java.util.stream.Stream.of("scene_frame,source_tick,target_tick,scene_epoch,nonce,slot,native_abi,statistics_schema,event,consumed,external_input_wait_ms,validate_and_instance_prepare_ms,ias_maintenance_ms,probe_and_parameter_upload_ms,seal_and_signal_ms,worker_epoch,query_kind,members,terrain_boxes"),w.spatial.stream()).toList(),StandardOpenOption.CREATE_NEW);
-                Files.write(directory.resolve(name+"-rt-visibility.csv"),java.util.stream.Stream.concat(
-                        java.util.stream.Stream.of("scene_frame,view,candidates,groups,proof_groups,rejected_instances"),
-                        w.visibility.stream()).toList(),StandardOpenOption.CREATE_NEW);
                 Files.write(directory.resolve(name+"-poses.csv"),java.util.stream.Stream.concat(
                         java.util.stream.Stream.of("scene_frame,view,candidates,computed,bytes_written"),
                         w.poses.stream()).toList(),StandardOpenOption.CREATE_NEW);

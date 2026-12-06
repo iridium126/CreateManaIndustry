@@ -1,12 +1,14 @@
 # MODEL 合并阴影质量与性能
 
-本页保留历史七档方案与测试证据。当前投影和接收选项见 [客户端配置](particle-engine-install.md)。
+> 当前状态（2026-12）：`COARSE` / `RT`、风暴主体分组、成员投影扫掠、RT 光源遮挡，以及阴影候选的原生阴影贴图/屏幕深度 Hi-Z 内核均已删除；主视图共享不透明深度剔除仍保留。`allayStorm.shaderPackShadowCasting` 现在只是布尔开关，默认 `true`。下面保留七档时期的历史实现与测试证据，仅作归档；当前配置见 [客户端配置](particle-engine-install.md)。
+
+本页保留历史七档方案与测试证据。
 
 状态：七档配置、风暴整体剔除、投影延伸体视锥测试和专用阴影顶点上下文已实现。新增原生深度内核、历史可靠性过滤、CPU 直传独立候选及 BSL 前向免接收适配。补全计划**尚未全部完成**；逐包缺口与证据边界见 [实施矩阵](particle-shadow-completion.md)。深度未获生产资格；未知或失效材质继续原生合并并接收阴影。Minecraft 客户端由用户验收。
 
 ## 配置与实际行为
 
-客户端 TOML：`[allayStorm] shaderPackShadowQuality = "FULL"`，默认 FULL。
+客户端 TOML：`[allayStorm] shaderPackShadowCasting = true`，默认开启；`false` 关闭 MODEL 投影。
 
 | 档位 | 主体整体剔除 | 成员投影视锥 | 请求的深度阶段 | 当前有效深度行为 |
 |---|---|---|---|---|
@@ -47,9 +49,11 @@ FULL 沿用既有 MODEL 尺寸、实体距离、距离盒、SafeZone 并集、�
 
 双 bank 最多分配 `2*(64+8*262144)` 字节，约 4 MiB。诊断显示的是分配大小，不代表驱动物理驻留。离开世界释放；切到 FULL/OFF 保留已分配容量以免反复分配。
 
-## 深度策略与未启用原因
+## 深度策略与未启用原因（历史）
 
-旧通用原型保留在 `scripts/particles/experiments/shadow-quality/`。新增 `ShadowDepthPyramid` 直接读取原生深度，首级归约不做全尺寸复制，独立非比较 sampler 不改 Iris 纹理状态。`shadow_depth_test.glsl` 实现完整区域查询、NPOT 分区映射和 identity/quartic/euclidean 区间包围；未支持的非线性模式保留候选。可选内核独立于 FULL 编译。
+阴影候选的原生阴影贴图/屏幕深度 Hi-Z 内核已删除；主视图共享不透明深度剔除仍保留。以下仅保留历史记录。
+
+旧通用原型和实验内核已随本次删除移除。当时的 `ShadowDepthPyramid` 直接读取原生深度，首级归约不做全尺寸复制，独立非比较 sampler 不改 Iris 纹理状态。`shadow_depth_test.glsl` 实现完整区域查询、NPOT 分区映射和 identity/quartic/euclidean 区间包围；未支持的非线性模式保留候选。可选内核独立于 FULL 编译。
 
 CMI 阴影入口直接传入当前 `ShadowRenderTargets.getDepthTexture()`，不使用入口后复制的 opaque-only 快照。`beginHand()` 已接入历史观察边界，但尚未接通可信静态接收面标记及实际捕获发布。`ShadowHistoryGpu` 在隐藏上下文验证了双 bank、GPU 重投影、孔洞／置信边缘保留和失败不发布；其测试标记是合成输入。生产没有经过验证的偏移／滤波／副作用契约和历史标记，因此不分配深度层级。三个深度档仍几何回退，不能视为已启用或已完成原生整链资格测试。
 

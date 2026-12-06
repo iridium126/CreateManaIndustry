@@ -15,7 +15,6 @@ final class ParticleEmitterUploads {
     private final FloatBuffer staging;
     private long revision;
     private int uploadedHeaders;
-    private final BitSet ordinaryModels = new BitSet();
     final BitSet dirty = new BitSet();
     ParticleEmitterUploads(int capacity) {
         this.capacity = capacity;
@@ -31,7 +30,6 @@ final class ParticleEmitterUploads {
         if (!changed) return;
         System.arraycopy(header,0,mirror,id*WORDS,WORDS);
         dirty.set(id);
-        ordinaryModels.set(id, header[28] >= 1.5f && header[28] < 2.5f && header[72] <= 0.5f);
     }
     void upload(int buffer) {
         if (dirty.isEmpty()) return;
@@ -48,7 +46,6 @@ final class ParticleEmitterUploads {
             dirty.clear(first,end);first=dirty.nextSetBit(end);
         }
     }
-    boolean hasOrdinaryModels() { return !ordinaryModels.isEmpty(); }
     long revision(){return revision;}
     long uploadedBytes(){return (long)uploadedHeaders*WORDS*Float.BYTES;}
 }

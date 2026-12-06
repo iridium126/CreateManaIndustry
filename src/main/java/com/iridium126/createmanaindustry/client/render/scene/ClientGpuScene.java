@@ -65,8 +65,8 @@ public final class ClientGpuScene {
 
     /** Latch all collection modes once, before primary world rendering. */
     private void measurementBoundary() {
-        if(ShadowQualityFrame.begin())
-            ClientFrameCapture.INSTANCE.invalidate("shadow quality changed at frame boundary");
+        if(ModelShadowFrame.begin())
+            ClientFrameCapture.INSTANCE.invalidate("shadow casting changed at frame boundary");
         com.iridium126.createmanaindustry.client.particles.engine.ClientFrameCapture.INSTANCE.sceneFrame(renderFrameToken());
         ParticleDiagnostics.INSTANCE.applyRequestedState();
         boolean details=ClientConfig.particleEnabled&&ParticleDiagnostics.INSTANCE.enabled();
@@ -191,10 +191,6 @@ public final class ClientGpuScene {
     public boolean currentFrameReady(){return preparedFrameReady();}
     public void breakStormDisplayHistory(){modelDisplay.breakHistory();}
     public void prepareParticleShadowPoses(int commands,int instances){modelDisplay.prepareShadowPoses(commands,instances);}
-    public int prepareParticleLightVisibility(net.minecraft.world.phys.Vec3 camera,org.joml.Vector3f ray){
-        return modelDisplay.prepareLightVisibility(camera,ray);
-    }
-    public String particleVisibilityStatus(){return modelDisplay.visibilityStatus();}
     /** Called after Iris pipeline setup but before any shadow camera/state is installed. */
     public boolean prepareCurrentFrame(){
         if(!levelFrame.primary()||levelCamera==null||frameLevel!=Minecraft.getInstance().level)return false;

@@ -8,7 +8,7 @@
 - `"GL"` 使用 OpenGL 模拟。`"RT"` 强制使用 RT，故障时冻结最后一次有效发布。
 - `allayStorm.simulationGpu = "minecraft"` 使用 Minecraft 当前的 GPU。配置页以短型号显示默认选项和可选 CUDA 设备。显式选择存为 `GPU-<UUID>|<型号>`，仅适用于 `AUTO` 和 `RT`。在双卡机器上，可以让 Windows 为游戏 Java 选择 Arc，再在项目配置中选择 RTX。
 - 悦灵风暴成员和远景 LOD 使用同帧共享不透明深度剔除。其他粒子沿用现有距离、视锥与硬件深度测试。
-- `allayStorm.shaderPackShadowQuality` 可选 `FULL`、`COARSE`、`RT`、`OFF`。RT 投影需要通过验证的光影包与有效选项。
+- `allayStorm.shaderPackShadowCasting` 为布尔值，默认 `true`：让 MODEL 粒子通过 Iris 阴影阶段投影；`false` 关闭投影。阴影开销已较低，不再提供质量档位或深度剔除。
 - `particles.receiveShadows` 独立控制粒子接收阴影。部分光影包继续原生接收，状态会显示原因。
 
 使用 `/cmi particle profile hardware status` 查看渲染设备、请求及实际模拟设备、显示交接方式和故障原因。`/cmi particle profile frames 30` 采集整帧和分卡传输数据。切换模拟配置会在风暴结束后的身份边界应用。

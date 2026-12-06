@@ -59,7 +59,7 @@ public final class ParticleDiagnostics {
     private long firstFrame=-1,lastFrame=-1,countFrame=-1,countGeneration=-1;
     private int bodyCount,carrierCount,ghostCount,featherCount,lod1Count,lod2Count;
     private long optionsRevision=Long.MIN_VALUE;
-    private com.iridium126.createmanaindustry.infrastructure.config.ParticleShadowQuality optionsShadowQuality;
+    private String optionsShadowQuality="";
     private String optionSummary="unavailable";
     private final long[] sampleFrames=new long[SAMPLES];
     private String captureContext="unmeasured";
@@ -103,8 +103,8 @@ public final class ParticleDiagnostics {
         if(!(active instanceof net.irisshaders.iris.pipeline.IrisRenderingPipeline))
             return "pack=(off); source=none; options=unavailable";
         if(!session.ownsPipeline(active))return "pack=pending; source=none; options=unavailable";
-        if(optionsRevision!=session.pipelineRevision()||optionsShadowQuality!=ShadowQualityFrame.current()){
-            optionsShadowQuality=ShadowQualityFrame.current();
+        if(optionsRevision!=session.pipelineRevision()||!ModelShadowFrame.diagnosticLabel().equals(optionsShadowQuality)){
+            optionsShadowQuality=ModelShadowFrame.diagnosticLabel();
             optionsRevision=session.pipelineRevision();var options=session.options();
             if(options==null)optionSummary="unavailable";
             else{
@@ -132,7 +132,7 @@ public final class ParticleDiagnostics {
                 com.iridium126.createmanaindustry.CreateManaIndustry.IRIS_ACTIVE
                         ? irisCaptureContext() : "pack=none; source=none; options=unavailable",
                 com.iridium126.createmanaindustry.client.particles.engine.spatial.SpatialQueryRuntime.INSTANCE.identity(),
-                ParticlePrograms.INSTANCE.diagnosticSourceDigest(), ShadowQualityFrame.current().label(),
+                ParticlePrograms.INSTANCE.diagnosticSourceDigest(), ModelShadowFrame.diagnosticLabel(),
                 com.iridium126.createmanaindustry.infrastructure.config.ClientConfig.particleAutoThrottle,
                 com.iridium126.createmanaindustry.client.dlss.DlssRuntime.measurementContext(),
                 dlss.enabled() ? dlss.renderScale() : 0);
@@ -151,7 +151,7 @@ public final class ParticleDiagnostics {
             if (!iris.equals(previous.iris)) return "shader session/options changed";
             if (!backend.equals(previous.backend)) return "spatial backend changed";
             if (!engine.equals(previous.engine)) return "particle shader sources changed";
-            if (!shadowQuality.equals(previous.shadowQuality)) return "shadow quality changed";
+            if (!shadowQuality.equals(previous.shadowQuality)) return "shadow casting changed";
             if (autoThrottle != previous.autoThrottle) return "particle auto-throttle changed";
             if (!dlss.equals(previous.dlss) || dlssScale != previous.dlssScale) return "DLSS configuration or route changed";
             return "";
