@@ -1,28 +1,27 @@
 """Summarize isolated candidate stages; deliberately does not issue production qualification."""
+import argparse
 import csv
 import json
 import statistics
-import sys
 from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path("build/shadow-completion")
-FIRST_PROCESS = int(sys.argv[1]) if len(sys.argv) > 1 else 0
+median = statistics.median
 
 
-def median(values):
-    return statistics.median(values)
-
-
-def summarize(kind, filename, keys, a, b):
+def summarize(kind, filename, keys, a, b, *, root, first_process):
     reports = []
     samples = []
-    for process in range(FIRST_PROCESS, FIRST_PROCESS + 3):
-        path = ROOT / f"{kind}-{process}" / filename
+    for process in range(first_process, first_process + 3):
+        path = root / f"{kind}-{process}" / filename
         samples.append({"path": str(path)})
         cells = defaultdict(lambda: defaultdict(list))
-        for row in csv.DictReader(path.open(encoding="utf-8")):
-            cells[tuple(row[k] for k in keys)][row["comparison"]].append(row)
+        with path.open(encoding="utf-8", newline="") as stream:
+            for row in csv.DictReader(stream):
+                cells[tuple(row[k] for k in keys)][row["comparison"]].append(row)
+        if not cells:
+            raise ValueError(f"No paired measurements in {path}")
         for key, comparisons in sorted(cells.items()):
             aa, ab = comparisons["AA"], comparisons["AB"]
             if len(aa) != 64 or len(ab) != 64:
@@ -38,12 +37,26 @@ def summarize(kind, filename, keys, a, b):
                 decision="NOT QUALIFIED: isolated stages only; full production chain and pack raster measurements required")
 
 
-if __name__ == "__main__":
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("first_process", nargs="?", type=int, default=0)
+    parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--include-historical-depth", action="store_true",
+                        help="read separately archived depth outputs; no current task generates them")
+    args = parser.parse_args()
+    source = dict(root=args.root, first_process=args.first_process)
+    fields = ["count", "mode", "variant"]
     report = {
-        "inputs_gpu": summarize("inputs", "samples.csv", ["count", "mode", "variant"], "a_gpu_ms", "b_gpu_ms"),
-        "inputs_cpu": summarize("inputs", "samples.csv", ["count", "mode", "variant"], "a_cpu_ms", "b_cpu_ms"),
-        "native_depth_collect": summarize("depth", "native-depth-collect.csv", ["count", "size"], "baseline_ms", "candidate_ms"),
+        "inputs_gpu": summarize("inputs", "samples.csv", fields, "a_gpu_ms", "b_gpu_ms", **source),
+        "inputs_cpu": summarize("inputs", "samples.csv", fields, "a_cpu_ms", "b_cpu_ms", **source),
     }
-    (ROOT / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if args.include_historical_depth:
+        report["native_depth_collect"] = summarize(
+            "depth", "native-depth-collect.csv", ["count", "size"], "baseline_ms", "candidate_ms", **source)
+    (args.root / "summary.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     for name, section in report.items():
         print(name, len(section["cells"]), "process/cells;", section["decision"])
+
+
+if __name__ == "__main__":
+    main()

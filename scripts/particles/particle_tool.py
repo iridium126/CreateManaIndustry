@@ -4,8 +4,10 @@ import argparse
 import csv
 import json
 import math
+import os
 import statistics
 import subprocess
+import sys
 import time
 import zipfile
 from pathlib import Path
@@ -22,7 +24,8 @@ def write(path, data):
 def gradle(tasks, output, properties=()):
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=True)
-    command = [str(ROOT / "gradlew.bat"), "-I", str(INIT), *tasks,
+    wrapper = [str(ROOT / "gradlew.bat")] if os.name == "nt" else ["sh", str(ROOT / "gradlew")]
+    command = [*wrapper, "-I", str(INIT), *tasks,
                f"-PparticleOutput={output}", *properties, "--no-configuration-cache", "--console=plain"]
     with (output / "gradle.log").open("w", encoding="utf-8") as log:
         subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True)
@@ -203,8 +206,9 @@ def package(args):
     artifact = Path(json.loads((args.output / "artifact.json").read_text(encoding="utf-8"))["jar"])
     if not artifact.is_file() or not artifact.resolve().is_relative_to((ROOT / "build/libs").resolve()):
         raise ValueError(f"Invalid distribution artifact: {artifact}")
-    subprocess.run([__import__("sys").executable, str(ROOT / "scripts/particles/audit_storm_package.py"), str(artifact)],
-                   cwd=ROOT, check=True)
+    for audit in ("audit_storm_package.py", "verify_gpu_distribution.py"):
+        subprocess.run([sys.executable, str(ROOT / "scripts/particles" / audit), str(artifact)],
+                       cwd=ROOT, check=True)
     print(artifact.resolve())
 
 def main():

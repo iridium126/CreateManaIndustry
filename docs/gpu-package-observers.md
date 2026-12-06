@@ -1,6 +1,6 @@
 # GPU 包裹观察者内部契约
 
-生产只使用轻量记录姿态流。原生实体观察 adapter、命令/patch 队列、双精度侧缓冲、shader 变体和仅成员订阅日志已删除。旧 `SUBSCRIBE_NATIVE=2` 与 `MEMBERSHIP_ONLY=8` 输入拒绝；普通订阅和完整姿态编码保持现有 wire 格式。协商版本为 `gpu-package-observers-5`，权威为 `gpu-packages-13`。
+生产只使用轻量记录姿态流。原生实体观察 adapter、命令/patch 队列、双精度侧缓冲、shader 变体和仅成员订阅日志已删除。旧 `SUBSCRIBE_NATIVE=2` 与 `MEMBERSHIP_ONLY=8` 输入拒绝；普通订阅和完整姿态编码保持现有 wire 格式。协商版本为 `gpu-package-observers-5`，权威为 `gpu-packages-15`。
 
 ## 服务端记录与调度
 
@@ -20,7 +20,7 @@
 
 观察 body/history 与权威域一起发布到 `PackagePoolGpu`，可见记录占一个通用槽位。精确 retired admission、旧上传/反馈/读回引用和 GPU fence 完成后才回收局部槽位；复用重置姿态、光照、状态和资格，迟到旧 stream 或 generation 不影响新成员。权威持有者按 `PackageRenderOwnership` 的记录身份排除重复显示。
 
-`PackageObserverReplica` 是 CPU 测试参考器，已移到 test source set，不进入 mod JAR；独立 CPU/编码 benchmark 显式依赖 testClasses。
+服务端测试直接校验基线、日志与编解码；客户端在 GPU controller 夹具验证，不引入独立的 CPU 客户端镜像。
 
 ## 验证入口与边界
 
@@ -29,6 +29,6 @@
 .\gradlew.bat -I scripts/particles/validation.init.gradle benchmarkPackageObservers
 ```
 
-GPU 回归包含工作组边界、131072 成员、完整/紧凑路径对照、乱序/旧身份/时钟、原子失败、上传及反馈积压、退休和安全复用。CPU benchmark 测量 journal、实际编码及参考器，GPU benchmark 测量上传/合并/呈现；两者不代表完整网络或游戏帧成本。
+GPU 回归包含工作组边界、131072 成员、完整/紧凑路径对照、乱序/旧身份/时钟、原子失败、上传及反馈积压、退休和安全复用。`benchmarkPackageObservers` 的 `feed_and_codec_*` 衡量生产 `PackageObserverFeed.acceptedResolved()`、有界 poll 与 `STREAM_CODEC` 编解码，不含客户端应用、GPU、套接字或实际 tick 预算，也不能与旧 `downstream_*` 样本直接比较。GPU benchmark 另测上传/合并/呈现；两类测试都不代表完整游戏帧。
 
 [当前实现总览](gpu-packages.md)、[测试与原始证据](testing.md)、[轻量记录契约](gpu-light-package-records.md)。多人订阅迁移、实际延迟、视觉和完整流量仍需游戏验证。

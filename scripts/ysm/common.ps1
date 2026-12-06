@@ -9,3 +9,11 @@ function Get-CmiArtifact([string]$RepoPath) {
     return $artifact
 }
 
+
+function Get-CmiModsDirectory([string]$Path) {
+    $root = (Resolve-Path -LiteralPath $Path).Path
+    $nested = Join-Path $root 'mods'
+    if (Test-Path -LiteralPath $nested -PathType Container) { return $nested }
+    if (Test-Path -LiteralPath $root -PathType Container) { return $root }
+    throw "ModSource is not a directory: $Path"
+}

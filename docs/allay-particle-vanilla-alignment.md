@@ -1,10 +1,10 @@
 # GPU 粒子与原版视觉对齐
 
-状态：🟡 Allay MODEL、战斗粒子、held item 和 Hexcasting 主要语义已实现；原版逐帧截图/不同资源包/不同 shaderpack 的最终矩阵仍需实测。
+本页定义视觉对齐的检查范围，不宣称所有 GPU 替代与原版逐帧等价。樱花叶差异见[专页](cherry-particle-vanilla-alignment.md)。
 
 ## 1. 对齐范围
 
-粒子替代只在本项目 GPU 引擎可用时生效；否则走原版。验收按以下字段逐项比较：
+对已接入 GPU 替代的原版入口，检查引擎不可用时是否保留其原路径；CMI 专用预设不一定有原版等价物。验收按以下字段逐项比较：
 
 | 字段 | 要求 |
 | --- | --- |
@@ -32,12 +32,12 @@ Hexcasting 的 `conjure_particle` 与 `ParticleSpray` 对齐规则集中在 [par
 
 ## 4. shaderpack 范围
 
-shaderpack 集成当前只承诺 `MODEL`：
+MODEL、共用图集的羽毛与远景 LOD 使用 Iris 实体合并；MODEL 投影另有独立开关。
 
 - 无 shaderpack 时由项目自有 MODEL shader 绘制；
 - 有 shaderpack 时通过 Iris hook/程序合并接入 entity 与 shadow 轨道；
-- `ADDITIVE`、`ALPHA`、`OPAQUE` 保持项目自有 pass，不把 shaderpack 的 entity 逻辑强行套到精灵上；
-- 合并、sampler 或 shadow 失败时回退，并保留可诊断状态。
+- 通用 `ADDITIVE`、`ALPHA`、`OPAQUE` 仍用自己的 pass；风暴羽毛与远景 LOD 是专用路径，不能从通用材质名推断是否合并；
+- 主画面合并不可用时保留自绘；阴影失败只跳过该 pass。原生免接收失败则仍保留原生接收。见 [投影和接收契约](particle-shadow-quality.md)。
 
 因此“支持 shaderpack”不等于所有粒子都进入 shaderpack 的实体 pass。
 

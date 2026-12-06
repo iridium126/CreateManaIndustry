@@ -3,26 +3,44 @@ import argparse
 import json
 from collections import defaultdict
 from pathlib import Path
+from math import isfinite
 from statistics import median
 
 
-def load(path):
+def load(path, label):
     document = json.loads(path.read_text(encoding="utf-8"))
+    if document.get("label") != label:
+        raise ValueError(f"{path}: expected a {label} recording")
     grouped = defaultdict(list)
     for sample in document["samples"]:
         grouped[sample["probe"]].append(sample)
+    if not grouped:
+        raise ValueError(f"{path}: no samples")
+    for probe, samples in grouped.items():
+        samples.sort(key=lambda sample: sample["round"])
+        if [sample["round"] for sample in samples] != list(range(7)):
+            raise ValueError(f"{path}: missing or repeated round for {probe}")
+        if any(sample["iterations"] <= 0 or any(
+            not isfinite(sample[metric]) or sample[metric] < 0 for metric in
+            ("nsPerOp", "bytesPerOp", "cpuNsPerOp")) for sample in samples):
+            raise ValueError(f"{path}: invalid measurement for {probe}")
     return document, grouped
+
+
+def delta(value):
+    return "n/a" if value is None else f"{value:+.1f}%"
+
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("baseline", type=Path, nargs="?", default=Path("build/benchmarks/hexinterop-baseline-final"))
-    parser.add_argument("current", type=Path, nargs="?", default=Path("build/benchmarks/hexinterop-final"))
+    parser.add_argument("baseline", type=Path, nargs="?", default=Path("build/benchmarks/hexinterop-baseline-results"))
+    parser.add_argument("current", type=Path, nargs="?", default=Path("build/benchmarks/hexinterop-current-results"))
     args = parser.parse_args()
     results = []
     for filename in ("data.json", "scenes.json"):
-        before_doc, before = load(args.baseline / filename)
-        after_doc, after = load(args.current / filename)
+        before_doc, before = load(args.baseline / filename, "baseline")
+        after_doc, after = load(args.current / filename, "current")
         for key in ("java", "heap", "os", "seed"):
             if before_doc.get(key) != after_doc.get(key):
                 raise ValueError(f"Different environment/input: {filename}: {key}")
@@ -30,8 +48,8 @@ def main():
             raise ValueError(f"Different probes: {filename}")
         for probe, old_samples in before.items():
             new_samples = after[probe]
-            if sorted(s["iterations"] for s in old_samples) != sorted(s["iterations"] for s in new_samples):
-                raise ValueError(f"Different sample lengths: {probe}")
+            if [s["iterations"] for s in old_samples] != [s["iterations"] for s in new_samples]:
+                raise ValueError(f"Different iterations per matched round: {probe}")
             entry = {"probe": probe, "rounds": len(new_samples), "iterationsPerRound": new_samples[0]["iterations"]}
             for metric in ("nsPerOp", "bytesPerOp", "cpuNsPerOp"):
                 old = [s[metric] for s in old_samples]
@@ -48,8 +66,8 @@ def main():
              "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for entry in results:
         time, allocation = entry["nsPerOp"], entry["bytesPerOp"]
-        lines.append(f"| {entry['probe']} | {time['baseline']/1000:.2f} | {time['current']/1000:.2f} | {time['deltaPercent']:+.1f}% | "
-                     f"{allocation['baseline']:.0f} | {allocation['current']:.0f} | {allocation['deltaPercent']:+.1f}% |")
+        lines.append(f"| {entry['probe']} | {time['baseline']/1000:.2f} | {time['current']/1000:.2f} | {delta(time['deltaPercent'])} | "
+                     f"{allocation['baseline']:.0f} | {allocation['current']:.0f} | {delta(allocation['deltaPercent'])} |")
     markdown = "\n".join(lines) + "\n"
     (args.current / "comparison.md").write_text(markdown, encoding="utf-8")
     print(markdown)

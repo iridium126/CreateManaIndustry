@@ -577,8 +577,11 @@ class PackageAuthorityRegionTest {
         assertEquals(0,r.observers().size());
         assertTrue(r.finalReady(OWNER,10,prepared.index(),a.id,prepared.leaseEpoch(),prepared.revision(),0));
         var b=new Target(2,5,1);var bb=acquire(r,b,0);
-        var cursor=r.observers().subscribe(100);var replica=new PackageObserverReplica<PackageAuthorityRegion.Target>(8);
-        assertEquals(PackageObserverReplica.Result.ACCEPTED,replica.apply(r.observers().poll(cursor,8)));
+        var cursor = r.observers().subscribe(100);
+        var initial = r.observers().poll(cursor, 8);
+        assertTrue(initial.reset());
+        assertTrue(initial.complete());
+        assertEquals(List.of(prepared.index(), bb.index()), initial.baselines().stream().map(PackageObserverFeed.Member::index).toList());
         int reads=a.reads+b.reads;
         assertNull(r.observers().poll(cursor,8));assertEquals(reads,a.reads+b.reads);
         var invalid=List.of(change(prepared.index(),1,pose(6),1),change(bb.index(),1,pose(65),1));
@@ -587,14 +590,15 @@ class PackageAuthorityRegionTest {
         var valid=List.of(change(prepared.index(),1,pose(6),1),change(bb.index(),1,pose(7),1));
         assertEquals(PackageAuthorityRegion.Result.ACCEPTED,r.delta(OWNER,10,1,0,1,valid,4));
         var batch=r.observers().poll(cursor,8);assertEquals(2,batch.changes().size());
-        assertEquals(PackageObserverReplica.Result.ACCEPTED,replica.apply(batch));
-        assertEquals(6*4096,replica.member(prepared.index()).state().x());
+        assertEquals(List.of(prepared.index(), bb.index()), batch.changes().stream().map(PackageDeltaCodec.Entry::id).toList());
+        assertEquals(List.of(6 * 4096, 7 * 4096), batch.changes().stream().map(entry -> entry.value().x()).toList());
         b.fail=true;
         assertEquals(PackageAuthorityRegion.Result.FAILED,r.delta(OWNER,10,1,1,2,
                 List.of(change(prepared.index(),1,pose(7),1),change(bb.index(),1,pose(8),1)),4));
         batch=r.observers().poll(cursor,8);
+        assertEquals(List.of(prepared.index(), bb.index()), batch.changes().stream().map(PackageDeltaCodec.Entry::id).toList());
         assertTrue(batch.changes().stream().allMatch(e->e.mask()==PackageDeltaCodec.RELEASE));
-        assertEquals(PackageObserverReplica.Result.ACCEPTED,replica.apply(batch));assertEquals(0,replica.size());
+        assertEquals(0, r.observers().size());
         assertEquals(List.of("iron:64","address:A"),a.contents);
     }
 }

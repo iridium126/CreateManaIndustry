@@ -14,7 +14,6 @@ import java.nio.*;
 import java.nio.file.*;
 import java.util.*;
 import org.lwjgl.BufferUtils;
-import org.lwjgl.glfw.*;
 import org.lwjgl.opengl.*;
 
 /** Real-driver observer validation. Blocking reads/timers belong to this offline harness only. */
@@ -477,7 +476,7 @@ public final class PackageObserverGpuValidation {
         Files.write(Path.of(System.getProperty("cmi.benchmark.output", "build/benchmarks/current")+"/package-observer-gpu.csv"),rows);Files.write(Path.of(System.getProperty("cmi.benchmark.output", "build/benchmarks/current")+"/package-observer-gpu-samples.csv"),samples);
     }
     public static void main(String[] args) throws Exception {
-        var callback=long window=GpuValidationSupport.open("Package observer GPU validation");check(window!=0,"context");
+        long window=GpuValidationSupport.open("Package observer GPU validation");check(window!=0,"context");
         try {
             System.out.println(GL11.glGetString(GL11.GL_RENDERER)+" / "+GL11.glGetString(GL11.GL_VERSION));
             boundaries();mergeAndCorrection();atomicFailures();sequenceAndRebuild();namespaceRetirement();referenceMerges();delayedUploads();mixedImport();asynchronousFeedback();compactParity();controller();recycledObservers();

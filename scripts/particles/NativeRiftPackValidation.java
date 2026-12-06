@@ -12,7 +12,7 @@ import java.util.*;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.*;
 
-/** Real Iris preprocessing/parser and driver compilation of actual eight-pack programs, not stand-in shaders. */
+/** Real Iris preprocessing/parser and driver compilation of recognized family programs, not stand-in shaders. */
 public final class NativeRiftPackValidation {
     static int checks;
     static void check(boolean value,String message){checks++;if(!value)throw new AssertionError(message);}
@@ -149,13 +149,17 @@ public final class NativeRiftPackValidation {
         check(count>0,"affected effective programs: "+label);
         System.out.println(label+": transitive consumers compiled="+count);
     }
+    private static final Set<String> RIFT_FAMILIES=Set.of("bliss","bsl","complementary","iteration","iteration-rp",
+            "photon","sildur","solas","sundial-lite");
     static void run()throws Exception{
         List<Path> samples;try(var files=Files.list(Path.of("run/shaderpacks"))){samples=files.filter(p->p.toString().endsWith(".zip")).sorted().toList();}
-        check(samples.size()>=8,"eight shader samples required");
+        Set<String> families=new TreeSet<>();
         for(Path sample:samples) {
             if(!selected(sample))continue;
             var inventory=ShaderPackInventory.readPack(sample);var colored=ShaderPatchPlan.prepare(inventory);var combined=new TreeMap<>(inventory.sources());combined.putAll(colored.edits());
-            var rift=NativeRiftPatchPlan.prepare(ShaderPackInventory.of(combined));check(rift.enabled(),sample.getFileName()+": "+rift.reason());combined.putAll(rift.edits());
+            var rift=NativeRiftPatchPlan.prepare(ShaderPackInventory.of(combined));
+            if(rift.family().equals("unknown"))continue;
+            check(rift.enabled(),sample.getFileName()+": "+rift.reason());combined.putAll(rift.edits());
             var density=StormCloudDensityPatchPlan.prepare(ShaderPackInventory.of(combined),rift.family());check(density.enabled(),sample.getFileName()+": density "+density.reason());combined.putAll(density.edits());
             var defaults=new TreeMap<>(combined);
             for(String variant:List.of("default","clouds-off","alternate-clouds","clouds-low","clouds-high","vanilla-clouds")) {
@@ -208,8 +212,14 @@ public final class NativeRiftPackValidation {
             // Some packs retain cloud-shadow helpers even with visible clouds disabled; uniform liveness alone is not a visibility claim.
             System.out.println(sample.getFileName()+" ["+variant+"]: native source and isolated target sky/cloud programs compiled; cloud field programs="+cloudPrograms);
             }
+            families.add(rift.family());
         }
-        System.out.println("Native rift pack validation: "+checks+" assertions passed");
+        check(!families.isEmpty(),"no selected archive matches a native Rift source contract");
+        if (!hasSampleFilter()) {
+            var missing=new TreeSet<>(RIFT_FAMILIES);missing.removeAll(families);
+            check(missing.isEmpty(),"missing native Rift families: "+missing);
+        }
+        System.out.println("Native rift pack validation: "+checks+" assertions passed for "+families);
     }
     static void xessTerrain() throws Exception {
         Path samples = Path.of("run/shaderpacks");
@@ -316,8 +326,9 @@ public final class NativeRiftPackValidation {
             families.add(family);
             System.out.println(family + " XeSS-FG terrain programs linked: " + linked);
         }
-        if(System.getProperty("cmi.shaderpack.sample","").isEmpty())
-            check(families.equals(EnumSet.allOf(XessFgPack.class)), "Nine Iris packs must link: " + families);
+        check(!families.isEmpty(), "no selected archive matches a XeSS-FG pack contract");
+        if(!hasSampleFilter())
+            check(families.equals(EnumSet.allOf(XessFgPack.class)), "not all XeSS-FG families linked: " + families);
     }
 
     static int linkStage(String source, int type, Path output) throws Exception {
@@ -356,9 +367,14 @@ public final class NativeRiftPackValidation {
                 programs += dlssPrograms(family, plan, configure(sources, Map.of("TAAU", "")), "taau","");
             families.add(family);
         }
-        if(System.getProperty("cmi.shaderpack.sample","").isEmpty())
-            check(families.equals(EnumSet.allOf(XessFgPack.class)), "Nine DLSS families: " + families);
+        check(!families.isEmpty(), "no selected archive matches a DLSS pack contract");
+        if(!hasSampleFilter())
+            check(families.equals(EnumSet.allOf(XessFgPack.class)), "not all DLSS families linked: " + families);
         System.out.println("DLSS Iris validation: " + programs + " linked programs, " + checks + " assertions");
+    }
+
+    private static boolean hasSampleFilter() {
+        return !System.getProperty("cmi.shaderpack.sample","").isEmpty();
     }
 
     private static boolean selected(Path archive) {

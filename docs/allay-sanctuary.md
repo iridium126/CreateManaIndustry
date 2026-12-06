@@ -93,6 +93,6 @@ python scripts/prepare-allvr-worldgen-test.py
 
 `build/causeway-validation/network.png`、`cutaway.png`、`top.png` 从实际结构体素与地形场导出。网络图刻意隐藏岩体以显示埋藏通道；这些图不含植被、世界树主干、原版紫晶洞和游戏光照，不能替代客户端观感验收。
 
-### 本次实测
+### 历史参考证据
 
 2026-09-18：移除紫晶洞分支后，原版MarkovJunior与Java的8个种子仍逐格一致；两个GameTest通过，共比较910,336个方块。采样区块中含538个紫晶块、53个紫晶母岩、6个晶芽/晶簇、11,275个根材质方块及1,131个索链方块。这是验证样本计数，不是整个环谷的材料总量。

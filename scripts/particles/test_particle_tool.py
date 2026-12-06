@@ -10,7 +10,7 @@ import particle_tool as tool
 
 class ClientEvidenceTest(unittest.TestCase):
     def setUp(self):
-        self.temp=tempfile.TemporaryDirectory(dir=tool.ROOT/'build/particle-engine')
+        self.temp=tempfile.TemporaryDirectory()
         self.root=Path(self.temp.name)
         self.groups={}
         for label,ms,offset in [('a',35,0),('aa',35.01,3),('b',34.5,6)]:

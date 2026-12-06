@@ -1,12 +1,19 @@
 param(
-    [string[]]$Phases = @('PREPARING', 'SNAPSHOTTING', 'PREPARED', 'PARTIAL', 'COMMITTED', 'CHECKPOINTED'),
+    [string[]]$Phases,
     [string]$RunPrefix = ('rift-restart-' + [guid]::NewGuid().ToString('N').Substring(0, 8)),
     [switch]$Sable
 )
 $ErrorActionPreference = 'Stop'
 if ($RunPrefix -notmatch '^[a-zA-Z0-9_-]+$') { throw 'Invalid isolated run prefix' }
+$supported = @('PREPARED', 'PARTIAL', 'COMMITTED', 'CHECKPOINTED')
+if (-not $Sable) { $supported = @('PREPARING', 'SNAPSHOTTING') + $supported }
+if (-not $PSBoundParameters.ContainsKey('Phases')) { $Phases = $supported }
 foreach ($phase in $Phases) {
-    if ($phase -notin @('PREPARING','SNAPSHOTTING','PREPARED','PARTIAL','COMMITTED','CHECKPOINTED')) { throw "Unknown phase $phase" }
+    if ($phase -notin $supported) { throw "Unsupported phase $phase for this fixture; use: $($supported -join ', ')" }
+}
+New-Item -ItemType Directory -Path 'build' -Force | Out-Null
+foreach ($phase in $Phases) {
+    $phase = $phase.ToUpperInvariant()
     $runName = $RunPrefix + '-' + $phase.ToLowerInvariant()
     $crashLog = 'build/' + $runName + '-crash.log'
     $recoverLog = 'build/' + $runName + '-recover.log'

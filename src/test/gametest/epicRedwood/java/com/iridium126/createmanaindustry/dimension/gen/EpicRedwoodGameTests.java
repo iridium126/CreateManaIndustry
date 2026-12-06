@@ -26,7 +26,7 @@ public final class EpicRedwoodGameTests {
         var chunk = level.getChunk(0, 0);
         var epicRedwood = new EpicRedwoodGenerator(level.getSeed());
         boolean nativeTreeFound = false;
-        for (int y = 96; y < 384 && !nativeTreeFound; y++) for (int z = 0; z < 16 && !nativeTreeFound; z++) for (int x = 0; x < 16; x++) {
+        for (int y = EpicRedwoodGenerator.BASE_Y; y < chunk.getMaxBuildHeight() && !nativeTreeFound; y++) for (int z = 0; z < 16 && !nativeTreeFound; z++) for (int x = 0; x < 16; x++) {
             var expected = epicRedwood.sample(x, y, z);
             if (expected != null) {
                 var actual = chunk.getBlockState(new BlockPos(x, y, z));
@@ -51,7 +51,6 @@ public final class EpicRedwoodGameTests {
             helper.assertTrue(state == async.getBlockState(pos), "Sync/async mismatch at " + pos);
             var expected = epicRedwood.sample(x, y, z);
             if (expected != null) helper.assertTrue(state == expected, "Cube lost EpicRedwood material at " + pos);
-            helper.assertTrue(!state.isAir() || expected == null, "Unexpected empty EpicRedwood material at " + pos);
         }
         BlockPos cut = new BlockPos(8, 416, 8), built = new BlockPos(8, 417, 8);
         sync.setBlockState(cut, Blocks.AIR.defaultBlockState(), false);

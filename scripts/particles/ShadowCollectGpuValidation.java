@@ -1,8 +1,6 @@
-import java.nio.*;
 import java.nio.file.*;
-import java.util.*;
+import java.util.BitSet;
 import org.lwjgl.opengl.*;
-import org.lwjgl.glfw.*;
 import com.iridium126.createmanaindustry.client.particles.engine.*;
 import com.iridium126.createmanaindustry.client.packages.render.PackageDrawCulling;
 
@@ -35,6 +33,6 @@ public class ShadowCollectGpuValidation extends ShadowQualityGpuValidation {
     public static void main(String[] args)throws Exception{
         long window=GpuValidationSupport.open("Shadow reservation probe");Files.createDirectories(OUT);
         try{System.out.println(GL11.glGetString(GL11.GL_RENDERER));run();check(GL11.glGetError()==0,"final GL error");System.out.println("Shadow reservation: "+checks+" assertions passed");}
-        finally{Files.write(OUT.resolve("samples.csv"),samples);GpuValidationSupport.close(window);}
+        finally{Files.write(OUT.resolve("shadow-collect-samples.csv"),samples);GpuValidationSupport.close(window);}
     }
 }

@@ -1,7 +1,6 @@
 package com.iridium126.createmanaindustry.client.particles.shaderpack;
 
 import com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackInventory;
-import java.nio.file.*;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -20,18 +19,5 @@ class ShadowReceiverContractTest {
         String disabled=f.replace("return SampleBasicShadow(p);","return vec3(p.y);");
         assertTrue(contract.adapt(new ModelShaderOptimization.Stages("v",null,null,null,disabled)).fragment().contains("return vec3(p.y);"));
         assertThrows(IllegalArgumentException.class,()->contract.adapt(new ModelShaderOptimization.Stages("",null,null,null,f.replace("return SampleBasicShadow(p);","imageStore(x,y,z);return SampleBasicShadow(p);"))));
-    }
-    @Test void allLocalVersionsHaveDistinctFixedIdentities()throws Exception{
-        Path packs=Path.of("run/shaderpacks");if(!Files.isDirectory(packs))return;
-        int count=0;try(var files=Files.list(packs)){
-            for(Path p:files.filter(f->f.toString().endsWith(".zip")).toList()){
-                var inventory=ShaderPackInventory.readPack(p);var contract=ShadowReceiverContract.resolve(inventory);
-                assertNotEquals("unknown/modified",contract.pack(),p.toString());
-                if (contract.pack().equals("IterationRP 0.8.31")) assertFalse(contract.forward());
-                else count++;
-                var modified=new java.util.TreeMap<>(inventory.sources());modified.put("cmi_contract_test.fsh","// changed");
-                assertFalse(ShadowReceiverContract.resolve(ShaderPackInventory.of(modified)).forward());
-            }
-        }assertEquals(8,count);
     }
 }

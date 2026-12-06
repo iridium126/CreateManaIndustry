@@ -1,10 +1,10 @@
-# Allay Dimension 修复与验收记录
+# ALLVR 验证与客户端验收
 
-范围：R1–R8，以及随机 tick、独立计划 tick、光照边界和 Region 提交回滚。保留中央原版区块带、32³ Cube、Sodium 近景及可选 Voxy 远景。
+范围：坐标、网络、生命周期、存储、tick、光照以及 Sodium 近景和可选 Voxy 远景。运行时契约以 [ALLVR 开发说明](allay-dimension-dev.md) 为准。
 
 ## 当前契约
 
-- 网络协议 **18**；完整包、增量、forget 均携带 watch generation，完整包和增量另有 network revision。网络排序不使用持久化 mutation/light version。
+- 核心网络协议 **37**；完整包、增量、forget 均携带 watch generation，完整包和增量另有 network revision。网络排序不使用持久化 mutation/light version。
 - Cube schema **3**。旧格式明确拒绝，没有迁移、自动删除或重新生成。region 文件格式仍为 1。
 - 保留完整 ±30,000,000 逻辑高度。绝对 section 使用 `AllvrSectionCoord`；实体 opaque handle 仅用于管理器内部。Sodium/Voxy 转换到安全局部坐标后才 pack。
 - 方块光窗口为 2048 格核心、上下各 16 格 halo；读取实际邻居和中央带，跨窗口连续。天空光独立分带，并在中央带 -128/384 切开；跨带不传播天空遮挡。
@@ -30,14 +30,12 @@
 
 ## 自动化执行
 
-维度单元测试：**88 项，20 个测试类，0 failure / 0 error**，包含原有 71 项及新增 17 项。报告：`build/reports/tests/test/index.html`；机器结果：`build/test-results/test/TEST-*.xml`。
+JUnit 报告位于 `build/reports/tests/test/index.html`；机器结果位于 `build/test-results/test/TEST-*.xml`。数量和通过状态读取本次报告。
 
 ```powershell
 python scripts/prepare-allvr-worldgen-test.py
 .\gradlew.bat -I scripts/allvr-regression.init.gradle test --tests '*dimension*' runGameTestServer --offline
 ```
-
-专用服务器 GameTest：**8 项全部通过**。连续两次启动均通过，第二次明确输出 `scheduled queues restart VERIFIED (block=37, fluid=53)`。
 
 专用服务器 suite 在 `build/gametest/allvr-regression/world` 使用独立世界。重启用例第一遍写入 block=37、fluid=53 的剩余延迟；第二遍启动须出现 `scheduled queues restart VERIFIED`，而且全部 required tests 通过：
 
@@ -46,9 +44,7 @@ python scripts/prepare-allvr-worldgen-test.py
 .\gradlew.bat -I scripts/allvr-regression.init.gradle runGameTestServer --offline
 ```
 
-组合回归日志：`build/allvr-final-server-tests.log`。中央 chunk 卸载/重载扩展回归：`build/allvr-gametest.log`。跨进程重启日志：`build/allvr-restart-seed.log`、`build/allvr-restart-verify.log`。测试不读取或修改 `run/saves`。
-
-客户端验收工具已编译；按用户要求，客户端试跑已停止，**没有将启动日志或编译成功当作实机验收通过**。
+使用本轮日志判断服务端回归。测试不读取或修改 `run/saves`；客户端启动日志或编译成功也不证明实机场景通过。
 
 ## 性能与资源边界
 

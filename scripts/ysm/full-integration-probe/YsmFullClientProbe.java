@@ -24,10 +24,11 @@ public final class YsmFullClientProbe {
         if (++ticks % 100 != 0 || Minecraft.getInstance().player == null) return;
         if (Boolean.getBoolean("cmi.ysm.observerProbe") && !observerChecked) verifyObserver();
         if (checked) return;
-        Path exports = Minecraft.getInstance().gameDirectory.toPath().resolve("exports/createmanaindustry/ysm");
+        Path exports = Minecraft.getInstance().gameDirectory.toPath().resolve("exports");
         if (!Files.isDirectory(exports)) return;
         try (var tree = Files.list(exports)) {
-            Path directory = tree.filter(Files::isDirectory).findFirst().orElse(null);
+            Path directory = tree.filter(Files::isDirectory)
+                    .filter(path -> path.getFileName().toString().startsWith("model_")).findFirst().orElse(null);
             if (directory == null) return;
             checked = true;
             CompletableFuture.supplyAsync(() -> {
@@ -62,7 +63,7 @@ public final class YsmFullClientProbe {
                 }
             }
             if (!bound) return;
-            var cacheField = Class.forName("com.iridium126.createmanaindustry.compat.ysm.net.YsmClientArchives")
+            var cacheField = com.iridium126.createmanaindustry.compat.ysm.client.YsmClientArchives.class
                     .getDeclaredField("CACHE");
             cacheField.setAccessible(true);
             var cache = (java.util.Map<?, ?>) cacheField.get(null);

@@ -1,6 +1,6 @@
 # Gradle 构建与维护
 
-Java 21、Gradle Wrapper 9.2.1。从项目根目录运行，正常构建不启动Minecraft客户端。
+使用 Java 21 与仓库的 Gradle Wrapper 9.2.1，从项目根目录运行。Linux/macOS 用 `bash ./gradlew build`，Windows 用 `.\gradlew.bat build`；普通构建不启动 Minecraft，也不执行独立的 GameTest、原生探针或 GPU 实机验收。新 checkout 首次构建需要联网。
 
 ```powershell
 .\gradlew.bat build

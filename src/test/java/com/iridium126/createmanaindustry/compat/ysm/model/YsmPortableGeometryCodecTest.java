@@ -5,19 +5,20 @@ import com.iridium126.createmanaindustry.compat.ysm.model.YsmGeometry.Group;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.zip.DeflaterOutputStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static com.iridium126.createmanaindustry.compat.ysm.YsmTestFixtures.awaitPersist;
+import static com.iridium126.createmanaindustry.compat.ysm.YsmTestFixtures.sampleArchive;
 
 class YsmPortableGeometryCodecTest {
     @Test
-    void cubeAndRecursiveGroupMoveBetweenIndependentWorldStores() throws Exception {
-        Path sourceWorld = Files.createTempDirectory("cmi-ysm-portable-source-");
-        Path targetWorld = Files.createTempDirectory("cmi-ysm-portable-target-");
+    void cubeAndRecursiveGroupMoveBetweenIndependentWorldStores(@TempDir Path sourceWorld,
+            @TempDir Path targetWorld) throws Exception {
         try (var source = new YsmReferenceStore(sourceWorld); var target = new YsmReferenceStore(targetWorld)) {
             var snapshot = YsmModelSnapshot.fromArchive(sampleArchive());
             var persisted = awaitPersist(source, snapshot);
@@ -39,9 +40,6 @@ class YsmPortableGeometryCodecTest {
                     target.materializeGroups(java.util.List.of(targetRoot)).getFirst());
             assertArrayEquals(new byte[]{1, 2, 3, 4}, target.preview(targetCube, true).texture());
             assertArrayEquals(new byte[]{1, 2, 3, 4}, target.preview(targetRoot, false).texture());
-        } finally {
-            deleteTree(sourceWorld);
-            deleteTree(targetWorld);
         }
     }
 
@@ -121,32 +119,4 @@ class YsmPortableGeometryCodecTest {
         return prefix + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(trailing);
     }
 
-    private static YsmReferenceStore.SnapshotResult awaitPersist(YsmReferenceStore store, YsmModelSnapshot snapshot)
-            throws InterruptedException {
-        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
-        while (System.nanoTime() < deadline) {
-            var result = store.persist(snapshot);
-            if (result.state() == YsmReferenceStore.State.READY || result.state() == YsmReferenceStore.State.FAILED)
-                return result;
-            Thread.sleep(5);
-        }
-        fail("Timed out persisting source model");
-        throw new AssertionError();
-    }
-
-    private static YsmResourceArchive sampleArchive() {
-        String manifest = "{\"files\":{\"player\":{\"model\":\"geometry/player.json\",\"texture\":\"textures/player.png\"}}}";
-        String geometry = "{\"format_version\":\"1.12.0\",\"minecraft:geometry\":[{\"description\":{\"identifier\":\"geometry.test\",\"texture_width\":64,\"texture_height\":64},\"bones\":[{\"name\":\"root\",\"pivot\":[0,0,0],\"cubes\":[{\"origin\":[0,0,0],\"size\":[1,1,1],\"uv\":{\"north\":{\"uv\":[0,0],\"uv_size\":[1,1]}}}]}]}]}";
-        return new YsmResourceArchive(Map.of(
-                "ysm.json", manifest.getBytes(StandardCharsets.UTF_8),
-                "geometry/player.json", geometry.getBytes(StandardCharsets.UTF_8),
-                "textures/player.png", new byte[]{1, 2, 3, 4}));
-    }
-
-    private static void deleteTree(Path root) throws Exception {
-        if (!Files.exists(root)) return;
-        try (var paths = Files.walk(root)) {
-            for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
-        }
-    }
 }

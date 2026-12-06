@@ -1,9 +1,12 @@
 // Same probe and dependencies against preserved baseline or the current main output.
 gradle.projectsEvaluated {
     def p = gradle.rootProject
-    if (p.hasProperty('interopBaseline')) {
+    def baselineRun = p.hasProperty('interopBaseline')
+    def label = baselineRun ? 'baseline' : 'current'
+    if (baselineRun) {
         def baseline = p.file('build/benchmarks/hexinterop-baseline')
-        if (!new File(baseline, 'classes').isDirectory()) throw new GradleException('Preserve baseline classes first')
+        if (!new File(baseline, 'classes').isDirectory() || !new File(baseline, 'resources').isDirectory())
+            throw new GradleException('Preserve baseline classes and resources first')
         p.sourceSets.main.output.classesDirs.setFrom(new File(baseline, 'classes'))
         p.sourceSets.main.output.resourcesDir = new File(baseline, 'resources')
         p.tasks.named('compileJava').configure { enabled = false }
@@ -13,8 +16,8 @@ gradle.projectsEvaluated {
     p.dependencies.add('localRuntime', p.cmiCoordinates.hexparse)
     p.configureCmiGameTests(name: 'hexinterop-benchmark', sources: 'src/test/gametest/hexinterop-benchmark/java', structure: 'hexinterop_benchmark', size: 3)
     p.tasks.named('runGameTestServer', JavaExec).configure {
-        systemProperty 'cmi.benchmark.output', p.file(p.findProperty('benchmarkOutput') ?: 'build/benchmarks/hexinterop-current').absolutePath
-        systemProperty 'cmi.benchmark.label', p.hasProperty('interopBaseline') ? 'baseline' : 'current'
+        systemProperty 'cmi.benchmark.output', p.file(p.findProperty('benchmarkOutput') ?: "build/benchmarks/hexinterop-${label}-results").absolutePath
+        systemProperty 'cmi.benchmark.label', label
         systemProperty 'cmi.benchmark.iterations', p.findProperty('interopBenchmarkIterations') ?: '1000'
     }
 }

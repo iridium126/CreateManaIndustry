@@ -1,41 +1,26 @@
 # 性能验证与客户端采集
 
-当前默认使用 AUTO 模拟并开启独立的主视图 RT 遮挡。离屏检查范围见 [重构状态](rt-single-step-status.md)。整帧门槛使用受控客户端窗口。
+生产入口与后端见 [粒子引擎](particle-engine-dev.md)、[安装](particle-engine-install.md)。同帧不透明深度用于风暴的主视图显示；独立 RT 相机／光源遮挡不在当前生产路径。
 
-冻结基线位于 `build/particle-engine/baseline/manifest.json`，包括修改前源码、可运行包、实际捕获与历史实机结果，逐文件 SHA-256。清理依赖记录在同级 `cleanup-dependencies.json`。归档不替代当前验证，也不改写旧实机记录。旧五个窗口同进程且攻击阶段不同，只能说明 Dome 卡顿与回退连锁，不能作为三轮对照验收。
+## 离屏工具
 
-## 工具
-
-唯一公开 GPU 工具入口：
+从仓库根目录运行。遮挡、绘制和外部 CUDA／D3D12 的整帧成本不能由离屏回放换算。
 
 ```powershell
 python scripts/particles/particle_tool.py verify --gl-only
 python scripts/particles/particle_tool.py verify --suite DomeGatherGpuValidation --suite StormCollisionGpuValidation --suite AllayAnimationGpuValidation
-python scripts/particles/particle_tool.py replay --capture <完整捕获目录>
-python scripts/particles/particle_tool.py bench --a <基线捕获> --b <候选捕获>
-python scripts/particles/particle_tool.py analyze --a <三份帧CSV> --aa <三份重复基线CSV> --b <三份候选CSV>
+python scripts/particles/particle_tool.py replay --capture <完整命令捕获目录>
+python scripts/particles/particle_tool.py bench --a <基线捕获目录> --b <候选捕获目录>
 python scripts/particles/particle_tool.py topology --seconds 900 --members 65536
 python scripts/particles/particle_tool.py lifecycle --capture <spatial.csv> --require-drained
 python scripts/particles/particle_tool.py package
 ```
 
-`verify` 覆盖固定时钟、身份、显示不连续状态、独立 FP64 扫掠接触、GL/RT 最近距离、65536 成员、ABI 错配、NaN、不完整输入及 10/50/500 ms 原生延迟。Dome 生产审核、地形、动画、阴影、物流和 Hex 继续由共享夹具验证；测试通过不代表视觉和所有密集初态已经验收。
+隐藏 GLFW／OpenGL 验证覆盖实际着色器、固定时钟、身份、接触、布局、失败退休等；实际覆盖和跳过原因以本次结果为准。回放使用记录时的 GL compute、copy、upload、clear 与 barrier 日志；活动原生模拟时不能录制可用的 GL 命令回放。拓扑实验为固定输入的查询控制，不是 Storm 完整模拟。冻结历史基线与输出目录如有保留，仅证明对应源版本和场景。
 
-`replay` 接受通过校验的 schema 3 和 4 命令日志，保留记录时的程序和资源。Schema 4 同时记录 uniform block 的绑定与缓冲区范围。回放覆盖 GL compute、copy、upload、clear 和 barrier。世界绘制和外部 CUDA 任务用整帧采集测量。RT 活动时命令捕获作废。`bench` 使用三轮独立进程交错 A/A 和 A/B。
+## 实机对照
 
-`frames` 的帧间隔包含交换与限帧；GPU 范围为 runTick HEAD 到 updateDisplay 前。缺失 GPU 样本是未知，不能填零。`-spatial.csv` 将原生 ABI 与统计 schema 2 分列；原生完成后才读取事件计时，分别报告外部输入等待、验证及实例整理、IAS、探针和发布。等待不能全部归为互操作成本，也不能把 GL 与 CUDA 区间相加声称整帧时间。
-
-`-storm-input.csv` 记录客户端线程捕获耗时；`-storm.csv` 追加工作线程索引、几何/上传整理、GPU 输入上传耗时和地形上传字节数。`-storm-display.csv` 记录显示样本接收及每帧年龄，区分重复使用同一样本、超过约 100 ms 缓冲范围和暂停。接收 tick 和年龄采用原生输入逻辑时间，避免服务器世界校时污染；JSON 的 `native_display_time_domain` 记录时间域，并汇总显示缺号、缓冲耗尽帧及槽不足次数。离屏持续运行入口为 `runParticleSuite -PparticleSuite=StormIndexDisplayGpuValidation -PparticleReplaySeconds=900`，
-
-`topology` 仅做串行 AB/BA 固定输入查询对照，refit 是离屏参考入口。它不包含完整 Storm 模拟、姿态、材质和世界绘制，不能代替完整场景长时回放或整帧性能门槛。`lifecycle` 审计提交/消费/退休；窗口停止后仍收齐该窗口提交的退休回执，导出时报告未退休数。
-
-## 固定客户端场景
-
-客户端启动和操作由用户执行，不自动启动游戏。每个进程从同一份世界/初态备份开始，固定相机坐标、朝向、FOV、分辨率、风暴数量、光影和电源模式。正常飞行、Dome 集结、释放与结束后的恢复分别采集；不要把不同阶段混为一组。
-
-测试规模：65536 Storm 成员、约146000 总粒子；Dome 12288 成员。另检查交叉流、轻微重叠、出生死亡、尸体恢复、传送、区块变动和未知地形。攻击次数、人数和伤害配置保留；按新的批次/目标去重及 Dome 计划截止 tick 核对结算。正常可达场景必须完成攻击；病态密集初态报告残留重叠，不无界提高预算。
-
-固定场景加载和数量仍使用现有服务器业务命令与同一世界备份，避免测试工具直接修改 HP、攻击或结算。客户端共同命令：
+用同一世界备份、相机坐标／朝向／FOV、分辨率、粒子数量、光影包及有效选项。固定电源模式、实际模拟设备；关闭限帧、VSync 和自动粒子节流。先预热，再分别采集正常飞行、Dome 集结／释放与结束恢复，不混合攻击阶段。每窗至少 30 秒且 1000 帧，三轮独立进程记录基线 A/A、候选 A/A 和 A/B。
 
 ```text
 /cmi particle profile off
@@ -43,16 +28,8 @@ python scripts/particles/particle_tool.py package
 /cmi particle profile frames 60
 ```
 
-在客户端配置中选择 GL 或 RT 以固定模拟所有者。采集期间关闭聊天并固定相机、光影和设置。关闭 VSync、帧率限制及自动粒子节流，先预热编译和加载。每窗至少 30 秒且 1000 帧。每轮记录基线 A/A、候选 A/A 及 A/B，每个窗口使用独立进程。保留同前缀 JSON、CSV、profile context 和 debug.log，注明场景初态及攻击输入。
+保留同前缀 JSON、CSV、profile context 和 debug.log。帧间隔包含交换与限帧；缺少 GPU 样本不是 0 ms。用 `-stages.csv` 比较 `draw.pack.model-shadow.prepare`／`draw.pack.model-shadow.draw`，用 `-submissions.csv` 核对 `shadow_body`／`shadow_carrier`、显示与阴影代次，用 `-poses.csv` 分开相机与光源姿态。GL、CUDA／D3D12 和其他嵌套区间可重叠，不能相加当整帧。原生查询和显示交接分别看 `-spatial.csv`、`-storm.csv` 和 `-storm-display.csv`。
 
-使用 `python scripts/particles/compare_client_frames.py manifest.json result.json`。清单设 `"comparison":"particle-engine"`，`"factor"` 选择 `common`、`simulation`、`camera` 或 `light`。每个 `rounds` 项的 `aa`、`candidate_aa`、`ab` 分别保存两个采集 JSON 路径，A/B 顺序为基线和候选。
+单一因素比较：`python scripts/particles/particle_tool.py frames --manifest manifest.json --output build/particle-engine/frames`，生成 `frames.json`，清单选择 `"comparison":"particle-engine"`；`factor` 为 `common`（只变构建）、`simulation`（只变实际模拟后端）或 `casting`（同构建的 MODEL 投影开／关，需要实际阴影 active／disabled 证据）。每个 `rounds` 项的 `aa`、`candidate_aa`、`ab` 放两个采集 JSON 路径，A/B 顺序为基线、候选。采集诊断为兼容现有格式仍用 `shadow_quality: FULL|OFF`，并不表示保留旧档位。
 
-完整链的 p50 收益须超过匹配 A/A 噪声，同时达到 1% 和 0.1 ms，p95/p99 须保持在各自的噪声范围内。未匹配相机、初态、阶段或配置的窗口只用于诊断。
-
-## 当前离屏结果与限制
-
-`verify-final/gpu.json` 和 `verify-portable/gpu.json` 分别验证原生及无原生路径，具体检查数、设备、驱动和案例记录在交付证据中。500 ms 注入时提交、环满和重载不得等待任务完成；旧资源安全退休后才能重用。模型阴影、Dome 生产集结、地形和动画夹具保留独立结果。
-
-`baseline-aa/bench.json` 为冻结实际捕获的九个独立进程控制实验，三轮 A、AA、B 全部使用相同输入和旧程序。A/AA 均值差约为 0.004、0.074、0.205 ms，整体门槛未通过；其中单轮假性改善不构成采用证据。此结果校准回放噪声，不是新旧引擎性能对比，也不能换算客户端 FPS。
-
-主视图 RT 查询可以在 GL 或 RT 模拟下剔除已证明完全遮挡的实例。RT 投影档位已移除；MODEL 阴影由布尔开关 `allayStorm.shaderPackShadowCasting` 控制，默认开启，使用 Iris 基础规则。两个既有窗口的视角和攻击阶段不同，只用于诊断。受控对照和客户端验收由用户执行。
+性能采用候选应同时满足：p50 收益超过 A/A 噪声且不少于 1% 和 0.1 ms；p95／p99 不超过匹配噪声。不同相机、阶段、配置或样本不足的窗口只用于诊断。投影开关的 A/B 是功能成本，不是相同画面的加速证明；如需新旧构建比较，应保持两边均投影并对齐实例数。

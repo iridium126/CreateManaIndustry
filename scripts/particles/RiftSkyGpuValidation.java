@@ -1,5 +1,4 @@
 import java.nio.*;
-import java.nio.file.*;
 import java.nio.charset.StandardCharsets;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.glfw.GLFW;
@@ -12,13 +11,23 @@ public final class RiftSkyGpuValidation {
     static final int SIZE=64;
     static void check(boolean value,String reason){checks++;if(!value)throw new AssertionError(reason);}
     static String resource(String path)throws Exception{
-        try(var in=RiftSkyGpuValidation.class.getClassLoader().getResourceAsStream("assets/createmanaindustry/shaders/"+path)){
-            if(in==null)throw new IllegalStateException(path);return new String(in.readAllBytes(),StandardCharsets.UTF_8);
+        return runtimeResource("assets/createmanaindustry/shaders/"+path);
+    }
+    static String runtimeResource(String path)throws Exception{
+        try(var in=GpuValidationSupport.openResource(path)){
+            if(in==null)throw new IllegalStateException("Missing runtime shader: "+path
+                    +"; for vanilla assets use -PvanillaResourceRoot=<extracted current Minecraft client>");
+            return new String(in.readAllBytes(),StandardCharsets.UTF_8);
         }
     }
     static String source(String name)throws Exception{
-        return resource("core/"+name).replace("#moj_import <createmanaindustry:allay_sky.glsl>",resource("include/allay_sky.glsl"))
-                .replace("#moj_import <fog.glsl>",Files.readString(Path.of(".refs/neoforge-21.1.227/assets/minecraft/shaders/include/fog.glsl")).replaceAll("(?m)^#version[^\\r\\n]*", ""));
+        String source=resource("core/"+name);
+        if(source.contains("#moj_import <createmanaindustry:allay_sky.glsl>"))
+            source=source.replace("#moj_import <createmanaindustry:allay_sky.glsl>",resource("include/allay_sky.glsl"));
+        if(source.contains("#moj_import <fog.glsl>"))
+            source=source.replace("#moj_import <fog.glsl>",runtimeResource("assets/minecraft/shaders/include/fog.glsl")
+                    .replaceAll("(?m)^#version[^\\r\\n]*", ""));
+        return source;
     }
     static int compile(int type,String source){
         int shader=GL20.glCreateShader(type);GL20.glShaderSource(shader,source);GL20.glCompileShader(shader);

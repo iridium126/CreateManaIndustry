@@ -14,7 +14,7 @@
 
 `BlockEmitterTable` 使用稳定槽位，每个记录 32 字节：世界坐标、速率、共享 EmitterSpec ID、GPU 累计值、剔除半径和保留字。邻接脏记录合并上传；未改变记录不上传，尤其不会覆盖其 GPU 累计值。一万个单面方块上传约 320 KB，一万块五面藤蔓约 1.6 MB，均为初次发现或改变时的流量。
 
-表最多容纳 262,140 个面发射器，不占用传统的每帧 emit command 队列。不同位置复用相同的效果头；五种藤蔓附着面只占五个 EmitterSpec 头，而非五万个。表使用约 8 MiB CPU staging 和最多约 8 MiB GPU 存储。
+表最多容纳 262,140 个面发射器，不占用传统的每帧 emit command 队列。不同位置复用相同的效果头；五种藤蔓附着面只占五个 EmitterSpec 头，而非五万个。CPU staging 和 GPU 存储均按需扩容，约 8 MiB 是各自上限，不是空表成本。dispatch 依据槽位高水位；仅尾部空闲会收缩 dispatch 范围。
 
 计算顺序为 `reset → update → 普通 emit → block_emit → keygen → 后续排序/绘制`。每个 64 线程工作组处理四个发射器，每个发射器使用 16 个线程；一个线程进行距离/视锥测试、维护累计值并批量申请槽位，其余线程协作初始化粒子。每个有产出的发射器每帧只执行一次全局原子申请，无逐粒子命令二分搜索、storm/Hex 发射分支或可见性回读。共享 `classic_spawn.glsl` 保留原有形状算法；方块路径在编译时去掉 MODEL 和光照模式分支。
 
@@ -46,11 +46,9 @@ BlockParticleEmitters.register(MY_BLOCK.get(), (state, sink) -> sink.accept(sour
 
 ```powershell
 .\gradlew.bat build --offline
-python scripts/validate-block-emitters.py --gradle-cache 'D:/Program Files/Gradle/cache'
+python scripts/benchmarks/run.py validateHexGpu --offline
 ```
 
-验证脚本使用缓存中的 GLFW DLL 创建隐藏 OpenGL 4.5 上下文，不安装 Python 依赖。它编译真实 `emit.comp`/`block_emit.comp`，执行 1、3、10,000、50,000 个发射器的测试，覆盖尾工作组、旋转调度、粒子数据、范围进出、视锥、移除、低速累计、零速率比例、最大时间步与池溢出。随后运行实际 Java 表实现，验证 50,000 条记录上传、稀疏删除/复用、GPU 累计值不被邻接更新覆盖、维度清空及容量限制。
+共享 GPU 夹具在隐藏 OpenGL 4.5 上下文编译生产 `block_emit.comp` 和相关资源；验证发射分配、范围与容量边界及实际 Java 表的上传行为。检查实际运行日志，不把无法创建上下文的跳过记作通过。
 
-2026-09-20，RTX 4070 Laptop GPU 的隐藏上下文测试：在 60 Hz、100 粒子/秒/发射器、全部可见条件下，发射 kernel 的 GPU 中位耗时约 0.015 ms / 10,000 记录，0.05 ms / 50,000 记录。测量排除了预热，使用 GL_TIME_ELAPSED 查询。此结果仅验证发射计算成本，不包含 Minecraft 区块发现、数百万粒子的更新、绘制和光影开销；未进行游戏内一万方块场景的完整帧率测试。
-
-同次完整 Gradle 构建的编译、资源处理和打包通过，73 项测试中 71 项通过、2 项失败：`AllvrSanctuaryTest.sideVinesRejectHalfSlabFaces` 在 Minecraft 注册表初始化时报告 `Not bootstrapped`，`timberAnchorTowersReachARealSupport` 报告 `(104,165)` 处支撑柱悬空。本次没有修改圣域生成器或这些测试；完整 `build` 因它们未通过而返回失败。
+独立测试只覆盖发射 kernel 与表契约，不包含 Minecraft 区块发现、完整粒子更新、绘制或光影。旧 GPU 耗时和历史构建失败记录只对应当时的样本；现行结果读取本轮输出。

@@ -1,7 +1,6 @@
 package com.iridium126.createmanaindustry.dimension.cube;
 
 import com.iridium126.createmanaindustry.CreateManaIndustry;
-import com.iridium126.createmanaindustry.client.dimension.AllvrClientCubeCache;
 import com.iridium126.createmanaindustry.client.dimension.render.sodium.*;
 import com.iridium126.createmanaindustry.dimension.AllvrDimensions;
 import net.minecraft.client.Minecraft;
@@ -40,13 +39,11 @@ public final class AllvrClientValidation {
             if (server == null || mc.player == null || mc.level == null) return;
             if (stage == 0) {
                 stage = 1; setupComplete = false;
-                floor = new BlockPos(4, HEIGHTS[heightIndex], 4); signPos = floor.above();
-                server.execute(() -> {
-                    try {
-                        var player = server.getPlayerList().getPlayers().getFirst();
-                        prepareScene(player, floor.getY());
-                        setupComplete = true;
-                    } catch (Throwable error) { mc.execute(() -> finish(error)); }
+                requireSodium();
+                int y = HEIGHTS[heightIndex];
+                runOnServer(mc, server, () -> {
+                    prepareScene(server.getPlayerList().getPlayers().getFirst(), y);
+                    setupComplete = true;
                 });
                 mc.setScreen(null);
                 return;
@@ -59,10 +56,10 @@ public final class AllvrClientValidation {
                 if (!storage.enabled() || mc.level.getEntitiesOfClass(ArmorStand.class, new AABB(floor).inflate(16)).isEmpty()) return;
                 var manager = SodiumApi_0813_1211.sectionManager();
                 int localY = AllvrSodiumBridge.window().virtualSectionY(floor.getY() >> 4);
-                if (manager == null || !SodiumApi_0813_1211.isSectionBuilt(manager, 0, localY, 0)) return;
+                if (manager == null || !SodiumApi_0813_1211.isSectionBuilt(manager, floor.getX() >> 4, localY, floor.getZ() >> 4)) return;
                 REPORT.append("PASS full/BE/entity/Sodium section at Y=").append(floor.getY()).append('\n');
                 stage = 2; waitTicks = 0;
-                server.execute(() -> updateScene(server.getLevel(AllvrDimensions.ALLAY_LEVEL)));
+                runOnServer(mc, server, () -> updateScene(server.getLevel(AllvrDimensions.ALLAY_LEVEL)));
             } else if (stage == 2) {
                 if (!mc.level.getBlockState(floor.offset(1, 0, 0)).is(Blocks.GLOWSTONE)) return;
                 if (!(mc.level.getBlockEntity(signPos) instanceof SignBlockEntity sign) || !sign.isWaxed() || !sign.getFrontText().getMessage(0, false).getString().equals("delta")) return;
@@ -73,6 +70,18 @@ public final class AllvrClientValidation {
             }
         } catch (Throwable error) { finish(error); }
     }
+    private static void requireSodium() {
+        var availability = AllvrSodiumCompatibilityProbe.probe();
+        if (!availability.available()) throw new AssertionError("Sodium probe: " + availability.reason());
+    }
+
+    private static void runOnServer(Minecraft client, net.minecraft.server.MinecraftServer server, Runnable action) {
+        server.execute(() -> {
+            try { action.run(); }
+            catch (Throwable error) { client.execute(() -> finish(error)); }
+        });
+    }
+
     @SubscribeEvent public static void commands(net.neoforged.neoforge.event.RegisterCommandsEvent event) {
         event.getDispatcher().register(net.minecraft.commands.Commands.literal("allvr_validation")
             .requires(source -> source.hasPermission(2))

@@ -69,7 +69,8 @@ tasks.register('preparePackageNativeAudit', AuditResolvedJar) {
     report.set(layout.buildDirectory.file('package-native/resolved-create.json'))
 }
 
-// Explicit, local eight-pack matrix. Normal tests/builds do not require third-party shader archives.
+// Explicit local source matrix. The current profile set is defined by the tests/production enums.
+// Normal tests and builds do not require third-party shader archives.
 tasks.register('validateShaderPackSamples', Test) {
     dependsOn tasks.named('testClasses')
     testClassesDirs = sourceSets.test.output.classesDirs

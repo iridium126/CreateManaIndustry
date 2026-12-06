@@ -8,10 +8,12 @@ def identityRoot = layout.projectDirectory.asFile
 def performanceInputs = files('build.gradle', 'settings.gradle', 'gradle.properties',
         'src/main/gpu/particle-resources.json', 'src/main/native/prebuilt/windows-x86_64/particle-optix.json',
         'src/main/native/prebuilt/windows-x86_64/particle-dxr.json')
-def gitText = { List<String> command ->
-    def process = new ProcessBuilder(command).directory(identityRoot).redirectErrorStream(true).start()
-    def output = process.inputStream.getText('UTF-8').trim()
-    process.waitFor() == 0 ? output : 'unavailable'
+def identityPaths = ['build.gradle', 'settings.gradle', 'gradle.properties',
+        'gradle', 'loom-remap', 'src/bootstrap', 'src/main', 'src/generated']
+def gitOutput = { List<String> arguments ->
+    def process = new ProcessBuilder(['git'] + arguments).directory(identityRoot).redirectErrorStream(true).start()
+    byte[] output = process.inputStream.bytes
+    process.waitFor() == 0 ? output : null
 }
 def performanceIdentity = tasks.register('generatePerformanceIdentity') {
     inputs.files(performanceInputs)
@@ -19,7 +21,27 @@ def performanceIdentity = tasks.register('generatePerformanceIdentity') {
     outputs.upToDateWhen { false }
     doLast {
         def digest = java.security.MessageDigest.getInstance('SHA-256')
-        digest.update((gitText(['git', 'rev-parse', 'HEAD']) + '\n' + gitText(['git', 'status', '--porcelain']) + '\n').getBytes('UTF-8'))
+        digest.update(gitOutput(['rev-parse', 'HEAD']) ?: 'unavailable'.getBytes('UTF-8'))
+        digest.update((byte) 0)
+        // Filenames/status alone cannot distinguish two edits to the same source file.
+        byte[] diff = gitOutput(['diff', '--binary', '--no-ext-diff', '--no-textconv', 'HEAD', '--'] + identityPaths)
+        if (diff != null) digest.update(diff)
+        byte[] untracked = gitOutput(['ls-files', '-z', '--others', '--exclude-standard', '--'] + identityPaths)
+        if (untracked != null) {
+            new String(untracked, 'UTF-8').split('\u0000').sort().each { path ->
+                def input = new File(identityRoot, path)
+                if (path && input.isFile()) {
+                    digest.update(path.getBytes('UTF-8'))
+                    digest.update((byte) 0)
+                    input.withInputStream { stream ->
+                        byte[] buffer = new byte[8192]
+                        for (int length = stream.read(buffer); length != -1; length = stream.read(buffer))
+                            digest.update(buffer, 0, length)
+                    }
+                    digest.update((byte) 0)
+                }
+            }
+        }
         performanceInputs.files.findAll { it.isFile() }.sort { identityRoot.toPath().relativize(it.toPath()).toString().replace(java.io.File.separatorChar, '/' as char) }.each { input ->
             digest.update(identityRoot.toPath().relativize(input.toPath()).toString().replace(java.io.File.separatorChar, '/' as char).getBytes('UTF-8'))
             digest.update((byte) 0)

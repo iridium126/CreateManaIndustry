@@ -1,6 +1,6 @@
 # ALLVR（Allay Dimension）开发说明
 
-状态：R1–R8 修复及 tick、坐标、保存与光照边界整理已实现。自动化结果和用户客户端验收项目见 [验收记录](allay-dimension-validation.md)。客户端实机验收由用户执行。
+当前实现及所有权说明。验证入口和客户端待验收项目见 [ALLVR 验证](allay-dimension-validation.md)。
 
 ALLVR 的目标是在一个普通 NeoForge 1.21.1 维度中提供可扩展的三维 Cube 存储和超出原版高度的游玩空间。代码命名统一使用 `Allvr`；资源 id 为 `createmanaindustry:allay_dimension`。
 
@@ -32,7 +32,7 @@ ALLVR 的目标是在一个普通 NeoForge 1.21.1 维度中提供可扩展的三
 
 服务端更新在 `ServerChunkCache.blockChanged` 接管外围位置，覆盖原版 `sendBlockUpdated` 与 Create `sendData`。同 tick 同位置合并，BE 增量保留 `getUpdatePacket/onDataPacket` 语义。客户端预测确认后再应用对应 BE 标签；移除、forget 和换维度清理旧状态。
 
-当前网络协议为 **18**，客户端和服务端必须一致。
+当前核心网络协议为 **37**（`CreateManaIndustry` 的 payload registrar），客户端和服务端必须一致。
 
 网络入口：`dimension/net/ClientboundAllvrCubePacket`、`ClientboundAllvrBlockUpdatePacket`、`ClientboundAllvrForgetCubePacket`；事件入口：`AllvrServerHandler`、`AllvrClientBlockHook`。
 
@@ -59,14 +59,14 @@ ALLVR 的目标是在一个普通 NeoForge 1.21.1 维度中提供可扩展的三
 
 ## 5. 客户端渲染现状
 
-当前已落地的是 Cube 缓存、Y 窗口、光照采样以及 Sodium section bridge 的基础设施：
+客户端使用 Cube 缓存与光照采样，经 Sodium bridge 提供近景 section；Voxy 存在且兼容时另外提供远景：
 
 - `AllvrRenderYWindow` 维护 Sodium 可见的有限 Y 窗口，并处理跨窗口切换。
 - `AllvrSodiumBridge` 将 Cube 的 2×2×2 section 映射到 Sodium section，提供 snapshot、dirty、add/remove/rebuild 队列。
 - `AllvrSodiumCompatibilityProbe` 和版本专用 API 类负责能力/ABI 门禁。
 - `AllvrVoxyClientIngest` 队列保留完整 section 坐标，快照后映射到 `AllvrVoxyYSlab` 的局部坐标；Voxy 负责远景 ingest、层级和持久化，near forget 保留远景数据。
 
-Sodium 方案见 [allay-dimension-sodium-rendering-parity-plan.md](allay-dimension-sodium-rendering-parity-plan.md)，Voxy 方案见 [allay-dimension-voxy-lod-integration-plan.md](allay-dimension-voxy-lod-integration-plan.md)。两份文档中的未来阶段不能视为已完成能力。
+见 [Sodium 近景](allay-dimension-sodium-rendering-parity-plan.md) 和 [Voxy 远景](allay-dimension-voxy-lod-integration-plan.md)。集成代码存在不等于已完成实机兼容性验收。
 
 ## 6. 配置、注册与验证
 
@@ -79,12 +79,12 @@ Sodium 方案见 [allay-dimension-sodium-rendering-parity-plan.md](allay-dimensi
 1. 创建维度并在 `Y=-128/384` 两侧穿越，确认方块、碰撞和客户端不崩溃。
 2. 修改带方块实体的 Cube，离开加载范围后重新进入，确认保存、恢复和 ticker。
 3. 两个客户端同时观察同一 Cube，确认 full snapshot、block update、forget 顺序。
-4. Sodium **0.8.13+mc1.21.1** 是必需依赖，缺失/未知 ABI 应明确拒绝；Voxy **0.2.15-beta+1.21.1** 可选，分别验证存在与缺失的场景。
+4. Sodium **0.8.13+mc1.21.1** 是客户端必需依赖；不验证不受支持的无 Sodium 回退。Voxy **0.2.15-beta+1.21.1-neoforge** 可选，分别验证存在与缺失的场景。
 5. 进行资源重载、换维度、退出重进和服务器停止，确认 epoch、线程和 GL 资源清理。
 
 ## 7. 验收边界
 
-本次不恢复已删除的 Tier B/C 自研渲染路线。历史 F01–F36 清单保留作历史背景，当前修复和测试以 [R1–R8 验收记录](allay-dimension-validation.md) 为准。单元测试和 dedicated GameTest 不能替代 Sodium/Voxy 实机、两客户端网络时序及 GPU 资源验收。
+自研 Tier B/C 渲染路径已删除。单元测试和专用服务器 GameTest 不能替代 Sodium/Voxy 实机、双客户端网络和 GPU 资源验收。
 
 ## 8. 入口索引
 

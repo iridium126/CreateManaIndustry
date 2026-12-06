@@ -3,10 +3,18 @@
 This is an escape-test contour, not the radial maximum/hull (which would fill genuine gaps).
 Each contour segment is revolved about the real axis by the renderer, using quaternion symmetry.
 """
+import argparse
 from pathlib import Path
 import json
 import struct
 import numpy as np
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--output', type=Path, default=Path('build/julia-runtime-boundary'))
+output = parser.parse_args().output.resolve()
+build = (Path(__file__).resolve().parents[2] / 'build').resolve()
+if not output.is_relative_to(build) or output == build:
+    parser.error('Candidate output must be a subdirectory of build/')
 
 C=-.5
 NX,NR=2049,1025
@@ -49,19 +57,16 @@ for cell,(ix,ir) in enumerate(cells):
         pairs=[(0,1),(2,3)] if bool(centers[cell])==bool(values[0]) else [(0,3),(1,2)]
     for a,b in pairs:segments.append((*points[a],*points[b]))
 
-root=Path('src/main/resources/data/createmanaindustry')
-reports=Path('docs/design-assets/julia-offline')
-root.mkdir(parents=True,exist_ok=True)
-reports.mkdir(parents=True,exist_ok=True)
-with (root/'quadratic-c050.bin').open('wb') as output:
-    output.write(struct.pack('>ii',0x434d494a,len(segments)))
-    for segment in segments:output.write(struct.pack('>ffff',*segment))
+output.mkdir(parents=True, exist_ok=True)
+with (output/'quadratic-c050.bin').open('wb') as stream:
+    stream.write(struct.pack('>ii',0x434d494a,len(segments)))
+    for segment in segments:stream.write(struct.pack('>ffff',*segment))
 report={'degree':2,'c':[-.5,0,0,0],'slice':'q0=(x,y,z,0)',
         'iterations':192,'grid':[NX,NR],'extent':EXTENT,'segments':len(segments),
         'radially_disconnected_columns':int((np.diff(field.astype(int),axis=1)>0).any(axis=1).sum()),
         'method':'all marching-square contours; ambiguous cells use independent center escape test',
         'max_grid_spacing':float(max(xs[1]-xs[0],rs[1]-rs[0])),'deformation':False}
-(reports/'quadratic-c050.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
+(output/'quadratic-c050.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
 print(json.dumps(report))
 
 # The reference is now a weak/orthographic front projection, not a perspective DE fit.
@@ -73,5 +78,5 @@ front_inner=float(np.hypot(xs,outer).min())
 fit={'revision':2,'projection':'object-centred weak perspective; physical perspective within 128 blocks',
      'front_inscribed_radius':front_inner,'entrance_scale':64/inner*1.002,'inscribed_radius':inner,
      'method':'original quadratic front silhouette inscribed radius; no perspective lookup or shape deformation'}
-(root/'quadratic-c050-fit.json').write_text(json.dumps(fit,indent=2)+'\n',encoding='utf-8')
+(output/'quadratic-c050-fit.json').write_text(json.dumps(fit,indent=2)+'\n',encoding='utf-8')
 print(json.dumps(fit))

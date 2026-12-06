@@ -1,14 +1,14 @@
 # 悦灵风暴验证入口
 
-阶段7与LOD2固定世界尺寸版已由用户确认客户端实机验收通过。此页只维护现行检查选择和命令；原始结果写入忽略的 `build/benchmarks/`，历史测量不进入 Git。
+离屏、单测与 GameTest 验证按改动选择；真实客户端验收单独记录。原始结果写入忽略的 `build/benchmarks/`，历史测量不进入 Git。
 
 ## 构建与行为检查
 
-从仓库根目录运行，所有复用main／GameTest输出的Gradle进程串行执行。GPU工具使用隐藏GLFW窗口与真实OpenGL 4.5驱动，不启动游戏客户端；不可用或跳过不计通过。
+从仓库根目录运行，所有复用main／GameTest输出的Gradle进程串行执行。GPU工具使用隐藏GLFW窗口与真实OpenGL 4.5驱动，不启动游戏客户端；不可用或跳过不计通过。示例的 `--offline` 仅适用于依赖已下载的环境。
 
 ```powershell
-.\gradlew.bat build --offline --no-configuration-cache -I scripts/particles/validation.init.gradle
-.\gradlew.bat test --tests '*allaystorm*' --offline --no-configuration-cache -I scripts/particles/validation.init.gradle
+.\gradlew.bat build --offline --no-configuration-cache
+.\gradlew.bat test --tests '*allaystorm*' --offline --no-configuration-cache
 ```
 
 | 改动 | 保留的检查 |
@@ -48,9 +48,11 @@ python scripts/benchmarks/run.py benchmarkStormLodGpu --offline
 python scripts/benchmarks/run.py validateJuliaProjectionGpu validateRiftSkyGpu validateRiftReplayGpu validateVanillaRiftHighLevel --offline
 ```
 
+天空夹具优先从 Minecraft 运行时 classpath 加载原版资源；环境没有这些资源时，用 `-PvanillaResourceRoot=<同版本客户端资源解包根目录>` 显式指定，不依赖本地 .refs。
+
 燃烧室 MODEL 合批和 Iris 顶点路径使用 `validateParticleProgramsGpu` 与 `validateModelShadowIrisGpu -PburnerIrisModelOnly` 验证。`validateParticleProgramsGpu -PburnerModelsBenchmark` 另测 0、1、8、32、128 只燃烧室。报告为固定镜头和姿态下的离屏 CPU 提交耗时及提交次数，原模型对照执行原版网格写入和上传。
 
-LOD默认仅执行成员身份、种子／位置、死亡／覆盖位图、视锥／档位、当前MODEL／OPAQUE硬切、MRT／深度和GPU顶点投影回归，输出`storm-lod-projection.csv`。基准才输出compute／resident-keygen／render CSV及composite计时；已验收固定像素版本的源码对照、HEAD依赖和截图发布代码已移除。
+LOD默认仅执行成员身份、种子／位置、死亡／覆盖位图、视锥／档位、当前MODEL／OPAQUE硬切、MRT／深度和GPU顶点投影回归，输出`storm-lod-projection.csv`。基准才输出compute／resident-keygen／render CSV及composite计时。
 
 `validateStarfallGpu`还覆盖共享旧路径、圆环及未参战主体不漂向原点，与独立星柱工具不重复。Dome运动／反馈变化追加30／60／144／240Hz、不规则步长、延迟和时钟环绕任务；地形矩阵使用生产START及实际完成反馈，不能用预计时间冒充真实就绪。导航可用`-PnavigationQuick`定位；定位模式不替代完整矩阵。
 
@@ -64,14 +66,14 @@ Dome地形参数保留`-PdomeTerrainPlans=<生产START矩阵>`、`-PdomeFps`、`
 .\gradlew.bat -I scripts/allaystorm/gametest.init.gradle -I scripts/allaystorm/without-biotech.init.gradle runGameTestServer --offline --no-configuration-cache
 .\gradlew.bat -I scripts/allaystorm/rift-gametest.init.gradle runGameTestServer --offline --no-configuration-cache
 .\scripts\allaystorm\validate-rift-restarts.ps1
-.\scripts\allaystorm\validate-rift-restarts.ps1 -Phases PREPARED,PARTIAL,COMMITTED,CHECKPOINTED -Sable
+.\scripts\allaystorm\validate-rift-restarts.ps1 -Sable
 python scripts/allaystorm/rebuild_dome_v4.py
 python -m unittest discover -s scripts/allaystorm -p test_dome_v4_tools.py
 .\gradlew.bat renderJuliaOffline --offline --no-configuration-cache -I scripts/particles/validation.init.gradle -I scripts/art/julia-offline.init.gradle
 python scripts/art/julia_verify.py
 ```
 
-常规风暴 GameTest 通过开发运行时加载 Create-Biotech 2.0.1。叠加 `without-biotech.init.gradle` 会在单独目录启动同一套风暴测试，并验证模组缺席。GameTest 只使用 `build/gametest` 独立目录，故障注入不读写 `run/saves`。普通乘骑、Create、Sable／Simulated 结构、库存／连接／离线乘客及各日志阶段的恢复检查见[裂口与传送](allay-storm-rift.md)。
+常规风暴 GameTest 通过开发运行时加载 Create-Biotech 2.0.1。叠加 `without-biotech.init.gradle` 会在单独目录启动同一套风暴测试，并验证模组缺席。GameTest 使用隔离目录，故障注入不读写 `run/saves`。重启脚本的普通模式默认验证全部六个阶段；`-Sable` 默认覆盖 PREPARED、PARTIAL、COMMITTED、CHECKPOINTED。普通乘骑、Create、Sable／Simulated 结构、库存／连接／离线乘客及各日志阶段的恢复检查见[裂口与传送](allay-storm-rift.md)。
 
 紫晶洞上升过滤随 CMI 发布，在 Windows x64 和官方 Sable 2.0.6 NeoForge 上默认启用。负责物理模拟的实例使用官方 Sable JAR 和 CMI JAR。仍装有旧补丁版的实例应先换回官方 Sable 2.0.6。Linux、其他 Sable 版本或指纹不匹配的构建使用正常地形碰撞。需要手动回退时，可加 JVM 参数 `-Dcmi.geode.sableExtension=false` 并重启。
 
@@ -89,7 +91,7 @@ GameTest 覆盖解除已有的静态井口接触、保留其他 sublevel 的接�
 
 Dome重建保留独立解码、弧长、连续运动／间距／闭合流线证书与无损源控制点，候选留在`build/`，不自动替换生产二进制。Helix生成也须显式指定候选输出。工具与依赖见[scripts/allaystorm](../scripts/allaystorm/README.md)。
 
-Julia离线工具只渲染当前c=-0.5，写`build/julia-offline/parameters.json`及三视图／原始覆盖；CPU工具只复核该参数。`julia_runtime_boundary.py`用于明确重建当前运行时边界，会写生产资源，只有实际修改形状时运行并核对diff；本轮清理未运行该生成器。不要恢复候选扫描／旧参数发布脚本作为默认入口。
+Julia离线工具只渲染当前c=-0.5，写`build/julia-offline/parameters.json`及三视图／原始覆盖；CPU工具只复核该参数。`julia_runtime_boundary.py`用于重建运行时边界候选，默认写到 `build/julia-runtime-boundary`。只有实际修改形状时才比较候选并经审阅手动提升，不覆盖生产或设计参考资源。不要恢复候选扫描／旧参数发布脚本作为默认入口。
 
 ## 性能与发行
 
@@ -98,5 +100,3 @@ Julia离线工具只渲染当前c=-0.5，写`build/julia-offline/parameters.json
 历史测量报告不进入 Git；当前结果以本次运行日志为准。
 
 发行包来自`build/libs/`，`audit_storm_package.py`检查生产类、着色器、协议及模板，排除证书、离线控制点、测试类和GameTest夹具。两端升级并重启，F3+T不更新Java类。后续渲染改动回归距离边界、暂停、死亡、STOP重召唤、切维度、资源重载／缩放及无包／八包；运输组合与authority交接保留独立实机范围。
-
-本次清理验证（2026-10-29）：完整构建、943项单元测试、LOD正确性及独立基准、Julia GPU／CPU复核和5项Dome数学测试均通过。所有`src/main`文件逐一SHA256不变；本轮没有改变已验收运行时。发行审计按当前源码协议识别，不再硬编码旧协议18或依赖旧性能快照；真实发行包通过201个着色器、307个类和4个资源核对，负向样本中的着色器改写及混入证书均被拒绝。结果写入`build/benchmarks/current/storm-package-audit.json`。

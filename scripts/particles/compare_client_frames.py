@@ -1,7 +1,9 @@
 """Whole-client gate for explicitly paired controlled captures; never infer FPS from query timings.
 
-Manifest: {"rounds":[{"aa":[a.json,b.json],"ab":[a.json,b.json]}, ...]}.
-Each process round requires fresh independent client processes; each window >=30s/1000 frames.
+Current manifest: {"comparison":"particle-engine","factor":"common",
+"rounds":[{"aa":[a1.json,a2.json],"candidate_aa":[b1.json,b2.json],"ab":[a3.json,b3.json]}, ...]}.
+Each current window requires its own client process, >=30s and >=1000 frames.
+The production-builds and legacy default report formats read existing evidence.
 """
 import argparse
 import csv
@@ -11,7 +13,7 @@ from pathlib import Path
 import re
 import statistics
 from collections import Counter
-from storm_capture_backend import storm_backend, validate_storm_backend
+from storm_capture_backend import backend_fields, storm_backend, validate_storm_backend
 
 
 def yaw_delta(a,b):
@@ -103,31 +105,37 @@ def compare(manifest):
 
 def compare_particle_engine(manifest):
     """Independent process A/A and A/B rounds for one isolated particle optimization."""
-    factor=manifest['factor']
-    changed={'common':'build','simulation':'simulation','camera':'camera','light':'casting'}[factor]
+    factor=manifest.get('factor')
+    factors={'common':'build','simulation':'simulation','casting':'casting'}
+    if factor not in factors:
+        raise ValueError('particle-engine factor must be common, simulation or casting; camera/light RT comparisons are historical')
+    changed=factors[factor]
     same_scene=None
     same_population=None
     configurations=None
     processes=set()
     results=[]
-    for number,round in enumerate(manifest['rounds'],1):
-        pairs={name:[load(path,particle_engine=True) for path in round[name]] for name in ('aa','candidate_aa','ab')}
+    for number,group in enumerate(manifest['rounds'],1):
+        pairs={name:[load(path,particle_engine=True) for path in group[name]] for name in ('aa','candidate_aa','ab')}
         if any(len(pair)!=2 for pair in pairs.values()):raise ValueError('each round requires three pairs')
         baseline,candidate=pairs['ab']
         def config(c):
             m=c['metadata']
             _,state,api=storm_backend(m.get('backend'))
-            if state!='running' or api not in ('opengl','optix','dxr') or type(m.get('rt_camera_requested')) is not bool or type(m.get('receiving_requested')) is not bool:
-                raise ValueError('missing actual simulation or camera/receiver configuration')
-            return dict(build=m.get('build_sha256'),simulation=api,camera=m['rt_camera_requested'],
-                        casting=m.get('shadow_quality'),receiving=m['receiving_requested'])
+            if (state!='running' or api not in ('opengl','optix','dxr')
+                    or backend_fields(m.get('backend')).get('switch')=='pending'):
+                raise ValueError('missing or unstable actual simulation backend')
+            if m.get('shadow_quality') not in ('FULL','OFF') or type(m.get('receiving_requested')) is not bool:
+                raise ValueError('missing current shadow casting/receiving configuration')
+            return dict(build=m.get('build_sha256'),simulation=api,
+                        casting=m['shadow_quality'],receiving=m['receiving_requested'])
         a,b=config(baseline),config(candidate)
         if {key for key in a if a[key]!=b[key]}!={changed}:raise ValueError('expected exactly one changed factor')
         if any(not re.fullmatch('[0-9a-f]{64}',str(conf['build'])) for conf in (a,b)):raise ValueError('missing distribution build identity')
         if configurations is None:configurations=(a,b)
         if configurations!=(a,b):raise ValueError('factor configurations differ across rounds')
-        if factor=='camera' and (a['camera'],b['camera'])!=(False,True):raise ValueError('camera pair must enable RT')
-        if factor=='light' and (a['casting'],b['casting'])!=('FULL','RT'):raise ValueError('shadow pair must be FULL to RT')
+        if factor=='casting' and {a['casting'],b['casting']}!={'FULL','OFF'}:
+            raise ValueError('casting pair must compare FULL and OFF')
         for side,captures,expected in (('baseline',pairs['aa']+[baseline],a),('candidate',pairs['candidate_aa']+[candidate],b)):
             for c in captures:
                 m=c['metadata']
@@ -148,11 +156,11 @@ def compare_particle_engine(manifest):
                 stages=same_population['attack_distribution']
                 if any(abs(c['attack_distribution'].get(k,0)-stages.get(k,0))>.05 for k in stages.keys()|c['attack_distribution'].keys()):
                     raise ValueError('unmatched attack stages')
-                if factor in ('camera','light'):
-                    path=Path(c['path'])
-                    with path.with_name(path.stem+'-rt-visibility.csv').open(newline='') as stream:
-                        skipped=sum(int(row['rejected_instances']) for row in csv.DictReader(stream) if row['view']==factor)
-                    if (side=='candidate')!=(skipped>0):raise ValueError('expected measurable RT instance rejection only in candidate')
+                if factor=='casting':
+                    # A requested setting does not prove that this pack submitted a shadow pass.
+                    expected_status='casting=active (' if expected['casting']=='FULL' else 'casting=off (disabled)'
+                    if not str(m.get('shadow_path_at_end','')).startswith(expected_status):
+                        raise ValueError('casting comparison requires an active Iris MODEL pass when FULL and an explicitly disabled pass when OFF')
         noise={p:max(abs(pair[0]['times'][p]-pair[1]['times'][p]) for pair in (pairs['aa'],pairs['candidate_aa']))
                for p in ('p50','p95','p99')}
         saving=baseline['times']['p50']-candidate['times']['p50']
