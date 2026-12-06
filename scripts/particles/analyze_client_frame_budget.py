@@ -44,15 +44,26 @@ def analyze(path, derived_output=None):
                 raise ValueError('stage has no matching main frame')
             if r['stage'] in by_frame[key]:
                 raise ValueError('duplicate stage row')
-            # scene.compute covers a candidate; it can report generation -1.
-            # Published draw ranges must match the census generation exactly.
-            if r['stage'].startswith('draw.') and r['generation'] != frames[key]['published_generation']:
-                raise ValueError('draw/census generation conflict')
-            # Repeated scopes can exhaust a non-blocking query ring. A partial
-            # sum cannot represent the whole stage, including older captures.
+            label=r['stage']
+            frame=frames[key]
+            tagged = label == 'draw.pack.merge' or label.startswith('draw.pack.model-shadow')
+            generation_known = True
+            if tagged:
+                # Current display and simulation census complete independently. Older captures
+                # only had the main published generation; don't use that as a current substitute.
+                expected=frame.get('display_source_generation', frame['published_generation'])
+                if label.startswith('draw.pack.model-shadow'):
+                    shadow=frame.get('shadow_source_generation', '-1')
+                    if int(shadow)>=0:
+                        expected=shadow
+                generation_known=int(expected)>=0 and int(r['generation'])>=0
+                if generation_known and int(r['generation'])!=int(expected):
+                    raise ValueError('draw/source generation conflict')
+            # Untagged scopes (including feather leaf attachment) deliberately export -1.
+            # An exhausted query ring cannot turn a partial range sum into a total.
             complete = ('cpu_ranges' not in r or int(r['cpu_ranges']) == 0 or
                         int(r['cpu_ranges']) == int(r['gpu_ranges']))
-            by_frame[key][r['stage']] = float(r['gpu_ms']) if complete else math.nan
+            by_frame[key][label] = float(r['gpu_ms']) if complete and generation_known else math.nan
     labels = sorted({k for ranges in by_frame.values() for k in ranges})
     stages = {label: summarize(ranges.get(label, math.nan) for ranges in by_frame.values()) for label in labels}
     residual = []; outside_compute = []; outside_world = []; world_unsectioned = []; inconsistent = 0

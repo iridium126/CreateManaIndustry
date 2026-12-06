@@ -24,8 +24,7 @@ public final class YsmClientProbe {
         ticks++;
         minecraft.options.setCameraType(CameraType.THIRD_PERSON_FRONT);
         minecraft.player.setYRot(0); minecraft.player.setXRot(0);
-        boolean managerApply = Boolean.getBoolean("cmi.ysm.managerApply");
-        if (ticks % 20 != 0 || captured.size() == (managerApply ? 4 : Boolean.getBoolean("cmi.ysm.liveApply") ? 3 : 2)) return;
+        if (ticks % 20 != 0 || captured.size() == 4) return;
         try {
             if (symbols == null) symbols = YsmRuntimeSymbols.inspect(Path.of(System.getProperty("cmi.ysm.fixture")), YsmRuntimeSymbols.VERSION);
             if (stateLookup == null) stateLookup = findClientState();
@@ -34,10 +33,10 @@ public final class YsmClientProbe {
                     java.lang.reflect.Modifier.isFinal(m.getModifiers()) && m.getReturnType() == String.class && m.getParameterCount() == 0).toList();
             if (getters.size() != 1) throw new IllegalStateException("Ambiguous selected-model getter");
             String id = (String) getters.getFirst().invoke(state);
-            if (!id.equals("cmi_sample.ysm") && !id.equals("cmi_plain_sample") && !id.startsWith("cmi_probe_")
-                    && !(managerApply && id.startsWith("cmi_"))) return;
+            if (!id.equals("cmi_sample.ysm") && !id.equals("cmi_plain_sample")
+                    && !id.startsWith("cmi_")) return;
             String captureKey = id;
-            if (managerApply && id.equals("cmi_plain_sample") && captured.stream().anyMatch(s -> s.startsWith("cmi_")
+            if (id.equals("cmi_plain_sample") && captured.stream().anyMatch(s -> s.startsWith("cmi_")
                     && !s.equals("cmi_plain_sample") && !s.equals("cmi_sample.ysm"))) captureKey = "restored";
             if (captured.contains(captureKey)) return;
             var resource = (Optional<?>) symbols.clientLookup().bind(getClass().getClassLoader()).invoke(null, id);
@@ -54,7 +53,7 @@ public final class YsmClientProbe {
             if (!id.equals(readyId)) { readyId = id; readyTicks = 0; }
             if ((readyTicks += 20) < 300) return;
             Screenshot.grab(minecraft.gameDirectory, captureKey.equals("restored") ? "ysm-restored.png" : id.endsWith(".ysm") ? "ysm-compiled.png"
-                    : id.startsWith("cmi_probe_") || managerApply && id.startsWith("cmi_") && !id.equals("cmi_plain_sample") ? "ysm-edited.png" : "ysm-plaintext.png",
+                    : id.startsWith("cmi_") && !id.equals("cmi_plain_sample") ? "ysm-edited.png" : "ysm-plaintext.png",
                     minecraft.getMainRenderTarget(), message -> System.out.println("CMI_YSM_RENDER screenshot: " + message.getString()));
             captured.add(captureKey);
             System.out.println("CMI_YSM_RENDER selected resource bound to player: " + id);

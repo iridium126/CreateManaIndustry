@@ -38,6 +38,26 @@ class AttributionTests(unittest.TestCase):
             self.assertEqual(result['world_minus_reported_sections_ms'],{'samples':0})
             self.assertEqual(result['stages']['scene.compute']['p50'],3)
 
+    def test_current_draw_sources_are_distinct_from_simulation_census(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p=Path(directory)/'frames.json';p.write_text('{}')
+            p.with_suffix('.csv').write_text(
+                'scene_frame,published_generation,display_source_generation,shadow_source_generation,interval_ms,gpu_ms\n'
+                '1,10,9,9,20,19\n2,11,10,-1,20,19\n3,12,-1,-1,20,19\n')
+            stages=p.with_name('frames-stages.csv')
+            good=('scene_frame,stage,generation,gpu_ms\n'
+                  '1,draw.pack.merge,9,3\n1,draw.pack.model-shadow,9,1\n'
+                  '1,draw.pack.feather.leaf-attachment,-1,0.25\n'
+                  '2,draw.pack.model-shadow,10,2\n3,draw.pack.merge,12,8\n')
+            stages.write_text(good)
+            result=analyze(p)['stages']
+            self.assertEqual(result['draw.pack.merge']['samples'],1)
+            self.assertEqual(result['draw.pack.model-shadow']['samples'],2)
+            self.assertEqual(result['draw.pack.feather.leaf-attachment']['p50'],.25)
+            stages.write_text(good.replace('1,draw.pack.merge,9,3','1,draw.pack.merge,10,3'))
+            with self.assertRaisesRegex(ValueError, 'draw/source generation conflict'):
+                analyze(p)
+
     def test_equivalent_yaw_and_real_orientation_changes(self):
         from compare_client_frames import camera_matches
         self.assertTrue(camera_matches([1,2,3,-537.2456,15,70],[1,2,3,-177.2456,15,70]))

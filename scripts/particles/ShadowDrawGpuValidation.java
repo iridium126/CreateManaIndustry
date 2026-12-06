@@ -6,7 +6,6 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.regex.*;
 import org.lwjgl.opengl.*;
-import org.lwjgl.glfw.*;
 
 /** Constant-context candidate for the production shadow vertex input; native pack fragment is retained. */
 public class ShadowDrawGpuValidation {
@@ -38,14 +37,20 @@ public class ShadowDrawGpuValidation {
     }
     public static void main(String[] args)throws Exception{
         var out=Path.of(System.getProperty("cmi.benchmark.output","build/shadow-quality/draw"));Files.createDirectories(out);ModelMergeGpuValidation.output=out;
-        org.lwjgl.glfw.GLFWErrorCallback.createPrint(System.err).set();if(!GLFW.glfwInit())throw new IllegalStateException("GLFW");GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE,0);GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR,4);GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR,5);long window=GLFW.glfwCreateWindow(64,64,"Shadow vertex differential",0,0);
-        try{GLFW.glfwMakeContextCurrent(window);GL.createCapabilities();com.mojang.blaze3d.systems.RenderSystem.initRenderThread();System.out.println(GL11.glGetString(GL11.GL_RENDERER));
+        long window=GpuValidationSupport.open("Shadow vertex differential");
+        try{com.mojang.blaze3d.systems.RenderSystem.initRenderThread();System.out.println(GL11.glGetString(GL11.GL_RENDERER));
             for(var phase:net.irisshaders.iris.pipeline.WorldRenderingPhase.values())ModelMaterialGpuValidation.DEFINES.add(new net.irisshaders.iris.helpers.StringPair("MC_RENDER_STAGE_"+phase.name(),Integer.toString(phase.ordinal())));
             var compiler=new ShaderPackProgramCompiler(name->ParticleShaderSource.loadParticle(name,p->{try{return Files.readString(Path.of("src/main/resources/assets/createmanaindustry",p));}catch(Exception e){throw new IllegalStateException(e);}}));
             var method=ShaderPackProgramCompiler.class.getDeclaredMethod("buildMergedSource",boolean.class);method.setAccessible(true);String original=(String)method.invoke(compiler,false),special=candidate(original);Files.writeString(out.resolve("shadow-input-candidate.glsl"),special);
-            int packs=0;try(var samples=Files.list(Path.of("run/shaderpacks"));var inputs=new ModelMergeGpuValidation.Inputs()){
+            Set<String> packs=new TreeSet<>();try(var samples=Files.list(Path.of("run/shaderpacks"));var inputs=new ModelMergeGpuValidation.Inputs()){
                 for(Path zip:samples.filter(p->p.toString().endsWith(".zip")).sorted().toList()){
-                    String pack=zip.getFileName().toString().replace(',','_');var inventory=ShaderPackInventory.readPack(zip);Path root=out.resolve(inventory.digest().substring(0,12));Files.createDirectories(root);
+                    var inventory=ShaderPackInventory.readPack(zip);
+                    String identity=ShadowReceiverContract.resolve(inventory).pack();
+                    // This frozen differential predates IterationRP; its current raster has
+                    // a dedicated coverage fixture in ModelMaterialGpuValidation.
+                    if(identity.equals("unknown/modified")||identity.startsWith("IterationRP ")||packs.contains(identity))continue;
+                    String pack=zip.getFileName().toString().replace(',','_');
+                    Path root=out.resolve(inventory.digest().substring(0,12));Files.createDirectories(root);
                     for(var entry:inventory.sources().entrySet()){Path p=root.resolve(entry.getKey());Files.createDirectories(p.getParent());Files.writeString(p,entry.getValue());}
                     String base=null;for(String name:List.of("world0/shadow_entities","shadow_entities","world0/shadow","shadow"))if(Files.exists(root.resolve(name+".vsh"))&&Files.exists(root.resolve(name+".fsh"))){base=name;break;}
                     if(base==null)throw new IllegalStateException("No shadow source "+pack);
@@ -71,9 +76,9 @@ public class ShadowDrawGpuValidation {
                                 }
                             }
                         }
-                    }finally{GL20.glDeleteProgram(a);GL20.glDeleteProgram(b);}System.out.println(pack+" shadow candidate tested");packs++;
+                    }finally{GL20.glDeleteProgram(a);GL20.glDeleteProgram(b);}System.out.println(pack+" shadow candidate tested");packs.add(identity);
                 }
-            }ModelMergeGpuValidation.check(packs>=8,"eight shadow packs");ModelMergeGpuValidation.check(GL11.glGetError()==0,"shadow candidate GL error");System.out.println("Shadow draw: "+ModelMergeGpuValidation.checks+" checks passed");
+            }ModelMergeGpuValidation.check(packs.size()==8,"eight distinct original shadow contracts: "+packs);ModelMergeGpuValidation.check(GL11.glGetError()==0,"shadow candidate GL error");System.out.println("Shadow draw: "+ModelMergeGpuValidation.checks+" checks passed");
         }finally{Files.write(out.resolve("shadow-draw-samples.csv"),rows);Files.write(out.resolve("shadow-draw-contracts.csv"),contracts);GpuValidationSupport.close(window);}
     }
 }

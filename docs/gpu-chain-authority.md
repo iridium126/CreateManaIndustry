@@ -6,7 +6,7 @@
 
 该边界已与真实 Sable companion 的旋转点、任意旋转、正非均匀缩放和巨大 plot/world 坐标对照，明确容差 1e-6；immutable capture 不被后续 mutable pose 修改。静态正负分区边界精确比较；旋转拾取盒拒绝世界 AABB 角落的假命中。客户端父姿态同代 GPU 导入、普通/Iris 顶点、缩放剔除及 logical pose 拾取见[GPU 父姿态契约](gpu-package-chain-frames.md)。**游戏内真实交接、库存和多人观察验证尚未完成；实验配置下已允许符合通道条件的客户端开始安全握手。** contraption 与 Sable 是不同结构来源；此次是 Sable 活跃 block entity 的坐标边界，不为 Create contraption 虚拟 BE 声明不存在的链轨道模拟。
 
-Java 布局与原点验证已增加到 81 套 393 项单元测试；无 Sable/companion 的独立 JVM 检查通过。公共坐标/manager 字节码检查无外部 Sable 或客户端类型，typed adapter 无反射。已加入 131072 全容量父姿态的真实 GPU 验证和 Iris transform feedback 对照；本轮没有性能对照，不据此认定提速、实际 Sable 游戏注入、交接和库存验证完成。
+Java/JVM 套件检查布局、原点和无 Sable/companion 的隔离；真实 GPU 套件覆盖 131072 容量的父姿态和 Iris transform feedback。它们不能证明 Sable 游戏注入、交接、库存或整帧性能通过。
 
 进一步带宽优化按用户最新要求延期，现有同步继续采用；历史带宽基准不是本次接管验收门槛。
 

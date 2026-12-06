@@ -14,21 +14,21 @@ Iris `renderShadows` HEAD 在阴影相机安装前调用 `prepareCurrentFrame`�
 
 ## 同代 MODEL/STORM 索引
 
-两个 population bank 跟随两个 pool bank。32 B header 保存 MODEL/STORM 数、精确总 live、有效标记、64-bit generation 和列表容量；payload 保存 pool slot。`keygen` 利用已有全池扫描，在主视锥裁剪前记录完整 MODEL 和 Storm 子集，包括死亡动画中的尸体；每实际提交帧执行，新生对象当帧可见。
+两个 population bank 跟随两个 pool bank。32 B header 保存 MODEL/STORM 数、精确总 live、有效标记、64-bit generation 和列表容量；MODEL payload 保存 pool slot 和稳定动画槽；Storm 工作集也可携带动画槽。`keygen` 利用已有全池扫描，在主视锥裁剪前记录完整 MODEL 和 Storm 子集，包括死亡动画中的尸体；每实际提交帧执行，新生对象当帧可见。
 
-`reset` 只清空写 bank，`prepare_dispatch` 整理 metadata/indirect args，池成功 swap 后才发布 Java generation。`gridbuild` 读上一成功提交池；hit、shadow、stormpos、wavecontact 使用所读池的同代索引。generation/live 不匹配、容量溢出或全部为目标角色时回退精确 live 前缀扫描，不能消费部分列表。
+`reset` 只清空写 bank，`prepare_dispatch` 整理 metadata/indirect args，池成功 swap 后才发布 Java generation。`gridbuild` 读上一成功提交池；hit、shadow、stormpos、wavecontact 使用所读池的同代索引。当调用方未启用 population 读取时，shader 扫描精确 live 前缀；已启用索引却发现 generation/live 或容量校验失败时，MODEL 工作集为零、可选 Storm 子集退回 live 扫描，两者都不消费部分列表。
 
-MODEL/STORM 列表容量最多 262,144/131,072，超额影响优化路径；默认 200 万池容量的两 bank 共 3,145,792 B。没有复制模拟记录、同步下载数量或增加 fence 等待。hit/stormpos/wavecontact 保留各自尸体过滤，shadow 保留死亡动画；carrier、主排序及主/阴影数据独立。
+MODEL/STORM 列表容量最多 262,144/131,072，超额的处理按上述读契约；默认 200 万池容量的两 bank 共 3,145,792 B。没有复制模拟记录、同步下载数量或增加 fence 等待。hit/stormpos/wavecontact 保留各自尸体过滤，shadow 保留死亡动画；carrier、主排序及主/阴影数据独立。
 
 ## 独立阴影
 
 `ModelShadowGpu` 消费当前已提交池、精确 GPU counter 和同代活动索引。三个 compute pass 完成 command reset/indirect dispatch、MODEL/carrier 筛选以及 metadata/body/carrier/ghost commands。主视锥 permutation 和透明排序不参与阴影列表。
 
-实例 buffer 为 `(capacity + CARRIER_CAP + 1) × 8` B，command/dispatch 为 156 B。body/ghost 共用列表，carrier 使用共享 `cmiModelCarrier` 谓词并钳制计数。主池、emitter、counter、排序和 carrier 保持只读。
+实例 buffer 为 `(capacity + carrierCapacity + 1) × 8` B，command/dispatch 为 156 B。body/ghost 共用列表，carrier 使用共享 `cmiModelCarrier` 谓词并钳制计数。主池、emitter、counter、排序和 carrier 保持只读。
 
 MODEL 与包裹共享 `PackageShadowPolicy.copy` 的 Iris Camera/实体阴影视锥：支持 13 平面、安全区、距离盒、NonCulling/CullEverything；未知类型跳过并报告类名。MODEL 使用共用的 `cmiModelSize`、life easing、size multiplier 和 Storm identity 特例；悦灵原生宽高乘 `2 × size / MODEL_ABOVE_FEET`，足部 AABB inflate(0.5)，再执行实体距离和阴影裁剪。
 
-`cmi_ShadowPass` 仅绕过阴影的 fade-distance 早退，主画面淡出保留。使用当前姿态/动画时间和 Iris 阴影矩阵，保留实体阴影开关、alpha test、翅膀/披风与持有物；阴影不能设置主画面已绘制标志。
+`allayStorm.shaderPackShadowCasting` 在帧起点锁存，默认开启；关闭时跳过 MODEL 阴影收集、姿态和绘制，不关闭接收阴影或包裹投影。阴影顶点使用专用 pass，上屏淡出不决定光源视图内的候选。使用当前姿态/动画时间和 Iris 阴影矩阵，保留实体阴影开关、alpha test、翅膀/披风与持有物；阴影不能设置主画面已绘制标志。
 
 ## 精确拾取与延迟点击
 
@@ -48,7 +48,7 @@ python scripts/benchmarks/run.py validateModelPopulationGpu -PmodelPopulationBen
 python scripts/benchmarks/run.py validateModelShadowGpu -PmodelShadowBenchmark --offline
 ```
 
-自动回归覆盖同代发布/失败保留、容量溢出回退、尸体/非连续 slot、阴影列表与主列表隔离、当前尺寸/13 平面、非零 SSBO range、各材质实际像素、相近距离目标、旧 token/新射线拒绝和稳定身份效果。运行范围与限制见 [测试入口](testing.md)，当前数量读取本次输出。
+自动回归覆盖同代发布/失败保留、MODEL 溢出拒绝及 Storm 回退、尸体/非连续 slot、阴影列表与主列表隔离、当前尺寸/13 平面、非零 SSBO range、各材质实际像素、相近距离目标、旧 token/新射线拒绝和稳定身份效果。运行范围与限制见 [测试入口](testing.md)，当前数量读取本次输出。
 
 游戏内复验包括 MODEL-only/混合与新生、快速移动转向、暂停、F3+T/光影切换、实体阴影关闭、合并 fallback；Storm 活跃时相邻 MODEL 的扣血、闪白、击退、血粒子和暴击星应属于同一目标，真实实体/墙遮挡仍有效。
 

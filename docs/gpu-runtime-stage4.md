@@ -1,6 +1,6 @@
-# 第四批：调度、业务所有权与预算隔离
+# GPU 帧调度、业务所有权与预算隔离
 
-适用 Minecraft 1.21.1／NeoForge 21.1.236／Create **6.0.10**／Hex `0.12.0-devel-pre-53`。第四批职责、直接调用、包迁移、资源生命周期、帧事务和五类记账已实现；自动验证及性能范围见下文。真实客户端混合渲染和整帧性能由用户执行，未取得结果前仍待验收。第三批完整环境语义、第五批算法选择均未完成。
+现行帧事务、资源生命周期与五类记账。依赖版本以 `gradle.properties` 为准。真实客户端混合渲染、包裹环境完整语义与整帧性能仍须按对应场景验收。
 
 ## 调用归属
 
@@ -53,7 +53,7 @@ Iris 在安装阴影相机前准备当前主相机帧；同帧只能尝试一次
 
 ```powershell
 .\gradlew.bat test validateSceneFrameGpu validateSharedFateGpu validateHexGpu validateModelPopulationGpu validateModelShadowGpu validateStarfallGpu validateHelixGpu validateDomeGpu validatePackageGpu validatePackageLightGpu validatePackageObserverGpu validatePackageIrisGpu validateHexSharedIrisGpu validateModelShadowIrisGpu jar --offline --no-configuration-cache --no-parallel -I scripts/particles/validation.init.gradle -PpackageRepairOnly -PbenchmarkOutput=build/benchmarks/stage4-validation
-python -B scripts/particles/verify_gpu_distribution.py build/libs/createmanaindustry-0.2.7.jar
+python -B scripts/particles/verify_gpu_distribution.py build/libs/createmanaindustry-<mod_version>.jar
 
 python -B scripts/particles/prepare_package_baseline.py --ref INDEX --output build/stage4-package-index-baseline
 .\gradlew.bat test compilePackageEnvironmentBaseline runGameTestServer --offline --no-configuration-cache --no-parallel -I scripts/particles/validation.init.gradle -I scripts/particles/environment-benchmark.init.gradle -I scripts/particles/package-output-gametest.init.gradle -PpackageEnvironmentBaseline=build/stage4-package-index-baseline
@@ -61,6 +61,6 @@ python -B scripts/particles/prepare_package_baseline.py --ref INDEX --output bui
 
 结构门禁检查公共 GPU 依赖、业务字段／方法参数、已删除引擎入口、窄端口和旧包。状态测试覆盖阶段、重复准备、嵌套上下文、失效与独立版本；预算测试覆盖嵌套不重算和独立 UI；字节码门禁禁止必要业务域及 Hex UI 读取装饰发射比例。真实 GLSL 夹具覆盖容量 0／1／255／256／257、批量预约拒绝、输出哨兵、写入后异常、失败候选实际绘制为零、成功重试无残留、退休 epoch 和重载失败。发行包检查递归检查内嵌 JAR，拒绝夹具与旧桥接类。
 
-已运行 694 项 JVM 测试、普通／Hex／MODEL／三类 Storm／Great Trick／包裹／Iris 真实驱动回归，以及实际 Create 6.0.10 的 25 项环境／输出 GameTest。148 类源码审计只证明分类库存完整，不能替代严格环境差分验收。具体性能结果、计时范围和未通过项见[性能报告](benchmarks/gpu-runtime-architecture.md)；实机矩阵继续见[用户验收清单](gpu-runtime-client-acceptance.md)。
+历史驱动/JVM/GameTest 样本的计时范围和未通过项见[性能报告](benchmarks/gpu-runtime-architecture.md)。源码审计只证明分类库存能复现，不能替代严格环境差分验收；实机项目见[用户验收清单](gpu-runtime-client-acceptance.md)。
 
-本批不改变权威 `gpu-packages-15`、观察 `gpu-package-observers-5` 或存档字段。第三批缺失项继续保留在[行为覆盖表](package-environment-coverage.json)和[协议说明](gpu-package-protocol-15.md)，不将架构完成标为语义完全对齐。
+包裹 wire 和存档由各协议维护。环境语义缺口继续保留在[行为覆盖表](package-environment-coverage.json)和[协议说明](gpu-package-protocol-15.md)，不将架构完成标为语义完全对齐。

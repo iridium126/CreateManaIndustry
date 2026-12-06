@@ -8,11 +8,11 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-WRAPPER = ROOT / ('gradlew.bat' if sys.platform == 'win32' else 'gradlew')
+WRAPPER = [str(ROOT / 'gradlew.bat')] if sys.platform == 'win32' else ['bash', str(ROOT / 'gradlew')]
 
 
 def run(project, *arguments, success=True):
-    command = [str(WRAPPER), '-p', str(project), *arguments, '--offline', '--console=plain']
+    command = [*WRAPPER, '-p', str(project), *arguments, '--offline', '--console=plain']
     result = subprocess.run(command, cwd=ROOT, text=True, encoding='utf-8', errors='replace',
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     logs = list(project.glob('run-*.log'))
@@ -158,12 +158,51 @@ def voxy_cases(output):
         print(f'PASS voxy/offline-{name}', flush=True)
 
 
+
+def performance_identity_case(output):
+    project = fixture(output / 'performance-identity')
+    script = (ROOT / 'gradle/packaging.gradle').as_posix()
+    (project / 'settings.gradle').write_text("rootProject.name = 'performance-identity'\n", encoding='utf-8')
+    (project / 'build.gradle').write_text(f"plugins {{ id 'java-library' }}\napply from: '{script}'\n", encoding='utf-8')
+    (project / '.gitignore').write_text('/.gradle/\n/build/\n/run-*.log\n', encoding='utf-8')
+    source = project / 'src/main/resources/fixture.txt'
+    source.parent.mkdir(parents=True)
+    source.write_text('baseline\n', encoding='utf-8')
+
+    def git(*args):
+        subprocess.run(('git', *args), cwd=project, check=True, capture_output=True)
+
+    git('init', '--template=')
+    git('add', '.')
+    git('-c', 'user.name=CMI Fixture', '-c', 'user.email=fixture@example.invalid',
+        '-c', 'commit.gpgsign=false', 'commit', '-m', 'baseline')
+
+    def identity():
+        run(project, 'generatePerformanceIdentity', '--configuration-cache')
+        return (project / 'build/generated/performanceIdentity/cmi-performance-build.sha256').read_text().strip()
+
+    clean = identity()
+    source.write_text('first tracked edit\n', encoding='utf-8')
+    first = identity()
+    source.write_text('second tracked edit\n', encoding='utf-8')
+    second = identity()
+    other = source.with_name('new-fixture.txt')
+    other.write_text('first untracked input\n', encoding='utf-8')
+    third = identity()
+    other.write_text('second untracked input\n', encoding='utf-8')
+    fourth = identity()
+    assert len({clean, first, second, third, fourth}) == 5
+    assert identity() == fourth
+    print('PASS performance-identity/same-filenames-different-contents', flush=True)
+
+
 def main():
     output = ROOT / 'build/gradle-validation' / uuid.uuid4().hex[:12]
     remap_cases(output)
     extraction_cases(output)
     voxy_cases(output)
-    (output / 'result.json').write_text(json.dumps(dict(passed=True, scenarios=14)) + '\n', encoding='utf-8')
+    performance_identity_case(output)
+    (output / 'result.json').write_text(json.dumps(dict(passed=True, scenarios=15)) + '\n', encoding='utf-8')
     print(f'Gradle contracts passed. Evidence: {output}', flush=True)
 
 

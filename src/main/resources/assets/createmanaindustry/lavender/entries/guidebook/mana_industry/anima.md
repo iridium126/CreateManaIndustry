@@ -28,9 +28,9 @@ Liquid Soul can be condensed from the soul mist produced by a burning Allay Burn
 
 <|page-title@lavender:book_components|title=Battery Capacity|>
 
-Soul capacity follows the battery's actual maximum media capacity. By default, each amethyst-dust equivalent of capacity allows **0.125Anima**.
+Soul capacity follows the battery's actual maximum media capacity. By default, each amethyst-dust equivalent of capacity allows **0.125 Anima**.
 
-A battery holding 64,000 dust equivalents can therefore also store 6,400 Anima. Media and soul have separate balances; filling soul does not change the media already stored.
+A battery holding 64,000 dust equivalents can therefore also store 8,000 Anima. Media and soul have separate balances; filling soul does not change the media already stored.
 
 ;;;;;
 

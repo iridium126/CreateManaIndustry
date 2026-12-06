@@ -28,7 +28,7 @@ cmake --build build/dlss-native --config Release
 
 修改 JNI 后，用 Release 产物替换 `src/main/native/prebuilt/windows-x86_64/dlss/CmiDlssSr.dll`，同步其清单哈希。模型采用 SDK 的 Windows Release 版本。记录 JAR 的 SHA-256 对齐客户端采集。
 
-RTX 4070 Laptop 探针验证三槽重用、奇数尺寸、DLAA、手部遮挡、历史重置和 Iris 附件切换。1707×1067 重建到 2560×1600 的 NGX GPU 平均耗时约 1.9–2.1 ms。与 Arc A750 串联时，8 次真实帧提交均按序退役，6 次报告两次呈现，8 次 HUD 传输均采用稀疏复制。Iris 探针使用真实的预处理器、着色器转换器和 RTX 驱动编译各包的重建程序。客户端画质和上屏 P99 由下方采集验收。
+历史 RTX 4070 Laptop 样本验证三槽重用、奇数尺寸、DLAA、手部遮挡、历史重置和 Iris 附件切换。1707×1067 重建到 2560×1600 的 NGX GPU 平均耗时约 1.9–2.1 ms。与 Arc A750 串联时，8 次真实帧提交均按序退役，6 次报告两次呈现，8 次 HUD 传输均采用稀疏复制。Iris 探针使用真实的预处理器、着色器转换器和 RTX 驱动编译各包的重建程序。客户端画质和上屏 P99 由下方采集验收。
 
 ## 客户端验收
 

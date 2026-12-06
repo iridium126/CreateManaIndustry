@@ -1,17 +1,32 @@
+// Local and opt-in. Compile the small probes against current production classes.
 gradle.projectsEvaluated {
-    def project = gradle.rootProject
-    def validation = project.sourceSets.create('ysmValidation') {
-        java.srcDir(project.file('scripts/ysm/validation'))
-        compileClasspath += project.sourceSets.main.output + project.sourceSets.main.compileClasspath
+    def p = gradle.rootProject
+    def validation = p.sourceSets.create('ysmValidation') {
+        java.setSrcDirs([p.file('scripts/ysm')])
+        java.include('YsmGeometryValidation.java', 'YsmRuntimeSymbolsValidation.java', 'validation/YsmCompiledModelValidation.java')
+        compileClasspath += p.sourceSets.main.output + p.sourceSets.main.compileClasspath
         runtimeClasspath += output + compileClasspath
     }
-    project.tasks.register('validateCompiledYsm', JavaExec) {
-        dependsOn(project.tasks.named('compileYsmValidationJava'))
-        classpath = validation.runtimeClasspath
-        mainClass = 'com.iridium126.createmanaindustry.compat.ysm.validation.YsmCompiledModelValidation'
-        maxHeapSize = '256m'
-        def sample = System.getProperty('cmi.ysm.sample')
-        if (sample == null) throw new GradleException('Specify -Dcmi.ysm.sample=<local model file>')
-        args(project.file(sample).absolutePath)
+    def registerProbe = { String name, String main, File fixture, String missing ->
+        p.tasks.register(name, JavaExec) {
+            group = 'verification'
+            dependsOn(p.tasks.named(validation.classesTaskName))
+            classpath = validation.runtimeClasspath
+            mainClass = main
+            maxHeapSize = '256m'
+            if (fixture != null) args(fixture.absolutePath)
+            if (missing != null) doFirst {
+                if (fixture == null || !fixture.isFile()) throw new GradleException(missing)
+            }
+        }
     }
+    registerProbe('validateYsmGeometry', 'YsmGeometryValidation', null, null)
+    def runtime = p.providers.systemProperty('cmi.ysm.jar').getOrElse('run/mods/ysm-2.6.5-neoforge+mc1.21.1-release.jar')
+    registerProbe('validateYsmRuntimeSymbols',
+            'com.iridium126.createmanaindustry.compat.ysm.YsmRuntimeSymbolsValidation', p.file(runtime),
+            'Provide the supported local YSM JAR with -Dcmi.ysm.jar=<jar file>')
+    def sample = p.providers.systemProperty('cmi.ysm.sample')
+    registerProbe('validateCompiledYsm', 'com.iridium126.createmanaindustry.compat.ysm.validation.YsmCompiledModelValidation',
+            sample.present ? p.file(sample.get()) : null,
+            'Specify -Dcmi.ysm.sample=<local model file>')
 }

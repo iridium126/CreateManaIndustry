@@ -2,7 +2,6 @@ import java.nio.*;
 import java.nio.file.*;
 import java.util.*;
 import org.lwjgl.BufferUtils;
-import org.lwjgl.glfw.*;
 import org.lwjgl.opengl.*;
 import com.iridium126.createmanaindustry.client.particles.engine.ParticleShaderSource;
 import com.iridium126.createmanaindustry.client.packages.authority.*;
@@ -189,7 +188,7 @@ public class PackageLightGpuValidation {
         }finally{GL15.glDeleteQueries(query);}
     }
     public static void main(String[] args) throws Exception {
-        var callback=long window=GpuValidationSupport.open("Package light validation");check(window!=0,"context");
+        long window=GpuValidationSupport.open("Package light validation");check(window!=0,"context");
         try {
             System.out.println(GL11.glGetString(GL11.GL_RENDERER)+" / "+GL11.glGetString(GL11.GL_VERSION));
             String source=ParticleShaderSource.loadParticle("packages/light_sample.comp",path->{try(var stream=PackagePoolGpu.class.getClassLoader().getResourceAsStream("assets/createmanaindustry/"+path)){if(stream==null)throw new IllegalArgumentException(path);return new String(stream.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);}catch(java.io.IOException e){throw new java.io.UncheckedIOException(e);}});

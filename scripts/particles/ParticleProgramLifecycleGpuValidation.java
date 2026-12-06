@@ -1,7 +1,6 @@
 import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
-import org.lwjgl.glfw.*;
 import org.lwjgl.opengl.*;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderCompiler;
 import com.iridium126.createmanaindustry.client.particles.emitter.ParticleTypes;
@@ -369,24 +368,13 @@ public final class ParticleProgramLifecycleGpuValidation {
     }
 
     public static void main(String[] args) throws Exception {
-        try (var errors = GLFWErrorCallback.createPrint(System.err)) {
-            errors.set();
-            check(GLFW.glfwInit(), "GLFW initialization failed");
-            GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, GLFW.GLFW_FALSE);
-            GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR, 4);
-            GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR, 5);
-            GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_PROFILE, GLFW.GLFW_OPENGL_CORE_PROFILE);
-            long window = GLFW.glfwCreateWindow(64, 64, "Particle program lifecycle", 0, 0);
-            check(window != 0, "OpenGL 4.5 context unavailable");
-            try {
-                GLFW.glfwMakeContextCurrent(window);
-                GL.createCapabilities();
-                System.out.println(GL11.glGetString(GL11.GL_RENDERER) + " / " + GL11.glGetString(GL11.GL_VERSION));
-                lifecycle();
-                coldAtlasUpload();
-                burnerAllay();
-                System.out.println("Particle program lifecycle GPU: " + checks + " assertions passed");
-            } finally { GpuValidationSupport.close(window); }
-        }
+        long window=GpuValidationSupport.open(64,64,"Particle program lifecycle",true);
+        try {
+            System.out.println(GL11.glGetString(GL11.GL_RENDERER) + " / " + GL11.glGetString(GL11.GL_VERSION));
+            lifecycle();
+            coldAtlasUpload();
+            burnerAllay();
+            System.out.println("Particle program lifecycle GPU: " + checks + " assertions passed");
+        } finally { GpuValidationSupport.close(window); }
     }
 }

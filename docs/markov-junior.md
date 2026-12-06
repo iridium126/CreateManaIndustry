@@ -124,7 +124,6 @@ Java 侧每次执行分配独立状态，不缓存种子对应的结果。
 隔离的游戏集成测试：
 
 ```powershell
-python scripts/markov/prepare-gametest.py
 ./gradlew.bat -I scripts/markov/gametest.init.gradle runGameTestServer --offline
 ```
 

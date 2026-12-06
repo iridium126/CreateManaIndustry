@@ -2,14 +2,17 @@
 
 每项架构决策只保留一份结论，写在对应主题的主文档里。逐版本日期报告、原始 CSV、样本、日志、截图和测试报告不进入 Git，统一输出到忽略的 `build/benchmarks/`。当前验证以实际运行结果为准，历史数值不作为验收依据。
 
-[GPU 运行时当前报告](gpu-runtime-architecture.md) 是运行时架构的唯一性能主报告。
+[GPU 运行时历史测量](gpu-runtime-architecture.md) 保留局部 A/B 的范围与取舍；当前整帧方法见[客户端采集](../particle-engine-performance.md)。
 
 ## 运行
+
+首次运行先准备 Gradle 依赖；以下 `--offline` 示例适用于依赖已缓存的环境。GPU 任务串行执行，并记录实际驱动。
 
 ```powershell
 python scripts/benchmarks/run.py benchmarkPackagePause --offline
 python scripts/benchmarks/run.py validatePackageGpu -PpackagePriorityBenchmark --offline
-# 比较算法需要在同一目录中完成前三轮及必要的追加轮次。
+# 以下 A/B 另需事先准备 .local/particle-baselines/index-reference 中的冻结参照。
+# 前三轮与必要的追加轮次放在同一输出目录。
 python scripts/benchmarks/run.py --output build/benchmarks/index-experiment benchmarkPackageIndexes --offline
 python scripts/particles/compare_package_indexes.py build/benchmarks/index-experiment/package-index-comparison
 python scripts/benchmarks/run.py --output build/benchmarks/index-experiment benchmarkPackageIndexes -PpackageIndexBenchmarkExtra --offline

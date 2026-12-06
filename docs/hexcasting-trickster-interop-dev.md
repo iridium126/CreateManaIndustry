@@ -1,6 +1,6 @@
 # Hexcasting / Trickster 互操作开发契约
 
-状态：🟡 自动回归与真实专服重启探针已通过；真实客户端验收由用户执行，未标为通过。
+自动回归与专服重启探针的执行入口见本文末尾；真实客户端行为仍需实机验收。
 
 ## 分层及可选依赖
 
@@ -45,7 +45,7 @@ Trickster 在进入新服务端 tick 时恢复当刻额度；Hex 累计额度不
 
 配置 `hexcasting.bridgeMaxDepth` 默认 32，可配置 1–64。Hex / Trickster 原生上限继续取各自配置。纯语言执行不添加桥接调度器，不为跨语言结果建立返回协程。
 
-新挂点必须检查原生指令位置、保存字段、取消/队列满/异常释放和尾递归。`HexInteropContracts` 及 `HexInteropAbiTest` 针对 Hexcasting `0.12.0-devel-pre-53`、Trickster `2.0.0-beta.56`；升级依赖时先审计契约，禁止静默禁用部分挂点。
+新挂点必须检查原生指令位置、保存字段、取消/队列满/异常释放和尾递归。`HexInteropContracts` 及 `HexInteropAbiTest` 使用 `gradle.properties` 固定的 Hexcasting、Trickster 二进制；升级依赖时先审计契约，禁止静默禁用部分挂点。
 
 ## 有界数据入口
 

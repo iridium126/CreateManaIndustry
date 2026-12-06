@@ -1,6 +1,6 @@
 # G-self / Iris MODEL 粒子接入
 
-状态：🟡 M1/M2 实现和 `compileJava` 已通过；Photon/其他 shaderpack 的并排视觉矩阵待游戏内验证。
+当前 MODEL 实体合并契约；逐光影包视觉兼容性仍需游戏内验收。
 
 ## 1. 目标与范围
 
@@ -11,12 +11,13 @@ G-self 指“项目自有 GPU MODEL 粒子进入 shaderpack 的实体语义”�
 ## 2. 当前管线
 
 ```text
-AFTER_SKY: CMI compute 更新/剔除/排序，提交当前 generation
+Iris 阴影开始前：以主相机准备并提交当前 generation
+    -> MODEL shadow 使用当前发布构建独立阴影列表
+AFTER_SKY：复用同帧主相机提交；无 Iris 路径在此准备
     -> Iris entity hook：消费 MODEL 分区
     -> ShaderPackProgramCompiler：解析实体 program/fallback 并合并 CMI vertex
     -> cutout + ghost merged draw
 AFTER_LEVEL: 无 shaderpack 或合并失败时的项目自有 MODEL draw
-shadow track: 使用前一 generation 的 MODEL shadow draw
 ```
 
 `CMIPackEntityMergeHook` 负责实体轨道和 shadow 轨道；`ParticleVertexInjector` 注入 CMI 的实例/TBO/姿态访问；`MixinProgramSamplers` 固定合并程序的 sampler 单元；`MixinIrisShadowRenderer` 遵守 shaderpack 的 entity-shadow 开关。
@@ -32,13 +33,13 @@ shadow track: 使用前一 generation 的 MODEL shadow draw
 
 ## 4. 时序与 fallback
 
-Iris 的 shadow track 早于 `AFTER_SKY`，因此 shadow 读取上一 generation；entity gbuffer hook 在当前 compute commit 之后运行。不要通过重复执行 compute 或把 sprites 提前绘制来“修正”这个差异。
+Iris 在安装阴影相机前通过 `ClientGpuScene.prepareCurrentFrame` 尝试准备当前主相机帧。成功时阴影读取当前发布（age=0）；失败时不在同帧重试，也不补画上一代。阴影使用独立的 GPU 实例列表，不复用主相机剔除结果。详见 [MODEL 提交](gpu-model-rendering.md)。
 
 以下情况必须回退到项目自有 MODEL pass，并保留错误状态：缺少 Iris、shaderpack program/fallback 不存在、GL compile/link 失败、sampler/attribute 不兼容、资源重载中或 shaderpack 明确关闭实体路径。回退不能清空粒子池或改变粒子生命周期。
 
 ## 5. 配置与诊断
 
-`particles.shaderPackIntegration=false` 时禁用合并；`/cmi particle shaderpack status` 应显示 config、path、depth、shadow 和 permutation 状态及最近一次 fallback 原因。配置关闭只影响 MODEL 的 shaderpack 接入，不影响项目自有粒子 draw。
+`particles.shaderPackIntegration=false` 禁用 MODEL 光影包集成；`allayStorm.shaderPackShadowCasting=false` 仅关闭 MODEL 投影；`particles.receiveShadows` 独立控制请求的接收策略。`/cmi particle shaderpack status` 应显示 config、path、depth、shadow 和 permutation 状态及最近一次 fallback 原因。配置关闭只影响 MODEL 的 shaderpack 接入，不影响项目自有粒子 draw。
 
 ## 6. 验证矩阵
 

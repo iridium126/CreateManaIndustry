@@ -10,7 +10,6 @@ import org.joml.*;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.*;
 import java.nio.*;
-import java.nio.file.*;
 import java.io.*;
 import java.util.*;
 
@@ -25,8 +24,9 @@ public final class VanillaRiftHighLevelValidation {
     }
     static ResourceProvider resources(){return id->{
         String path="assets/"+id.getNamespace()+"/"+id.getPath();byte[] bytes;
-        try(var in=VanillaRiftHighLevelValidation.class.getClassLoader().getResourceAsStream(path)){
-            if(in==null){var file=Path.of(".refs/neoforge-21.1.227",path);if(!Files.exists(file))return Optional.empty();bytes=Files.readAllBytes(file);}else bytes=in.readAllBytes();
+        try(var in=GpuValidationSupport.openResource(path)){
+            if(in==null)return Optional.empty();
+            bytes=in.readAllBytes();
         }catch(IOException error){throw new java.io.UncheckedIOException(error);}
         var pack=(net.minecraft.server.packs.PackResources)java.lang.reflect.Proxy.newProxyInstance(VanillaRiftHighLevelValidation.class.getClassLoader(),new Class<?>[]{net.minecraft.server.packs.PackResources.class},(proxy,method,args)->method.getName().equals("packId")?"validation":null);
         return Optional.of(new Resource(pack,()->new ByteArrayInputStream(bytes)));

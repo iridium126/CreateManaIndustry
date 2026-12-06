@@ -28,8 +28,8 @@ def main():
     if not directory.is_relative_to(root / "build/benchmarks"):
         parser.error("Output must be inside build/benchmarks")
     directory.mkdir(parents=True, exist_ok=True)
-    wrapper = root / ("gradlew.bat" if sys.platform == "win32" else "gradlew")
-    command = [str(wrapper), "-I", "scripts/particles/validation.init.gradle",
+    wrapper = [str(root / "gradlew.bat")] if sys.platform == "win32" else ["bash", str(root / "gradlew")]
+    command = [*wrapper, "-I", "scripts/particles/validation.init.gradle",
                "--no-configuration-cache", "--console=plain", f"-PbenchmarkOutput={directory}", *arguments]
     record = {"command": command, "startedAt": datetime.now(timezone.utc).isoformat(), "exitCode": None}
     record_path = directory / f"run-{run_id}.json"

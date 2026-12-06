@@ -740,14 +740,15 @@ public final class ModelMaterialGpuValidation {
         com.mojang.blaze3d.systems.RenderSystem.initRenderThread();DEFINES.add(new StringPair("MC_NORMAL_MAP","1"));DEFINES.add(new StringPair("MC_SPECULAR_MAP","1"));for(var phase:net.irisshaders.iris.pipeline.WorldRenderingPhase.values())DEFINES.add(new StringPair("MC_RENDER_STAGE_"+phase.name(),Integer.toString(phase.ordinal())));
         atlasBindings();
         var compiler=new ShaderPackProgramCompiler(ModelMaterialGpuValidation::particleSource);
-        var method=ShaderPackProgramCompiler.class.getDeclaredMethod("buildMergedSource",boolean.class);method.setAccessible(true);var uniform=Pattern.compile("\\buniform\\s+vec4\\s+entityColor\\s*;");int packs=0;
+        var method=ShaderPackProgramCompiler.class.getDeclaredMethod("buildMergedSource",boolean.class);method.setAccessible(true);var uniform=Pattern.compile("\\buniform\\s+vec4\\s+entityColor\\s*;");Set<String> packs=new TreeSet<>();
         try(var samples=Files.list(Path.of("run/shaderpacks"))){for(Path sample:samples.filter(p->p.toString().endsWith(".zip")).sorted().toList()){
             if (!sample.getFileName().toString().toLowerCase(Locale.ROOT).contains(filter)) continue;
-            var inventory=ShaderPackInventory.readPack(sample);Path root=Path.of("build/model-material-validation",inventory.digest().substring(0,12));Files.createDirectories(root);for(var e:inventory.sources().entrySet()){Path f=root.resolve(e.getKey());Files.createDirectories(f.getParent());Files.writeString(f,e.getValue());}
+            var inventory=ShaderPackInventory.readPack(sample);
+            var receiver=ShadowReceiverContract.resolve(inventory);
+            if(receiver.pack().equals("unknown/modified")||packs.contains(receiver.pack()))continue;
+            Path root=Path.of("build/model-material-validation",inventory.digest().substring(0,12));Files.createDirectories(root);for(var e:inventory.sources().entrySet()){Path f=root.resolve(e.getKey());Files.createDirectories(f.getParent());Files.writeString(f,e.getValue());}
             String base=null;for(String candidate:List.of("gbuffers_entities","gbuffers_textured_lit","gbuffers_textured","gbuffers_basic")){String path=Files.exists(root.resolve("world0/"+candidate+".vsh"))?"world0/"+candidate:candidate;if(Files.exists(root.resolve(path+".vsh"))&&Files.exists(root.resolve(path+".fsh"))){base=path;break;}}check(base!=null,"entity fallback "+sample);
             String v=preprocess(root,base+".vsh"),f=preprocess(root,base+".fsh"),g=Files.exists(root.resolve(base+".gsh"))?preprocess(root,base+".gsh"):null;
-            var receiver=ShadowReceiverContract.resolve(inventory);
-            check(!receiver.pack().equals("unknown/modified"),"fixed receiver inventory "+sample);
             if(receiver.forward()){
                 var adapted=receiver.adapt(new ModelShaderOptimization.Stages(v,g,null,null,f));
                 int low=compile(adapted.vertex(),adapted.geometry(),adapted.fragment(),"unshadowed-native",root);GL20.glDeleteProgram(low);
@@ -764,7 +765,7 @@ public final class ModelMaterialGpuValidation {
             if (receiver.pack().equals("IterationRP 0.8.31")) {
                 iterationRp(sample, root, inventory, compiler, method, uniform);
                 System.out.println(sample.getFileName()+": native and merged entity stages linked in three dimensions; material frames passed");
-                if (!filter.isEmpty()) packs++;
+                packs.add(receiver.pack());
                 continue;
             }
             String terrainPath=java.util.stream.Stream.of("gbuffers_terrain_cutout","gbuffers_terrain","gbuffers_textured_lit","gbuffers_textured")
@@ -818,8 +819,10 @@ public final class ModelMaterialGpuValidation {
                 Path common=root.resolve("lib/common.glsl");String original=Files.readString(common);check(original.contains("#define RP_MODE 1"),"RP option anchor");Files.writeString(common,original.replace("#define RP_MODE 1","#define RP_MODE 2"));
                 try{materials(preprocess(root,base+".fsh"),false,allay,root,false);}finally{Files.writeString(common,original);}
             }
-            packs++;System.out.println(sample.getFileName()+": native and MODEL entity stages linked");
-        }}check(filter.isEmpty() ? packs>=8 : packs>0, filter.isEmpty() ? "all eight original samples" : "selected sample executed");
+            packs.add(receiver.pack());System.out.println(sample.getFileName()+": native and MODEL entity stages linked");
+        }}
+        check(!packs.isEmpty(), "no selected archive matches a fixed receiver contract");
+        if(filter.isEmpty())check(packs.size()==9, "nine distinct receiver contracts required; linked "+packs);
         System.out.println("MODEL material GPU: "+checks+" checks passed");
     }
     static Object geometry(String name)throws ReflectiveOperationException {
@@ -859,11 +862,11 @@ public final class ModelMaterialGpuValidation {
         GL45.glNamedFramebufferDrawBuffer(target,GL11.GL_NONE);GL45.glNamedFramebufferReadBuffer(target,GL11.GL_NONE);
         try(var shadow=new ModelShadowGpu(gpu.capacity(),gpu.carrierCapacity(),ModelMaterialGpuValidation::particleSource);
             var samples=Files.list(Path.of("run/shaderpacks"))) {
-            int packs=0;
+            Set<String> packs=new TreeSet<>();
             for(Path pack:samples.filter(p->p.toString().endsWith(".zip")).sorted().toList()) {
-                String name=pack.getFileName().toString();
-                if(!name.startsWith("ComplementaryUnbound")&&!name.startsWith("IterationRP"))continue;
                 var inventory=ShaderPackInventory.readPack(pack);
+                String name=ShadowReceiverContract.resolve(inventory).pack();
+                if((!name.startsWith("Complementary Unbound ")&&!name.startsWith("IterationRP "))||packs.contains(name))continue;
                 var root=Path.of("build/model-shadow-raster",inventory.digest().substring(0,12));
                 for(var entry:inventory.sources().entrySet()){
                     var file=root.resolve(entry.getKey());Files.createDirectories(file.getParent());Files.writeString(file,entry.getValue());
@@ -888,10 +891,10 @@ public final class ModelMaterialGpuValidation {
                         renderShadowFixture(program,shadow,gpu,rasterConstructor,begin,target,oldTarget,depth,size,atlas,emptyAtlas,name,storm);
                     }
                 }finally{GL20.glDeleteProgram(program);}
-                packs++;
+                packs.add(name);
                 System.out.println(name+": storm and debug MODEL depth verified");
             }
-            check(packs==2,"Complementary Unbound and IterationRP shadow shaders exercised");
+            check(packs.size()==2,"Complementary Unbound and IterationRP shadow shaders exercised: "+packs);
         } finally {
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER,0);GL30.glDeleteFramebuffers(new int[]{target,oldTarget});
             GL11.glDeleteTextures(new int[]{atlas,emptyAtlas,depth,neutralWarp});GL15.glDeleteBuffers(counter);gpu.free();

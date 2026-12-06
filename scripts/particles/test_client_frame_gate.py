@@ -1,8 +1,9 @@
 """Synthetic files test gate logic only; they are never performance evidence."""
-import csv,json,tempfile,unittest
+import argparse,contextlib,csv,io,json,tempfile,unittest
 import shutil
 from pathlib import Path
 from compare_client_frames import compare
+from particle_tool import frames
 class ClientGateTests(unittest.TestCase):
     def fixture(self,root):
         rounds=[]
@@ -33,38 +34,77 @@ class ClientGateTests(unittest.TestCase):
                 if mutation=='valid':self.assertTrue(compare(manifest)['frame_gate_pass'])
                 else:
                     with self.assertRaises(ValueError):compare(manifest)
-    def test_particle_engine_simulation_uses_independent_windows_and_p50_gate(self):
+    def current_fixture(self, root, factor):
+        manifest=self.fixture(root)
+        manifest.update(comparison='particle-engine',factor=factor)
+        for number,group in enumerate(manifest['rounds']):
+            for index,source in enumerate(group['aa']+group['candidate_aa']):
+                p=Path(source)
+                data=json.loads(p.read_text())
+                candidate=index>=2
+                native=factor=='simulation' and candidate
+                casting='OFF' if factor=='casting' and candidate else 'FULL'
+                backend='requested=dxr active=running abi=13 simulation_api=dxr' if native else 'requested=gl active=running abi=13 simulation_api=opengl'
+                active='casting=active (current frame, age=0)' if casting=='FULL' else 'casting=off (disabled)'
+                data.update(schema=7,backend=backend,
+                            build_sha256=('b' if factor=='common' and candidate else 'a')*64,
+                            receiving_requested=True,shadow_quality=casting,
+                            shadow_path_at_end=active+'; receiving=native',
+                            process_id=number*6+index)
+                data.pop('diagnostic_receipt_sha256')
+                p.write_text(json.dumps(data))
+                if native:
+                    p.with_name(p.stem+'-spatial.csv').write_text(
+                        'scene_epoch,nonce,slot,event,native_abi\n'
+                        '1,1,0,submitted,13\n1,1,0,consumed,13\n1,1,0,retired,13\n')
+                    p.with_name(p.stem+'-storm.csv').write_text(
+                        'worker,sequence,applied\n1,1,true\n')
+            for index,source in enumerate(group['ab']):
+                p=Path(source)
+                dest=p.with_name(p.stem+'-ab.json')
+                data=json.loads(p.read_text())
+                data['process_id']=number*6+4+index
+                dest.write_text(json.dumps(data))
+                shutil.copyfile(p.with_suffix('.csv'),dest.with_suffix('.csv'))
+                for suffix in ('-camera.csv','-spatial.csv','-storm.csv'):
+                    src=p.with_name(p.stem+suffix)
+                    if src.exists():
+                        shutil.copyfile(src, dest.with_name(dest.stem+suffix))
+                group['ab'][index]=str(dest)
+        return manifest
+
+    def test_current_capture_factors_work_through_particle_tool(self):
+        for factor in ('common','simulation','casting'):
+            with self.subTest(factor=factor),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory)
+                path=root/'manifest.json'
+                path.write_text(json.dumps(self.current_fixture(root,factor)))
+                with contextlib.redirect_stdout(io.StringIO()):
+                    frames(argparse.Namespace(manifest=path,output=root/'output'))
+                report=json.loads((root/'output/frames.json').read_text())
+                self.assertEqual(report['factor'],factor)
+                self.assertTrue(report['frame_gate_pass'])
+
+    def test_particle_engine_requires_independent_windows(self):
         with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory)
-            manifest=self.fixture(root)
-            manifest.update(comparison='particle-engine',factor='simulation')
-            for number,round in enumerate(manifest['rounds']):
-                for index,source in enumerate(round['aa']+round['candidate_aa']):
-                    p=Path(source)
-                    data=json.loads(p.read_text())
-                    active='gl' if index<2 else 'rt'
-                    data.update(backend=f'requested={active} active={active} abi=12',build_sha256='a'*64,
-                                rt_camera_requested=True,receiving_requested=True,shadow_quality='FULL',
-                                process_id=number*6+index)
-                    data.pop('diagnostic_receipt_sha256')
-                    p.write_text(json.dumps(data))
-                    if index >= 2:
-                        p.with_name(p.stem+'-spatial.csv').write_text(
-                            'scene_epoch,nonce,slot,event,native_abi\n'
-                            '1,1,0,submitted,12\n1,1,0,consumed,12\n1,1,0,retired,12\n')
-                for index,source in enumerate(round['ab']):
-                    p=Path(source)
-                    dest=p.with_name(p.stem+'-ab.json')
-                    data=json.loads(p.read_text())
-                    data['process_id']=number*6+4+index
-                    dest.write_text(json.dumps(data))
-                    shutil.copyfile(p.with_suffix('.csv'),dest.with_suffix('.csv'))
-                    shutil.copyfile(p.with_name(p.stem+'-camera.csv'),dest.with_name(dest.stem+'-camera.csv'))
-                    if index:
-                        shutil.copyfile(p.with_name(p.stem+'-spatial.csv'),dest.with_name(dest.stem+'-spatial.csv'))
-                    round['ab'][index]=str(dest)
-            self.assertTrue(compare(manifest)['frame_gate_pass'])
+            manifest=self.current_fixture(Path(directory),'simulation')
             manifest['rounds'][0]['ab'][0]=manifest['rounds'][0]['aa'][0]
             with self.assertRaisesRegex(ValueError,'independent'):
                 compare(manifest)
+
+    def test_casting_requires_actual_iris_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest=self.current_fixture(Path(directory),'casting')
+            p=Path(manifest['rounds'][0]['ab'][0])
+            data=json.loads(p.read_text())
+            data['shadow_path_at_end']='Iris unavailable'
+            p.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError,'active Iris MODEL pass'):
+                compare(manifest)
+
+    def test_removed_rt_camera_and_light_factors_fail_clearly(self):
+        for factor in ('camera','light'):
+            with self.assertRaisesRegex(ValueError,'historical'):
+                compare(dict(comparison='particle-engine',factor=factor,rounds=[]))
+
 if __name__=='__main__':unittest.main()

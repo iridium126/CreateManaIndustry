@@ -41,7 +41,7 @@ XeSS SDK 的输出由独立的 DXGI 线程逐张提交。固定刷新时，线�
 
 1. 使用同一存档快照、窗口大小、光影设置、视角路径及 Storm 模拟阶段。等光影编译和区块加载稳定后先进行两轮关闭补帧的 A/A 验证，再交替采集开关各至少三轮。窗口失焦、菜单、独占全屏和首帧历史重置时，预期只显示真实帧。
 2. 用 XeSS Inspector 检查每个呈现 ID 的颜色、无 HUD 颜色、深度、运动矢量和矩阵。检查序列是否为真实帧 A、中间帧、真实帧 B。观察准星、文字、半透明 HUD 和快速转视角时的前景轮廓。
-3. 在 Sodium 无光影及八款现有光影包中重复测试。额外覆盖 Photon TAAU、Bliss 包内缩放、BSL 和 Complementary 水下、Sildur 水下及雨滴、Sundial 镜头畸变。验证切包、传送、最小化、恢复和调整窗口尺寸。
+3. 在 Sodium 无光影及当前识别的九个光影包系列中重复测试。额外覆盖 Photon TAAU、Bliss 包内缩放、BSL 和 Complementary 水下、Sildur 水下及雨滴、Sundial 镜头畸变。验证切包、传送、最小化、恢复和调整窗口尺寸。
 4. 用 `/cmi particle profile frames 10` 分别采集关闭和开启补帧的整帧数据。设置生效后，在相同场景、视角、分辨率、光影和风暴模拟配置下等待渲染稳定，再关掉聊天和菜单开始采样。
 5. 比较合并生成的 *-xessfg-pacing.json。以所有上屏帧间隔的 P99、完整刷新间隔序列、逐张生成帧相位误差和完整生成覆盖率验收。固定刷新要同时满足供帧和驱动呈现节拍。应用按原时机提交真实帧，组内生成帧呈现由 XeSS-FG 代理和 Arc 驱动控制。 [PresentMon](https://github.com/GameTechDev/PresentMon)
 6. 用同一构建测试关闭补帧、RGBA8、RGB24 和 YCbCr 4:2:2。三种开启组合比较传输格式。旧版同步 RGBA8 可用于匹配场景的跨构建对照。4:2:2 检查细字、准星、半透明 HUD 和高对比彩色边缘。
@@ -117,7 +117,7 @@ XeSS SDK 的输出由独立的 DXGI 线程逐张提交。固定刷新时，线�
 
 ### 客户端 A/B 与画质
 
-可先用 `.\gradlew.bat --no-configuration-cache -I scripts/particles/validation.init.gradle validateXessFgMotionGpu validateParticleProgramsGpu validateNativeRiftPacks validateModelMergeGpu -PxessTerrain`。合成场景检查低分辨率网格上的目标速度、加法和透明覆盖、jitter、遮挡与历史重置。光影探针编译链接八个样本的默认 Sodium 地形和水面程序，合批探针还检查项目粒子的着色器与原有 MRT 输出。
+可先用 `.\gradlew.bat --no-configuration-cache -I scripts/particles/validation.init.gradle validateXessFgMotionGpu validateParticleProgramsGpu validateNativeRiftPacks validateModelMergeGpu -PxessTerrain`。合成场景检查低分辨率网格上的目标速度、加法和透明覆盖、jitter、遮挡与历史重置。光影探针从实际归档识别系列，编译链接默认 Sodium 地形和水面程序，合批探针还检查项目粒子的着色器与原有 MRT 输出。
 
 用提交 `a987720f` 的独立构建作为基线。相同机器、显示器、显示模式、光影设置、存档、视角路径及 Storm 负载下，先做两轮基线 A/A，再交替做至少三组优化前后对照。每次用 `.\scripts\particles\capture-xessfg-presentmon.ps1 -Seconds 80` 启动采集，并在游戏内执行 `/cmi particle profile frames 60`。分别采集稳态和有背压的场景。固定刷新与启用 VRR 的结果分开比较。
 
@@ -126,13 +126,13 @@ XeSS SDK 的输出由独立的 DXGI 线程逐张提交。固定刷新时，线�
 | 无光影、Sodium | 固定相机观察实体走动和挥臂、挥手换物、齿轮转动、构件平移和原版粒子。再移动相机验证合成运动。 |
 | Bliss、Photon | 同样测试五类运动，并检查包内缩放、jitter 和细轮廓。另检查 Bliss 截图模式。 |
 | BSL、Complementary、Sildur | 同样测试五类运动，额外覆盖水下、风摆和 Sildur 雨滴。 |
-| IterationT、Solas、Sundial Lite | 同样测试五类运动，并检查风摆、Sundial 畸变和外部超分切换。 |
+| IterationT、Iteration-RP、Solas、Sundial Lite | 同样测试五类运动，并检查风摆、Iteration-RP 的 FSR 缩放、Sundial 畸变和外部超分切换。 |
 
 当前覆盖经 BufferBuilder 提交的实体、手部、方块实体、原版粒子和 Flywheel 1.0.6 实例。原版透明粒子按图集与顶点 alpha 筛选覆盖。项目 GPU 粒子的面片、模型、羽毛和远距 LOD 在原绘制中记录实际顶点，支持自绘和 Iris 合批。加法火花按亮度筛选，透明贴图粒子按 alpha 筛选。粒子覆盖只为可见样本写运动，导出时保留深度输入的采样值。
 
-八个已识别光影包使用 Iris 变换后的 Sodium 程序记录地形和水面实际形变。IterationT 通过地形几何阶段转发原三角形的历史，Sildur 的不透明地形使用其实际回落的 textured 程序。BSL 手部曲率和 Complementary 手部摆动在已识别源码及选项开启时按对应帧的参数求值。GPU 采集目前要求 NVIDIA 64 位 SSBO 原子操作。包专用的其他实体变形以及额外生成的几何或细分顶点仍需接入。历史在提交插帧输入后推进。Bliss 截图模式、Sundial 外部超分和未知渲染配置呈现真实帧。
+已识别的光影包系列使用 Iris 变换后的 Sodium 程序记录地形和水面实际形变。IterationT 通过地形几何阶段转发原三角形的历史，Sildur 的不透明地形使用其实际回落的 textured 程序。BSL 手部曲率和 Complementary 手部摆动在已识别源码及选项开启时按对应帧的参数求值。GPU 采集目前要求 NVIDIA 64 位 SSBO 原子操作。包专用的其他实体变形以及额外生成的几何或细分顶点仍需接入。历史在提交插帧输入后推进。Bliss 截图模式、Sundial 外部超分和未知渲染配置呈现真实帧。
 
-### 本次探针结果
+### 历史探针样本
 
 RTX 4070 Laptop 与 Arc A750 通过三项原生探针。代理为六张合成真实帧分别排入 1、2、2、1、1、2 个呈现，其中第 4 帧走真实帧专用槽，第 5 帧重建历史，第 6 帧恢复生成。PresentMon 记录到真实帧和生成帧上屏。短采样仅含一个完整的真实帧、生成帧、真实帧区间，其中点误差为 +4.17 ms。
 

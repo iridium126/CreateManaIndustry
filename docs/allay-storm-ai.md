@@ -1,6 +1,6 @@
 # Allay Storm：当前行为与配置
 
-核心协议 **27**，Dome模板 **v4**、Helix模板 **v1**。真实客户端验收由用户执行。[同步契约](allay-storm-sync.md)记录身份与数据所有权，[验证说明](allay-storm-validation.md)记录运行入口与验收边界。行为以当前源码为准。
+Dome模板 **v4**、Helix模板 **v1**。真实客户端验收由用户执行。[同步契约](allay-storm-sync.md)记录身份与数据所有权，[验证说明](allay-storm-validation.md)记录运行入口与验收边界。行为以当前源码为准。
 
 ## 主体与调度
 
@@ -104,7 +104,7 @@ Dome保留流线暂停和严格退出条件，排队、资源不足、路径容�
 
 ## 配置与命令
 
-服务端 `config/createmanaindustry-server.toml` 的 `allay_storm` 节，定义入口为 `infrastructure/config/ServerConfig.java`。
+服务端 `config/createmanaindustry-server.toml` 的 `storm` 节，定义入口为 `infrastructure/config/ServerConfig.java`。
 
 | 配置 | 默认值 | 范围 |
 | --- | ---: | --- |
@@ -119,13 +119,12 @@ Dome保留流线暂停和严格退出条件，排队、资源不足、路径容�
 | `stormHelixChance`／`stormDomeChance` | 各0.5 | 0–1；0关闭对应攻击 |
 | `stormStarfallInterval` | 0.5秒 | 0.05–60 |
 | `stormStarfallChance` | 0.5 | 0–1 |
-| `stormStarfallColumnMembers` | 64 | 固定64 |
 | `stormStarfallMaxActiveColumns` | 64 | 1–64 |
 | `stormWaveDamage` | 7 | 0–40 |
 | `stormWaveRange` | 96格 | 16–120 |
 | `stormChaseY` | 128 | 40–300 |
 
-旧共用 `stormWaveInterval`、`stormHelixThrustSpeed`、Starfall柱数阶梯／512人、Helix／Dome人数份额和上限配置已退出使用；固定参数不继承旧配置。保留存档、死亡／HP、增长及伤害配置。
+Starfall 每柱固定 64 名；这不是配置项。旧配置不迁移。
 
 权限 2 可执行 `/cmi particle allaystorm [count]`、`/cmi particle allaystorm status` 和 `/cmi particle allaystorm stop`。省略数量或指定 1024 时执行召唤仪式，同一维度已有风暴时拒绝启动。达到本场生成上限且存活数低于千分之一时，风暴消散并让幸存成员恢复为原版悦灵。
 
@@ -154,13 +153,13 @@ Dome就绪先确认近端跟随已捕获参考，复用已有0.04格捕获带。
 
 自动检查：`validateStarfallGpu -PouterBenchmark=true` 使用生产普通更新、实际碰撞页表、双 bank 所有者和现有反馈 pass，验证未知区域连续移动、已知墙面碰撞、2 格到达、完整 32 位循环序号、旧世界反馈拒绝及失败候选不发布到达。`StormOuterLoopTest` 覆盖满员边界、零／小数速率、5 秒队列上限、死亡和旧确认；`StormMemberReturnsTest` 覆盖返程罚值的距离／时间衰减、64 格封顶、死亡与清除；`StormNearbyRosterTest` 覆盖返程成员让位于干净候选；Starfall 柱完成测试覆盖预留转交及重复完成。Starfall、八包材质、LOD 和模型阴影沿用既有验证入口。
 
-离屏探针在 RTX 4070 Laptop GPU 上固定 65536 个输入成员，比较 0／1200 名外循环。准备／更新／反馈的平均 GPU 时间分别为 0.414／0.082／0.007 ms 和 0.416／0.083／0.022 ms，总差约 0.018 ms；CPU 探针提交均约 0.119 ms，稳定 30 个采样帧没有新增上传字节。CSV：`build/benchmarks/allay-storm/outer-loop.csv`。该探针不包含实际世界采集、完整邻居分离、动画及光栅绘制，CPU 数据包含验证框架提交，不能换算实机 FPS。新元数据复用已有缓冲尾部，共占额外 5 MiB GPU 存储；没有外循环时跳过到达区复制，也不会仅因外循环开启全体成员的攻击状态分支。
+外循环性能按实际 `-PouterBenchmark` 输出比较。该探针不覆盖完整绘制、真实世界采集或客户端帧时间；实机方法见 [性能验证](particle-engine-performance.md)。
 
 客户端由用户执行：
 
-1. 两端使用网络协议 36 的同版模组并重启。默认服务端 `[allay_storm] stormMaxCount=65536`、`stormGrowthPerSecond=20`，在开阔位置运行 `/cmi particle allaystorm 65536` 即从满员状态验收。更低数量场景可先改服务端上限并重新创建风暴。
+1. 两端安装同版模组并重启。默认服务端 `[storm] stormMaxCount=65536`、`stormGrowthPerSecond=20`，在开阔位置运行 `/cmi particle allaystorm 65536` 即从满员状态验收。更低数量场景可先改服务端上限并重新创建风暴。
 2. 让存活、非旁观玩家处于风暴攻击范围，等待攻击完成、受阻退出或超时；观察原成员依次飞向远环后飞回，人数不增加。等待成员应继续归队，不能悬停；出生环到达之前不参与下一次攻击。
 3. 攻击刚释放后观察下一轮 Starfall／圆环：新参战成员应优先抽取就近干净成员，尚未飞回的释放成员不能按理论位置被误判为已归位而导致集结晚到。
 4. 分别在开阔地和远处有山体的场景观察。外循环不追加远处碰撞数据，因此缓存之外可以穿过山体；回到已覆盖区域后应恢复碰撞。
 5. 检查 Starfall 不再出现预警圈，攻击时序、真实触地与伤害仍有效。测试停止、重召唤、换维度、晚加入和权威玩家退出；已有外飞者不能错误释放其他代次的预留。
-6. 无光影与 Photon v1.4 分别观察三色羽毛；羽毛独立验收及其他光影差异见 `allay-feather-particles.md`。本轮不应出现新增尾迹、星尘或光环。
+6. 无光影与 Photon v1.4 分别观察三色羽毛；羽毛独立验收及其他光影差异见 `allay-feather-particles.md`。后续设想中的尾迹、星尘或光环不属于此处验收范围。

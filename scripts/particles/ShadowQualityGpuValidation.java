@@ -1,11 +1,8 @@
-import java.nio.*;
 import java.nio.file.*;
 import java.util.*;
 import org.lwjgl.opengl.*;
-import org.lwjgl.glfw.*;
-import com.iridium126.createmanaindustry.client.particles.engine.*;
 
-/** Isolated shadow-pass state measurements. These do not qualify a full draw. */
+/** Tests state restoration and compares isolated CPU overhead, not shadow quality or frame time. */
 public class ShadowQualityGpuValidation extends ModelShadowGpuValidation {
     static final Path OUT=Path.of(System.getProperty("cmi.benchmark.output","build/shadow-quality/results"));
     static final List<String> samples=new ArrayList<>(List.of("kind,count,scenario,round,pair,a_ms,b_ms"));
@@ -18,17 +15,19 @@ public class ShadowQualityGpuValidation extends ModelShadowGpuValidation {
     static void stateBoundaries(){
         GL20.glUseProgram(0);com.mojang.blaze3d.systems.RenderSystem.initRenderThread();
         int alignment=GL11.glGetInteger(GL43.GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT),foreign=buffer(bytes(alignment+64));
+        int highBinding=Math.min(30,GL11.glGetInteger(GL43.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS)-1);
+        int[] bindings={0,highBinding};
         var outer=new com.iridium126.createmanaindustry.client.gpu.state.GpuComputeState();
         var old=new com.iridium126.createmanaindustry.client.packages.render.PackageRenderState();
         var narrow=new com.iridium126.createmanaindustry.client.packages.render.PackageRenderState(false);
         try{for(var draw:new com.iridium126.createmanaindustry.client.packages.render.PackageRenderState[]{old,narrow}){
-            GL30.glBindBufferRange(GL43.GL_SHADER_STORAGE_BUFFER,0,foreign,alignment,64);GL30.glBindBufferRange(GL43.GL_SHADER_STORAGE_BUFFER,30,foreign,alignment,64);
+            for(int binding:bindings)GL30.glBindBufferRange(GL43.GL_SHADER_STORAGE_BUFFER,binding,foreign,alignment,64);
             com.mojang.blaze3d.systems.RenderSystem.depthMask(true);com.mojang.blaze3d.systems.RenderSystem.enableDepthTest();
             GL30.glEnablei(GL11.GL_BLEND,1);GL40.glPatchParameteri(GL40.GL_PATCH_VERTICES,3);
-            outer.capture();draw.capture();GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,0,0);GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,30,0);
+            outer.capture();draw.capture();for(int binding:bindings)GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,binding,0);
             com.mojang.blaze3d.systems.RenderSystem.depthMask(false);com.mojang.blaze3d.systems.RenderSystem.disableDepthTest();GL30.glDisablei(GL11.GL_BLEND,1);GL40.glPatchParameteri(GL40.GL_PATCH_VERTICES,4);
             draw.restoreVanillaState();draw.restore();outer.restore();
-            for(int binding:new int[]{0,30})check(GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,binding)==foreign&&GL32.glGetInteger64i(GL43.GL_SHADER_STORAGE_BUFFER_START,binding)==alignment,"state range lost");
+            for(int binding:bindings)check(GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,binding)==foreign&&GL32.glGetInteger64i(GL43.GL_SHADER_STORAGE_BUFFER_START,binding)==alignment,"state range lost");
             check(GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK)&&GL11.glIsEnabled(GL11.GL_DEPTH_TEST),"depth state lost");check(GL30.glIsEnabledi(GL11.GL_BLEND,1),"indexed blend lost");check(GL11.glGetInteger(GL40.GL_PATCH_VERTICES)==3,"patch state lost");
         }
         // Frozen hook also queried these states after PackageRenderState had captured them.
@@ -47,8 +46,8 @@ public class ShadowQualityGpuValidation extends ModelShadowGpuValidation {
         }finally{GL15.glDeleteBuffers(foreign);}
     }
     public static void main(String[] args)throws Exception{
-        long window=GpuValidationSupport.open("Shadow quality probe");Files.createDirectories(OUT);
+        long window=GpuValidationSupport.open("Shadow pass state probe");Files.createDirectories(OUT);
         try{System.out.println(GL11.glGetString(GL11.GL_RENDERER));stateBoundaries();check(GL11.glGetError()==0,"final GL error");System.out.println("Shadow state: "+checks+" assertions passed; full-draw qualification not claimed");}
-        finally{Files.write(OUT.resolve("samples.csv"),samples);GpuValidationSupport.close(window);}
+        finally{Files.write(OUT.resolve("shadow-state-samples.csv"),samples);GpuValidationSupport.close(window);}
     }
 }

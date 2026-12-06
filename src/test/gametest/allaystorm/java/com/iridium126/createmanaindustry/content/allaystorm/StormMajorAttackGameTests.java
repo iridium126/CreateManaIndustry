@@ -16,6 +16,8 @@ import net.neoforged.neoforge.gametest.*;
 /** Exercises the real private launch/advance chain without adding test-only production APIs. */
 @GameTestHolder("createmanaindustry") @PrefixGameTestTemplate(false)
 public final class StormMajorAttackGameTests {
+    private static final List<String> DOME_TERRAINS = List.of("Air", "Sparse", "Slope", "Dense", "Wall");
+    private static final int TERRAIN_VARIANTS = 8;
     private static Object field(Object object,String name){try{var f=object.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(object);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
     private static void set(Object object,String name,Object value){try{var f=object.getClass().getDeclaredField(name);f.setAccessible(true);f.set(object,value);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
     private static Object call(String name,Object... args){try{for(var method:AllayStormManager.class.getDeclaredMethods())if(method.getName().equals(name)&&method.getParameterCount()==args.length){method.setAccessible(true);return method.invoke(null,args);}throw new NoSuchMethodException(name);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
@@ -146,9 +148,6 @@ public final class StormMajorAttackGameTests {
         AllayStormManager.completeAttack(packet,context);call("tickWaves",helper.getLevel(),scene.runtime(),scene.data(),List.of(scene.player()));var reserved=(BitSet)field(scene.runtime(),"waveReserved");
         helper.assertTrue(((List<?>)field(scene.runtime(),"waves")).isEmpty()&&reserved.isEmpty(),"All-retired gathering Dome retained a slot");reserved.set(members[0]);AllayStormManager.completeAttack(packet,context);helper.assertTrue(reserved.get(members[0]),"Late gather completion released a replacement");helper.succeed();
     }
-    private static Scene terrainScene(GameTestHelper helper,int population,int variant){
-        return terrainScene(helper,population,variant,40);
-    }
     private static Scene terrainScene(GameTestHelper helper,int population,int variant,float height){
         var scene=launch(helper,StormAttack.DOME,population,null,true);var runtime=scene.runtime();var player=scene.player();
         ((List<?>)field(runtime,"waves")).clear();((BitSet)field(runtime,"waveReserved")).clear();scene.data().stormSeed=123+variant*977;
@@ -161,8 +160,8 @@ public final class StormMajorAttackGameTests {
     }
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void exportProductionDomeTerrainPlans(GameTestHelper helper)throws Exception{
         String destination=System.getProperty("cmi.dome.domeTerrainPlans");if(destination==null){helper.succeed();return;}
-        var plans=new com.google.gson.JsonArray();var gson=new com.google.gson.Gson();String[] terrains={"Air","Sparse","Slope","Dense","Wall"};int[] populations={16384,65536,131072};
-        for(String terrain:terrains)for(int variant=0;variant<8;variant++){
+        var plans=new com.google.gson.JsonArray();var gson=new com.google.gson.Gson();int[] populations={16384,65536,131072};
+        for(String terrain:DOME_TERRAINS)for(int variant=0;variant<TERRAIN_VARIANTS;variant++){
             float height=terrain.equals("Air")?new float[]{0,16,40,64,96,128,-16,8}[variant]:40;int population=populations[variant%3];var scene=terrainScene(helper,population,variant,height);var entry=new com.google.gson.JsonObject();entry.addProperty("terrain",terrain);entry.addProperty("height",height);entry.addProperty("variant",variant);entry.addProperty("population",population);entry.addProperty("stormSeed",scene.data().stormSeed);entry.addProperty("bodyPhase",variant*.731);
             helper.assertTrue((scene.wave()==null)==(terrain.equals("Air")&&(variant==0||variant==1||variant==7)),"Unexpected overlap decision for the production matrix");entry.addProperty("overlapBlocked",scene.wave()==null);if(scene.wave()!=null)entry.add("packet",gson.toJsonTree(call("wavePacket",scene.wave(),0,true,scene.player().getId())));plans.add(entry);
         }
@@ -170,8 +169,28 @@ public final class StormMajorAttackGameTests {
     }
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void replayActualDomeTerrainGpuFeedback(GameTestHelper helper)throws Exception{
         String source=System.getProperty("cmi.dome.domeTerrainEvidence");if(source==null){helper.succeed();return;}
-        var evidence=com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(java.nio.file.Path.of(source))).getAsJsonArray();helper.assertTrue(evidence.size()>=8&&evidence.size()%8==0,"Terrain matrix did not cover complete eight-plan groups");var gson=new com.google.gson.Gson();
-        for(var value:evidence){var entry=value.getAsJsonObject();helper.assertTrue(!entry.has("production")||entry.get("production").getAsBoolean(),"Diagnostic body bypass cannot count as production feedback");var scene=terrainScene(helper,entry.get("population").getAsInt(),entry.get("variant").getAsInt(),entry.has("height")?entry.get("height").getAsFloat():40);if(entry.has("overlapBlocked")&&entry.get("overlapBlocked").getAsBoolean()){helper.assertTrue(scene.wave()==null&&((BitSet)field(scene.runtime(),"waveReserved")).isEmpty(),"Overlapping Dome acquired a slot or members");continue;}helper.assertTrue(scene.wave()!=null,"Nonoverlapping production plan failed to start");var wave=scene.wave();var runtime=scene.runtime();var identity=StormIdentity.of(helper.getLevel(),scene.data());int id=(int)field(wave,"id");
+        var evidence=com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(java.nio.file.Path.of(source))).getAsJsonArray();
+        helper.assertTrue(!evidence.isEmpty(),"Terrain replay requires production GPU evidence");
+        var variantsByTerrain=new HashMap<String,BitSet>();
+        for(var value:evidence){
+            var entry=value.getAsJsonObject();
+            helper.assertTrue(entry.has("production")&&entry.get("production").getAsBoolean(),
+                    "Missing production marker or diagnostic body bypass in terrain evidence");
+            String terrain=entry.get("terrain").getAsString();
+            int variant=entry.get("variant").getAsInt();
+            helper.assertTrue(DOME_TERRAINS.contains(terrain)&&variant>=0&&variant<TERRAIN_VARIANTS,
+                    "Unknown production terrain plan: "+terrain+"-"+variant);
+            var variants=variantsByTerrain.computeIfAbsent(terrain,ignored->new BitSet(TERRAIN_VARIANTS));
+            helper.assertTrue(!variants.get(variant),"Duplicate production terrain plan: "+terrain+"-"+variant);
+            variants.set(variant);
+        }
+        for(var terrain:variantsByTerrain.entrySet())
+            helper.assertTrue(terrain.getValue().cardinality()==TERRAIN_VARIANTS,"Missing terrain plan variants: "+terrain.getKey());
+        var gson=new com.google.gson.Gson();
+        for(var value:evidence){
+            var entry=value.getAsJsonObject();
+            var scene=terrainScene(helper,entry.get("population").getAsInt(),entry.get("variant").getAsInt(),entry.get("height").getAsFloat());
+            if(entry.has("overlapBlocked")&&entry.get("overlapBlocked").getAsBoolean()){helper.assertTrue(scene.wave()==null&&((BitSet)field(scene.runtime(),"waveReserved")).isEmpty(),"Overlapping Dome acquired a slot or members");continue;}helper.assertTrue(scene.wave()!=null,"Nonoverlapping production plan failed to start");var wave=scene.wave();var runtime=scene.runtime();var identity=StormIdentity.of(helper.getLevel(),scene.data());int id=(int)field(wave,"id");
             var context=(net.neoforged.neoforge.network.handling.IPayloadContext)Proxy.newProxyInstance(StormMajorAttackGameTests.class.getClassLoader(),new Class[]{net.neoforged.neoforge.network.handling.IPayloadContext.class},(proxy,method,args)->method.getName().equals("player")?scene.player():null);
             var completed=gson.fromJson(entry.get("completed"),long[].class);AllayStormManager.completeAttack(new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(identity.dimension(),identity.epoch(),id,completed),context);
             var snapshot=(ClientboundStormWavePacket)call("wavePacket",wave,0,true,scene.player().getId());helper.assertTrue(BitSet.valueOf(snapshot.completedRanks()).equals(BitSet.valueOf(completed)),"Terrain retirement was lost during observer recovery");
@@ -401,14 +420,17 @@ public final class StormMajorAttackGameTests {
             @SuppressWarnings("unchecked") var tracks=(Map<UUID,Object>)field(scene.runtime(),"tracks");tracks.put(victim.getUUID(),tracks.get(scene.player().getUUID()));
             var invulnerable=net.minecraft.server.level.ServerPlayer.class.getDeclaredField("spawnInvulnerableTime");invulnerable.setAccessible(true);invulnerable.setInt(victim,0);
             double x=(float)field(scene.wave(),"centerX"),y=(float)field(scene.wave(),"centerY"),z=(float)field(scene.wave(),"centerZ");victim.setPos(x,y-.9,z);
-            var hit=evidence.getAsJsonArray("contact");int rank=hit.get(0).getAsInt(),member=((int[])field(scene.wave(),"members"))[rank];h.assertTrue(!((BitSet)field(scene.wave(),"completed")).get(rank),"Actual GPU contact came from an unready member");
+            var hit=evidence.getAsJsonArray("contact");int rank=hit.get(0).getAsInt();
+            int[] members=(int[])field(scene.wave(),"members");
+            h.assertTrue(rank>=0&&rank<members.length&&!((BitSet)field(scene.wave(),"completed")).get(rank),
+                    "Actual GPU contact came from an unready or missing member");
             var identity=StormIdentity.of(h.getLevel(),scene.data());int id=(int)field(scene.wave(),"id");
             set(scene.wave(),"lock",StarfallColumns.clock(h.getLevel().getGameTime())-hit.get(4).getAsFloat());
             var packet=new com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormWaveContactPacket(identity.dimension(),id,identity.epoch(),h.getLevel().getGameTime(),StarfallColumns.clock(h.getLevel().getGameTime()),(float)x+hit.get(1).getAsFloat(),(float)y+hit.get(2).getAsFloat(),(float)z+hit.get(3).getAsFloat());
             var context=(net.neoforged.neoforge.network.handling.IPayloadContext)Proxy.newProxyInstance(StormMajorAttackGameTests.class.getClassLoader(),new Class[]{net.neoforged.neoforge.network.handling.IPayloadContext.class},(proxy,method,args)->method.getName().equals("player")?victim:null);
             float health=victim.getHealth();AllayStormManager.handleWaveContact(packet,context);h.assertTrue(victim.getHealth()<health,"Production GPU center contact did not settle server damage");health=victim.getHealth();AllayStormManager.handleWaveContact(packet,context);h.assertTrue(victim.getHealth()==health,"Production GPU contact settled twice");
             if(evidence.has("injectedBoundaryMember")&&evidence.get("injectedBoundaryMember").getAsInt()>=0){
-                int boundaryRank=evidence.get("injectedBoundaryMember").getAsInt(),boundaryMember=((int[])field(scene.wave(),"members"))[boundaryRank];var completed=new BitSet();completed.set(boundaryRank);
+                int boundaryRank=evidence.get("injectedBoundaryMember").getAsInt(),boundaryMember=members[boundaryRank];var completed=new BitSet();completed.set(boundaryRank);
                 var authority=(net.neoforged.neoforge.network.handling.IPayloadContext)Proxy.newProxyInstance(StormMajorAttackGameTests.class.getClassLoader(),new Class[]{net.neoforged.neoforge.network.handling.IPayloadContext.class},(proxy,method,args)->method.getName().equals("player")?scene.player():null);
                 var completion=new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(identity.dimension(),identity.epoch(),id,completed.toLongArray());AllayStormManager.completeAttack(completion,authority);
                 var reserved=(BitSet)field(scene.runtime(),"waveReserved");h.assertTrue(((BitSet)field(scene.wave(),"completed")).get(boundaryRank)&&!reserved.get(boundaryMember)&&!((BitSet)field(scene.wave(),"membership")).get(boundaryMember),"GPU boundary completion did not release server ownership");

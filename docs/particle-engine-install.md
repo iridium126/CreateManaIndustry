@@ -1,16 +1,20 @@
 # 安装与选择粒子引擎后端
 
-运行 `./gradlew build`，从 `build/libs` 安装本次生成的单个分发 JAR。JAR 内含匹配的原生模块和设备程序。Windows 上的原生 RT 模拟需要 NVIDIA CUDA Driver 和 OptiX。同卡 RT 使用 GL/D3D12 共享，显式分卡使用异步显示快照传输。
+使用 Java 21 运行 `./gradlew build`（Windows：`.\gradlew.bat build`），安装 `build/libs` 中的分发 JAR。普通构建校验并嵌入预编译模块，不需要 CUDA、OptiX 或 DXR SDK。
 
-在客户端配置中设置：
+## 客户端配置
 
-- `allayStorm.simulationBackend = "AUTO"` 默认优先用 RT。初始化或运行故障会切到 GL。
-- `"GL"` 使用 OpenGL 模拟。`"RT"` 强制使用 RT，故障时冻结最后一次有效发布。
-- `allayStorm.simulationGpu = "minecraft"` 使用 Minecraft 当前的 GPU。配置页以短型号显示默认选项和可选 CUDA 设备。显式选择存为 `GPU-<UUID>|<型号>`，仅适用于 `AUTO` 和 `RT`。在双卡机器上，可以让 Windows 为游戏 Java 选择 Arc，再在项目配置中选择 RTX。
-- 悦灵风暴成员和远景 LOD 使用同帧共享不透明深度剔除。其他粒子沿用现有距离、视锥与硬件深度测试。
-- `allayStorm.shaderPackShadowCasting` 为布尔值，默认 `true`：让 MODEL 粒子通过 Iris 阴影阶段投影；`false` 关闭投影。阴影开销已较低，不再提供质量档位或深度剔除。
-- `particles.receiveShadows` 独立控制粒子接收阴影。部分光影包继续原生接收，状态会显示原因。
+| 配置 | 默认及行为 |
+| --- | --- |
+| `allayStorm.simulationBackend` | `AUTO` 优先选择可用的 OptiX，再考虑 DXR；原生不可用或发生故障时回退 OpenGL。显式 `OPTIX`／`DXR` 不自动切至 OpenGL，故障时保留最近有效显示；`OPENGL` 直接使用 Minecraft 当前 GPU。 |
+| `allayStorm.simulationGpu` | `"minecraft"` 跟随 Minecraft 渲染 GPU。也可在配置页固定设备，保存格式为 `PNP-<64 位十六进制 ID>|<可选型号>`；`OPENGL` 忽略这个选择。 |
+| `allayStorm.shaderPackShadowCasting` | 布尔值，默认 `true`。仅控制 Iris 阴影阶段的 MODEL 投影。旧 `shaderPackShadowQuality` 不迁移；曾使用 `OFF` 时请手动设为 `false`。 |
+| `particles.receiveShadows` | 布尔值，默认 `true`。独立控制接收阴影请求；光影包无法满足原生免接收契约时仍保留原生接收，并报告原因。 |
 
-使用 `/cmi particle profile hardware status` 查看渲染设备、请求及实际模拟设备、显示交接方式和故障原因。`/cmi particle profile frames 30` 采集整帧和分卡传输数据。切换模拟配置会在风暴结束后的身份边界应用。
+主视图对风暴成员和远景 LOD 仍使用同帧共享不透明深度；这不是独立 RT 遮挡，也不用于裁剪阴影投影者。详见 [MODEL 阴影](particle-shadow-quality.md)。
 
-普通构建校验并嵌入预编译模块。原生源码修改后用本机工具链运行 `pwsh -File scripts/particles/build_rt.ps1` 更新预编译件，再运行普通构建。重启客户端以加载新模块。
+原生模块仅在受支持的 Windows x64 环境使用。OptiX 需要可用的 NVIDIA CUDA／OptiX 驱动；DXR 需要支持该路径和显示交接的 D3D12 设备，不要求 NVIDIA CUDA。共享条件、分卡传输和故障以 `/cmi particle profile hardware status` 的实际后端、设备、交接方式和失败原因判断。后端／设备改动在风暴身份边界应用。
+
+## 原生维护
+
+只有修改原生模块时才在配置了工具链的 Windows 上重建：OptiX 使用 `powershell -File scripts/particles/build_optix.ps1`；DXR 使用 `powershell -File scripts/particles/build_dxr.ps1 -Publish`。发布前检查生成布局、模块版本和哈希；重启客户端以加载新模块。性能采集见 [客户端采集](particle-engine-performance.md)。

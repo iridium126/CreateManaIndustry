@@ -3,6 +3,9 @@ package com.iridium126.createmanaindustry.client.particles.command;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.tree.CommandNode;
+import java.util.Set;
+import java.util.stream.Collectors;
 import net.minecraft.commands.CommandSourceStack;
 import org.junit.jupiter.api.Test;
 
@@ -53,39 +56,37 @@ class CMIParticleCommandTreeTest {
                 .anyMatch(suggestion -> suggestion.getText().equals("storm_geode_impact")));
     }
 
-    @Test void oldAndRemovedParticleCommandsAreAbsent() {
+    @Test void publicParticleCommandSurfaceMatchesTheRegisteredTree() {
+        var root = dispatcher().getRoot();
+        assertEquals(Set.of("cmi"), childNames(root));
+        var particle = root.getChild("cmi").getChild("particle");
+        assertEquals(Set.of("emit", "anim", "clear", "packagepreview", "profile", "status", "budget", "shaderpack"),
+                childNames(particle));
+        assertEquals(Set.of("details", "hardware", "frames", "capture", "on", "off"),
+                childNames(particle.getChild("profile")));
+    }
+
+    @Test void profilingSummaryAndOrganizedDetailsParse() {
         var dispatcher = dispatcher();
-        assertNull(dispatcher.getRoot().getChild("cmip"));
-        var particle = dispatcher.getRoot().getChild("cmi").getChild("particle");
-        assertNotNull(particle.getChild("emit"));
-        assertNotNull(particle.getChild("anim"));
-        assertNotNull(particle.getChild("clear"));
-        assertNotNull(particle.getChild("status"));
-        assertNotNull(particle.getChild("profile"));
-        assertNotNull(particle.getChild("budget"));
-        assertNotNull(particle.getChild("shaderpack"));
-        assertNull(particle.getChild("spawn"));
-        assertNull(particle.getChild("stream"));
-        assertNull(particle.getChild("spray"));
-        assertNull(particle.getChild("bench"));
-        assertNull(particle.getChild("stats"));
-        assertNull(particle.getChild("packagecollision"));
+        accepts(dispatcher, "cmi particle profile");
+        accepts(dispatcher, "cmi particle profile details");
+        accepts(dispatcher, "cmi particle profile on");
+        accepts(dispatcher, "cmi particle profile off");
+        rejects(dispatcher, "cmi particle profile details on");
+        accepts(dispatcher, "cmi particle profile frames 1");
+        accepts(dispatcher, "cmi particle profile frames 900");
+        accepts(dispatcher, "cmi particle profile frames cancel");
+        rejects(dispatcher, "cmi particle profile frames 0");
+        rejects(dispatcher, "cmi particle profile frames 901");
+        accepts(dispatcher, "cmi particle profile capture photon_dense_A");
+        rejects(dispatcher, "cmi particle profile capture");
+        accepts(dispatcher, "cmi particle profile hardware status");
     }
-    @Test void profilingSummaryAndOrganizedDetailsParse(){
-        var dispatcher=dispatcher();
-        accepts(dispatcher,"cmi particle profile");accepts(dispatcher,"cmi particle profile details");
-        accepts(dispatcher,"cmi particle profile on");accepts(dispatcher,"cmi particle profile off");
-        rejects(dispatcher,"cmi particle profile details on");
-        accepts(dispatcher,"cmi particle profile frames 30");accepts(dispatcher,"cmi particle profile frames 900");
-        accepts(dispatcher,"cmi particle profile frames cancel");
-        rejects(dispatcher,"cmi particle profile frames 0");rejects(dispatcher,"cmi particle profile frames 901");
-        accepts(dispatcher,"cmi particle profile capture photon_dense_A");rejects(dispatcher,"cmi particle profile capture");
-        rejects(dispatcher,"cmi particle profile querysequence moving_A 15");rejects(dispatcher,"cmi particle profile querysequence moving_A 129");rejects(dispatcher,"cmi particle profile querysequence moving_A");
-        // No experimental backend can be enabled before its qualification gates pass.
-        rejects(dispatcher,"cmi particle profile backend grid100");
-        accepts(dispatcher,"cmi particle profile hardware status");for(String backend:new String[]{"auto","gl","rt"})rejects(dispatcher,"cmi particle profile backend "+backend);
-        for(String backend:new String[]{"rt-aabb","rt-triangle","tensor","tensor-control","cuda-control","copy"})rejects(dispatcher,"cmi particle profile backend "+backend);
+
+    private static Set<String> childNames(CommandNode<?> node) {
+        return node.getChildren().stream().map(CommandNode::getName).collect(Collectors.toSet());
     }
+
     @Test void shaderpackSummaryAndDetailsParse(){
         var dispatcher=dispatcher();accepts(dispatcher,"cmi particle shaderpack status");
         accepts(dispatcher,"cmi particle shaderpack status details");rejects(dispatcher,"cmi particle shaderpack status details on");
@@ -95,8 +96,6 @@ class CMIParticleCommandTreeTest {
         accepts(dispatcher,"cmi particle packagepreview 0");accepts(dispatcher,"cmi particle packagepreview 131072");
         accepts(dispatcher,"cmi particle status");
         rejects(dispatcher,"cmi particle packagepreview 131073");
-        rejects(dispatcher,"cmi particle packagecollision");rejects(dispatcher,"cmi particle packagecollision capture");
-        rejects(dispatcher,"cmi particle packagecollision clear");
     }
 
     @Test void amountLimitsDependOnEmissionSourceAndDuration() {

@@ -1,3 +1,6 @@
+import com.iridium126.createmanaindustry.client.particles.emitter.EmitterSpec;
+import com.iridium126.createmanaindustry.client.particles.engine.BlockEmitterTable;
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleBuffers;
 import com.iridium126.createmanaindustry.client.gpu.state.GpuComputeState;
 import java.nio.*;
 import java.nio.file.*;
@@ -115,6 +118,93 @@ public class HexPatternGpuValidation {
             check(GL11.glGetError()==GL11.GL_NO_ERROR,"timestamp query GL error");
         } finally {GL15.glDeleteQueries(foreign);}
         System.out.println("Resident source growth preserves phases; lazy Storm identity storage passed");
+    }
+
+    static void blockEmission() throws Exception {
+        final int capacity = 50_000, stride = ParticleBuffers.BYTES_PER_PARTICLE;
+        int program = compute("block_emit.comp");
+        var table = new BlockEmitterTable();
+        var header = EmitterSpec.builder().speed(.04, .1).life(3.2, 4.26667).build().packed();
+        var headerBytes = bytes(header.length * Float.BYTES);
+        headerBytes.asFloatBuffer().put(header);
+        int pool = buffer(ParticleBuffers.PARTICLE_BB_WRITE, bytes((capacity + 1) * stride));
+        int counter = buffer(ParticleBuffers.COUNTER_BB, bytes(16));
+        int emitters = buffer(ParticleBuffers.EMITTER_BB, headerBytes);
+        try {
+            uint(program, "uCapacity", capacity);
+            GL20.glUniform1f(GL20.glGetUniformLocation(program, "uRangeSquared"), 120 * 120);
+            GL20.glUniform1f(GL20.glGetUniformLocation(program, "uSeed"), 1234);
+            for (int count : new int[] {1, 3, 10_000, 50_000}) {
+                table.clear();
+                for (int i = 0; i < count; i++)
+                    check(table.add(i % 100 * .01f, 0, 0, 16, 0, 1) == i, "block emitter slot allocation");
+                table.uploadAndBind();
+                check(emitBlocks(program, counter, count, 0, .0625f) == count,
+                        "rotated partial workgroup lost or repeated an emitter");
+                var sample = bytes(stride);
+                read(pool, sample);
+                float vx = sample.getFloat(16), vy = sample.getFloat(20), vz = sample.getFloat(24);
+                double speed = Math.sqrt(vx * vx + vy * vy + vz * vz);
+                check(speed >= .039 && speed <= .101, "block particle payload speed");
+                check(sample.getFloat(52) >= 3.199f && sample.getFloat(52) <= 4.267f,
+                        "block particle payload lifetime");
+            }
+
+            int camera = GL20.glGetUniformLocation(program, "uCamPos");
+            GL20.glUniform3f(camera, 1000, 0, 0);
+            check(emitBlocks(program, counter, capacity, 0, .0625f) == 0, "out-of-range block emitter");
+            GL20.glUniform3f(camera, 0, 0, 0);
+            check(emitBlocks(program, counter, capacity, 0, .0625f) == capacity,
+                    "range re-entry accumulated a catch-up burst");
+            int planes = GL20.glGetUniformLocation(program, "uFrustum");
+            GL20.glUniform4fv(planes, new float[] {1, 0, 0, -100});
+            check(emitBlocks(program, counter, capacity, 0, .0625f) == 0, "out-of-frustum block emitter");
+            GL20.glUniform4fv(planes, new float[] {0, 0, 0, 0});
+            table.remove(1);
+            table.uploadAndBind();
+            check(emitBlocks(program, counter, capacity, 0, .0625f) == capacity - 1,
+                    "removed emitter spawned particles");
+
+            table.clear();
+            check(table.add(0, 0, 0, 4, 0, 1) == 0, "clear retained a block emitter slot");
+            table.uploadAndBind();
+            check(emitBlocks(program, counter, 1, 0, .0625f) == 0, "fraction rounded upward");
+            check(emitBlocks(program, counter, 1, 0, 0) == 0, "zero emission scale spawned");
+            check(emitBlocks(program, counter, 1, 0, .0625f) == 0, "fraction .5 rounded upward");
+            check(emitBlocks(program, counter, 1, 0, .0625f) == 0, "fraction .75 rounded upward");
+            check(emitBlocks(program, counter, 1, 0, .0625f) == 1, "GPU phase was not accumulated");
+
+            table.clear();
+            table.add(0, 0, 0, 1024, 0, 1);
+            table.uploadAndBind();
+            check(emitBlocks(program, counter, 1, 0, .25f) == 256, "multi-spawn lane loop truncated");
+            var sentinel = bytes(stride);
+            for (int i = 0; i < stride; i++) sentinel.put(i, (byte) 0xAB);
+            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, pool);
+            GL15.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, (long) capacity * stride, sentinel);
+            check(emitBlocks(program, counter, 1, capacity - 2, .25f) == capacity,
+                    "full pool did not clamp the reservation");
+            var guard = bytes(stride);
+            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, pool);
+            GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, (long) capacity * stride, guard);
+            check(sentinel.equals(guard), "block spawn wrote outside the pool");
+        } finally {
+            table.free();
+            for (int id : new int[] {pool, counter, emitters}) GL15.glDeleteBuffers(id);
+            GL20.glDeleteProgram(program);
+        }
+        System.out.println("Block emitter rotation, culling, fractional phase and pool bounds passed");
+    }
+
+    static int emitBlocks(int program, int counter, int count, int firstSlot, float step) {
+        upload(counter, bytes(16).putInt(0, firstSlot));
+        uint(program, "uEmitterCount", count);
+        uint(program, "uEmitterOffset", count / 2);
+        GL20.glUniform1f(GL20.glGetUniformLocation(program, "uDtScale"), step);
+        dispatch(program, (count + 3) / 4);
+        var state = bytes(16);
+        read(counter, state);
+        return state.getInt(0);
     }
 
     static void ownedShaderCompiler() {
@@ -839,13 +929,14 @@ public class HexPatternGpuValidation {
             }finally{GL15.glDeleteBuffers(identities);GpuValidationSupport.close(window);}
             return;
         }
-        for(String shader:List.of("prepare_dispatch.comp","gridbuild.comp","hit.comp","stormpos.comp","wavecontact.comp","block_emit.comp","capture.comp","update.comp","emit.comp","keygen.comp","reset.comp","radix_hist.comp","radix_scan.comp","radix_scatter.comp")) {
+        for(String shader:List.of("prepare_dispatch.comp","gridbuild.comp","hit.comp","stormpos.comp","wavecontact.comp","capture.comp","update.comp","emit.comp","keygen.comp","reset.comp","radix_hist.comp","radix_scan.comp","radix_scatter.comp")) {
             GL20.glDeleteProgram(compute(shader));System.out.println("Compiled "+shader);
         }
         for(String shader:List.of("additive","model","textured"))
             GL20.glDeleteProgram(link(stage(shader+".vsh",GL20.GL_VERTEX_SHADER),stage(shader+".fsh",GL20.GL_FRAGMENT_SHADER)));
         buffer(31,bytes(4+2*4096*4));
         residentResources();
+        blockEmission();
         nativeConjureParticles();
         ownedShaderCompiler();
         dispatchBounds();

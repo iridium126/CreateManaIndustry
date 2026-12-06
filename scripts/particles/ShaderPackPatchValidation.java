@@ -25,11 +25,13 @@ public final class ShaderPackPatchValidation {
     static void parse(String source){var parser=new ASTParser();parser.setThrowParseErrors(true);parser.parseTranslationUnit(RootSupplier.DEFAULT,source);checks++;}
     public static void main(String[] args)throws Exception{
         List<Path> packs;try(var files=Files.list(Path.of("run/shaderpacks"))){packs=files.filter(p->p.toString().endsWith(".zip")).sorted().toList();}
-        check(packs.size()>=8,"eight local packs required");
-        int patched=0,nativeScenes=0,linearScenes=0;
+        Set<String> nativeScenes=new TreeSet<>();
+        boolean raw=false,translucent=false;
         for(Path pack:packs){
             var inventory=ShaderPackInventory.readPack(pack);var plan=ShaderPatchPlan.prepare(inventory);checks++;
-            var caps=PackCapabilities.detect(inventory,plan);check(caps.worldPath()!=PackCapabilities.WorldPath.BASELINE,"native candidate required: "+pack.getFileName());
+            var caps=PackCapabilities.detect(inventory,plan);
+            if(caps.worldPath()==PackCapabilities.WorldPath.TRANSLUCENT)translucent=true;
+            // A user's shaderpacks directory may also contain unrelated archives.
             if(!plan.rawLayers()&&caps.nativeScene()==null)continue;
             Path folder=Path.of("build/shaderpack-patch-validation",inventory.digest().substring(0,12));Files.createDirectories(folder);
             for(var entry:inventory.sources().entrySet()){Path file=folder.resolve(entry.getKey());Files.createDirectories(file.getParent());Files.writeString(file,entry.getValue());}
@@ -46,7 +48,6 @@ public final class ShaderPackPatchValidation {
                     try{String alternate=preprocess(folder,entry);parse(alternate);check(scene.acceptsActiveSource(alternate),"alternate effective ALPHA_BLEND contract");check(scene.gammaForAlphaBlend(1)==1,"alternate scene is linear");}finally{Files.writeString(settings,original);}
                 }
                 if(scene.writesLinearRadiance()){
-                    linearScenes++;
                     Path alias=Path.of("build/shaderpack-patch-validation/renamed-compatibility-fixture.zip");
                     Files.copy(pack,alias,StandardCopyOption.REPLACE_EXISTING);
                     var renamed=ShaderPackInventory.readPack(alias);
@@ -54,7 +55,7 @@ public final class ShaderPackPatchValidation {
                     var renamedScene=PackCapabilities.detect(renamed,ShaderPatchPlan.prepare(renamed)).nativeScene();
                     check(scene.equals(renamedScene),"linear scene recognition is independent of the archive name");
                 }
-                else nativeScenes++;
+                nativeScenes.add(scene.id());
                 System.out.println(pack.getFileName()+": native "+caps.worldPath()+" colortex"+scene.buffer()+" effective source confirmed");
             }
             if(!plan.rawLayers())continue;
@@ -72,11 +73,14 @@ public final class ShaderPackPatchValidation {
                 check(settings.shouldClear(),"raw layer must clear each frame");
                 check(settings.getClearColor().isPresent()&&settings.getClearColor().get().equals(new org.joml.Vector4f(0,0,0,0)),"raw layer clear must be transparent black");
             }
-            patched++;System.out.println(pack.getFileName()+": original + patched composite parsed with Iris runtime libraries");
+            raw=true;System.out.println(pack.getFileName()+": original + patched composite parsed with Iris runtime libraries");
         }
-        check(patched>0,"curve layer sample must be exercised");
-        check(nativeScenes==6,"all six previous native scene contracts exercised");
-        check(linearScenes==1,"IterationRP linear scene contract exercised");
+        check(raw,"curve-encoded raw layer sample must be exercised");
+        check(translucent,"translucent scene/exposure contract must be recognized");
+        var missing=new TreeSet<>(Set.of("iteration-rp-linear","layered-linear","forward-power","forward-alpha-blend",
+                "forward-lighting-power","deferred-four-power","deferred-hdr-lut"));
+        missing.removeAll(nativeScenes);
+        check(missing.isEmpty(),"missing native scene contracts: "+missing);
         System.out.println("Shaderpack patch parser: "+checks+" assertions passed");
     }
 }

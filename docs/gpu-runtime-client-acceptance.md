@@ -1,8 +1,8 @@
 # GPU 运行时：用户执行的客户端验收
 
-状态：**待用户执行**。客户端画面、交互、Mixin 接管及 shaderpack 组合由用户验收；JVM、GLFW／真实 GLSL、Iris transformer 和 GameTest 结果不替代本表。固定 Minecraft 1.21.1／NeoForge 21.1.236／Create 6.0.10／Hex `0.12.0-devel-pre-53`，不使用 `.refs/Create` 的 6.0.11。
+状态：**待用户执行**。客户端画面、交互、Mixin 接管及 shaderpack 组合由用户验收；JVM、GLFW／真实 GLSL、Iris transformer 和 GameTest 结果不替代本表。固定 Minecraft 1.21.1／NeoForge 21.1.236／Create 6.0.10／Hex `0.12.0-devel-pre-64`，不使用 `.refs/Create` 的 6.0.11。
 
-第四批代码已迁移到实际所有者：场景／Iris 生命周期直接进入 `ClientGpuScene`，MODEL 交互直接进入 `ModelInteractionRuntime`，Storm 状态和反馈分开，包裹客户端按五域组织。自动回归与调用归属见[第四批报告](gpu-runtime-stage4.md)。本表需补充确认低装饰比例下包裹确认、Storm 身份／有效预警和 Hex UI 不减少工作，以及失败准备不在同帧重试或消费旧帧。
+帧与业务归属见[调度与预算](gpu-runtime-stage4.md)。检查低装饰比例下包裹确认、Storm 身份／有效预警和 Hex UI 不减少工作，以及失败准备不在同帧重试或消费旧帧。
 
 ## 隔离启动
 
@@ -17,11 +17,11 @@
 
 首次准备写入该目录的 CMI 客户端／服务器默认配置：关闭自动装饰节流，开启客户端包裹准入和服务器权威许可；后续准备保留已有配置。创建专用测试世界后确认两端 opt-in 生效，开启命令，固定种子、时间、天气、相机、视距和画质。服务器事务计时已通过启动参数启用。shaderpack／资源包由用户在该隔离环境自行选择。原 `run/` 中的世界及配置不会被加载或修改。
 
-此前临时隔离启动只复制 Trickster，因缺少 Sodium 0.8.13 在模组加载阶段失败；没有取得可验收画面，不能算客户端通过。修正后的准备入口已自动核对输出，实际启动和下列操作仍由用户执行。
+准备任务通过只证明目录和依赖已就绪，不代表游戏成功启动或可验收。
 
 ## 场景记录
 
-每项记录实际加载的模组／shaderpack 版本、有效数量、相机和输入操作；通过前保持未验收。功能入口全集见[架构报告第 2.1 节](gpu-runtime-architecture-plan.md)。
+每项记录实际加载的模组／shaderpack 版本、有效数量、相机和输入操作；通过前保持未验收。功能入口全集见[架构与所有权](gpu-runtime-architecture-plan.md)。
 
 | 场景 | 操作与严格检查 |
 | --- | --- |

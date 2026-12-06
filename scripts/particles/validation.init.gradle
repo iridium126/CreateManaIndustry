@@ -156,6 +156,7 @@ allprojects {
             dependsOn tasks.named('classes')
             classpath = validationClasspath
             mainClass = 'scripts/particles/RiftSkyGpuValidation.java'
+            if (project.hasProperty('vanillaResourceRoot')) systemProperty 'cmi.validation.vanillaResourceRoot', file(project.property('vanillaResourceRoot')).absolutePath
         }
         tasks.register('validateRiftVisibilityGpu',JavaExec){
             dependsOn tasks.named('classes')
@@ -166,6 +167,7 @@ allprojects {
             dependsOn tasks.named('classes')
             classpath = validationClasspath
             mainClass = 'scripts/particles/VanillaRiftHighLevelValidation.java'
+            if (project.hasProperty('vanillaResourceRoot')) systemProperty 'cmi.validation.vanillaResourceRoot', file(project.property('vanillaResourceRoot')).absolutePath
         }
         tasks.register('validateRiftReplayGpu', JavaExec) {
             dependsOn tasks.named('classes'), 'compilePackageIrisHarness', 'extractPackageIrisTransformer'
@@ -278,20 +280,17 @@ allprojects {
             dependsOn 'compileShadowQualityHarness'
             classpath = files(layout.buildDirectory.dir('shadow-quality/harness')) + validationClasspath
             mainClass = 'ShadowQualityGpuValidation'
-            if(project.hasProperty('shadowRound'))systemProperty 'cmi.shadow.round', project.property('shadowRound')
         }
         tasks.register('validateUpdateStorageGpu', JavaExec) {
             dependsOn 'compileShadowQualityHarness'
             classpath = files(layout.buildDirectory.dir('shadow-quality/harness')) + validationClasspath
             mainClass = 'UpdateStorageGpuValidation'
         }
-        ['validateUpdateInputsGpu':'UpdateInputsGpuValidation'].each { taskName, entry ->
-            tasks.register(taskName, JavaExec) {
-                dependsOn 'compileShadowQualityHarness'
-                classpath = files(layout.buildDirectory.dir('shadow-quality/harness')) + validationClasspath
-                mainClass = entry
-                if(project.hasProperty('shadowRound'))systemProperty 'cmi.shadow.round',project.property('shadowRound')
-            }
+        tasks.register('validateUpdateInputsGpu', JavaExec) {
+            dependsOn 'compileShadowQualityHarness'
+            classpath = files(layout.buildDirectory.dir('shadow-quality/harness')) + validationClasspath
+            mainClass = 'UpdateInputsGpuValidation'
+            if(project.hasProperty('shadowRound'))systemProperty 'cmi.shadow.round',project.property('shadowRound')
         }
         tasks.register('validateShadowCollectGpu', JavaExec) {
             dependsOn 'compileShadowQualityHarness'
@@ -880,8 +879,8 @@ allprojects {
             options.release = 21
         }
         tasks.register('benchmarkPackageObservers', JavaExec) {
-            dependsOn tasks.named('testClasses')
-            classpath = sourceSets.test.runtimeClasspath + configurations.compileClasspath + kotlin
+            dependsOn tasks.named('classes')
+            classpath = validationClasspath
             mainClass = 'scripts/particles/PackageObserverBenchmark.java'
             jvmArgs '-Xms512m', '-Xmx2g'
         }

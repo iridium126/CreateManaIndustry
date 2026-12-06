@@ -55,7 +55,8 @@ public final class HexInteropLiveProbe {
     private static final BlockPos IMPETUS = new BlockPos(0, 80, 0), SLATE = new BlockPos(1, 80, 0), TARGET = new BlockPos(2, 80, 0);
     private static final Path OUTPUT = Path.of("../evidence");
     private static final Object OWNER = new Object();
-    private static final Map<UUID, CastChain> SCENES = new HashMap<>();
+    private record LiveScene(CastChain chain, net.minecraft.world.entity.Entity target) {}
+    private static final Map<UUID, LiveScene> SCENES = new HashMap<>();
     private static final Map<UUID, Integer> PENDING = new HashMap<>();
     private static SpellExecutor restored;
     private static CastingOrigin savedOrigin;
@@ -128,6 +129,19 @@ public final class HexInteropLiveProbe {
     @SubscribeEvent public static void login(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) PENDING.put(player.getUUID(), player.getServer().getTickCount() + 40);
     }
+    @SubscribeEvent public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
+        clearScene(event.getEntity().getUUID());
+    }
+
+    private static void clearScene(UUID player) {
+        PENDING.remove(player);
+        var scene = SCENES.remove(player);
+        if (scene != null) {
+            CastChains.release(scene.chain(), OWNER);
+            scene.target().discard();
+        }
+    }
+
     @SubscribeEvent public static void commands(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("cmiinterop").requires(source -> source.hasPermission(2))
                 .then(Commands.literal("scene").executes(ctx -> { scene(ctx.getSource().getPlayerOrException()); return 1; }))
@@ -136,8 +150,7 @@ public final class HexInteropLiveProbe {
     }
     private static void scene(ServerPlayer player) {
         var server = player.getServer();
-        CastChain old = SCENES.remove(player.getUUID());
-        if (old != null) CastChains.release(old, OWNER);
+        clearScene(player.getUUID());
         player.teleportTo(server.overworld(), .5, 82, 6.5, 180, 20);
         player.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
         var battery = new ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse("hexcasting:battery")));
@@ -150,7 +163,8 @@ public final class HexInteropLiveProbe {
         var broken = InlineTrickData.InlineTrickDataType.INSTANCE.getCodec().parse(com.mojang.serialization.JsonOps.INSTANCE, new com.google.gson.JsonPrimitive("broken")).getOrThrow();
         player.sendSystemMessage(Component.literal("CMI damaged placeholder: ").append(broken.asText(true)));
         var cow = EntityType.COW.create(server.overworld()); cow.setPos(1.5, 81, 3.5); cow.setNoAi(true); server.overworld().addFreshEntity(cow);
-        var chain = CastChains.attach(new CastChain(), player, OWNER); SCENES.put(player.getUUID(), chain);
+        var chain = CastChains.attach(new CastChain(), player, OWNER);
+        SCENES.put(player.getUUID(), new LiveScene(chain, cow));
         var context = new BridgeExecutionContext(server, origin(server.overworld(), player.getUUID()));
         try (var scope = context.enter(); var ignored = CastChains.enter(chain)) {
             SharedFateManager.bind(player, cow, chain, 32000);

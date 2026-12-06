@@ -1,17 +1,16 @@
 param(
     [Parameter(Mandatory=$true)][string]$Instance,
     [Parameter(Mandatory=$true)][string]$JavaHome,
-    [string]$ModSource,
+    [Parameter(Mandatory=$true)][string]$ModSource,
     [ValidateRange(0,65535)][int]$RenderPort = 0,
-    [switch]$FullCMI,
     [switch]$FullProbe,
     [switch]$Diagnostic,
-    [switch]$LiveApply,
-    [switch]$ManagerApply,
     [ValidatePattern('^[A-Za-z0-9_]{3,16}$')][string]$PlayerName = 'YsmProbe',
     [switch]$ObserverProbe
 )
 $ErrorActionPreference = 'Stop'
+if ($FullProbe -and $RenderPort -eq 0) { throw 'The full probe requires a server RenderPort.' }
+if ($ObserverProbe -and -not $FullProbe) { throw 'Observer mode requires the full probe.' }
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 . (Join-Path $PSScriptRoot 'common.ps1')
 $instancePath = (Resolve-Path -LiteralPath $Instance).Path
@@ -26,29 +25,24 @@ New-Item -ItemType Directory -Path "$run/mods", "$run/natives" -Force | Out-Null
 # preventing --quickPlayMultiplayer from ever starting its connection.
 Set-Content -LiteralPath "$run/options.txt" -Value "narrator:0`nonboardAccessibility:false" -Encoding utf8
 Copy-Item -LiteralPath (Join-Path $repo 'run/mods/ysm-2.6.5-neoforge+mc1.21.1-release.jar') -Destination "$run/mods"
-if ($FullCMI) {
-    if (-not $ModSource) { throw 'Full CMI client validation requires a mod source directory.' }
-    Copy-Item -LiteralPath (Get-CmiArtifact $repo) -Destination "$run/mods"
-    if ($FullProbe) { Copy-Item -LiteralPath (Join-Path $repo 'build/ysm-full-integration-probe/libs/cmi-ysm-full-integration-probe.jar') -Destination "$run/mods" }
-    $gradleCache = if ($env:GRADLE_USER_HOME) { $env:GRADLE_USER_HOME } else { Join-Path $env:USERPROFILE '.gradle' }
-    $hexCache = Join-Path $gradleCache 'caches/modules-2/files-2.1/hexcasting/hexcasting-neoforge-1.21.1-0.12.0-devel-pre-64'
-    $hexJar = Get-ChildItem -LiteralPath $hexCache -Recurse -Filter '*.jar' -File -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $hexJar) { throw 'The compiled Hexcasting pre-64 dependency is unavailable.' }
-    Copy-Item -LiteralPath $hexJar.FullName -Destination "$run/mods/hexcasting-neoforge-1.21.1-0.12.0-devel-pre-64.jar"
-    $sourceMods = Join-Path (Resolve-Path -LiteralPath $ModSource).Path 'mods'
-    $required = @('create-1.21.1-6.0.10.jar', 'paucal-0.7.1+1.21.1-neoforge.jar',
-        'Patchouli-1.21.1-93-NEOFORGE.jar', 'inline-neoforge-1.21.1-1.2.2.jar',
-        'cloth-config-15.0.140-neoforge.jar', 'kotlinforforge-5.11.0-all.jar',
-        'architectury-13.0.8-neoforge.jar', 'caelus-neoforge-7.0.1+1.21.1.jar')
-    foreach ($name in $required) {
-        $match = @(Get-ChildItem -LiteralPath $sourceMods -File | Where-Object { $_.Name.EndsWith($name, [StringComparison]::OrdinalIgnoreCase) })
-        if ($match.Count -ne 1) { throw "Expected exactly one installed mod ending in $name" }
-        Copy-Item -LiteralPath $match[0].FullName -Destination "$run/mods"
-    }
-    Copy-Item -LiteralPath (Join-Path $repo 'run/mods/sodium-neoforge-0.8.13+mc1.21.1.jar') -Destination "$run/mods"
-} elseif ($RenderPort -ne 0) {
-    Copy-Item -LiteralPath (Join-Path $repo 'build/ysm-production-probe/libs/cmi-ysm-production-probe.jar') -Destination "$run/mods"
+Copy-Item -LiteralPath (Get-CmiArtifact $repo) -Destination "$run/mods"
+if ($FullProbe) { Copy-Item -LiteralPath (Join-Path $repo 'build/ysm-full-integration-probe/libs/cmi-ysm-full-integration-probe.jar') -Destination "$run/mods" }
+$gradleCache = if ($env:GRADLE_USER_HOME) { $env:GRADLE_USER_HOME } else { Join-Path $env:USERPROFILE '.gradle' }
+$hexCache = Join-Path $gradleCache 'caches/modules-2/files-2.1/hexcasting/hexcasting-neoforge-1.21.1-0.12.0-devel-pre-64'
+$hexJar = Get-ChildItem -LiteralPath $hexCache -Recurse -Filter '*.jar' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $hexJar) { throw 'The compiled Hexcasting pre-64 dependency is unavailable.' }
+Copy-Item -LiteralPath $hexJar.FullName -Destination "$run/mods/hexcasting-neoforge-1.21.1-0.12.0-devel-pre-64.jar"
+$sourceMods = Get-CmiModsDirectory $ModSource
+$required = @('create-1.21.1-6.0.10.jar', 'paucal-0.7.1+1.21.1-neoforge.jar',
+    'Patchouli-1.21.1-93-NEOFORGE.jar', 'inline-neoforge-1.21.1-1.2.2.jar',
+    'cloth-config-15.0.140-neoforge.jar', 'kotlinforforge-5.11.0-all.jar',
+    'architectury-13.0.8-neoforge.jar', 'caelus-neoforge-7.0.1+1.21.1.jar')
+foreach ($name in $required) {
+    $match = @(Get-ChildItem -LiteralPath $sourceMods -File | Where-Object { $_.Name.EndsWith($name, [StringComparison]::OrdinalIgnoreCase) })
+    if ($match.Count -ne 1) { throw "Expected exactly one installed mod ending in $name" }
+    Copy-Item -LiteralPath $match[0].FullName -Destination "$run/mods"
 }
+Copy-Item -LiteralPath (Join-Path $repo 'run/mods/sodium-neoforge-0.8.13+mc1.21.1.jar') -Destination "$run/mods"
 Copy-Item -Path "$instancePath/$versionName-natives/*" -Destination "$run/natives" -Recurse
 if ($Diagnostic) {
     Copy-Item -LiteralPath (Join-Path $repo 'build/ysm-client-diagnostic/libs/cmi-ysm-client-diagnostic.jar') -Destination "$run/mods"
@@ -110,12 +104,9 @@ $probeArguments = @()
 $gameArguments = @()
 if ($RenderPort -ne 0) {
     $probeArguments = @('-Dcmi.ysm.renderProbe=true', '-Dcmi.ysm.fixture=mods/ysm-2.6.5-neoforge+mc1.21.1-release.jar')
-    if ($LiveApply -or $ManagerApply) { $probeArguments += '-Dcmi.ysm.liveApply=true' }
-    if ($ManagerApply) { $probeArguments += '-Dcmi.ysm.managerApply=true' }
     $gameArguments = @('--quickPlayMultiplayer', "127.0.0.1:$RenderPort")
 }
 if ($Diagnostic -and $RenderPort -ne 0) { $probeArguments += "-Dcmi.ysm.autoConnect=127.0.0.1:$RenderPort" }
-if ($FullProbe) { $probeArguments += '-Dcmi.ysm.managerApply=true' }
 if ($ObserverProbe) { $probeArguments += '-Dcmi.ysm.observerProbe=true' }
 $arguments = @('-Xmx2G') + $probeArguments + @(Expand-Arguments $manifest.arguments.jvm) + @($manifest.mainClass) + @(Expand-Arguments $manifest.arguments.game) + $gameArguments
 $argumentFile = Join-Path $run 'launch.args'

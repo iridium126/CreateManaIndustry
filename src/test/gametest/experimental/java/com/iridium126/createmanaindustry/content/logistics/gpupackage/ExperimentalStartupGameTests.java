@@ -1,6 +1,9 @@
 package com.iridium126.createmanaindustry.content.logistics.gpupackage;
 
 import at.petrak.hexcasting.api.casting.iota.PatternIota;
+import com.electronwill.nightconfig.core.Config;
+import com.electronwill.nightconfig.toml.TomlParser;
+import com.electronwill.nightconfig.toml.TomlWriter;
 import com.iridium126.createmanaindustry.compat.hexcasting.jit.JitCompatibility;
 import com.iridium126.createmanaindustry.compat.hexcasting.jit.PatternIotaLoopDispatchAccess;
 import com.iridium126.createmanaindustry.infrastructure.config.ExperimentalStartup;
@@ -90,10 +93,20 @@ public final class ExperimentalStartupGameTests {
             return;
         } else if (phase.equals("off")) {
             var config = FMLPaths.CONFIGDIR.get().resolve(ExperimentalStartup.SERVER_FILE);
-            String original = Files.readString(config);
-            Files.writeString(config, original.replace("enabled = false", "enabled = true")
-                    .replace("mode = \"OFF\"", "mode = \"AUTO\"")
-                    .replace("mainThreadBudgetMs = 17.0", "mainThreadBudgetMs = 19.0"));
+            Config current;
+            try (var reader = Files.newBufferedReader(config)) {
+                current = new TomlParser().parse(reader);
+            }
+            Config experimental = current.get("experimental");
+            helper.assertTrue(experimental != null && Boolean.FALSE.equals(experimental.get("serverPackages"))
+                            && "OFF".equals(experimental.get("hexJitMode")),
+                    "Reload fixture must begin with both process switches off");
+            experimental.set("serverPackages", true);
+            experimental.set("hexJitMode", "AUTO");
+            experimental.set("mainThreadBudgetMs", 19.0);
+            try (var writer = Files.newBufferedWriter(config)) {
+                new TomlWriter().write(current, writer);
+            }
             helper.runAfterDelay(1, () -> {
                 // GameTest ticks run faster than the independent config watcher.
                 long timeout = System.nanoTime() + java.time.Duration.ofSeconds(8).toNanos();

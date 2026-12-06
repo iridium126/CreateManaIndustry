@@ -5,6 +5,6 @@ gradle.projectsEvaluated {
     if (!(mode in ['vanilla', 'terralith'])) throw new GradleException('allvrTestPack must be vanilla or terralith')
     p.apply from: p.file('scripts/testing/common.gradle')
     p.configureCmiGameTests(name: "worldgen-${mode}", sources: 'src/test/gametest/worldgen/java',
-            resources: "build/allvr-worldgen-test-resources-${mode}")
+            resources: "build/allvr-worldgen-test-resources-${mode}", structure: 'worldgen_test')
     p.neoForge.runs.gameTestServer.systemProperty('allvr.testTerralith', (mode == 'terralith').toString())
 }

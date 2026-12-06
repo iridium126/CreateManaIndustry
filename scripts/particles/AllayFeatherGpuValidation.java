@@ -1,7 +1,6 @@
 import java.nio.*;
 import java.nio.file.*;
 import java.util.*;
-import org.lwjgl.glfw.*;
 import org.lwjgl.opengl.*;
 import com.iridium126.createmanaindustry.client.particles.emitter.*;
 import com.iridium126.createmanaindustry.client.particles.engine.*;
@@ -657,11 +656,10 @@ public class AllayFeatherGpuValidation extends ModelPopulationGpuValidation {
         var path=Path.of("build/benchmarks/allay-feather/kernels.csv");Files.createDirectories(path.getParent());Files.writeString(path,rows.toString());
     }
     public static void main(String[] args)throws Exception{
-        try(var errors=GLFWErrorCallback.createPrint(System.err)){
-            runBenchmark=Arrays.asList(args).contains("--benchmark");errors.set();long window=GpuValidationSupport.open(64,64,"Allay feather validation",true);check(window!=0,"GL context");
-            try{GL30.glBindVertexArray(GL30.glGenVertexArrays());System.out.println(GL11.glGetString(GL11.GL_RENDERER));
+        runBenchmark=Arrays.asList(args).contains("--benchmark");
+        long window=GpuValidationSupport.open(64,64,"Allay feather validation",true);
+        try{GL30.glBindVertexArray(GL30.glGenVertexArrays());System.out.println(GL11.glGetString(GL11.GL_RENDERER));
                 com.mojang.blaze3d.systems.RenderSystem.initRenderThread();productionOwnership();try(var stress=new FeatherFixture(65536)){stress.modelImpact();}manualLifecycle();if(!Arrays.asList(args).contains("--manual-only")){appearance();behavior();stormBlastDisturbance();starfallBloomDisturbance();groundSupportAndNativeImpact();landingDisplay();paletteDistribution();surfaceAndGold();hybridSurface();surfaceSnapshots();manualGold();radialDensity();goldDrawing();vertex();spriteVertices();}if(runBenchmark){benchmark();benchmarkGoldEmission();benchmarkHybridSurface();}check(GL11.glGetError()==0,"GL errors");System.out.println("Allay feather GPU: "+checks+" assertions passed");
-            }finally{GpuValidationSupport.close(window);}
-        }
+        }finally{GpuValidationSupport.close(window);}
     }
 }

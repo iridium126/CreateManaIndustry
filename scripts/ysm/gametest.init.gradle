@@ -4,9 +4,11 @@ gradle.projectsEvaluated {
     if (!fixture.isFile()) throw new GradleException('Local YSM 2.6.5 fixture is required')
     p.apply from: p.file('scripts/testing/common.gradle')
     p.dependencies.add('localRuntime', p.files(fixture))
-    def suite = p.configureCmiGameTests(name: 'ysm', sources: 'src/test/gametest/ysm/java',
-            resources: 'build/allvr-worldgen-test-resources-vanilla')
-    if (System.getProperty('cmi.ysm.dataOnly') == 'true') suite.java.exclude('**/YsmRuntimeGameTests.java')
+    def dataOnly = p.providers.systemProperty('cmi.ysm.dataOnly').map { it == 'true' }.getOrElse(false)
+    // Geometry actions are registered by production only when both Hexcasting and YSM are loaded.
+    def suite = p.configureCmiGameTests(name: dataOnly ? 'ysm-data' : 'ysm',
+            sources: 'src/test/gametest/ysm/java', structure: 'worldgen_test')
+    if (dataOnly) suite.java.exclude('**/YsmRuntimeGameTests.java')
     p.neoForge.runs.gameTestServer.systemProperty('cmi.ysm.fixture', fixture.absolutePath)
     def runtimeHome = System.getProperty('cmi.ysm.javaHome')
     if (runtimeHome != null) {

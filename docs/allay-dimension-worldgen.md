@@ -18,11 +18,11 @@ ALLVR 不是把整个世界强行塞进 `LevelChunk`。生成器按 Y 分带：
 - 维度：`data/createmanaindustry/dimension/allay_dimension.json`
 - 维度类型：`data/createmanaindustry/dimension_type/allay.json`
 - chunk generator 注册：`createmanaindustry:allay_islands`
-- 中央带 noise settings：`data/createmanaindustry/worldgen/noise_settings/allay.json`
+- 中央带 noise settings：`data/createmanaindustry/worldgen/noise_settings/smooth.json`
 - Cube/平滑地形 noise：`worldgen/noise/`、`worldgen/density_function/`
 - 生物群系：`worldgen/biome/crystal_bloom_plains.json`
 
-维度 generator 同时携带两套 noise generator：`chunks` 用于中央原版带，`terrain` 供外围地形源使用；两者使用固定的 `crystal_bloom_plains` biome source，避免当前阶段因生物群系采样产生额外分支。
+维度数据资源带 NeoForge 的 Hexcasting 加载条件；未安装时不载入这套依赖对应方块与群系的维度。维度 generator 同时携带两套 noise generator：`chunks` 用于中央原版带，`terrain` 供外围地形源使用；两者使用固定的 `crystal_bloom_plains` biome source，避免当前阶段因生物群系采样产生额外分支。
 
 ## 3. 中央带约束
 
@@ -30,7 +30,7 @@ ALLVR 不是把整个世界强行塞进 `LevelChunk`。生成器按 Y 分带：
 
 中央带沿用原版 chunk pipeline：noise、aquifer、surface rule、carver、结构、feature、光照、高度图、POI、方块实体和原版存档。其上下边界是半开区间 `[-128, 384)`，不要写成包含 384。
 
-默认 allay noise settings 使用石头/水、原版 overworld noise router 和 deepslate 底部 surface rule；具体数值以 JSON 为准，文档不复制大型 noise 树。
+默认外围 `generator.terrain.settings` 是 `minecraft:overworld`；中央 `generator.chunks.settings` 使用 `createmanaindustry:smooth`。存在 `allay.json` 不意味着它被当前维度引用。数值以当前维度资源与 active settings 为准。
 
 ## 4. Cube/岛屿层
 

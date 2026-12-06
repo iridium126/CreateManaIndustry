@@ -4,7 +4,7 @@
 
 ## 线程与计时范围
 
-物理入口为 `CMIParticleEngine → PackageCollisionRuntime → PackageWorldRuntime.prepare → solver/publish`。世界读取在客户端线程进行，几何打包、力源 BVH 和编码 worker 使用不可变数字快照；compute 和 draw 的 GL 提交属于渲染线程。
+`ClientGpuScene` 调度当前帧，包裹域由 `PackageRuntime` 和 `PackageWorldRuntime` 准备并提交 solver/publish；`PackageCollisionRuntime` 管理碰撞采集和上传。世界读取在客户端线程进行，几何打包、力源 BVH 和编码 worker 使用不可变数字快照；compute 和 draw 的 GL 提交属于渲染线程。
 
 `glMemoryBarrier` 表达 GPU 依赖，不等于 `glFinish`。零超时 fence 轮询避免等待未完成任务，已完成数据的下载、解析与驱动提交仍有 CPU 成本。不能由单步 solver 的 CPU 计时推断完整采集、上传、网络及绘制成本。
 

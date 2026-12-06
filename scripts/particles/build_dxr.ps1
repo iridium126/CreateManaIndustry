@@ -1,6 +1,8 @@
 param([int]$Jobs = 8, [switch]$Publish)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+& python (Join-Path $PSScriptRoot 'generate_gpu_resources.py')
+if ($LASTEXITCODE -ne 0) { throw 'Particle resource layout generation failed' }
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
 $vs = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath).Trim()
 if (!$vs) { throw 'MSVC x64 unavailable' }

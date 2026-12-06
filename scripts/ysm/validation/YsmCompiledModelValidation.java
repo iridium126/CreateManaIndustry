@@ -20,14 +20,18 @@ public final class YsmCompiledModelValidation {
         byte[] sourceCopy = model.sourceBytes(); sourceCopy[0] ^= 1;
         if (!java.util.Arrays.equals(model.sourceBytes(), input)) throw new AssertionError("Snapshot source is mutable");
         var exported = YsmCompiledExporter.build(model, model.roots());
-        for (var root : model.roots()) {
-            String json = new String(exported.get(root.root().part()), java.nio.charset.StandardCharsets.UTF_8);
-            var parsed = YsmGeometryReader.read(model.digest(), root.root().part(), json);
-            var written = YsmGeometryJson.write(parsed);
-            if (!YsmJson.resource(json).equals(written)) throw new AssertionError("Plaintext geometry lost data on read/write");
+        var byResource = model.roots().stream().collect(java.util.stream.Collectors.groupingBy(root -> root.root().part()));
+        for (var entry : byResource.entrySet()) {
+            String part = entry.getKey();
+            String json = new String(exported.get(part), java.nio.charset.StandardCharsets.UTF_8);
+            var parsed = entry.getValue().stream().map(root ->
+                    YsmGeometryReader.read(model.digest(), part, json, root.root().geometryIndex())).toList();
+            if (!YsmJson.resource(json).equals(YsmGeometryJson.write(parsed)))
+                throw new AssertionError("Plaintext geometry lost data on read/write");
         }
         reject(() -> YsmJson.object("{\"duplicate\":1,\"duplicate\":2}"));
-        reject(() -> YsmJson.object("{\"a\":" + "[".repeat(70) + "0" + "]".repeat(70) + "}"));
+        // Strict syntax is required; the old CMI-specific 64-level limit is not in production.
+        YsmJson.object("{\"a\":" + "[".repeat(70) + "0" + "]".repeat(70) + "}");
         reject(() -> YsmJson.object("{\"a\":NaN}"));
         var archive = new YsmResourceArchive(exported);
         var plaintext = new YsmPlaintextModel(archive);
@@ -53,7 +57,8 @@ public final class YsmCompiledModelValidation {
         reject(() -> YsmResourceArchive.decode(truncated));
         byte[] extra = java.util.Arrays.copyOf(archive.encode(), archive.byteSize() + 1);
         reject(() -> YsmResourceArchive.decode(extra));
-        Path directory = Files.createTempDirectory(Path.of(args[0]).toAbsolutePath().getParent(), "export-validation-");
+        Path output = Files.createDirectories(Path.of("build", "ysm-compiled-validation"));
+        Path directory = Files.createTempDirectory(output, "export-validation-");
         Path first = archive.export(directory), second = archive.export(directory);
         if (!YsmResourceArchive.readDirectory(first).digest().equals(archive.digest())) throw new AssertionError("Directory reread changed resource digest");
         try (var store = new com.iridium126.createmanaindustry.compat.ysm.YsmSnapshotStore()) {
@@ -101,7 +106,15 @@ public final class YsmCompiledModelValidation {
                 + " roots, " + cubes + " cubes; verified vertices/normals/UV, persistence and corruption rejection");
     }
     private static int count(YsmGeometry.Group group) {
-        return group.cubes().size() + group.children().stream().mapToInt(YsmCompiledModelValidation::count).sum();
+        int cubes = 0;
+        var remaining = new java.util.ArrayDeque<YsmGeometry.Group>();
+        remaining.push(group);
+        while (!remaining.isEmpty()) {
+            var next = remaining.pop();
+            cubes = Math.addExact(cubes, next.cubes().size());
+            remaining.addAll(next.children());
+        }
+        return cubes;
     }
     private static void reject(Runnable action) {
         try { action.run(); }

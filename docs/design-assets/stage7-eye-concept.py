@@ -1,16 +1,24 @@
 """Design diagram only; does not implement the game's fractal or renderer."""
+import argparse
 from pathlib import Path
 import math
 import random
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 ROOT = Path(__file__).resolve().parent
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--font', type=Path, default=Path('C:/Windows/Fonts/msyh.ttc'),
+                    help='Path to a CJK-capable TrueType/OpenType font')
+parser.add_argument('--output', type=Path, default=ROOT / 'stage7-eye-concept.png',
+                    help='Output PNG path (defaults to the tracked design diagram)')
+args = parser.parse_args()
+if not args.font.is_file():
+    parser.error(f'font not found: {args.font}; supply --font')
 S = 2
 W, H = 1800, 1160
 im = Image.new('RGB', (W*S, H*S), '#081820')
 d = ImageDraw.Draw(im)
-font_path = 'C:/Windows/Fonts/msyh.ttc'
-def font(n): return ImageFont.truetype(font_path, int(n*S))
+def font(n): return ImageFont.truetype(str(args.font), int(n*S))
 def text(x, y, value, size=22, fill='#D4EBEA'):
     d.text((x*S, y*S), value, font=font(size), fill=fill)
 def line(points, fill, width=1):
@@ -138,5 +146,5 @@ for x,label,fill,sun in [(780,'主世界：正午6000','#5488B2',True),(1265,'�
 text(781,1080,'昼夜流速相同；天气沿用主世界一致的既有行为。',18,'#9DBABD')
 text(48,1128,'设计示意：分形分叉不是正式Julia采样结果；本轮只提交方案，不改变渲染、云或游戏时间。',17,'#8CA9AF')
 
-im.resize((W,H),Image.Resampling.LANCZOS).save(ROOT/'stage7-eye-concept.png')
-print(ROOT/'stage7-eye-concept.png')
+im.resize((W,H),Image.Resampling.LANCZOS).save(args.output)
+print(args.output)
