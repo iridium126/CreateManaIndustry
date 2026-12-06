@@ -50,13 +50,9 @@ public final class ModelRenderPublication implements AutoCloseable {
     private Matrix4fc cullProjection;
     private final java.util.function.Function<String,String> sources;
     private final ModelPosePublication poses;
-    private final com.iridium126.createmanaindustry.client.particles.engine.spatial.RenderTerrain visibilityTerrain=
-            new com.iridium126.createmanaindustry.client.particles.engine.spatial.RenderTerrain();
-    private final com.iridium126.createmanaindustry.client.particles.engine.spatial.OptixRenderVisibility lightVisibility;
     public ModelRenderPublication(){this(ParticlePrograms::loadParticlePlain);}
     public ModelRenderPublication(java.util.function.Function<String,String> sources){
         this.sources=sources;poses=new ModelPosePublication(sources);
-        lightVisibility=new com.iridium126.createmanaindustry.client.particles.engine.spatial.OptixRenderVisibility(sources,visibilityTerrain);
     }
     public record Frame(long id,int pool,int commands,int counter,int permutation,float alpha,float timeSec) {}
 
@@ -145,14 +141,12 @@ public final class ModelRenderPublication implements AutoCloseable {
         com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1f(program,GpuUniforms.loc(program,"uTimeSec"),trajectoryTime<0?trajectoryTime+104857.6f:trajectoryTime);
         bind(20,s.feathers);phase(3,1);
         GpuBindings.bind(GL43.GL_DISPATCH_INDIRECT_BUFFER,s.dispatch);ui(program,"phase",2);GpuReplayCommands.dispatchComputeIndirect(36);barrier();
-        if(!gpu.hasOrdinaryModelEmitters() || ShadowQualityFrame.current()!=com.iridium126.createmanaindustry.infrastructure.config.ParticleShadowQuality.RT)
-            lightVisibility.stopWorker();
         clip.set(projection).mul(view);
         for(int k=0;k<6;k++){clip.frustumPlane(k,plane);plane.normalize3();planes[k*4]=plane.x;planes[k*4+1]=plane.y;planes[k*4+2]=plane.z;planes[k*4+3]=plane.w;}
         s.alpha=history?alpha:1;
         s.time=timeSec;
         int animation=poses.begin(gpu);
-        gpu.setDisplayResources(s.pool,s.commands,s.add,s.opaque,s.permutation,0,s.alpha);
+        gpu.setDisplayResources(s.pool,s.commands,s.add,s.opaque,s.permutation,s.alpha);
         gpu.displayFrozenInputs(frozenEmitters,animation,poses.stamp());
         var pos=camera.getPosition();
         view.get(viewValues);
@@ -237,7 +231,7 @@ public final class ModelRenderPublication implements AutoCloseable {
             p=shaders.radixScatter();com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(p);bind(ParticleBuffers.SORTREAD_BINDING,read);bind(ParticleBuffers.SORTWRITE_BINDING,write);ui(p,"uShift",pass*Integer.numberOfTrailingZeros(ParticleBuffers.RADIX_BINS));GpuReplayCommands.dispatchComputeIndirect(24);barrier();int swap=read;read=write;write=swap;
         }
         if(SORT_STARTS_IN_SCRATCH)GpuReplayCommands.copyNamedBufferSubData(keygenOrder,s.permutation,gpu.metaSlotIndex()*8L,gpu.metaSlotIndex()*8L,8);
-        gpu.setDisplayResources(s.pool,s.commands,s.add,s.opaque,read,0,s.alpha);
+        gpu.setDisplayResources(s.pool,s.commands,s.add,s.opaque,read,s.alpha);
         com.iridium126.createmanaindustry.client.greattrick.sharedfate.SharedFateGpu.INSTANCE.publishDisplay(
                 current.generation(),s.alpha,pos);
         if(animation!=0)poses.publish(gpu,s.pool,s.counter,frozenEmitters,s.commands,read,s.time,s.alpha,"display.pose");
@@ -249,13 +243,6 @@ public final class ModelRenderPublication implements AutoCloseable {
         if(s!=null)poses.publish(ParticleBuffers.INSTANCE,s.pool,s.counter,frozenEmitters,
                 commands,instances,s.time,s.alpha,"display.pose.shadow");
     }
-    public int prepareLightVisibility(net.minecraft.world.phys.Vec3 camera,org.joml.Vector3f ray){
-        Slot s=selected;
-        if(s==null)return 0;
-        return lightVisibility.prepare(ParticleBuffers.INSTANCE,s.pool,s.counter,frozenEmitters,s.dispatch,
-                s.frozenGeneration,s.time,camera,ray);
-    }
-    public String visibilityStatus(){return "light "+lightVisibility.status();}
     public void breakHistory(){identityEpoch=-1;}
     public void endFrame(){mainPreparation=null;if(selected!=null){selected.fence=GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE,0);selected=null;}}
     /** Draw counts come from the frozen publication, independently of simulation cadence. */
@@ -287,7 +274,7 @@ public final class ModelRenderPublication implements AutoCloseable {
         }
     }
     @Override public void close(){
-        endFrame();poses.close();lightVisibility.close();visibilityTerrain.close();
+        endFrame();poses.close();
         for(var slot:profiles){if(slot.fence!=0)GL32.glDeleteSync(slot.fence);slot.fence=0;if(slot.data!=null)slot.data.close();slot.data=null;}
         for(Slot s:slots){
             if(s.fence!=0)GL32.glDeleteSync(s.fence);s.fence=0;

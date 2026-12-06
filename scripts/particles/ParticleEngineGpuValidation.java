@@ -873,9 +873,6 @@ public final class ParticleEngineGpuValidation {
     }
     static void compactPoses(List<Object> cases){
         int p=program("pose_cache.comp");
-        int visibility=program("spatial/visibility.comp");
-        com.iridium126.createmanaindustry.client.gpu.shader.GpuProgramContract.verify(visibility,"spatial/visibility.comp");
-        cameraOpaqueEnvelope(visibility,cases);
         com.iridium126.createmanaindustry.client.gpu.shader.GpuProgramContract.installSamplers(p);
         com.iridium126.createmanaindustry.client.gpu.shader.GpuProgramContract.verify(p,"pose_cache.comp");
         int modelOffset=ParticleBuffers.IDX_CNT_MODELOP*Integer.BYTES;
@@ -919,32 +916,8 @@ public final class ParticleEngineGpuValidation {
         }finally{
             GL11.glDeleteTextures(texture);
             for(int id:new int[]{pool,commands,items,live,dispatch,emitters,output,animation})GL15.glDeleteBuffers(id);
-            GL20.glDeleteProgram(p);GL20.glDeleteProgram(visibility);
+            GL20.glDeleteProgram(p);
         }
-    }
-    static void cameraOpaqueEnvelope(int program,List<Object> cases){
-        int bounds=buffer(bytes(32784)),masks=buffer(bytes(32+1024*48)),packet=buffer(bytes(128+1024*64));
-        try{
-            bind(1,bounds);bind(3,packet);bind(6,masks);GL20.glUseProgram(program);
-            ui(program,"phase",0);GL43.glDispatchCompute(16,1,1);GL42.glMemoryBarrier(GL42.GL_ALL_BARRIER_BITS);
-            var group=bytes(32);
-            for(int axis=0;axis<3;axis++)group.putInt(axis*4,~Float.floatToRawIntBits(-.25f))
-                    .putInt(16+axis*4,Float.floatToRawIntBits(.25f)^0x80000000);
-            group.putInt(12,1);GL45.glNamedBufferSubData(bounds,0,group);
-            GL41.glProgramUniform1i(program,GL20.glGetUniformLocation(program,"filterOpaque"),1);
-            GL41.glProgramUniform3f(program,GL20.glGetUniformLocation(program,"camera"),0,0,8);
-            for(int sample=0;sample<3;sample++){
-                boolean light=sample==2;float extent=sample==1?0:20;
-                GL41.glProgramUniform1i(program,GL20.glGetUniformLocation(program,"shadowEnabled"),light?1:0);
-                GL41.glProgramUniform3f(program,GL20.glGetUniformLocation(program,"opaqueMin"),extent-1,-1,4);
-                GL41.glProgramUniform3f(program,GL20.glGetUniformLocation(program,"opaqueMax"),extent+1,1,6);
-                GL45.glNamedBufferSubData(bounds,32768,bytes(4));
-                ui(program,"phase",2);GL43.glDispatchCompute(16,1,1);
-                check(read(bounds,32772).getInt(32768)==(sample==1?1:0),"camera candidate count after opaque extent test");
-                check(read(packet,192).getInt(128+44)==(light?257:sample==1?1:0),"light selection is independent from camera coverage");
-            }
-            cases.add(Map.of("case","Camera proof candidates use opaque coverage; shadow remains independent","passed",true));
-        }finally{for(int buffer:new int[]{bounds,masks,packet})GL15.glDeleteBuffers(buffer);}
     }
     public static void main(String[] args)throws Exception{
         Path out=Path.of(ParticleFixtureOptions.parse(args).getOrDefault("output","build/particle-engine/verify"));Files.createDirectories(out);var result=new LinkedHashMap<String,Object>();var cases=new ArrayList<Object>();result.put("passed",false);

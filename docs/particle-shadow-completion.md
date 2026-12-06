@@ -1,5 +1,7 @@
 # 七档阴影补全：实现与验收矩阵
 
+> 当前状态（2026-12）：`COARSE` / `RT` 及风暴主体分组、成员投影扫掠、RT 光源遮挡、阴影候选的原生阴影贴图/屏幕深度 Hi-Z 内核已移除；主视图共享不透明深度剔除仍保留。当前只有布尔开关 `allayStorm.shaderPackShadowCasting`，默认 `true`。以下为七档时期的历史矩阵，仅作归档。
+
 **补全计划尚未全部完成。** 已落地的代码、独立内核证据和未完成的生产链路分别列在下面。未知包或契约失效始终保留原生合并与接收，免接收失败不转自绘。没有启动 Minecraft；客户端画面与整帧验收属于用户。
 
 ## 生产行为
@@ -28,7 +30,9 @@
 
 后七包仍保留接收阴影，诊断报告各自缺口。**这些回退不算八包适配完成。** 尚未实现 deferred CMI 独立标记或透明贡献合成，也未用全屏遮罩绕开该要求。
 
-## 原生深度内核
+## 原生深度内核（已删除）
+
+以下内核已在当前版本删除，仅保留历史记录，不再对应可运行代码。
 
 `ShadowDepthPyramid` 从原生深度直接做首级归约，不做全尺寸复制；使用独立非比较 sampler，不改变源纹理的比较参数。支持正向 max 和反向 min 深度，非有限源值变成不可拒绝的远深度。NPOT 构建和查询采用互逆整数分区，覆盖末行、末列和完整矩形。
 
@@ -74,7 +78,7 @@
 
 ```powershell
 foreach ($completionRound in 100,101,102) {
-  .\gradlew.bat -I scripts/particles/validation.init.gradle validateNativeShadowDepthGpu validateUpdateInputsGpu "-PshadowRound=$completionRound" --no-configuration-cache
+  .\gradlew.bat -I scripts/particles/validation.init.gradle validateUpdateInputsGpu "-PshadowRound=$completionRound" --no-configuration-cache
 }
 python scripts/particles/summarize_shadow_completion.py 100
 .\gradlew.bat test check build -I scripts/particles/validation.init.gradle validateModelMaterialGpu validateModelShadowGpu validateModelShadowIrisGpu validateModelPopulationGpu validateParticleProgramsGpu --no-configuration-cache

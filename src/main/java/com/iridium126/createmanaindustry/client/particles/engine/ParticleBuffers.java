@@ -63,7 +63,7 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
     private boolean allayAnimationRequested;
     public AllayAnimationGpu allayAnimation(){return allayAnimation;}
     private int displayEmitter,displayAnimation,displayPoseStamp;
-    private int displayPool,displayCommands,displayAdd,displayOpaque,displayPermutation,displayGroups;
+    private int displayPool,displayCommands,displayAdd,displayOpaque,displayPermutation;
     private float displayAlpha=-1;
     public void bindAllayAnimation(int program){
         var uniforms=com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.currentCache();
@@ -80,8 +80,8 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
     }
     public void displayFrozenInputs(int emitters,int animation,int poseStamp){displayEmitter=emitters;displayAnimation=animation;displayPoseStamp=poseStamp;beginBindings();}
     public int particleDrawEmitterBufferId(){return displayEmitter!=0?displayEmitter:emitterSSBO;}
-    public void clearDisplayResources(){AllayFeatherGpu.INSTANCE.clearDisplay();com.iridium126.createmanaindustry.client.greattrick.sharedfate.SharedFateGpu.INSTANCE.clearDisplay();displayEmitter=displayAnimation=displayPoseStamp=0;displayPool=displayCommands=displayAdd=displayOpaque=displayPermutation=displayGroups=0;displayAlpha=-1;beginBindings();}
-    public void setDisplayResources(int pool,int commands,int add,int opaque,int permutation,int groups,float alpha){displayPool=pool;displayCommands=commands;displayAdd=add;displayOpaque=opaque;displayPermutation=permutation;displayGroups=groups;displayAlpha=alpha;beginBindings();}
+    public void clearDisplayResources(){AllayFeatherGpu.INSTANCE.clearDisplay();com.iridium126.createmanaindustry.client.greattrick.sharedfate.SharedFateGpu.INSTANCE.clearDisplay();displayEmitter=displayAnimation=displayPoseStamp=0;displayPool=displayCommands=displayAdd=displayOpaque=displayPermutation=0;displayAlpha=-1;beginBindings();}
+    public void setDisplayResources(int pool,int commands,int add,int opaque,int permutation,float alpha){displayPool=pool;displayCommands=commands;displayAdd=add;displayOpaque=opaque;displayPermutation=permutation;displayAlpha=alpha;beginBindings();}
     public int particleDrawBufferId(){return displayPool!=0?displayPool:particleReadBufferId();}
     public int displayPermutation(){return displayPermutation;}
     public int previousParticleBufferId(){return particleSSBOs[1-readIndex];}
@@ -684,10 +684,7 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
         java.util.Arrays.fill(populationGenerations,0);
     }
     int candidatePopulationBuffer(){return populationSSBOs[1-readIndex];}
-    public final ModelShadowGroups shadowGroups=new ModelShadowGroups();
-    public void commitPopulation(long generation){populationGenerations[readIndex]=generation;shadowGroups.commit(readIndex,generation);}
-    public int shadowGroupsBuffer(long generation){return displayPool!=0?displayGroups:shadowGroups.buffer(readIndex,generation);}
-    public void beginShadowGroups(int program,long generation,StormShadowSnapshot snapshot,float[] planes,net.minecraft.world.phys.Vec3 camera){shadowGroups.begin(program,1-readIndex,modelIndexCapacity,generation,snapshot,planes,camera);bound[ModelShadowGroups.BINDING]=-1;}
+    public void commitPopulation(long generation){populationGenerations[readIndex]=generation;}
     public int populationBufferId(long generation){return populationGenerations[readIndex]==generation?populationSSBOs[readIndex]:0;}
     public long populationStorageBytes(){return populationSSBOs[0]>0?2L*(POPULATION_HEADER_BYTES+8L*(modelIndexCapacity+stormIndexCapacity)):0;}
     public void bindPopulationRead(int program){bindPopulationRead(program,false,Math.max(0,populationGenerations[readIndex]));}
@@ -1161,7 +1158,6 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
 
     /** Upload only changed, adjacent header ranges. */
     public void uploadDirtyEmitters() { this.emitterUploads.upload(this.emitterSSBO); }
-    public boolean hasOrdinaryModelEmitters(){return emitterUploads!=null&&emitterUploads.hasOrdinaryModels();}
     long emitterRevision(){return emitterUploads.revision();}
     long uploadedEmitterBytes(){return emitterUploads.uploadedBytes();}
 
@@ -1388,7 +1384,6 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
         for (int id : this.particleSSBOs)
             if (id > 0)
                 com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(id);
-        shadowGroups.close();
         for(int texture:populationTextures)if(texture>0)com.iridium126.createmanaindustry.client.gpu.state.GpuObjectNames.deleteTexture(texture);
         java.util.Arrays.fill(populationTextures,0);
         for(int id:populationSSBOs)if(id>0)com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(id);

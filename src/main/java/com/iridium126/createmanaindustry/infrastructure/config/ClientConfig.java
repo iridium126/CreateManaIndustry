@@ -59,7 +59,7 @@ public final class ClientConfig {
     private static ModConfigSpec.IntValue PARTICLE_MAX_COUNT, PARTICLE_FADE_DISTANCE;
     private static ModConfigSpec.DoubleValue PARTICLE_BUDGET_MS;
     private static ModConfigSpec.IntValue PARTITION_MAX_PARTICLES, SAME_FATE_MAX_PARTICLES;
-    private static ModConfigSpec.EnumValue<ParticleShadowQuality> STORM_SHADOW_QUALITY;
+    private static ModConfigSpec.BooleanValue MODEL_SHADOW_CASTING;
     private static ModConfigSpec.EnumValue<StormSimulationBackend> STORM_BACKEND;
     private static ModConfigSpec.ConfigValue<String> STORM_GPU;
     private static final ModConfigSpec.BooleanValue XESS_FG_ENABLED;
@@ -156,9 +156,8 @@ public final class ClientConfig {
                 .defineEnum("simulationBackend", StormSimulationBackend.AUTO);
         STORM_GPU = BUILDER.comment("Use minecraft or a PnP device ID with an optional |model label. OPENGL follows Minecraft.")
                 .define("simulationGpu", StormSimulationGpu.DEFAULT_VALUE, StormSimulationGpu::valid);
-        STORM_SHADOW_QUALITY = BUILDER.comment("FULL uses Iris casting. COARSE can reject the whole Storm body.",
-                "RT uses qualified light occlusion. OFF disables particle shadow casting.")
-                .defineEnum("shaderPackShadowQuality", ParticleShadowQuality.FULL);
+        MODEL_SHADOW_CASTING = BUILDER.comment("Cast MODEL particle shadows through the Iris shadow pass.")
+                .define("shaderPackShadowCasting", true);
         ALLAY_FEATHER_RATE = BUILDER.comment("Target total feathers per second over the whole 2R field at storm radius 32, scaled by (R/32)^2. Spawn points are sampled uniformly across the 2R disk and accepted with weight 1 inside R and (2R - d)/R out to 2R, so density falls off linearly from R to 2R. 0 stops new feathers; existing ones finish their lifetime.")
                 .defineInRange("allayFeatherMaxSpawnPerSecond",DEFAULT_ALLAY_FEATHER_RATE,0,2000);
         ALLAY_GOLD_RATE = BUILDER.comment("Target total gold particles per second over the whole 2R field at storm radius 32, scaled by (R/32)^2. Uses the same radial weight as feathers. 0 stops new particles.")
@@ -231,7 +230,7 @@ public final class ClientConfig {
     public static boolean particleAutoThrottle = DEFAULT_PARTICLE_AUTO_THROTTLE;
     public static int particleFadeDistance = DEFAULT_PARTICLE_FADE_DISTANCE;
     public static boolean shaderPackIntegration = DEFAULT_SHADER_PACK_INTEGRATION;
-    public static ParticleShadowQuality shaderPackShadowQuality = ParticleShadowQuality.FULL;
+    public static boolean modelShadowCasting = true;
     public record StormSimulation(StormSimulationBackend backend, StormSimulationGpu gpu) {}
     public static volatile StormSimulation stormSimulation = new StormSimulation(
             StormSimulationBackend.AUTO, StormSimulationGpu.FOLLOW_MINECRAFT);
@@ -292,7 +291,7 @@ public final class ClientConfig {
             shaderPackIntegration = PARTICLE_SHADER_PACK_INTEGRATION.get();
             partitionMaxParticles = PARTITION_MAX_PARTICLES.get();
             sameFateMaxParticles = SAME_FATE_MAX_PARTICLES.get();
-            shaderPackShadowQuality = STORM_SHADOW_QUALITY.get();
+            modelShadowCasting = MODEL_SHADOW_CASTING.get();
             stormSimulation = new StormSimulation(STORM_BACKEND.get(), StormSimulationGpu.parse(STORM_GPU.get()));
                 particleReceiveShadows = PARTICLE_RECEIVE_SHADOWS.get();
             allayFeatherMaxSpawnPerSecond = ALLAY_FEATHER_RATE.get();

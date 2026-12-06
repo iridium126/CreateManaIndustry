@@ -81,7 +81,6 @@ uniform vec4 uFrustum[6]; // normalized planes, distances vs camera-relative poi
 // reads (uTimeSec / uWave / uWaveTarget live in the chunk)
 #if !defined(CMI_KEYGEN_DOMAIN) || CMI_KEYGEN_DOMAIN == 2
 #pragma cmi_include chunks/model_carrier.glsl
-#pragma cmi_include chunks/model_shadow_groups_write.glsl
 #endif
 
 #pragma cmi_include chunks/frustum_culling.glsl
@@ -207,9 +206,6 @@ void main() {
     // The 20 Hz census has no camera, draw lists or sort buffers.
 #ifndef CMI_SIMULATION_CENSUS
     float keySize = max(emitters.u[hb + 5u].z, emitters.u[hb + 5u].w) * (storm ? 1.0 : (isFeather?abs(p0.w):p0.w));
-#if !defined(CMI_KEYGEN_DOMAIN) || CMI_KEYGEN_DOMAIN == 2
-    if(matId>=1.5 && matId<2.5)cmiShadowGroupRecord(g,animationSlot,p0.xyz,8.*keySize+1.,storm);
-#endif
     float radius = matId >= 1.5 && matId < 2.5 ? keySize * 1.5 : keySize;
     if(isFeather)radius+=.02;
 

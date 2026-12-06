@@ -20,4 +20,4 @@
 
 手动修改模拟档位会在 Storm 停止后的身份边界应用。AUTO 遇到故障会从已投影成员切换到 GL 并退休已提交的原生槽。攻击伤害按攻击、玩家及样本 tick 去重，再交由原版受伤规则结算。密集覆盖证明、曲率接触及原生 Dome 受阻的完整玩法对照仍有待验证。
 
-原始三窗和冻结证据仍在 `build/particle-engine/rt-single-step-baseline/`。历史离屏数据只对应冻结版本。RT 投影资格表目前为空，选择 RT 投影时实际沿用 Iris 基础投影。客户端实机验收由用户执行。
+原始三窗和冻结证据仍在 `build/particle-engine/rt-single-step-baseline/`。历史离屏数据只对应冻结版本。MODEL 阴影的 RT 投影档位已移除，当前由 `allayStorm.shaderPackShadowCasting` 布尔开关控制，默认开启并使用 Iris 基础投影。客户端实机验收由用户执行。

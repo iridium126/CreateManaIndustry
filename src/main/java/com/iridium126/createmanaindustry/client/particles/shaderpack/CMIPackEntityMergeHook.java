@@ -5,7 +5,7 @@ import com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms;
 import com.iridium126.createmanaindustry.client.gpu.state.GpuBindings;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuPrograms;
 
-import com.iridium126.createmanaindustry.client.particles.engine.ShadowQualityFrame;
+import com.iridium126.createmanaindustry.client.particles.engine.ModelShadowFrame;
 
 import com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackStatusReport;
 import com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackStatusReport.State;
@@ -78,15 +78,10 @@ public final class CMIPackEntityMergeHook {
 
     private static ModelShadowGpu MODEL_SHADOW;
     private static final PackageDrawCulling SHADOW_CULLING=new PackageDrawCulling();
-    private static final Matrix4f shadowReceiverMatrix=new Matrix4f(),shadowInverseMatrix=new Matrix4f();
     private static final Matrix4f shadowProjectionUpload=new Matrix4f(),shadowViewUpload=new Matrix4f(),shadowViewInverseUpload=new Matrix4f();
     private static final Matrix4f inverseUpload=new Matrix4f();
     private static final Matrix3f normalUpload=new Matrix3f();
     private static final float[] matrixWords=new float[16],normalWords=new float[9];
-    private static final org.joml.Vector4f shadowPlane=new org.joml.Vector4f();
-    private static final org.joml.Vector3f shadowRay=new org.joml.Vector3f();
-    private static final float[] shadowReceiverPlanes=new float[24];
-    private static String geometricFallback="";
     private static final GpuPassTelemetry SHADOW_TIMING=new GpuPassTelemetry().named("draw.pack.model-shadow");
     private static final GpuPassTelemetry SHADOW_PREPARE=new GpuPassTelemetry().named("draw.pack.model-shadow.prepare");
     private static final GpuPassTelemetry SHADOW_DRAW=new GpuPassTelemetry().named("draw.pack.model-shadow.draw");
@@ -134,9 +129,8 @@ public final class CMIPackEntityMergeHook {
         return new ShaderPackStatusReport.Section("MODEL",state,
                 !ClientConfig.particleEnabled?"disabled":ClientConfig.shaderPackIntegration&&current&&COMPILER.isReady()?"pack entity merge":"self-drawn",error,
                 ShaderPackStatusReport.field("depth",current?renderer.shaderPackDepthStatus:"pending"),
-                ShaderPackStatusReport.field("shadow",!ShadowQualityFrame.current().castsShadows()?"off (quality OFF)":current?renderer.shaderPackShadowStatus:"pending"),
-                ShaderPackStatusReport.field("shadow quality",ShadowQualityFrame.current().label()),
-                ShaderPackStatusReport.field("shadow groups storage",ParticleBuffers.INSTANCE.shadowGroups.bytes()+" B (allocated, not physical residency)"),
+                ShaderPackStatusReport.field("shadow",!ModelShadowFrame.casting()?"off (disabled)":current?renderer.shaderPackShadowStatus:"pending"),
+                ShaderPackStatusReport.field("shadow casting",Boolean.toString(ModelShadowFrame.casting())),
                 ShaderPackStatusReport.field("receiving",COMPILER.receiverStatus()),
                 ShaderPackStatusReport.field("identity",current?"allay="+COMPILER.entityContext().allayId()+"; carrier=0":"pending"),
                 ShaderPackStatusReport.field("atlas",atlas.width()+"x"+atlas.height()),
@@ -233,8 +227,8 @@ public final class CMIPackEntityMergeHook {
      */
     public static void renderShadow(Camera camera,Frustum frustum) {
 
-        if(!ShadowQualityFrame.current().castsShadows()){
-            com.iridium126.createmanaindustry.client.render.scene.ParticleRenderer.INSTANCE.shaderPackShadowStatus="off (quality OFF)";return;
+        if(!ModelShadowFrame.casting()){
+            com.iridium126.createmanaindustry.client.render.scene.ParticleRenderer.INSTANCE.shaderPackShadowStatus="off (disabled)";return;
         }
         if(frustum instanceof net.irisshaders.iris.shadows.frustum.CullEverythingFrustum){
             com.iridium126.createmanaindustry.client.render.scene.ParticleRenderer.INSTANCE.shaderPackShadowStatus="off (Iris rejected all entities)";return;
@@ -256,15 +250,12 @@ public final class CMIPackEntityMergeHook {
                 if(!COMPILER.shadowReady()){com.iridium126.createmanaindustry.client.render.scene.ParticleRenderer.INSTANCE.shaderPackShadowStatus="no shadow track";return;}
                 var gpu=ParticleBuffers.INSTANCE;
                 if(MODEL_SHADOW==null||MODEL_SHADOW.capacity()!=gpu.capacity()||MODEL_SHADOW.carrierCapacity()!=gpu.carrierCapacity()){invalidateShadow();MODEL_SHADOW=new ModelShadowGpu(gpu.capacity(),gpu.carrierCapacity(),ParticlePrograms::loadParticlePlain);}
-                int rtVisibility=configureShadowCulling(gpu,camera);
-                MODEL_SHADOW.visibility(rtVisibility);
                 com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.addExternalGpuMs(SHADOW_TIMING.poll());
                 SHADOW_TIMING.begin(timingEnabled,detailed,com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.renderFrameToken(),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().generation());
                 boolean shadowSucceeded=false;
                 try{var scene=com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE;SHADOW_PREPARE.poll();SHADOW_DRAW.poll();SHADOW_PREPARE.begin(timingEnabled,detailed,scene.renderFrameToken(),scene.publication().generation());boolean prepared=false;
                     try{MODEL_SHADOW.starfall(com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE.committedBuffer(),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.displayTimeSec()-com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE.timeSec());var p=camera.getPosition();MODEL_SHADOW.prepare(gpu.particleDrawBufferId(),gpu.particleDrawEmitterBufferId(),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().counter(),SHADOW_CULLING,
                         (float)p.x,(float)p.y,(float)p.z,EntityType.ALLAY.getWidth(),EntityType.ALLAY.getHeight(),(float)net.minecraft.world.entity.Entity.getViewScale(),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.displayTimeSec(),null,null,null,gpu.populationBufferId(com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().generation()),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().generation());
-                    com.iridium126.createmanaindustry.client.particles.engine.ClientFrameCapture.INSTANCE.visibilitySubmitted(rtVisibility,true);
                     scene.prepareParticleShadowPoses(MODEL_SHADOW.commands(),MODEL_SHADOW.instances());
                     prepared=true;}finally{SHADOW_PREPARE.end(prepared);}
                 SHADOW_DRAW.begin(timingEnabled,detailed,scene.renderFrameToken(),scene.publication().generation());boolean drawn=false;
@@ -282,7 +273,7 @@ public final class CMIPackEntityMergeHook {
                 shadowSucceeded=true;
                 com.iridium126.createmanaindustry.client.particles.engine.ClientFrameCapture.INSTANCE.shadowSubmitted(scene.renderFrameToken(),scene.displayPublicationId(),scene.publication().generation(),MODEL_SHADOW.commands());
                 }finally{SHADOW_TIMING.end(shadowSucceeded);}
-                com.iridium126.createmanaindustry.client.render.scene.ParticleRenderer.INSTANCE.shaderPackShadowStatus="active (current frame, age=0); "+ShadowQualityFrame.current().label()+geometricFallback;
+                com.iridium126.createmanaindustry.client.render.scene.ParticleRenderer.INSTANCE.shaderPackShadowStatus="active (current frame, age=0)";
             }finally{
                 shadowDrawState.restoreVanillaState();
                 shadowDrawState.restore();
@@ -335,23 +326,6 @@ public final class CMIPackEntityMergeHook {
     public static String performanceShadowPath(){
         return "casting="+com.iridium126.createmanaindustry.client.render.scene.ParticleRenderer.INSTANCE.shaderPackShadowStatus
                 +"; receiving="+COMPILER.receiverStatus();
-    }
-    private static int configureShadowCulling(ParticleBuffers gpu,Camera camera){
-        geometricFallback="";
-        var quality=ShadowQualityFrame.current();
-        MODEL_SHADOW.culling(null, 0, 0, 0, false, 0);
-        boolean rt=quality==com.iridium126.createmanaindustry.infrastructure.config.ParticleShadowQuality.RT;
-        if (!rt || !gpu.hasOrdinaryModelEmitters() || !ParticleShadowQualification.current()) return 0;
-        shadowReceiverMatrix.set(ShadowRenderer.PROJECTION).mul(ShadowRenderer.MODELVIEW);
-        for(int i=0;i<6;i++){shadowReceiverMatrix.frustumPlane(i,shadowPlane);int j=i*4;
-            shadowReceiverPlanes[j]=shadowPlane.x;shadowReceiverPlanes[j+1]=shadowPlane.y;shadowReceiverPlanes[j+2]=shadowPlane.z;shadowReceiverPlanes[j+3]=shadowPlane.w;}
-        shadowInverseMatrix.set(ShadowRenderer.MODELVIEW).invert().transformDirection(shadowRay.set(0,0,-1));shadowRay.normalize();
-        boolean finite=Float.isFinite(shadowRay.x)&&Float.isFinite(shadowRay.y)&&Float.isFinite(shadowRay.z)&&shadowRay.lengthSquared()>.5f;
-        for(float value:shadowReceiverPlanes)finite&=Float.isFinite(value);
-        if(!finite){MODEL_SHADOW.culling(null,0,0,0,false,0);geometricFallback="; visibility=Iris fallback (invalid receiver/light matrices)";return 0;}
-        MODEL_SHADOW.culling(shadowReceiverPlanes,shadowRay.x,shadowRay.y,shadowRay.z,false,0);
-        return com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE
-                .prepareParticleLightVisibility(camera.getPosition(),shadowRay);
     }
 
     // ------------------------------------------------------------------

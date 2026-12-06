@@ -6,7 +6,7 @@ import net.irisshaders.iris.shadows.frustum.*;
 import net.irisshaders.iris.shadows.frustum.fallback.NonCullingFrustum;
 import net.minecraft.client.renderer.culling.Frustum;
 
-/** Copies O(13) immutable frame parameters, never iterates package identities on the CPU. */
+/** Copies O(13) immutable frame parameters for package and MODEL shadow culling; never iterates identities on the CPU. */
 public final class PackageShadowPolicy {
     private PackageShadowPolicy() {}
     public static boolean copy(Frustum frustum,PackageDrawCulling out) {
