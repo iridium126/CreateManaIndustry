@@ -7,10 +7,10 @@ Windows x64 客户端在渲染 Minecraft 的 RTX 显卡上执行 DLSS。支持�
 ```toml
 [dlss]
 enabled = true
-renderScale = 0.6666667
+renderScale = 0.75
 ```
 
-`renderScale` 是宽、高各自的比例。`1.00` 使用原生尺寸和 DLAA。`0.50–1.00` 内的请求尺寸需通过驱动查询。在 2560×1600、默认比例下，场景目标为 1707×1067。日志中的 `[CMI/DLSS] NGX` 记录输入、输出和渲染设备。状态不支持时继续走原有渲染。
+`renderScale` 是宽、高各自的比例。`1.00` 使用原生尺寸和 DLAA。`0.50–1.00` 内的请求尺寸需通过驱动查询。在 2560×1600、默认比例下，场景目标为 1920×1200。日志中的 `[CMI/DLSS] NGX` 记录输入、输出和渲染设备。状态不支持时继续走原有渲染。
 
 与 XeSS-FG 同开时，先重建世界颜色，再执行原生分辨率后处理、发布 HUD-less 并绘制 HUD。Arc 继续使用原有低分辨率几何和稀疏 HUD。Iris 复用包的栅格 jitter。Bliss 与 Photon 的 TAAU 设置生效时，DLSS 读取其实际渲染子区域并接管积累，后续阶段仍按原选项读取辅助纹理。Bliss 截图、Sundial 外部超分和未识别的源码契约沿用包的原有路径。 [XeSS-FG 采集指南](xess-fg.md)
 

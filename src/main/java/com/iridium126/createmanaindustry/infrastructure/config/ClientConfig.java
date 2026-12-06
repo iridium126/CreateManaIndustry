@@ -45,6 +45,9 @@ public final class ClientConfig {
     public static final boolean DEFAULT_ALLVR_LOD = true;
     public static final boolean DEFAULT_RIFT_SKY_CLIPPING = true;
     public static final XessFgSurfaceMode DEFAULT_XESS_FG_SURFACE = XessFgSurfaceMode.BORDERLESS_CHILD;
+    public static final boolean DEFAULT_RTX_DXR = false;
+    public static final boolean DEFAULT_RTX_RAY_RECONSTRUCTION = false;
+    public static final boolean DEFAULT_RTX_NRD = false;
 
     private static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
 
@@ -67,7 +70,7 @@ public final class ClientConfig {
     private static final ModConfigSpec.ConfigValue<String> XESS_FG_SURFACE;
     private static final ModConfigSpec.BooleanValue DLSS_ENABLED;
     private static final ModConfigSpec.DoubleValue DLSS_RENDER_SCALE;
-    private static final double DEFAULT_DLSS_RENDER_SCALE = 0.6666667;
+    private static final double DEFAULT_DLSS_RENDER_SCALE = 0.75;
     private static final ModConfigSpec.BooleanValue RTX_DXR, RTX_RR, RTX_NRD;
     private static ModConfigSpec.BooleanValue PARTICLE_RECEIVE_SHADOWS;
     private static ModConfigSpec.IntValue ALLAY_FEATHER_RATE, ALLAY_GOLD_RATE, STORM_LOD_1_DISTANCE, STORM_LOD_DISTANCE;
@@ -100,15 +103,6 @@ public final class ClientConfig {
         DLSS_RENDER_SCALE = BUILDER.comment("Scene render scale per axis. Lower values raise frame rate; 1.0 renders at native resolution (DLAA). The GUI stays at full resolution. Takes effect immediately.")
                 .translation("createmanaindustry.configuration.dlss.renderScale")
                 .defineInRange("renderScale", DEFAULT_DLSS_RENDER_SCALE, 0.50, 1.0);
-        BUILDER.pop();
-
-        BUILDER.push("iterationRpRtx");
-        RTX_DXR = BUILDER.comment("Enable the DXR backend for IterationRP on supported NVIDIA hardware. Reload Iris after changing.")
-                .translation("createmanaindustry.configuration.iterationRpRtx.enableDxr").define("enableDxr", true);
-        RTX_RR = BUILDER.comment("Enable DLSS Ray Reconstruction for IterationRP on supported NVIDIA hardware. Uses the selected DLSS ratio when Super Resolution is enabled. Reload Iris after changing.")
-                .translation("createmanaindustry.configuration.iterationRpRtx.enableRayReconstruction").define("enableRayReconstruction", true);
-        RTX_NRD = BUILDER.comment("Enable NVIDIA Real-Time Denoisers for IterationRP on supported NVIDIA hardware. Reload Iris after changing.")
-                .translation("createmanaindustry.configuration.iterationRpRtx.enableNrd").define("enableNrd", true);
         BUILDER.pop();
 
         BUILDER.push("xessFg");
@@ -190,12 +184,22 @@ public final class ClientConfig {
                 .defineInRange("hexPatternGpuBudgetMiB", DEFAULT_HEX_PATTERN_GPU_BUDGET_MIB, 1, 256);
         BUILDER.pop();
 
-        BUILDER.comment("Startup switches read before any config is loaded. Changing a switch requires restarting the game.").push("experimental");
+        BUILDER.comment("Experimental client features and startup switches. Startup switches are read before any config is loaded; changing one requires restarting the game.").push("experimental");
         // The runtime value is read from the raw TOML by ExperimentalStartup before Mixins load;
         // this entry only writes the file and renders the toggle. Changing it does not affect the
         // running process until the game restarts.
         BUILDER.comment("Enable client GPU package simulation and its Mixins. Requires a participating server and compatible GPU resources.")
                 .gameRestart().define("clientPackages", DEFAULT_CLIENT_PACKAGES);
+
+        BUILDER.push("iterationRpRtx");
+        RTX_DXR = BUILDER.comment("Enable the DXR backend for IterationRP on supported NVIDIA hardware. Reload Iris after changing.")
+                .translation("createmanaindustry.configuration.iterationRpRtx.enableDxr").define("enableDxr", DEFAULT_RTX_DXR);
+        RTX_RR = BUILDER.comment("Enable DLSS Ray Reconstruction for IterationRP on supported NVIDIA hardware. Uses the selected DLSS ratio when Super Resolution is enabled. Reload Iris after changing.")
+                .translation("createmanaindustry.configuration.iterationRpRtx.enableRayReconstruction").define("enableRayReconstruction", DEFAULT_RTX_RAY_RECONSTRUCTION);
+        RTX_NRD = BUILDER.comment("Enable NVIDIA Real-Time Denoisers for IterationRP on supported NVIDIA hardware. Reload Iris after changing.")
+                .translation("createmanaindustry.configuration.iterationRpRtx.enableNrd").define("enableNrd", DEFAULT_RTX_NRD);
+        BUILDER.pop();
+
         BUILDER.pop();
 
         BUILDER.comment("Create package GPU resources.").push("packages");
@@ -248,7 +252,8 @@ public final class ClientConfig {
     public record IterationRpRtx(boolean dxr, boolean rayReconstruction, boolean nrd) {
         public boolean enabled() { return dxr || rayReconstruction || nrd; }
     }
-    private static volatile IterationRpRtx iterationRpRtx = new IterationRpRtx(true, true, true);
+    private static volatile IterationRpRtx iterationRpRtx = new IterationRpRtx(
+            DEFAULT_RTX_DXR, DEFAULT_RTX_RAY_RECONSTRUCTION, DEFAULT_RTX_NRD);
     public static IterationRpRtx iterationRpRtx() { return iterationRpRtx; }
     public static volatile boolean particleReceiveShadows = DEFAULT_PARTICLE_RECEIVE_SHADOWS;
     public static int allayFeatherMaxSpawnPerSecond = DEFAULT_ALLAY_FEATHER_RATE, allayGoldMaxSpawnPerSecond = DEFAULT_ALLAY_GOLD_RATE;
