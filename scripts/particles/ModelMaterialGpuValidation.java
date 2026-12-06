@@ -2,8 +2,13 @@ import com.iridium126.createmanaindustry.client.particles.shaderpack.*;
 import com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackInventory;
 import com.iridium126.createmanaindustry.client.particles.emitter.AllayFeatherLayout;
 import com.iridium126.createmanaindustry.client.particles.engine.FeatherLeafDisplayGpu;
+import com.iridium126.createmanaindustry.client.particles.engine.AllayModelGeometry;
+import com.iridium126.createmanaindustry.client.particles.engine.ModelShadowGpu;
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleBuffers;
+import com.iridium126.createmanaindustry.client.packages.render.PackageDrawCulling;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderCompiler;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuPrograms;
+import com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants;
 import com.google.common.collect.ImmutableList;
 import net.irisshaders.iris.helpers.StringPair;
 import net.irisshaders.iris.shaderpack.include.*;
@@ -816,6 +821,147 @@ public final class ModelMaterialGpuValidation {
         }}check(filter.isEmpty() ? packs>=8 : packs>0, filter.isEmpty() ? "all eight original samples" : "selected sample executed");
         System.out.println("MODEL material GPU: "+checks+" checks passed");
     }
-    public static void main(String[] args)throws Exception{long window=GpuValidationSupport.open(32,32,"MODEL material validation",false);check(window!=0,"context");try{run(args.length==0 ? "" : args[0].toLowerCase(Locale.ROOT));}finally{GpuValidationSupport.close(window);}}
+    static Object geometry(String name)throws ReflectiveOperationException {
+        var field=AllayModelGeometry.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(null);
+    }
+
+    static void shadowRaster()throws Exception {
+        OffscreenIrisPlatform.initialize();
+        com.mojang.blaze3d.systems.RenderSystem.initRenderThread();
+        for(var phase:net.irisshaders.iris.pipeline.WorldRenderingPhase.values())
+            DEFINES.add(new StringPair("MC_RENDER_STAGE_"+phase.name(),Integer.toString(phase.ordinal())));
+        var compiler=new ShaderPackProgramCompiler(ModelMaterialGpuValidation::particleSource);
+        var build=ShaderPackProgramCompiler.class.getDeclaredMethod("buildMergedSource",boolean.class,boolean.class);
+        build.setAccessible(true);
+        String own=(String)build.invoke(compiler,false,false);
+        Class<?> raster=Class.forName("com.iridium126.createmanaindustry.client.particles.shaderpack.ModelShadowRasterState");
+        var rasterConstructor=raster.getDeclaredConstructor();rasterConstructor.setAccessible(true);
+        var begin=raster.getDeclaredMethod("begin",int.class);begin.setAccessible(true);
+        var gpu=ParticleBuffers.INSTANCE;
+        check(gpu.init(1024,2),"fixture particle buffers");
+        gpu.uploadModelGeometry((float[])geometry("VERTICES"),(int[])geometry("INDICES"),
+                AllayModelGeometry.BODY_OPAQUE_INDEX_COUNT,(Integer)geometry("OPAQUE_INDEX_COUNT"));
+        int pool=gpu.particleDrawBufferId(),emit=gpu.particleDrawEmitterBufferId();
+        int counter=GL45.glCreateBuffers(),depth=GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
+        int target=GL45.glCreateFramebuffers(),oldTarget=GL45.glCreateFramebuffers();
+        int atlas=texture(1,1,1,1),emptyAtlas=texture(1,1,1,0);
+        int neutralWarp=GL45.glCreateTextures(GL11.GL_TEXTURE_2D);
+        GL45.glTextureStorage2D(neutralWarp,1,GL30.GL_R32F,4096,2);
+        GL44.glClearTexImage(neutralWarp,0,GL11.GL_RED,GL11.GL_FLOAT,new float[]{.5f});
+        GL45.glBindTextureUnit(5,neutralWarp);
+        int size=256;
+        GL45.glNamedBufferData(counter,new int[]{1,0,0,0},GL15.GL_STATIC_DRAW);
+        GL45.glTextureStorage2D(depth,1,GL30.GL_DEPTH_COMPONENT32F,size,size);
+        GL45.glNamedFramebufferTexture(target,GL30.GL_DEPTH_ATTACHMENT,depth,0);
+        GL45.glNamedFramebufferDrawBuffer(target,GL11.GL_NONE);GL45.glNamedFramebufferReadBuffer(target,GL11.GL_NONE);
+        try(var shadow=new ModelShadowGpu(gpu.capacity(),gpu.carrierCapacity(),ModelMaterialGpuValidation::particleSource);
+            var samples=Files.list(Path.of("run/shaderpacks"))) {
+            int packs=0;
+            for(Path pack:samples.filter(p->p.toString().endsWith(".zip")).sorted().toList()) {
+                String name=pack.getFileName().toString();
+                if(!name.startsWith("ComplementaryUnbound")&&!name.startsWith("IterationRP"))continue;
+                var inventory=ShaderPackInventory.readPack(pack);
+                var root=Path.of("build/model-shadow-raster",inventory.digest().substring(0,12));
+                for(var entry:inventory.sources().entrySet()){
+                    var file=root.resolve(entry.getKey());Files.createDirectories(file.getParent());Files.writeString(file,entry.getValue());
+                }
+                String base=Files.exists(root.resolve("world0/shadow.vsh"))?"world0/shadow":"shadow";
+                String vertex=preprocess(root,base+".vsh"),fragment=preprocess(root,base+".fsh");
+                String geo=Files.exists(root.resolve(base+".gsh"))?preprocess(root,base+".gsh"):null;
+                var input=ShadowVertexContext.prepare(own,vertex,geo,null,null,fragment);
+                String merged=new ParticleVertexInjector().patch(vertex,input.source(),"actual-model-shadow");
+                int program=compile(JcppProcessor.glslPreprocessSource(merged,DEFINES),geo,fragment,"actual-model-shadow",root);
+                try {
+                    for(boolean storm:new boolean[]{false,true}){
+                        float[] row=new float[16];row[3]=row[8]=row[9]=row[10]=row[12]=row[13]=1;
+                        float[] header=new float[ParticleBuffers.VEC4_PER_EMITTER*4];
+                        header[5*4+2]=header[5*4+3]=.3f;header[6*4]=1;header[7*4]=2;header[18*4]=storm?1:0;
+                        GL45.glNamedBufferSubData(pool,0,row);GL45.glNamedBufferSubData(emit,0,header);
+                        var culling=new PackageDrawCulling();culling.clear();
+                        shadow.prepare(pool,emit,counter,culling,0,0,0,.35f,.6f,1,0,new float[16],new float[16],new float[4]);
+                        int[] command=new int[ParticleBuffers.INDIRECT_UINTS];
+                        GL45.glGetNamedBufferSubData(shadow.commands(),0,command);
+                        check(command[ParticleBuffers.IDX_CNT_MODELOP]==1,name+" collects "+(storm?"storm":"debug")+" MODEL");
+                        renderShadowFixture(program,shadow,gpu,rasterConstructor,begin,target,oldTarget,depth,size,atlas,emptyAtlas,name,storm);
+                    }
+                }finally{GL20.glDeleteProgram(program);}
+                packs++;
+                System.out.println(name+": storm and debug MODEL depth verified");
+            }
+            check(packs==2,"Complementary Unbound and IterationRP shadow shaders exercised");
+        } finally {
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER,0);GL30.glDeleteFramebuffers(new int[]{target,oldTarget});
+            GL11.glDeleteTextures(new int[]{atlas,emptyAtlas,depth,neutralWarp});GL15.glDeleteBuffers(counter);gpu.free();
+        }
+        System.out.println("MODEL native shadow raster: "+checks+" checks passed");
+    }
+
+    static void renderShadowFixture(int program,ModelShadowGpu shadow,ParticleBuffers gpu,
+            java.lang.reflect.Constructor<?> raster,java.lang.reflect.Method begin,int target,int oldTarget,
+            int depth,int size,int atlas,int emptyAtlas,String pack,boolean storm)throws Exception {
+        var view=new org.joml.Matrix4f().rotationX(.7f);
+        var projection=new org.joml.Matrix4f().ortho(-2,2,-2,2,-4,4);
+        for(var name:List.of("iris_ModelViewMat","shadowModelView","gbufferModelView"))
+            GL41.glProgramUniformMatrix4fv(program,GL20.glGetUniformLocation(program,name),false,view.get(new float[16]));
+        // IterationRP's custom shadow matrix columns, with zero custom light rotation.
+        for(int column=0;column<3;column++){
+            var axis=view.getColumn(column,new org.joml.Vector4f());
+            GL41.glProgramUniform3f(program,GL20.glGetUniformLocation(program,"shadowModelView"+column),axis.x,axis.y,axis.z);
+        }
+        GL41.glProgramUniformMatrix4fv(program,GL20.glGetUniformLocation(program,"iris_TextureMat"),false,new org.joml.Matrix4f().get(new float[16]));
+        for(var name:List.of("iris_ProjMat","shadowProjection"))
+            GL41.glProgramUniformMatrix4fv(program,GL20.glGetUniformLocation(program,name),false,projection.get(new float[16]));
+        for(var name:List.of("iris_ModelViewMatInverse","shadowModelViewInverse"))
+            GL41.glProgramUniformMatrix4fv(program,GL20.glGetUniformLocation(program,name),false,new org.joml.Matrix4f(view).invert().get(new float[16]));
+        GL41.glProgramUniformMatrix4fv(program,GL20.glGetUniformLocation(program,"shadowProjectionInverse"),false,new org.joml.Matrix4f(projection).invert().get(new float[16]));
+        int base=ShaderPackProgramCompiler.MERGED_SAMPLER_UNIT_BASE;
+        String[] buffers={"cmi_Geo","cmi_Pool","cmi_Emitters","cmi_Sorted","cmi_Starfall"};
+        for(int i=0;i<buffers.length;i++)intUniform(program,buffers[i],base+i);
+        intUniform(program,"cmi_AnchoredAllays",com.iridium126.createmanaindustry.client.particles.engine.BurnerAllayGpu.TEXTURE_UNIT);
+        intUniform(program,"cmi_DomePose",GpuResourceConstants.SAMPLER_DOME_POSE);
+        intUniform(program,"cmi_AllayAnimation",GpuResourceConstants.SAMPLER_ANIMATION_DRAW);
+        intUniform(program,"rtwWarp1D",5);
+        intUniform(program,"cmi_MetaSlot",gpu.metaSlotIndex());intUniform(program,"cmi_CarrierBase",gpu.carrierBase());
+        intUniform(program,"cmi_ShadowPass",1);
+        intUniform(program,"renderStage",net.irisshaders.iris.pipeline.WorldRenderingPhase.ENTITIES.ordinal());
+        GL41.glProgramUniform1f(program,GL20.glGetUniformLocation(program,"iris_currentAlphaTest"),.1f);
+        GL41.glProgramUniform1f(program,GL20.glGetUniformLocation(program,"alphaTestRef"),.1f);
+        gpu.bindMergedTbos(base,gpu.particleDrawBufferId(),shadow.instances());gpu.bindVao();
+        GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER,shadow.commands());GL20.glUseProgram(program);
+        for(int source:new int[]{atlas,emptyAtlas}){
+            GL11.glDepthMask(true);GL45.glClearNamedFramebufferfv(target,GL11.GL_DEPTH,0,new float[]{1});
+            GL45.glBindTextureUnit(0,source);
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER,oldTarget);
+            GL11.glViewport(1,2,16,16);
+            GL11.glDepthFunc(GL11.GL_GREATER);
+            GL11.glScissor(0,0,1,1);GL11.glEnable(GL11.GL_SCISSOR_TEST);
+            try(var state=(AutoCloseable)raster.newInstance()){
+                // ExtendedShader.apply() binds the pack's shadow framebuffer.
+                GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER,target);
+                if(Boolean.getBoolean("cmi.shadow.inheritRaster")){
+                    GL11.glEnable(GL11.GL_DEPTH_TEST);GL11.glDepthMask(true);GL11.glEnable(GL11.GL_CULL_FACE);
+                }else begin.invoke(state,size);
+                gpu.drawModelCutout();gpu.drawModelGhost();
+            }
+            check(GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING)==oldTarget
+                    &&GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING)==oldTarget
+                    &&GL11.glGetInteger(GL11.GL_DEPTH_FUNC)==GL11.GL_GREATER
+                    &&GL11.glIsEnabled(GL11.GL_SCISSOR_TEST),"shadow restores incoming framebuffer, depth and scissor state");
+            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            float[] pixels=new float[size*size];
+            GL45.glGetTextureImage(depth,0,GL11.GL_DEPTH_COMPONENT,GL11.GL_FLOAT,pixels);
+            boolean wrote=false;for(float pixel:pixels)if(pixel<1){wrote=true;break;}
+            check(GL11.glGetError()==0,pack+" shadow indirect draw has no GL error");
+            check(wrote==(source==atlas),pack+" "+(storm?"storm":"debug")+" opaque/cutout shadow depth");
+        }
+    }
+
+    private static void intUniform(int program,String name,int value) {
+        GL41.glProgramUniform1i(program,GL20.glGetUniformLocation(program,name),value);
+    }
+
+    public static void main(String[] args)throws Exception{long window=GpuValidationSupport.open(32,32,"MODEL material validation",false);check(window!=0,"context");try{if(args.length!=0&&args[0].equals("--shadow-raster"))shadowRaster();else run(args.length==0 ? "" : args[0].toLowerCase(Locale.ROOT));}finally{GpuValidationSupport.close(window);}}
 }
 
