@@ -59,6 +59,9 @@ const uint CMI_COMPLETION_WORDS=1664u;
 #define CMI_GATHER_BLOCKED (857168u)
 // Per-attack spatial history; independent of the narrower centre-passage latch.
 const uint CMI_DOME_INSIDE_BOUND=0x10000000u;
+// A member's current step was clipped by Partition. Its committed endpoints
+// supersede the analytic curve when computing melee contacts.
+const uint CMI_PARTITION_CLIPPED=0x08000000u;
 uint cmiCompletionOffset(uint slot){return slot<4u?slot*384u:1536u+(slot-4u)*2u;}
 float cmiDomePhase(uint b,uint group,float time){vec4 t=cmiStarVec(b+4u);float elapsed=cmiDomeElapsed(b,time);return cmiStarVec(b).y>2.5||elapsed>t.w-t.x?6.:cmiStarVec(b+20u).y<3.||elapsed<t.z-t.x?1.:4.;}
 #define CMI_HELIX_BLOCK_WINDOW (988240u)

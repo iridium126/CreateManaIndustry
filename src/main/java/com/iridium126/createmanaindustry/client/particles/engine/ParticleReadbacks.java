@@ -9,7 +9,8 @@ import org.lwjgl.opengl.*;
 
 /** Independent staging storage: simulation counters may be reused while a snapshot is pending. */
 final class ParticleReadbacks {
-    static final int PROFILE_SIM_OFFSET = 48;
+    static final int HIT_OFFSET = 16;
+    static final int PROFILE_SIM_OFFSET = HIT_OFFSET + ParticleBuffers.HIT_RESULT_BYTES;
     static final int STORM_OFFSET = PROFILE_SIM_OFFSET + 48;
     static final int FEATHER_REQUEST_OFFSET = STORM_OFFSET + 4 + ParticleBuffers.STORMPOS_CAP * ParticleBuffers.STORMPOS_ENTRY_FLOATS * 4;
     static final int GOLD_SURFACE_OFFSET=FEATHER_REQUEST_OFFSET + com.iridium126.createmanaindustry.client.particles.emitter.AllayFeatherLayout.READBACK_BYTES;

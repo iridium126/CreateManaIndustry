@@ -13,17 +13,19 @@ import static org.junit.jupiter.api.Assertions.*;
 class StormMeleePacketTest {
     private final ResourceLocation dimension=ResourceLocation.parse("minecraft:overworld");
     private RegistryFriendlyByteBuf buffer(){return new RegistryFriendlyByteBuf(Unpooled.buffer(),RegistryAccess.EMPTY,ConnectionType.OTHER);}
-    @Test void candidateRoundTripContainsOnlyIdentitySequenceAndPosition() {
-        var p=new ServerboundStormHitPacket(dimension,Long.MIN_VALUE,131071,9000,100000.123,128.5,-100000.321);
+    @Test void candidateRoundTripContainsOnlyIdentitySequenceAndGeometry() {
+        var p=new ServerboundStormHitPacket(dimension,Long.MIN_VALUE,131071,9000,100000.123,128.5,-100000.321,100000.25f,128.75f,-100000.5f);
         var b=buffer();try{ServerboundStormHitPacket.STREAM_CODEC.encode(b,p);assertEquals(p,ServerboundStormHitPacket.STREAM_CODEC.decode(b));assertFalse(b.isReadable());}finally{b.release();}
-        assertEquals(7,ServerboundStormHitPacket.class.getRecordComponents().length);
+        assertEquals(10,ServerboundStormHitPacket.class.getRecordComponents().length);
     }
     @Test void damageAndKnockbackAreNotByteClamped() {
         var p=new ClientboundStormDamagePacket(3,250.125f,8.25f,-4.125f,240,true,8,true,true,10,100000.123,80,-100000.321,dimension,77);
         var b=buffer();try{ClientboundStormDamagePacket.STREAM_CODEC.encode(b,p);assertEquals(p,ClientboundStormDamagePacket.STREAM_CODEC.decode(b));assertFalse(b.isReadable());}finally{b.release();}
     }
     @Test void invalidCandidateDoesNotDecode() {
-        for(var p:new ServerboundStormHitPacket[]{new ServerboundStormHitPacket(dimension,1,-1,1,0,0,0),new ServerboundStormHitPacket(dimension,1,0,1,Double.NaN,0,0)}){
+        for(var p:new ServerboundStormHitPacket[]{new ServerboundStormHitPacket(dimension,1,-1,1,0,0,0,0,0,0),
+                new ServerboundStormHitPacket(dimension,1,0,1,Double.NaN,0,0,0,0,0),
+                new ServerboundStormHitPacket(dimension,1,0,1,0,0,0,0,Float.POSITIVE_INFINITY,0)}){
             var b=buffer();try{ServerboundStormHitPacket.STREAM_CODEC.encode(b,p);assertThrows(DecoderException.class,()->ServerboundStormHitPacket.STREAM_CODEC.decode(b));}finally{b.release();}
         }
     }

@@ -1497,10 +1497,13 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                 this.liveDisplay = Math.max(0, Math.min(cap, data.getInt(0)));
                 // Only an empty snapshot covering every subsequent creation proves idle.
                 this.poolMayBeAlive = this.liveDisplay > 0 || snapshot.generation < this.lastCreationGeneration;
-                int member = data.getInt(24);
-
                 // Local MODEL damage uses the stable token; pool indices are never reused as identity.
-                ModelInteractionRuntime.INSTANCE.onHitReadback(data.getInt(16), data.getInt(20), member, data.getInt(28),snapshot.hitRay,snapshot.generation);
+                int hit = ParticleReadbacks.HIT_OFFSET;
+                int member = data.getInt(hit + 8);
+                Vec3 memberCenter = member < 0 ? null :
+                        new Vec3(data.getFloat(hit + 16), data.getFloat(hit + 20), data.getFloat(hit + 24));
+                ModelInteractionRuntime.INSTANCE.onHitReadback(data.getInt(hit), data.getInt(hit + 4), member,
+                        data.getInt(hit + 12), memberCenter, snapshot.hitRay, snapshot.generation);
                 if (snapshot.positions) com.iridium126.createmanaindustry.client.allaystorm.StormFeedback.INSTANCE.acceptPositionSnapshot(snapshot.positionIdentity, snapshot.gameTime,
                         ParticleReadbacks.entries(data, ParticleReadbacks.STORM_OFFSET,
                                 ParticleBuffers.STORMPOS_CAP, ParticleBuffers.STORMPOS_ENTRY_FLOATS));
@@ -1729,6 +1732,9 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         pool.bindParticleRead(ParticleBuffers.PARTICLE_BB_READ);
         pool.bindPrevCounter(ParticleBuffers.PREVCOUNTER_BINDING,lastGoodSlot);
         pool.bindMemberMap();
+        int partitions = pool.stormPartitions(Minecraft.getInstance().level);
+        if (partitions != 0) pool.bindCorrections();
+        GpuUniforms.setIntUniform(program, "uStormPartitions", partitions);
         state.bind(program,true);
         com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.setIntUniform(program,"uStormNavigationDiagnostics",1);
         pool.bindPopulationRead(program, true, currentGeneration() + 1);

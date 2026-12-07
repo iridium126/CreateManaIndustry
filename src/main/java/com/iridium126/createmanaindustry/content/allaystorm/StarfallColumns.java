@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
+import com.iridium126.createmanaindustry.compat.trickster.partition.PartitionCombat;
+import com.iridium126.createmanaindustry.compat.trickster.partition.PartitionManager;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnPacket;
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
 import java.util.*;
@@ -128,6 +130,8 @@ public final class StarfallColumns {
         if(StormAttackMembers.elapsed(sample,p.assemble())<0||StormAttackMembers.elapsed(sample,p.end())>=0)return false;
         if(!Double.isFinite(contact.x)||!Double.isFinite(contact.y)||!Double.isFinite(contact.z))return false;
         if(!a.reported.add(player.getUUID(),sampleTick))return false;
+        ServerLevel level = player.serverLevel();
+        if (PartitionManager.active(level) && PartitionCombat.melee(level, contact, player.getBoundingBox().getCenter())) return true;
         var source=new DamageSource(player.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(CMIDamageTypes.STORM_PECK),contact);
         player.hurt(source,(float)ServerConfig.stormWaveDamage);return true;
     }

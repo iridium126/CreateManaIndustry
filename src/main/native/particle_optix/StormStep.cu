@@ -92,6 +92,29 @@ __device__ void cancelStormSearch(uint* scheduler,uint kind,uint member) {
 #include "StormNavigation.cuh"
 #include "StormDome.cuh"
 #include "StormHelix.cuh"
+#define CMI_PARTITION_FN __device__
+#define CMI_PARTITION_PARAMETERS , const StormControl* partitions
+#define CMI_PARTITION_LOW(i) vec3(partitions[i].a)
+#define CMI_PARTITION_HIGH(i) vec3(partitions[i].b)
+#include "storm_partition.glsl"
+#undef CMI_PARTITION_HIGH
+#undef CMI_PARTITION_LOW
+#undef CMI_PARTITION_PARAMETERS
+#undef CMI_PARTITION_FN
+
+__device__ bool resolvePartitionMotion(vec3 before,float scale,vec3& position,vec3& velocity,
+        int count,const StormControl* rows) {
+    if(count==0)return false;
+    vec3 clipped=cmiPartitionMove(before,position,scale,count,rows);
+    vec3 difference=clipped-position;
+    if(fabsf(difference.x)+fabsf(difference.y)+fabsf(difference.z)<.0001f)return false;
+    position=clipped;
+    if(fabsf(difference.x)>.0001f)velocity.x=0.f;
+    if(fabsf(difference.y)>.0001f)velocity.y=0.f;
+    if(fabsf(difference.z)>.0001f)velocity.z=0.f;
+    return true;
+}
+
 #include "StormContact.cuh"
 #include "StormColumn.cuh"
 #define vec4 float4
@@ -193,7 +216,8 @@ __device__ vec3 correctedVelocity(StormStepMember& member,StormTick tick,vec3 po
 }
 
 __device__ bool stepColumn(StormDomeView view,StormTick tick,StormStepMember& member,
-        StormDomeMember& assignment,StormRoute& route,StormCollision& terrain,vec3 target,vec3 homeVelocity) {
+        StormDomeMember& assignment,StormRoute& route,StormCollision& terrain,vec3 target,vec3 homeVelocity,
+        const StormControl* partitionRows,bool& partitionSwept) {
     auto& column=view.columns[assignment.slot];
     if(column.identity!=tick.identity||column.id!=assignment.id||!column.state
         ||assignment.phase==DomeReleasePending)return false;
@@ -249,7 +273,10 @@ __device__ bool stepColumn(StormDomeView view,StormTick tick,StormStepMember& me
         move.marker=5.f;
     }
     if(move.exited&&(flags&StormCoverageUnknown)==0u)velocity=move.exitVelocity;
-    columnContact(batch,column,state,tick,before,position,now,dt,flags);
+    if(resolvePartitionMotion(before,terrain.bodyScale,position,velocity,int(tick.partitionCount),partitionRows))
+        flags|=StormTerrainClipped;
+    partitionSwept=true;
+    columnContact(batch,column,state,tick,before,position,now,dt,flags,partitionRows);
     if((move.bloomStarted||state.phase==columnBloom)&&__float_as_uint(tick.targetAfter.w)!=0u
         &&length(position-vec3(tick.targetAfter))<32.f&&atomicCAS(&column.soundPlayed,0u,1u)==0u)
         batch.sound=position.row(1.f);
@@ -723,8 +750,6 @@ extern "C" __global__ void scheduleStormNavigation(uint32_t* scheduler,uint32_t 
 }
 
 // Keep crew steering out of the ordinary vortex kernel's hot instruction path.
-__device__ vec3 cmiPartitionMove(vec3 from,vec3 to,float scale,int count,const StormControl* partitions);
-
 __device__ __noinline__ void advanceGeodeCrew(unsigned index,const StormTick& tick,const StormTerrain& terrain,
         const StormDomeView& view,const StormGeode& body,StormDomeMember* assignment,StormStepMember& member,
         const StormControl* partitions) {
@@ -827,33 +852,21 @@ __device__ __noinline__ void advanceGeodeCrew(unsigned index,const StormTick& ti
     member.age+=dt;member.hurt=fmaxf(0.f,member.hurt-2.f*dt);member.hp=fminf(20.f,member.hp+2.f*dt);
 }
 
-#define CMI_PARTITION_FN __device__
-#define CMI_PARTITION_PARAMETERS , const StormControl* partitions
-#define CMI_PARTITION_LOW(i) vec3(partitions[i].a)
-#define CMI_PARTITION_HIGH(i) vec3(partitions[i].b)
-#include "storm_partition.glsl"
-#undef CMI_PARTITION_HIGH
-#undef CMI_PARTITION_LOW
-#undef CMI_PARTITION_PARAMETERS
-#undef CMI_PARTITION_FN
-
 struct StormPartitionSweep {
     StormStepMember& member;
     vec3 before;
     int count;
     const StormControl* rows;
+    bool swept=false;
 
     __device__ ~StormPartitionSweep() {
-        if(count==0)return;
-        vec3 after(member.position);
-        vec3 clipped=cmiPartitionMove(before,after,member.spellTraits.x>0.f?member.spellTraits.x:1.f,count,rows);
-        vec3 difference=clipped-after;
-        if(fabsf(difference.x)+fabsf(difference.y)+fabsf(difference.z)<.0001f)return;
-        member.position=clipped.row(member.position.w);
-        if(fabsf(difference.x)>.0001f)member.velocity.x=0.f;
-        if(fabsf(difference.y)>.0001f)member.velocity.y=0.f;
-        if(fabsf(difference.z)>.0001f)member.velocity.z=0.f;
-        member.terrainState|=StormTerrainClipped;
+        if(swept||count==0)return;
+        vec3 position(member.position),velocity(member.velocity);
+        if(resolvePartitionMotion(before,member.spellTraits.x>0.f?member.spellTraits.x:1.f,position,velocity,count,rows)){
+            member.position=position.row(member.position.w);
+            member.velocity=velocity.row(member.velocity.w);
+            member.terrainState|=StormTerrainClipped;
+        }
     }
 };
 
@@ -1024,10 +1037,11 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
         route=view.routes+index;
         bool column=assignment->kind==RegionalColumn;
         if(column&&assignment->phase!=DomeReturn){
-            if(stepColumn(view,tick,member,*assignment,*route,collision,target,reference)){
+            if(stepColumn(view,tick,member,*assignment,*route,collision,target,reference,partitions.rows,partitions.swept)){
                 vec3 point(member.position),motion(member.velocity);
                 if(recoverStormMember(collision,member,view.pathSearches,index,tick.tick,point,motion,velocity)){
                     member.position=point.row(0.f);member.velocity=motion.row(0.f);
+                    partitions.swept=false;
                     *route={};
                 }
                 member.spatialSteering=make_float4(0.f,0.f,0.f,0.f);
@@ -1112,6 +1126,9 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
     member.terrainState=liveSweep(collision,view.featherCells,position,velocity);
     if(interactionTeleport)member.terrainState|=StormDiscontinuity;
     if(recoverStormMember(collision,member,view.pathSearches,index,tick.tick,position,velocity,motionBeforeSweep)&&route)*route={};
+    if(resolvePartitionMotion(partitions.before,collision.bodyScale,position,velocity,partitions.count,partitions.rows))
+        member.terrainState|=StormTerrainClipped;
+    partitions.swept=true;
     if(releasing&&length(velocity)>tick.speed)member.terrainState|=StormGeodeReleased;
     if(assignment&&helix&&helix->count&&elapsed>=0.f&&assignment->phase==DomeGather){
         bool feetKnown,headKnown;
@@ -1172,7 +1189,7 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
         if(canContact){
             HelixContactReference path{*attack,*helix,HelixReference(helix->current),vec3(assignment->helixLocal)};
             stormContact(view.batch->contacts[assignment->slot],tick.targetBefore,tick.targetAfter,
-                tick.seconds,attack->lockedAt,attack->end,elapsed,dt,vec3(member.previous),position,member.terrainState,cap,path);
+                tick.seconds,attack->lockedAt,attack->end,elapsed,dt,vec3(member.previous),position,member.terrainState,cap,path,partitions.count,partitions.rows);
         }
         auto displacement=position-vec3(member.previous);
         bool clipped=(member.terrainState&StormTerrainClipped)!=0u;
@@ -1185,7 +1202,7 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
         if(canContact){
             DomeContactReference path{view,*attack,assignment->rank};
             stormContact(view.batch->contacts[assignment->slot],tick.targetBefore,tick.targetAfter,
-                tick.seconds,attack->lockedAt,attack->end,elapsed,dt,vec3(member.previous),position,member.terrainState,cap,path);
+                tick.seconds,attack->lockedAt,attack->end,elapsed,dt,vec3(member.previous),position,member.terrainState,cap,path,partitions.count,partitions.rows);
         }
         bool slow=length(position-vec3(member.previous))<.2f*dt;
         bool blocked=(member.terrainState&StormTerrainClipped)!=0u||slow;

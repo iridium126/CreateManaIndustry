@@ -56,7 +56,7 @@ struct StormContactCurve {
 template<class Reference>
 __device__ void stormContact(StormDomeHit& result,float4 targetBeforeRow,float4 targetAfterRow,
         float seconds,float lockedAt,float endAt,float elapsed,float dt,vec3 before,vec3 after,
-        unsigned terrainState,float speedCap,const Reference& reference) {
+        unsigned terrainState,float speedCap,const Reference& reference,int partitionCount,const StormControl* partitions) {
     unsigned target=__float_as_uint(targetAfterRow.w);
     if(atomicAdd(&result.target,0u)!=0)return;
     float first=fmaxf(0.f,(lockedAt-elapsed+dt)/dt);
@@ -98,6 +98,7 @@ __device__ void stormContact(StormDomeHit& result,float4 targetBeforeRow,float4 
     }
     float age=elapsed+(alpha-1.f)*dt;
     if(age<lockedAt||age>=endAt)return;
+    if(partitionCount!=0&&cmiPartitionBlocksContact(before,position,partitionCount,partitions))return;
     if(atomicCAS(&result.target,0u,target)!=0u)return;
     float hitTime=seconds+(alpha-1.f)*dt;
     result.pointTime=position.row(hitTime<0.f?hitTime+104857.6f:hitTime);

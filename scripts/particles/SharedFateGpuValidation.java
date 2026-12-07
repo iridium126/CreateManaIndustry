@@ -27,7 +27,9 @@ public class SharedFateGpuValidation {
         GL20.glDeleteShader(shader);return program;
     }
     static int buffer(int size){int id=GL15.glGenBuffers();GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,id);GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER,bytes(size),GL15.GL_DYNAMIC_COPY);return id;}
-    static void bind(int slot,int id){GL43.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,slot,id);}
+    static void bind(int slot,int id){
+        com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,slot,id);
+    }
     static void put(int id,ByteBuffer value){GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,id);GL15.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER,0,value);}
     static ByteBuffer read(int id,int size){GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);var result=bytes(size);GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,id);GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER,0,result);return result;}
     static void ui(int p,String key,int value){GL41.glProgramUniform1ui(p,GL20.glGetUniformLocation(p,key),value);if(p==preparation)GL41.glProgramUniform1ui(reservation,GL20.glGetUniformLocation(reservation,key),value);}
@@ -210,6 +212,7 @@ public class SharedFateGpuValidation {
                 int live=read(counter,16).getInt(0);check(live>0,"kernels generated mixed-material samples");
                 var particleData=read(output,live*64);var firstJob=read(jobs,384);int core=(int)firstJob.getFloat(304);
                 ui(publish,"uPhase",1);ui(publish,"uCapacity",pool.capacity());ui(publish,"uPackageStaged",0);
+                pool.bindPopulationRead(publish);pool.bindPopulationWrite(publish,1);
                 if(distance==3&&copies==1&&animationTime==.2f){
                     pool.beginBindings();pool.bindDispatch();dispatch(publish,1);
                     check(read(dispatchBuffer,36).getInt(12)!=(live+63)/64,"missing counter restoration publishes wire-state bits instead of native work count");
@@ -311,7 +314,8 @@ public class SharedFateGpuValidation {
             dispatch(reserve,1);ui(emit,"uEmitter",0);f(emit,"uFadeDistance",256);dispatch(emit,18);
             int live=read(counter,16).getInt(0);check(live>0,"wire kernels generated particles before publication");
             ui(publish,"uPhase",1);ui(publish,"uCapacity",pool.capacity());ui(publish,"uPackageStaged",0);
-            pool.beginBindings();pool.bindDispatchInputs(0,1);dispatch(publish,1);
+            pool.beginBindings();pool.bindDispatchInputs(0,1);
+            pool.bindPopulationRead(publish);pool.bindPopulationWrite(publish,1);dispatch(publish,1);
             GL42.glMemoryBarrier(GL42.GL_COMMAND_BARRIER_BIT);
             check(read(dispatchBuffer,36).getInt(12)==(live+63)/64,"restored handoff publishes every generated wire sample");
             check(boundBuffer(ParticleBuffers.COUNTER_BB)==counter&&boundBuffer(ParticleBuffers.INDIRECT_BB)==indirect,
@@ -367,6 +371,23 @@ public class SharedFateGpuValidation {
                 float size=result.getFloat(i*64+12);if(size<.05)edges++;else faces++;
             }
             check(edges>0&&faces>0,"partition emits faces and edges");check(result.getFloat(8192*64)==0,"partition pool sentinel untouched");
+            // One pulse on the low-Z membrane, using the same packed input as PartitionGpu.
+            data.putInt(12,4).putInt(28,1<<4);
+            data.putFloat(64,0).putFloat(68,0).putFloat(72,-11).putFloat(76,.12f)
+                    .putFloat(80,2.8f).putFloat(84,1.25f);
+            put(input,data);put(counter,bytes(16));dispatch(prepare,1);dispatch(reserve,1);dispatch(emit,18);
+            check(read(counter,16).getInt(0)==count,"pulse does not reserve particles");
+            var hit=read(pool,count*64);
+            int lit=0;
+            for(int i=0;i<count;i++){
+                int offset=i*64;
+                float axis=hit.getFloat(offset+16);
+                boolean lowZ=axis==3&&Math.abs(hit.getFloat(offset+8)+11)<1e-5;
+                if(lowZ&&hit.getFloat(offset+44)>result.getFloat(offset+44))lit++;
+                if(!lowZ)check(hit.getFloat(offset+44)==result.getFloat(offset+44),"pulse only changes the struck face");
+            }
+            check(lit>0,"contact colors and brightens existing face-oriented particles");
+            data.putInt(12,0).putInt(28,0);
             // Ending while forming starts from exactly the current glow, then fades.
             data.putFloat(36,0);put(input,data);put(counter,bytes(16));dispatch(prepare,1);dispatch(reserve,1);dispatch(emit,18);
             check(Math.abs(read(pool,64).getFloat(44)-forming)<1e-5,"partition interrupted condensation has no brightness jump");
@@ -524,7 +545,9 @@ public class SharedFateGpuValidation {
         long window=GpuValidationSupport.open("Shared Fate shader validation");
         try{check(window!=0,"hidden GPU context");
             System.out.println(GL11.glGetString(GL11.GL_RENDERER));
-            if(java.util.Arrays.asList(args).contains("--benchmark-only"))benchmarkComparison();
+            var options=java.util.Arrays.asList(args);
+            if(options.contains("--benchmark-only"))benchmarkComparison();
+            else if(options.contains("--partition-only")){partitionKernels();partitionDrawHandoff();}
             else {lateHeaders();math();samplingMath();frames();geometry();geometryPublication();drawHandoff();partitionKernels();partitionDrawHandoff();}
             check(GL11.glGetError()==0,"no GL error");
             System.out.println("Shared Fate GPU: "+checks+" assertions passed");

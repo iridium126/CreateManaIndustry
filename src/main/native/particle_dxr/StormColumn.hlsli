@@ -243,10 +243,12 @@ void columnContact(uint columnSlot,StormColumn column,StormColumnMember state,
     if(!clipSphereRange(vec3(a.x,0.f,a.z),vec3(b.x,0.f,b.z),4.0001f,first,last)
         ||!clipSphereRange(before-vec3(tick.targetBefore),after-vec3(tick.targetAfter),contactRadius,first,last))return;
     float age=now+(first-1.f)*step;
-    if(age>=end)return;
+    vec3 contact=blend(before,after,first);
+    if(age>=end||(tick.partitionCount!=0&&cmiPartitionBlocksContact(before,contact,
+            int(tick.partitionCount),tick.controls-tick.partitionCount)))return;
     uint oldTarget;
     batches.InterlockedCompareExchange(columnBatchOffset(columnSlot)+32u,0u,target,oldTarget);
     if(oldTarget!=0u)return;
     float seconds=tick.seconds+(first-1.f)*step;
-    batches.Store4(columnBatchOffset(columnSlot)+48u,asuint(float4(blend(before,after,first),seconds<0.f?seconds+104857.6f:seconds)));
+    batches.Store4(columnBatchOffset(columnSlot)+48u,asuint(float4(contact,seconds<0.f?seconds+104857.6f:seconds)));
 }

@@ -199,6 +199,7 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
     /** CPU melee-damage queue (see ModelInteractionRuntime.enqueueDamage). */
     public static final int DAMAGE_BB=com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.BINDING_DAMAGE_BB;
     /** Per-frame crosshair hit-query result (see hit.comp / capture.comp). */
+    static final int HIT_RESULT_BYTES = 32;
     public static final int HIT_BB=com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.BINDING_HIT_BB;
     /**
      * Storm player-repulsion source: up to {@link #MAX_STORM_PLAYERS} vec4
@@ -539,7 +540,7 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
                 DAMAGE_HEADER_BYTES + (long) DAMAGE_QUEUE_CAP * DAMAGE_ENTRY_BYTES, null);
         // Crosshair hit-query result uvec4: {packed key, winner HP bits,
         // memberIdx (HIT_MISS for non-storm MODEL), unused}.
-        this.hitSSBO = createBuffer(16, null);
+        this.hitSSBO = createBuffer(HIT_RESULT_BYTES, null);
         this.tmp4.clear();
         this.tmp4.putInt(HIT_MISS).putInt(0).putInt(HIT_MISS).putInt(0);
         this.tmp4.flip();
@@ -1212,7 +1213,7 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
         com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(org.lwjgl.opengl.GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
         GpuBindings.bind(GL31.GL_COPY_WRITE_BUFFER, slot.buffer);
         copySnapshotPart(this.counterSSBOs[counterSlot], 0, 16);
-        copySnapshotPart(this.hitSSBO, 16, 16);
+        copySnapshotPart(this.hitSSBO, ParticleReadbacks.HIT_OFFSET, HIT_RESULT_BYTES);
         slot.profile=ParticleDiagnostics.INSTANCE.enabled()||com.iridium126.createmanaindustry.client.particles.engine.ClientFrameCapture.INSTANCE.collecting();
         slot.profileFrame=frameToken;
         if(slot.profile){

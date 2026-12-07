@@ -169,7 +169,7 @@ public class CreateManaIndustry {
     }
 
     private static void registerPayloads(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar(MODID).versioned("37");
+        PayloadRegistrar registrar = event.registrar(MODID).versioned("38");
         com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.register(registrar);
         registrar.playToClient(ClientboundStormRingPacket.TYPE,ClientboundStormRingPacket.STREAM_CODEC,ClientboundStormRingPacket::handle);
         registrar.playToClient(ClientboundStormBlastPacket.TYPE,ClientboundStormBlastPacket.STREAM_CODEC,ClientboundStormBlastPacket::handle);
@@ -188,6 +188,11 @@ public class CreateManaIndustry {
                 com.iridium126.createmanaindustry.compat.trickster.net.ClientboundSharedFatePacket.TYPE,
                 com.iridium126.createmanaindustry.compat.trickster.net.ClientboundSharedFatePacket.STREAM_CODEC,
                 com.iridium126.createmanaindustry.compat.trickster.net.ClientboundSharedFatePacket::handle);
+        // Partition also synchronizes an arrow's embedded state through entity data.
+        registrar.playToClient(
+                com.iridium126.createmanaindustry.compat.trickster.net.ClientboundPartitionImpactPacket.TYPE,
+                com.iridium126.createmanaindustry.compat.trickster.net.ClientboundPartitionImpactPacket.STREAM_CODEC,
+                com.iridium126.createmanaindustry.compat.trickster.net.ClientboundPartitionImpactPacket::handle);
         registrar.playToClient(com.iridium126.createmanaindustry.compat.trickster.net.ClientboundPartitionPacket.TYPE,
                 com.iridium126.createmanaindustry.compat.trickster.net.ClientboundPartitionPacket.STREAM_CODEC,
                 com.iridium126.createmanaindustry.compat.trickster.net.ClientboundPartitionPacket::handle);

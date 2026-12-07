@@ -1,5 +1,9 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
+import com.iridium126.createmanaindustry.compat.trickster.net.ClientboundPartitionImpactPacket.Kind;
+import com.iridium126.createmanaindustry.compat.trickster.partition.PartitionCombat;
+import com.iridium126.createmanaindustry.compat.trickster.partition.PartitionHit;
+import com.iridium126.createmanaindustry.compat.trickster.partition.PartitionManager;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket.Shot;
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
 import java.util.HashSet;
@@ -9,12 +13,10 @@ import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.phys.shapes.CollisionContext;
 import static com.iridium126.createmanaindustry.content.allaystorm.StormRingGeometry.*;
 
 /** Server-side progression of the same finite ray sent to the effect emitter. */
@@ -22,6 +24,8 @@ final class StormRingBeam {
     final Shot shot;
     private final Vec3 origin, axis;
     private final BlockHitResult block;
+    private final PartitionHit partition;
+    private final double range;
     private final boolean drill;
     private final HashSet<UUID> hitPlayers = new HashSet<>();
     private double head = -1e-6;
@@ -37,10 +41,14 @@ final class StormRingBeam {
         this.drill = drill;
         Vec3 end = origin.add(axis.scale(BEAM_RANGE));
         var hit = StormRingNavigation.hit(new StormRingNavigation.Terrain(level), origin, end);
-        block = hit.getType() == HitResult.Type.BLOCK ? hit : null;
-        float distance = block == null ? BEAM_RANGE
-                : Math.clamp((float) hit.getLocation().subtract(origin).dot(axis), 0, BEAM_RANGE);
-        shot = new Shot(start, distance, block == null ? null : hit.getDirection());
+        BlockHitResult terrain = hit.getType() == HitResult.Type.BLOCK ? hit : null;
+        double terrainDistance = terrain == null ? BEAM_RANGE
+                : Math.clamp(hit.getLocation().subtract(origin).dot(axis), 0, BEAM_RANGE);
+        var barrier = PartitionManager.firstHit(level, origin, end);
+        partition = barrier != null && barrier.fraction() * BEAM_RANGE <= terrainDistance + 1e-7 ? barrier : null;
+        block = partition == null ? terrain : null;
+        range = partition == null ? terrainDistance : barrier.fraction() * BEAM_RANGE;
+        shot = new Shot(start, (float) range, partition != null ? partition.normal() : block == null ? null : block.getDirection());
     }
 
     boolean advance(ServerLevel level, long now, List<BlockPos> removed) {
@@ -49,14 +57,20 @@ final class StormRingBeam {
 
     boolean advance(ServerLevel level, long now, Consumer<BlockHitResult> blast) {
         double age = (now - shot.tick()) / 20.0;
-        double next = Math.min(shot.distance(), age * BEAM_SPEED);
+        double next = Math.min(range, age * BEAM_SPEED);
         if (next > head) {
-            damagePlayers(level, origin.add(axis.scale(Math.max(0, head))), origin.add(axis.scale(next)), hitPlayers);
+            if (partition == null || next > 0) {
+                double end = partition != null && next == range ? Math.max(0, range - 1e-6) : next;
+                if (end >= head)
+                    damagePlayers(level, origin.add(axis.scale(Math.max(0, head))), origin.add(axis.scale(end)), hitPlayers);
+            }
             head = next;
         }
-        if (!impacted && head >= shot.distance()) {
+        if (!impacted && head >= range) {
             impacted = true;
-            if (block != null) {
+            if (partition != null) {
+                PartitionCombat.impact(level, partition, Kind.BEAM);
+            } else if (block != null) {
                 if (drill) {
                     blast.accept(block);
                 } else {
@@ -70,7 +84,7 @@ final class StormRingBeam {
                 }
             }
         }
-        return age < shot.distance() / BEAM_SPEED + HOLD + FADE;
+        return age < range / BEAM_SPEED + HOLD + FADE;
     }
 
     static void damagePlayers(ServerLevel level, Vec3 from, Vec3 to, HashSet<UUID> hitPlayers) {

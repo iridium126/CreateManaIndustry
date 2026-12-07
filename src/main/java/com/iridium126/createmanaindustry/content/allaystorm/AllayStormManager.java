@@ -25,6 +25,8 @@ import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundS
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormWavePacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormHitPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormPositionsPacket;
+import com.iridium126.createmanaindustry.compat.trickster.partition.PartitionCombat;
+import com.iridium126.createmanaindustry.compat.trickster.partition.PartitionManager;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormWaveContactPacket;
 
 import net.minecraft.core.BlockPos;
@@ -1560,6 +1562,7 @@ public final class AllayStormManager {
         Vec3 contact=new Vec3(packet.relX(),packet.relY(),packet.relZ());
         if(!Double.isFinite(contact.x)||!Double.isFinite(contact.y)||!Double.isFinite(contact.z)
                 ||!w.reported.add(player.getUUID(),packet.sampleTick()))return;
+        if (PartitionManager.active(level) && PartitionCombat.melee(level, contact, player.getBoundingBox().getCenter())) return;
 
         // position-only source: the contact point feeds isDamageSourceBlocked's
         // direction check (null source position = shield can never block) and

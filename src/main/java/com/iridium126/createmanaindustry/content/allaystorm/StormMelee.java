@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
+import com.iridium126.createmanaindustry.compat.trickster.partition.PartitionCombat;
+import com.iridium126.createmanaindustry.compat.trickster.partition.PartitionManager;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormHitPacket;
 import com.iridium126.createmanaindustry.mixin.vanilla.LivingEntityAccessor;
 import net.minecraft.core.BlockPos;
@@ -58,9 +60,14 @@ public final class StormMelee {
         int member = packet.memberIdx();
         if (!data.active || !identity.equals(packet.identity()) || !identity.dimension().equals(level.dimension().location())
                 || !player.isAlive() || player.isSpectator() || member < 0 || member >= data.count || data.dead.get(member)) return null;
+        if (!packet.finite() || !attempts.claim(level.getGameTime(), packet.attackSeq())) return null;
         Vec3 contact = packet.contact();
-        if (!Double.isFinite(contact.x) || !Double.isFinite(contact.y) || !Double.isFinite(contact.z)) return null;
-        if (!attempts.claim(level.getGameTime(), packet.attackSeq())) return null;
+        if (PartitionManager.active(level)) {
+            Vec3 eye = player.getEyePosition();
+            // The inflated pick box and the packed ray distance may put the hit before the face.
+            if (PartitionCombat.melee(level, eye, contact)
+                    || PartitionCombat.melee(level, eye, packet.memberCenter())) return null;
+        }
         var spellMember = AllayStormManager.meleeSpellMember(level, data, member, contact);
         Allay proxy = spellMember == null ? attempts.proxy(player, contact, data.hpOf(member)) : spellMember;
         if (!CommonHooks.onPlayerAttackTarget(player, proxy) || !proxy.isAttackable() || proxy.skipAttackInteraction(player)) return null;

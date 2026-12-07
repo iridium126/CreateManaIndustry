@@ -321,12 +321,13 @@ public final class StormFeedback {
         reported.keySet().removeIf(key->!key.equals(AllayStormRuntime.INSTANCE.contactAuthority(key.id())));
     }
     private long attackSequence;
-    public void reportHit(int member, Vec3 hit) {
+    public void reportHit(int member, Vec3 hit, Vec3 memberCenter) {
         var identity = AllayStormRuntime.INSTANCE.identity();
         var level = Minecraft.getInstance().level;
         if (identity == null || level == null) return;
         PacketDistributor.sendToServer(new com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormHitPacket(
-                identity.dimension(), identity.epoch(), member, ++attackSequence, hit.x, hit.y, hit.z));
+                identity.dimension(), identity.epoch(), member, ++attackSequence, hit.x, hit.y, hit.z,
+                (float) memberCenter.x, (float) memberCenter.y, (float) memberCenter.z));
     }
 
 }
