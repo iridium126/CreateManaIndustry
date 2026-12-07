@@ -1,5 +1,8 @@
 package com.iridium126.createmanaindustry.compat.trickster.partition;
 
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
 /** Inclusive block coordinates. Geometry deliberately uses doubles rather than packed BlockPos. */
 public record PartitionBounds(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
     public PartitionBounds {
@@ -22,6 +25,73 @@ public record PartitionBounds(int minX, int minY, int minZ, int maxX, int maxY, 
         return x>=minX&&x<high(0)&&y>=minY&&y<high(1)&&z>=minZ&&z<high(2);
     }
     public boolean crosses(double ax,double ay,double az,double bx,double by,double bz) { return contains(ax,ay,az)!=contains(bx,by,bz); }
+    /** Encodes first contact as twice the face index plus the segment fraction. */
+    double rayContact(Vec3 from, Vec3 to) {
+        double entry = Double.NEGATIVE_INFINITY, exit = Double.POSITIVE_INFINITY;
+        int entryFace = 0, exitFace = 0;
+        for (int axis = 0; axis < 3; axis++) {
+            double start = PartitionHit.component(from, axis);
+            double delta = PartitionHit.component(to, axis) - start;
+            double lo = low(axis), hi = high(axis);
+            if (delta == 0) {
+                if (start <= lo || start >= hi) return Double.POSITIVE_INFINITY;
+                continue;
+            }
+            double near = ((delta > 0 ? lo : hi) - start) / delta;
+            double far = ((delta > 0 ? hi : lo) - start) / delta;
+            if (near > entry) {
+                entry = near;
+                entryFace = axis * 2 + (delta > 0 ? 0 : 1);
+            }
+            if (far < exit) {
+                exit = far;
+                exitFace = axis * 2 + (delta > 0 ? 1 : 0);
+            }
+            if (entry >= exit || entry > 1 || exit < 0) return Double.POSITIVE_INFINITY;
+        }
+        if (!(entry < exit)) return Double.POSITIVE_INFINITY;
+        double time = entry >= 0 ? entry : exit;
+        return time >= 0 && time <= 1 ? (entry >= 0 ? entryFace : exitFace) * 2 + time : Double.POSITIVE_INFINITY;
+    }
+
+    AABB box() {
+        return new AABB(minX, minY, minZ, high(0), high(1), high(2));
+    }
+
+    boolean overlaps(AABB box) {
+        return box.maxX >= minX && box.minX <= high(0) && box.maxY >= minY && box.minY <= high(1)
+                && box.maxZ >= minZ && box.minZ <= high(2);
+    }
+
+    double sweepContact(AABB box, Vec3 from, Vec3 to) {
+        double earliest = Double.POSITIVE_INFINITY;
+        int hit = 0;
+        for (int axis = 0; axis < 3; axis++) {
+            double delta = PartitionHit.component(to, axis) - PartitionHit.component(from, axis);
+            if (delta == 0) continue;
+            double leading = delta > 0 ? box.max(PartitionHit.AXES[axis]) : box.min(PartitionHit.AXES[axis]);
+            for (int side = 0; side < 2; side++) {
+                double time = ((side == 0 ? low(axis) : high(axis)) - leading) / delta;
+                if (time < -1e-7 || time > 1 || time >= earliest) continue;
+                time = Math.max(0, time);
+                if (sweepOverlap(box, from, to, (axis + 1) % 3, time)
+                        && sweepOverlap(box, from, to, (axis + 2) % 3, time)) {
+                    earliest = time;
+                    hit = axis * 2 + side;
+                }
+            }
+        }
+        return hit * 2 + earliest;
+    }
+
+    private boolean sweepOverlap(AABB box, Vec3 from, Vec3 to, int axis, double time) {
+        double delta = PartitionHit.component(to, axis) - PartitionHit.component(from, axis);
+        double lower = box.min(PartitionHit.AXES[axis]) + delta * time;
+        double upper = box.max(PartitionHit.AXES[axis]) + delta * time;
+        double lo = low(axis), hi = high(axis);
+        return (upper > lo || upper == lo && delta > 0) && (lower < hi || lower == hi && delta < 0);
+    }
+
     public boolean conflicts(PartitionBounds b) {
         boolean disjoint=false,inside=true,outside=true;
         for(int i=0;i<3;i++) {

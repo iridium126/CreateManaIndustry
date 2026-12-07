@@ -18,6 +18,8 @@ layout(std430,binding=BIND_PREV_COUNTER) readonly buffer PreviousCount {uint liv
 layout(std430,binding=BIND_MEMBERMAP) readonly buffer Members {float slots[];} memberMap;
 uniform float uDt;
 #pragma cmi_include chunks/contact_sweep.glsl
+layout(std430, binding = BIND_CORRECTION) readonly buffer CorrectionBuf { vec4 c[]; } correction;
+#pragma cmi_include chunks/storm_partition_table.glsl
 uniform uint uLocalWaveMask;
 uniform bool uStormNavigationDiagnostics;
 uniform bool uDomePoseStorageEnabled;
@@ -53,8 +55,9 @@ bool cmiContactPrevious(uint member,uint emitter,vec4 life,out uint slot,out vec
         floatBitsToUint(oldLife.z)==floatBitsToUint(life.z);
 }
 
-void cmiContactAppend(uint key,uint id,uint member,vec3 contact,float time){
+void cmiContactAppend(uint key,uint id,uint member,vec3 from,vec3 contact,float time){
  if(uContactBatchStamp!=0u&&!uContactTargetEnabled)return;
+ if(uStormPartitions!=0&&cmiPartitionBlocksContact(from,contact,uStormPartitions))return;
  // Production stamps are local to a candidate tick; a rolled-back tick
  // cannot suppress a contact in the next committed batch.
  uint stamp=uContactBatchStamp==0u?id:uContactBatchStamp;
@@ -199,7 +202,7 @@ void main() {
         vec3 landing=cmiStarLanding(b,0u).xyz;
         if(!uContactHistoryEnabled){
             if(phase==4u&&length(p0.xz-landing.xz)<=4.0001&&distance(p0.xyz,uLocalPlayerPos)<=CONTACT_R)
-                cmiContactAppend(slot,id,member,p0.xyz,uTimeSec);
+                cmiContactAppend(slot,id,member,p0.xyz,p0.xyz,uTimeSec);
             return;
         }
         float end=min(cmiStarVec(b+4u).w,release>=0.?release:cmiStarVec(b+4u).w);
@@ -211,7 +214,7 @@ void main() {
         if(!cmiContactClipSphere(vec3(before.xz-landing.xz,0),vec3(p0.xz-landing.xz,0),4.0001,interval)||
            !cmiContactClipSphere(before.xyz-targetBefore,p0.xyz-uLocalPlayerPos,CONTACT_R,interval))return;
         float elapsed=now-uDt*(1.-interval.x);
-        if(elapsed<end)cmiContactAppend(slot,id,member,mix(before.xyz,p0.xyz,interval.x),uTimeSec-uDt*(1.-interval.x));
+        if(elapsed<end)cmiContactAppend(slot,id,member,before.xyz,mix(before.xyz,p0.xyz,interval.x),uTimeSec-uDt*(1.-interval.x));
         return;
     }
     for (uint k = 0u; k < 4u; k++) {
@@ -225,20 +228,23 @@ void main() {
         if (uStarfallEnabled ? cmiStarAssignment(p0.w)==0u || cmiStarSlot(cmiStarAssignment(p0.w))!=k : !cmiStormWaveMember(p3.z, w.x, w.y))
             continue;
         uint member = (uint(p0.w + 0.5) & MEMBER_IDX_MASK) - 1u;
-        vec3 contact=p0.xyz,hitTarget=uLocalPlayerPos;float hitTime=uTimeSec;
+        vec3 from=p0.xyz,contact=p0.xyz,hitTarget=uLocalPlayerPos;float hitTime=uTimeSec;
         if(uStarfallEnabled){
-            uint b=cmiStarBase(k);if(member>=131072u||(CMI_STATE(state,member*2u+1u)&0x80000000u)!=0u)continue;
+            if(member>=131072u)continue;
+            uint b=cmiStarBase(k),flags=CMI_STATE(state,member*2u+1u);
+            if((flags&0x80000000u)!=0u)continue;
             uint old;vec4 before;if(!cmiContactPrevious(member,eid,p3,old,before))continue;
+            from=before.xyz;
             vec3 segment=p0.xyz-before.xyz;uint ownerAssignment=cmiStarAssignment(p0.w);float distance2=dot(segment,segment),limit=max(max(length(pool.data[base+1u].xyz),length(previous.data[old+1u].xyz)),cmiDome(b)?CMI_DOME_MOTION_LIMIT(state,ownerAssignment,4u):cmiAttackSpeed(p0.w,uTimeSec,6.))*uDt+.01;
             if(distance2>limit*limit)continue;
             vec4 times=cmiStarVec(b+4u);float now=cmiStarTime(b,uTimeSec),start=cmiStarLanding(b,cmiStarGroup(ownerAssignment)).w,end=cmiStarColumn(b,cmiStarGroup(ownerAssignment)).x;
             if(cmiDome(b)){if(cmiStarVec(b+20u).y<3.||cmiStarVec(b).y>2.5)continue;now=cmiDomeElapsed(b,uTimeSec);start=times.z-times.x;end=times.w-times.x;}
             else if(cmiHelix(b)){if(cmiStarVec(b+20u).y<3.||cmiStarVec(b).y>2.5)continue;start=times.y;end=times.w;}
             vec2 interval;if(!cmiContactInterval(now,uDt,start,end,interval))continue;
-            if(CMI_STATE(state,member*2u)!=uint(wt.w)||(CMI_STATE(state,member*2u+1u)&255u)<4u)continue;
+            if(CMI_STATE(state,member*2u)!=uint(wt.w)||(flags&255u)<4u)continue;
             vec3 targetBefore=uLocalPlayerSweepEnabled?uLocalPlayerPrevious:uLocalPlayerPos;
             float alpha;
-            bool curved=uContactHistoryEnabled&&(cmiDome(b)||cmiHelix(b));
+            bool curved=uContactHistoryEnabled&&(flags&CMI_PARTITION_CLIPPED)==0u&&(cmiDome(b)||cmiHelix(b));
             if(curved){
                 float nearest;
                 vec3 chord=cmiContactClosest(before.xyz-targetBefore,p0.xyz-uLocalPlayerPos,vec3(0),interval,nearest);
@@ -258,7 +264,7 @@ void main() {
         vec3 d = contact - hitTarget;
         if (dot(d, d) > CONTACT_R * CONTACT_R)
             continue;
-        cmiContactAppend(k,uint(wt.w),member,contact,hitTime);
+        cmiContactAppend(k,uint(wt.w),member,from,contact,hitTime);
         return; // one report per member thread
     }
 }

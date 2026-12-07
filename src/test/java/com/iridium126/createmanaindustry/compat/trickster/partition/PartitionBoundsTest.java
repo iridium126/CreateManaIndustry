@@ -6,6 +6,29 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PartitionBoundsTest {
+    @Test void combatRayFindsFirstFiniteFaceInBothDirections() {
+        var bounds = new PartitionBounds(0, 0, 0, 1, 1, 1);
+        var outside = new net.minecraft.world.phys.Vec3(-1, 1, 1);
+        var inside = new net.minecraft.world.phys.Vec3(1, 1, 1);
+        var beyond = new net.minecraft.world.phys.Vec3(3, 1, 1);
+        assertEquals(.25, bounds.rayContact(outside, beyond));
+        assertEquals(2.25, bounds.rayContact(beyond, outside));
+        assertEquals(2.5, bounds.rayContact(inside, beyond));
+        assertEquals(.5, bounds.rayContact(inside, outside));
+        assertEquals(1, bounds.rayContact(outside, new net.minecraft.world.phys.Vec3(0, 1, 1)));
+        assertEquals(Double.POSITIVE_INFINITY, bounds.rayContact(inside, inside));
+    }
+
+    @Test void combatRayIgnoresCoplanarPathsAndTangencies() {
+        var bounds = new PartitionBounds(0, 0, 0, 1, 1, 1);
+        assertEquals(Double.POSITIVE_INFINITY, bounds.rayContact(new net.minecraft.world.phys.Vec3(-1, 0, 1),
+                new net.minecraft.world.phys.Vec3(3, 0, 1)));
+        assertEquals(Double.POSITIVE_INFINITY, bounds.rayContact(new net.minecraft.world.phys.Vec3(-1, 1, 1),
+                new net.minecraft.world.phys.Vec3(1, -1, 1)));
+        assertEquals(.5, bounds.rayContact(new net.minecraft.world.phys.Vec3(-1, -1, 1),
+                new net.minecraft.world.phys.Vec3(1, 1, 1)));
+    }
+
     @Test void floorsNegativesAndIncludesBothBlocks(){var b=PartitionBounds.between(-.1,64.9,-.1,1.9,66.1,1.9);assertEquals(-1,b.minX());assertEquals(27,b.blocks());assertEquals(27000,b.cost());}
     @Test void singleBlockAndSwappedEndpoints(){assertEquals(1000,PartitionBounds.between(.1,2.9,.7,.9,2.1,.2).cost());assertEquals(PartitionBounds.between(0,1,2,4,5,6),PartitionBounds.between(4,5,6,0,1,2));}
     @Test void halfOpenMembership(){var b=new PartitionBounds(0,0,0,2,2,2);assertTrue(b.contains(0,0,0));assertTrue(b.contains(2.999,2.999,2.999));assertFalse(b.contains(3,1,1));assertFalse(b.contains(-.001,1,1));assertTrue(b.crosses(0,1,1,3,1,1));assertFalse(b.crosses(-1,1,1,4,1,1));}

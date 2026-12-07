@@ -30,6 +30,184 @@ import java.util.*;
 @PrefixGameTestTemplate(false)
 public final class PartitionGameTests {
     private static ServerPlayer player(GameTestHelper h){var sink=FakePlayerFactory.get(h.getLevel(),new GameProfile(UUID.randomUUID(),"PartitionTest"));var p=new ServerPlayer(h.getLevel().getServer(),h.getLevel(),sink.getGameProfile(),ClientInformation.createDefault());p.connection=sink.connection;p.setPos(h.absolutePos(BlockPos.ZERO).getCenter());p.getInventory().setItem(0,battery(1000000));return p;}
+    @GameTest(template = "trickster_stock_test")
+    public static void partitionFiltersMeleeAndExplosion(GameTestHelper helper) {
+        var player = player(helper);
+        var owner = new Object();
+        var chain = CastChains.attach(new CastChain(), player, owner);
+        try {
+            var bounds = box(player, 0, 2);
+            helper.assertTrue(PartitionManager.create(player, chain, bounds), "Could not create Partition");
+            double x = bounds.minX(), y = bounds.minY() + .1, z = bounds.minZ() + 1.5;
+            player.setPos(x - .6, y, z);
+            var blocked = helper.spawn(EntityType.COW, new BlockPos(1, 1, 1));
+            blocked.setNoAi(true);
+            blocked.setPos(x + .6, y, z);
+            var near = helper.spawn(EntityType.COW, new BlockPos(1, 1, 1));
+            near.setNoAi(true);
+            near.setPos(x - 1.5, y, z);
+            var zombie = helper.spawn(EntityType.ZOMBIE, new BlockPos(1, 1, 1));
+            zombie.setNoAi(true);
+            zombie.setPos(x - .7, y, z);
+            float health = blocked.getHealth();
+            player.attack(blocked);
+            helper.assertTrue(!zombie.doHurtTarget(blocked) && blocked.getHealth() == health,
+                    "Melee hit an entity across the boundary");
+            helper.assertTrue(zombie.doHurtTarget(near) && near.getHealth() < near.getMaxHealth(),
+                    "Same-side melee was blocked");
+            near.invulnerableTime = 0;
+            float nearHealth = near.getHealth();
+            Vec3 velocity = blocked.getDeltaMovement();
+            var glass = BlockPos.containing(x + .5, y, z + 1);
+            helper.getLevel().setBlockAndUpdate(glass, net.minecraft.world.level.block.Blocks.GLASS.defaultBlockState());
+            helper.getLevel().explode(null, x - .4, y + .6, z, 2, net.minecraft.world.level.Level.ExplosionInteraction.TNT);
+            helper.assertTrue(blocked.getHealth() == health && blocked.getDeltaMovement().equals(velocity),
+                    "Explosion damaged or pushed the shielded entity");
+            helper.assertTrue(near.getHealth() < nearHealth, "Explosion missed the same-side entity");
+            helper.assertTrue(helper.getLevel().isEmptyBlock(glass), "Partition intercepted terrain damage");
+            helper.succeed();
+        } finally {
+            CastChains.release(chain, owner);
+        }
+    }
+
+    @GameTest(template = "trickster_stock_test")
+    public static void partitionOrdersProjectileHitsAndReleasesAnchors(GameTestHelper helper) {
+        var player = player(helper);
+        var owner = new Object();
+        var chain = CastChains.attach(new CastChain(), player, owner);
+        try {
+            var bounds = box(player, 0, 2);
+            helper.assertTrue(PartitionManager.create(player, chain, bounds), "Could not create Partition");
+            double x = bounds.minX(), y = bounds.minY() + 1.25, z = bounds.minZ() + 1.5;
+            // GameTest places structure markers around the template in the incident corridor.
+            for (int step = -3; step <= 2; step++)
+                helper.getLevel().setBlockAndUpdate(BlockPos.containing(x + step, y, z),
+                        net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+            var target = helper.spawn(EntityType.COW, new BlockPos(1, 1, 1));
+            target.setNoAi(true);
+            target.setPos(x + 1, y - .6, z);
+            float health = target.getHealth();
+            var arrow = EntityType.ARROW.create(helper.getLevel());
+            arrow.setPos(x - 1, y, z);
+            arrow.setDeltaMovement(4, 0, 0);
+            arrow.tick();
+            helper.assertTrue(embedded(arrow) && arrow.saveWithoutId(new net.minecraft.nbt.CompoundTag()).hasUUID("cmiPartitionAnchor")
+                    && target.getHealth() == health && arrow.getX() < x
+                    && arrow.getBoundingBox().maxX < x + 1e-5, "Arrow did not embed at the nearer virtual block");
+            double anchored = arrow.getX();
+            arrow.tick();
+            helper.assertTrue(embedded(arrow) && arrow.getX() == anchored, "Arrow fell out of a live surface");
+
+            var trident = new net.minecraft.world.entity.projectile.ThrownTrident(helper.getLevel(),
+                    x - 1, y, z, new ItemStack(net.minecraft.world.item.Items.TRIDENT));
+            trident.setDeltaMovement(4, 0, 0);
+            trident.tick();
+            helper.assertTrue(embedded(trident) && trident.getX() < x, "Trident did not embed at the boundary");
+
+            var ball = EntityType.SNOWBALL.create(helper.getLevel());
+            ball.setPos(x - 1, y, z);
+            ball.setDeltaMovement(4, 0, 0);
+            var ballHit = net.minecraft.world.entity.projectile.ProjectileUtil.getHitResultOnMoveVector(ball, entity -> true);
+            helper.assertTrue(ballHit instanceof PartitionProjectileHit, "Snowball trace returned " + ballHit.getType()
+                    + " at " + ballHit.getLocation() + ", barrier x=" + x + ", motion=" + ball.getDeltaMovement());
+            ball.tick();
+            helper.assertTrue(ball.isRemoved() && ball.getX() < x, "Snowball missed the incident side, removed="
+                    + ball.isRemoved() + ", x=" + ball.getX() + ", wall=" + x + ", velocity=" + ball.getDeltaMovement());
+
+            var near = helper.spawn(EntityType.COW, new BlockPos(1, 1, 1));
+            near.setNoAi(true);
+            near.setPos(x - 1.5, y - .6, z);
+            var piercing = EntityType.ARROW.create(helper.getLevel());
+            piercing.setPos(x - 3, y, z);
+            piercing.setDeltaMovement(6, 0, 0);
+            piercing.setBaseDamage(1);
+            var piercingData = piercing.saveWithoutId(new net.minecraft.nbt.CompoundTag());
+            piercingData.putByte("PierceLevel", (byte)1);
+            piercing.readAdditionalSaveData(piercingData);
+            piercing.tick();
+            helper.assertTrue(near.getHealth() < near.getMaxHealth() && target.getHealth() == health && embedded(piercing),
+                    "A piercing arrow must hit a near-side entity before embedding on the screen");
+
+            near.discard();
+            piercing.pickup = net.minecraft.world.entity.projectile.AbstractArrow.Pickup.ALLOWED;
+            piercing.shakeTime = 0;
+            piercing.playerTouch(player);
+            helper.assertTrue(piercing.isRemoved(), "An embedded arrow could not be picked up");
+
+            var enchantments = helper.getLevel().registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT);
+            var loyalty = enchantments.getHolderOrThrow(net.minecraft.world.item.enchantment.Enchantments.LOYALTY);
+            var enchanted = new ItemStack(net.minecraft.world.item.Items.TRIDENT);
+            enchanted.enchant(loyalty, 1);
+            player.setPos(x - 2, y, z);
+            var returning = new net.minecraft.world.entity.projectile.ThrownTrident(helper.getLevel(), player, enchanted);
+            returning.setPos(x - 1, y, z);
+            returning.setDeltaMovement(4, 0, 0);
+            returning.tick();
+            helper.assertTrue(embedded(returning), "Loyalty trident skipped the virtual block");
+            for (int tick = 0; tick < 7; tick++) returning.tick();
+            helper.assertTrue(returning.isNoPhysics() && !embedded(returning), "A loyal trident did not start returning");
+
+            var ahead = BlockPos.containing(x - 2, y, z);
+            helper.getLevel().setBlockAndUpdate(ahead, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+            var second = EntityType.ARROW.create(helper.getLevel());
+            second.setPos(x - 3, y, z);
+            second.setDeltaMovement(5, 0, 0);
+            second.tick();
+            helper.assertTrue(embedded(second) && second.getX() < x - 1, "A nearer real block lost priority");
+
+            PartitionManager.end(chain);
+            arrow.tick();
+            trident.tick();
+            helper.assertTrue(!embedded(arrow) && !embedded(trident), "Arrows stayed embedded after barrier removal");
+            helper.assertTrue(PartitionManager.firstHit(helper.getLevel(), new Vec3(x - 1, y, z), new Vec3(x + 1, y, z)) == null,
+                    "Removed face still intercepts attacks");
+            helper.succeed();
+        } finally {
+            CastChains.release(chain, owner);
+        }
+    }
+
+    @GameTest(template = "trickster_stock_test")
+    public static void partitionStopsWardenSonicBoom(GameTestHelper helper) {
+        var player = player(helper);
+        var owner = new Object();
+        var chain = CastChains.attach(new CastChain(), player, owner);
+        try {
+            var bounds = box(player, 0, 2);
+            helper.assertTrue(PartitionManager.create(player, chain, bounds), "Could not create Partition");
+            double x = bounds.minX(), y = bounds.minY() + .1, z = bounds.minZ() + 1.5;
+            var warden = EntityType.WARDEN.create(helper.getLevel());
+            warden.setPos(x - 1.5, y, z);
+            var cow = helper.spawn(EntityType.COW, new BlockPos(1, 1, 1));
+            cow.setNoAi(true);
+            cow.setPos(x + 1, y, z);
+            var brain = warden.getBrain();
+            brain.setMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.ATTACK_TARGET, cow);
+            var behavior = new net.minecraft.world.entity.ai.behavior.warden.SonicBoom();
+            long tick = helper.getLevel().getGameTime();
+            helper.assertTrue(behavior.tryStart(helper.getLevel(), warden, tick), "Warden failed to charge");
+            brain.eraseMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.SONIC_BOOM_SOUND_DELAY);
+            float health = cow.getHealth();
+            Vec3 movement = cow.getDeltaMovement();
+            behavior.tickOrStop(helper.getLevel(), warden, tick + 1);
+            helper.assertTrue(cow.getHealth() == health && cow.getDeltaMovement().equals(movement),
+                    "Sonic boom damaged or pushed a protected entity");
+
+            cow.setPos(x - 3, y, z);
+            brain.eraseMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.SONIC_BOOM_SOUND_COOLDOWN);
+            behavior.tickOrStop(helper.getLevel(), warden, tick + 2);
+            helper.assertTrue(cow.getHealth() < health, "Sonic boom failed on the same side");
+            helper.succeed();
+        } finally {
+            CastChains.release(chain, owner);
+        }
+    }
+
+    private static boolean embedded(net.minecraft.world.entity.projectile.AbstractArrow projectile) {
+        return projectile.saveWithoutId(new net.minecraft.nbt.CompoundTag()).getBoolean("inGround");
+    }
+
     private static ItemStack battery(long balance){var b=new ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse("hexcasting:battery")));b.set(HexDataComponents.MEDIA_MAX,640000000L);b.set(CMIComponents.ANIMA.get(),balance);return b;}
     private static PartitionBounds box(ServerPlayer p,int low,int high){var b=p.blockPosition();return new PartitionBounds(b.getX()+low,b.getY()+low,b.getZ()+low,b.getX()+high,b.getY()+high,b.getZ()+high);}
     private static SpellContext ctx(ServerPlayer p){return new SpellContext(new ExecutionState(List.of()),new PlayerSpellSource(p),new TickData());}

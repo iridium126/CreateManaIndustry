@@ -10,6 +10,31 @@ uniform float uFadeDistance,uViewportHeight;
 uniform mat4 uView,uProjection;
 float hash(float n){return fract(sin(n*12.9898)*43758.5453);}
 float glowAt(float age,bool animate){return animate?mix(.2,1.0,1.0-pow(1.0-clamp(age/.35,0.0,1.0),3.0)):1.0;}
+// The six faces index sparse pulse records packed after the ordinary domain rows.
+float hexRadius(vec2 p) {
+    p = abs(p);
+    return max(p.x, dot(p, vec2(.5,.8660254)));
+}
+vec2 pulseAt(uint id, vec2 pos, int u, int v, float seed) {
+    vec4 source=inputs.data[id];
+    vec2 style=inputs.data[id+1u].xy;
+    if(style.x<=0.0)return vec2(0);
+    vec2 q=(pos-vec2(source[u],source[v]))/style.x;
+    float life=source.w;
+    float d=hexRadius(q);
+    if(d>1.18)return vec2(0);
+    float remaining=1.0-life;
+    float reach=1.0-remaining*remaining;
+    vec2 rotated=vec2(.8660254*q.x-.5*q.y,.5*q.x+.8660254*q.y);
+    float front=1.0-smoothstep(.025,.10,abs(d-reach));
+    float echo=1.0-smoothstep(.018,.085,abs(hexRadius(rotated)-reach*.68));
+    float halo=1.0-smoothstep(.07,.28,abs(d-reach));
+    float core=exp2(-34.0*dot(q,q))*exp2(-11.0*life);
+    float tail=(1.0-smoothstep(.39,1.0,life))*smoothstep(.015,.095,life);
+    float glint=smoothstep(.71,.97,seed)*smoothstep(.2,.68,life)*halo;
+    float glow=style.y*(3.8*core+(2.1*front+1.2*echo+.47*halo)*tail+1.85*glint*(1.0-life));
+    return vec2(glow,style.y*(2.0*core+front*tail+.34*glint));
+}
 void main(){
     uint idx=gl_WorkGroupID.x,base=idx*4u,domain=idx/18u;
     vec4 timing=inputs.data[domain*4u+2u];
@@ -22,20 +47,40 @@ void main(){
     bool history=uHistoryConsecutive&&previousDomain>0u&&previousBase+3u<uint(previousJobs.data.length());
     uint previousCount=history?floatBitsToUint(previousJobs.data[previousBase+2u].w):0u;
     uint previousOffset=history?floatBitsToUint(previousJobs.data[previousBase+1u].w):0u;
+    int face=int(idx%18u)-12;
+    int axis=max(0,face/2);
+    int u=(axis+1)%3,v=(axis+2)%3;
+    uint mask=floatBitsToUint(inputs.data[domain*4u+1u].w);
+    uint bit=1u<<uint(max(face,0));
+    bool pulsing=!edge&&!stopping&&(mask&bit)!=0u;
+    uint pulseBase=0u;
+    if(pulsing)pulseBase=floatBitsToUint(inputs.data[domain*4u].w)+4u*uint(bitCount(mask&(bit-1u)));
     for(uint i=gl_LocalInvocationID.x;i<count;i+=64u){
         float key=timing.w+float(idx%18u)*71.7+float(i)*1.37;
         vec2 uv=edge?vec2((float(i)+.5)/float(count),0):vec2((float(i)+.5)/float(count),fract(float(i)*.61803398875));
         vec3 pos=jobs.data[base].xyz+jobs.data[base+1u].xyz*uv.x+jobs.data[base+2u].xyz*uv.y;
-        if(!edge)pos+=(vec3(hash(key),hash(key+3.0),hash(key+7.0))-.5)*.008;
+        if(!edge){
+            pos[u]+=(hash(key)-.5)*.008;
+            pos[v]+=(hash(key+3.0)-.5)*.008;
+        }
         if(stopping)pos+=(vec3(hash(key+13.0)-.5,.3+hash(key+17.0)*.5,hash(key+19.0)-.5))*.3*timing.y;
         float highlight=hash(key+29.0)<.05?1.15+.15*sin(age*1.5+key):1.0;
         vec3 color=highlight>1.01?vec3(232,247,255)/255.0:vec3(184,228,255)/255.0;
+        float glow=1.0;
+        if(pulsing){
+            vec2 point=vec2(pos[u],pos[v]);
+            float seed=hash(key+7.0);
+            vec2 pulse=pulseAt(pulseBase,point,u,v,seed)+pulseAt(pulseBase+2u,point,u,v,seed);
+            glow+=min(5.0,pulse.x);
+            color=mix(color,vec3(.22,.75,1.0),smoothstep(.0,1.5,pulse.x));
+            color=mix(color,vec3(.92,.99,1.0),smoothstep(.1,1.25,pulse.y));
+        }
         float fade=1.0-smoothstep(uFadeDistance*.8,uFadeDistance,length(pos));
         float depth=max(.1,-(uView*vec4(pos,1.0)).z);
         float diameter=max(edge?.025:.14,1.25*depth/(max(.01,abs(uProjection[1][1]))*max(1.0,uViewportHeight)))*(stopping?1.0-.5*smoothstep(0.0,.8,timing.y):1.0);
         uint dst=(offset+i)*4u;
-        particles.data[dst]=vec4(pos,diameter);particles.data[dst+1u]=vec4(0,0,0,hash(key+5.0)*6.2831853);
-        particles.data[dst+2u]=vec4(color,envelope*fade*highlight*(edge?.65:.07));
+        particles.data[dst]=vec4(pos,diameter);particles.data[dst+1u]=vec4(edge?0.0:float(axis+1),0,0,hash(key+5.0)*6.2831853);
+        particles.data[dst+2u]=vec4(color,envelope*fade*highlight*glow*(edge?.65:.07));
         particles.data[dst+3u]=vec4(0,0,key,uintBitsToFloat(uEmitter));
         cmiExternalHistory(offset+i,history&&count==previousCount?previousOffset+i+1u:0u);
     }

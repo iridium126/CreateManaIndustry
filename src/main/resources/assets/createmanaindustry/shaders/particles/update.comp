@@ -406,7 +406,7 @@ void main() {
             vel.y *= max(memberTraits.w == .125 ? .15 : memberTraits.y, 1. - uDt * 4.);
     }
 
-    bool cmiContactSweepValid=true,cmiTerrainClipped=false;
+    bool cmiContactSweepValid=true,cmiTerrainClipped=false,cmiPartitionClipped=false;
     vec3 cmiBeforeSweepVelocity=vel;
     if(cmiCarryingGeode)matMotion.y=0.;
     if(cmiOuterFlight&&!cmiShaftReturning&&cmiStormVoxel){
@@ -454,7 +454,7 @@ void main() {
             if (abs(difference.z) > .0001) vel.z = 0.;
             pos = clipped;
             cmiTerrainClipped = true;
-            cmiContactSweepValid = false;
+            cmiPartitionClipped = true;
         }
     }
 #endif
@@ -493,16 +493,23 @@ void main() {
         CMI_STATE(starStateWrite,CMI_GATHER_STREAK+member)=streak;
         if(cmiContactSweepValid&&!cmiTerrainClipped&&error<=.10&&(wasFollowing||streak>=3u))CMI_STATE(starStateWrite,member*2u+1u)|=0x40000000u;
     }
-    if(cmiColumnExit&&cmiContactSweepValid)vel=cmiColumnExitVelocity;
+    if(cmiColumnExit&&cmiContactSweepValid&&!cmiPartitionClipped)vel=cmiColumnExitVelocity;
     age += uDt;
 #ifdef CMI_RING_REPORT
     if(!corpse&&stormA.x>.5&&!cmiStormEmbedded&&!cmiStormMissing)
         cmiRingReport(cmiManaRing,cmiManaPhase,pos,vel,cmiManaTarget,cmiManaReference);
 #endif
-    if(!corpse&&stormA.x>.5&&uStarfallEnabled){uint a=cmiStarAssignment(p0.w),member=cmiStarMember(p0.w);if(a!=0u&&member<131072u&&(cmiHelix(cmiStarBase(cmiStarSlot(a)))||cmiDome(cmiStarBase(cmiStarSlot(a))))){float limit=cmiStormFrameCap*uDt+.01;if(!cmiContactSweepValid||distance(pos,p0.xyz)>limit)CMI_STATE(starStateWrite,member*2u+1u)|=0x80000000u;}}
+    if(!corpse&&stormA.x>.5&&uStarfallEnabled){
+        uint a=cmiStarAssignment(p0.w),member=cmiStarMember(p0.w);
+        if(a!=0u&&member<131072u&&(cmiHelix(cmiStarBase(cmiStarSlot(a)))||cmiDome(cmiStarBase(cmiStarSlot(a))))){
+            float limit=cmiStormFrameCap*uDt+.01;
+            if(!cmiContactSweepValid||distance(pos,p0.xyz)>limit)CMI_STATE(starStateWrite,member*2u+1u)|=0x80000000u;
+            else if(cmiPartitionClipped)CMI_STATE(starStateWrite,member*2u+1u)|=CMI_PARTITION_CLIPPED;
+        }
+    }
 
     if(!corpse&&stormA.x>.5&&uStarfallEnabled){uint a=cmiStarAssignment(p0.w);
-        if(cmiColumnAssignment(a)&&!cmiContactSweepValid){uint member=cmiStarMember(p0.w);if((CMI_STATE(starStateWrite,member*2u+1u)&255u)==4u){roll=5.;CMI_STATE(starStateWrite,member*2u+1u)=5u;CMI_STATE(starStateWrite,328128u+((cmiStarSlot(a)-4u)*64u+cmiStarRank(a))*CMI_COLUMN_ARC_WORDS+43u)=5u;CMI_STATE(starStateWrite,262592u+((cmiStarSlot(a)-4u)*64u+cmiStarRank(a))*16u+3u)=floatBitsToUint(cmiStarTime(cmiStarBase(cmiStarSlot(a)),uTimeSec));}}
+        if(cmiColumnAssignment(a)&&(!cmiContactSweepValid||cmiPartitionClipped)){uint member=cmiStarMember(p0.w);if((CMI_STATE(starStateWrite,member*2u+1u)&255u)==4u){roll=5.;CMI_STATE(starStateWrite,member*2u+1u)=5u;CMI_STATE(starStateWrite,328128u+((cmiStarSlot(a)-4u)*64u+cmiStarRank(a))*CMI_COLUMN_ARC_WORDS+43u)=5u;CMI_STATE(starStateWrite,262592u+((cmiStarSlot(a)-4u)*64u+cmiStarRank(a))*16u+3u)=floatBitsToUint(cmiStarTime(cmiStarBase(cmiStarSlot(a)),uTimeSec));}}
     }
 
     if(stormA.x>.5&&uStarfallEnabled){uint a=cmiStarAssignment(p0.w);if(a!=0u&&cmiStarSlot(a)<4u){

@@ -172,7 +172,16 @@ void main() {
     // so distant world coordinates cannot quantize the corners of a small sprite.
     bool sharedFate = abs(spawnStyle - 8.0) < .25;
     vec3 relativeCenter = sharedFate ? p0.xyz : p0.xyz - uCamPos;
-    vec3 relativePos = relativeCenter + uCamRight * (roll.x * size) + uCamUp * (roll.y * size);
+    vec3 right = uCamRight, up = uCamUp;
+    // External Partition membrane particles encode the face axis in the otherwise unused velocity.
+    if (sharedFate && p1.x >= 1.0) {
+        int axis = int(p1.x) - 1;
+        right = vec3(0);
+        up = vec3(0);
+        right[(axis+1)%3] = relativeCenter[axis] <= 0.0 ? 1.0 : -1.0;
+        up[(axis+2)%3] = 1.0;
+    }
+    vec3 relativePos = relativeCenter + right * (roll.x * size) + up * (roll.y * size);
     vec4 clip = ProjMat * ModelViewMat * vec4(relativePos, 1.0);
     gl_Position = clip;
 

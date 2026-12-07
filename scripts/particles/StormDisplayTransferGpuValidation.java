@@ -54,6 +54,8 @@ public final class StormDisplayTransferGpuValidation {
                     .map(arg->arg.substring("--dxr-adapter=".length())).findFirst().orElse("");
             if (List.of(args).contains("--renderer-only")) return;
             if (List.of(args).contains("--interaction-only")) {
+                validatePartitionContact();
+                validatePickingCenter();
                 validateInteractionSampler();
                 validateOpenGlInteractionMotion();
                 validateOpenGlRitual();
@@ -118,6 +120,10 @@ public final class StormDisplayTransferGpuValidation {
     }
 
     private static int interactionProgram(String name) {
+        return interactionProgram(name, java.util.function.UnaryOperator.identity());
+    }
+
+    private static int interactionProgram(String name, java.util.function.UnaryOperator<String> entry) {
         var source = com.iridium126.createmanaindustry.client.particles.engine.ParticleShaderSource.loadParticle(
                 name, path -> {
                     try {
@@ -133,7 +139,7 @@ public final class StormDisplayTransferGpuValidation {
                 });
         return com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderCompiler.compute(
                 name, "#version 450 core\n"
-                        + com.iridium126.createmanaindustry.client.particles.engine.ParticlePrograms.commonPrelude() + source);
+                        + com.iridium126.createmanaindustry.client.particles.engine.ParticlePrograms.commonPrelude() + entry.apply(source));
     }
 
     private static void validateOpenGlRitual() {
@@ -261,6 +267,118 @@ public final class StormDisplayTransferGpuValidation {
             check(result.getInt(0) == 1 && result.getInt(4) == 0 && result.getInt(header) == 612,
                     "GPU identity demand missed a living member or selected a corpse");
             System.out.println("OpenGL interaction sampling passed: position, velocity, priority, deduplication and regional bounds");
+        } finally {
+            GL20.glUseProgram(0);
+            GL15.glDeleteBuffers(buffers);
+            GL20.glDeleteProgram(program);
+        }
+    }
+
+    private static void validatePartitionContact() {
+        GL20.glDeleteProgram(interactionProgram("wavecontact.comp"));
+        int program = interactionProgram("wavecontact.comp", source -> "#define main waveContactMain\n" + source + """
+
+                #undef main
+                void main() {
+                    if (gl_GlobalInvocationID.x != 0u) return;
+                    // A fast movement sample can end beyond the entire box, on the player's side.
+                    cmiContactAppend(0u, 7u, 1u, vec3(-4, .5, .5), vec3(1, .5, .5), 1.);
+                    // A member on the player's side must still get the per-attack report slot.
+                    cmiContactAppend(0u, 7u, 2u, vec3(2, .5, .5), vec3(1, .5, .5), 1.);
+                    // A path along the lower face keeps its report even with a matching swept box.
+                    cmiContactAppend(1u, 8u, 3u, vec3(-4, 0, .5), vec3(1, 0, .5), 1.);
+                    vec3 from=vec3(-4, .5, .5);
+                    vec3 end=cmiPartitionMove(from,vec3(1, .5, .5),1.,uStormPartitions);
+                    vec3 farTarget=vec3(1, .5, .5), nearTarget=vec3(-2.3, .5, .5);
+                    float alpha;
+                    if(cmiContactMovingHit(from,end,farTarget,farTarget,CONTACT_R,vec2(0,1),alpha))
+                        cmiContactAppend(2u, 9u, 4u, from, mix(from,end,alpha), 1.);
+                    if(cmiContactMovingHit(from,end,nearTarget,nearTarget,CONTACT_R,vec2(0,1),alpha))
+                        cmiContactAppend(3u, 10u, 5u, from, mix(from,end,alpha), 1.);
+                }
+                """);
+        int[] buffers = new int[3];
+        GL45.glCreateBuffers(buffers);
+        try {
+            long rows = 131072 * 32L * 3;
+            int fieldCount = 129;
+            var fields = BufferUtils.createByteBuffer(fieldCount * 32);
+            for (int i = 0; i < fieldCount; i++) {
+                int offset = i * 32;
+                // These fields share the local field's X interval but are remote in Y.
+                float y = i == fieldCount - 1 ? 0 : 8 + i * 2;
+                fields.putFloat(offset, -2).putFloat(offset + 4, y)
+                        .putFloat(offset + 16, -1).putFloat(offset + 20, y + 1).putFloat(offset + 24, 1);
+            }
+            GL45.glNamedBufferData(buffers[0], rows + fields.capacity(), GL15.GL_DYNAMIC_COPY);
+            GL45.glNamedBufferSubData(buffers[0], rows, fields);
+            GL45.glNamedBufferData(buffers[1], BufferUtils.createByteBuffer(84), GL15.GL_DYNAMIC_COPY);
+            GL45.glNamedBufferData(buffers[2], BufferUtils.createByteBuffer(16), GL15.GL_DYNAMIC_COPY);
+            GL43.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, BINDING_CORRECTION_BB, buffers[0]);
+            GL43.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, BINDING_WAVECONTACT_BB, buffers[1]);
+            GL43.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, BINDING_WAVE_STAMP_BB, buffers[2]);
+            GL20.glUseProgram(program);
+            int partitionCount = GL20.glGetUniformLocation(program, "uStormPartitions");
+            var result = BufferUtils.createByteBuffer(84);
+            for (int count : new int[] {fieldCount, fieldCount - 1, 0}) {
+                GL20.glUniform1i(partitionCount, count);
+                GL45.glNamedBufferSubData(buffers[1], 0, result.putInt(0, 0));
+                GL45.glNamedBufferSubData(buffers[2], 0, BufferUtils.createByteBuffer(16));
+                GL43.glDispatchCompute(1, 1, 1);
+                GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+                GL45.glGetNamedBufferSubData(buffers[1], 0, result);
+                int expectedMember = count == fieldCount ? 2 : 1;
+                check(result.getFloat(4) == expectedMember && result.getFloat(24) == 3,
+                        "Partition broad phase dropped a same-side or tangent contact, or admitted a crossing");
+                if (count == fieldCount) {
+                    check(result.getInt(0) == 3 && result.getFloat(44) == 5,
+                            "Clipped motion must retain near-side contact and skip the unreachable far target");
+                } else {
+                    check(result.getInt(0) == 4 && result.getFloat(44) == 4 && result.getFloat(64) == 5,
+                            "A remote or absent Partition altered contacts along the motion");
+                }
+            }
+            check(GL11.glGetError() == GL11.GL_NO_ERROR, "OpenGL Partition contact fixture state");
+            System.out.println("Partition contact rejected an outside-to-outside sweep and retained the same-side report");
+        } finally {
+            GL20.glUseProgram(0);
+            GL15.glDeleteBuffers(buffers);
+            GL20.glDeleteProgram(program);
+        }
+    }
+
+    private static void validatePickingCenter() {
+        int program = interactionProgram("capture.comp");
+        int[] bindings = {BINDING_INDIRECT_BB, BINDING_SORTWRITE_BINDING, BINDING_COUNTER_BB,
+                BINDING_PARTICLE_BB_WRITE, BINDING_EMITTER_BB, BINDING_HIT_BB, BINDING_IDENTITY_BB};
+        int[] buffers = new int[bindings.length];
+        GL45.glCreateBuffers(buffers);
+        try {
+            ByteBuffer[] data = {
+                    BufferUtils.createByteBuffer(com.iridium126.createmanaindustry.client.particles.engine.ParticleBuffers.INDIRECT_UINTS * 4),
+                    BufferUtils.createByteBuffer(8), BufferUtils.createByteBuffer(16).putInt(0, 1),
+                    BufferUtils.createByteBuffer(64).putFloat(0, 8.25f).putFloat(4, 65).putFloat(8, -2).putFloat(12, 1)
+                            .putFloat(52, 20),
+                    BufferUtils.createByteBuffer(320).putFloat(5 * 16 + 8, .5f).putFloat(5 * 16 + 12, .5f)
+                            .putFloat(18 * 16, 1),
+                    BufferUtils.createByteBuffer(32).putFloat(0, 1.02f),
+                    BufferUtils.createByteBuffer(4)
+            };
+            for (int i = 0; i < buffers.length; i++) {
+                GL45.glNamedBufferData(buffers[i], data[i], GL15.GL_DYNAMIC_COPY);
+                GL43.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, bindings[i], buffers[i]);
+            }
+            GL20.glUseProgram(program);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program, "uHitResolved"), 1);
+            GL43.glDispatchCompute(1, 1, 1);
+            GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+            var hit = data[5];
+            GL45.glGetNamedBufferSubData(buffers[5], 0, hit);
+            check(hit.getInt(0) >>> 22 == 32 && hit.getInt(8) == 0, "Storm hit key or identity changed");
+            check(hit.getFloat(16) == 8.25f && hit.getFloat(20) > 65 && hit.getFloat(20) < 66
+                    && hit.getFloat(24) == -2, "Storm pick did not publish the member center alongside the rounded distance");
+            check(GL11.glGetError() == GL11.GL_NO_ERROR, "OpenGL pick fixture state");
+            System.out.println("Storm pick preserved the member center alongside the quantized ray hit");
         } finally {
             GL20.glUseProgram(0);
             GL15.glDeleteBuffers(buffers);

@@ -39,7 +39,7 @@ public final class StormMeleeGameTests {
         }
     }
     private record Fixture(TestPlayer player, AllayStormData data, StormIdentity identity, StormMelee.Attempts attempts, Vec3 contact) {
-        ServerboundStormHitPacket packet(long sample) { return new ServerboundStormHitPacket(identity.dimension(),identity.epoch(),0,sample,contact.x,contact.y,contact.z); }
+        ServerboundStormHitPacket packet(long sample) { return new ServerboundStormHitPacket(identity.dimension(),identity.epoch(),0,sample,contact.x,contact.y,contact.z,(float)contact.x,(float)contact.y,(float)contact.z); }
         StormMelee.Result hit() { return StormMelee.attack(player,data,identity,packet(++player.attackSequence),attempts); }
         void record() {}
     }
@@ -121,12 +121,12 @@ public final class StormMeleeGameTests {
     public static void invalidCandidatesAndWallsHaveNoCombatSideEffects(GameTestHelper h) {
         var f=fixture(h,new ItemStack(Items.DIAMOND_SWORD));long now=10;var p=f.packet(now);
         var invalid=new ServerboundStormHitPacket[]{
-            new ServerboundStormHitPacket(ResourceLocation.parse("minecraft:the_nether"),p.epoch(),0,now,p.x(),p.y(),p.z()),
-            new ServerboundStormHitPacket(p.dimension(),p.epoch()+1,0,now,p.x(),p.y(),p.z()),
-            new ServerboundStormHitPacket(p.dimension(),p.epoch(),-1,now,p.x(),p.y(),p.z()),
-            new ServerboundStormHitPacket(p.dimension(),p.epoch(),99,now,p.x(),p.y(),p.z()),
-            new ServerboundStormHitPacket(p.dimension(),p.epoch(),0,0,p.x(),p.y(),p.z()),
-            new ServerboundStormHitPacket(p.dimension(),p.epoch(),0,now,Double.NaN,p.y(),p.z())};
+            new ServerboundStormHitPacket(ResourceLocation.parse("minecraft:the_nether"),p.epoch(),0,now,p.x(),p.y(),p.z(),p.memberX(),p.memberY(),p.memberZ()),
+            new ServerboundStormHitPacket(p.dimension(),p.epoch()+1,0,now,p.x(),p.y(),p.z(),p.memberX(),p.memberY(),p.memberZ()),
+            new ServerboundStormHitPacket(p.dimension(),p.epoch(),-1,now,p.x(),p.y(),p.z(),p.memberX(),p.memberY(),p.memberZ()),
+            new ServerboundStormHitPacket(p.dimension(),p.epoch(),99,now,p.x(),p.y(),p.z(),p.memberX(),p.memberY(),p.memberZ()),
+            new ServerboundStormHitPacket(p.dimension(),p.epoch(),0,0,p.x(),p.y(),p.z(),p.memberX(),p.memberY(),p.memberZ()),
+            new ServerboundStormHitPacket(p.dimension(),p.epoch(),0,now,Double.NaN,p.y(),p.z(),p.memberX(),p.memberY(),p.memberZ())};
         float food=f.player.getFoodData().getExhaustionLevel();
         for(var packet:invalid)h.assertTrue(StormMelee.attack(f.player,f.data,f.identity,packet,f.attempts)==null,"Invalid candidate accepted: "+packet);
         f.data.dead.set(0);h.assertTrue(f.hit()==null,"Dead member accepted attack");f.data.dead.clear(0);

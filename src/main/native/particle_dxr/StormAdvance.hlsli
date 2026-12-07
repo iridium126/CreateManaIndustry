@@ -1,24 +1,8 @@
-#define CMI_PARTITION_FN
-#define CMI_PARTITION_PARAMETERS , uint first
-#define CMI_PARTITION_LOW(i) controls[first + uint(i)].a.xyz
-#define CMI_PARTITION_HIGH(i) controls[first + uint(i)].b.xyz
-#include "storm_partition.glsl"
-#undef CMI_PARTITION_HIGH
-#undef CMI_PARTITION_LOW
-#undef CMI_PARTITION_PARAMETERS
-#undef CMI_PARTITION_FN
-
 void sweepStormPartitions(StormTick tick, vec3 before, inout StormStepMember member) {
     if(tick.partitionCount==0)return;
     float scale=member.spellTraits.x>0.f?member.spellTraits.x:1.f;
-    vec3 clipped=cmiPartitionMove(before,member.position.xyz,scale,int(tick.partitionCount),tick.controls-tick.partitionCount);
-    vec3 difference=abs(clipped-member.position.xyz);
-    if(difference.x+difference.y+difference.z<.0001f)return;
-    member.position.xyz=clipped;
-    if(difference.x>.0001f)member.velocity.x=0.f;
-    if(difference.y>.0001f)member.velocity.y=0.f;
-    if(difference.z>.0001f)member.velocity.z=0.f;
-    member.terrainState|=StormTerrainClipped;
+    if(resolvePartitionMotion(tick,before,scale,member.position.xyz,member.velocity.xyz))
+        member.terrainState|=StormTerrainClipped;
 }
 
 vec3 stormSpellMotion(vec3 velocity,float4 traits) {
@@ -49,7 +33,7 @@ vec3 shaftTurnVelocity(inout StormStepMember member,vec3 prior,vec3 desired,floa
 }
 
 void stepMember(uint index, StormTick tick, inout StormStepMember member,
-        inout StormDomeMember assignment, inout StormRoute route) {
+        inout StormDomeMember assignment, inout StormRoute route, inout bool partitionSwept) {
     vec3 position=member.position.xyz,velocity=member.velocity.xyz;
     StormCollision collision=(StormCollision)0;
     collision.bodyScale=member.spellTraits.x>0.f?member.spellTraits.x:1.f;
@@ -182,7 +166,7 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
         hasRoute=true;
         bool column=assignment.kind==RegionalColumn;
         if(column&&assignment.phase!=DomeReturn){
-            if(stepColumn(tick,member,assignment,route,collision,target,reference)){
+            if(stepColumn(tick,member,assignment,route,collision,target,reference,partitionSwept)){
                 vec3 motion=member.velocity.xyz;
                 requestStormRecovery(member,index,motion,velocity);
                 member.velocity.xyz=motion;
@@ -270,6 +254,9 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     member.terrainState=liveSweep(collision,position,velocity);
     if(interactionTeleport)member.terrainState|=StormDiscontinuity;
     requestStormRecovery(member,index,velocity,motionBeforeSweep);
+    if(resolvePartitionMotion(tick,member.previous.xyz,collision.bodyScale,position,velocity))
+        member.terrainState|=StormTerrainClipped;
+    partitionSwept=true;
     if(releasing&&length(velocity)>tick.speed)member.terrainState|=StormGeodeReleased;
     if(assigned&&hasHelix&&helixData.count&&elapsed>=0.f&&assignment.phase==DomeGather){
         bool feetKnown,headKnown;
@@ -328,8 +315,8 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
         &&(member.terrainState&(StormCoverageUnknown|StormDiscontinuity|StormEmbedded))==0u;
     if(assigned&&hasHelix&&assignment.phase==DomeAttack&&(member.terrainState&StormDiscontinuity)==0u){
         if(canContact){
-            stormContact(assignment.slot,tick.targetBefore,tick.targetAfter,
-                tick.seconds,attackData.lockedAt,attackData.end,elapsed,dt,vec3(member.previous),position,member.terrainState,cap,attackData,helixData,assignment.rank,assignment.helixLocal.xyz,hasHelix);
+            stormContact(assignment.slot,tick,attackData.lockedAt,
+                attackData.end,elapsed,dt,vec3(member.previous),position,member.terrainState,cap,attackData,helixData,assignment.rank,assignment.helixLocal.xyz,hasHelix);
         }
         vec3 displacement=position-vec3(member.previous);
         bool clipped=(member.terrainState&StormTerrainClipped)!=0u;
@@ -340,8 +327,8 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     }
     if(assigned&&hasAttack&&!hasHelix&&(tick.activity&2u)&&assignment.phase==DomeAttack&&(member.terrainState&StormDiscontinuity)==0u){
         if(canContact){
-            stormContact(assignment.slot,tick.targetBefore,tick.targetAfter,
-                tick.seconds,attackData.lockedAt,attackData.end,elapsed,dt,vec3(member.previous),position,member.terrainState,cap,attackData,helixData,assignment.rank,assignment.helixLocal.xyz,hasHelix);
+            stormContact(assignment.slot,tick,attackData.lockedAt,
+                attackData.end,elapsed,dt,vec3(member.previous),position,member.terrainState,cap,attackData,helixData,assignment.rank,assignment.helixLocal.xyz,hasHelix);
         }
         bool slow=length(position-vec3(member.previous))<.2f*dt;
         bool blocked=(member.terrainState&StormTerrainClipped)!=0u||slow;
@@ -490,8 +477,9 @@ void advanceStorm(uint index:SV_DispatchThreadID) {
         }
     }
     vec3 before=member.position.xyz;
-    stepMember(index,tick,member,assignment,route);
-    sweepStormPartitions(tick,before,member);
+    bool partitionSwept=false;
+    stepMember(index,tick,member,assignment,route,partitionSwept);
+    if(!partitionSwept)sweepStormPartitions(tick,before,member);
     members[index]=member;
     if(assignment.identity==tick.identity) {
         assignments[index]=assignment;

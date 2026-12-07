@@ -34,15 +34,14 @@ vec3 contactPoint(StormDome attackData,StormHelix helixData,uint rank,vec3 local
 
 // The caller filters invalid targets and unverified terrain before building
 // the path. Only the contact interval and endpoints cross this device call.
-void stormContact(uint attackSlot,float4 targetBeforeRow,float4 targetAfterRow,
-        float seconds,float lockedAt,float endAt,float elapsed,float dt,vec3 before,vec3 after,
+void stormContact(uint attackSlot,StormTick tick,float lockedAt,float endAt,float elapsed,float dt,vec3 before,vec3 after,
         uint terrainState,float speedCap,StormDome attackData, StormHelix helixData, uint rank, vec3 local, bool helix) {
-    uint target=asuint(targetAfterRow.w);
+    uint target=asuint(tick.targetAfter.w);
     if(batches.Load(domeContactOffset(attackSlot))!=0)return;
     float first=max(0.f,(lockedAt-elapsed+dt)/dt);
     float last=min(1.f,(endAt-elapsed+dt)/dt);
     if(first>last||last<0.f||first>1.f)return;
-    vec3 targetBefore=vec3(targetBeforeRow),targetAfter=vec3(targetAfterRow);
+    vec3 targetBefore=vec3(tick.targetBefore),targetAfter=vec3(tick.targetAfter);
     float alpha;
     vec3 position=0;
     if((terrainState&StormTerrainClipped)!=0){
@@ -78,9 +77,11 @@ void stormContact(uint attackSlot,float4 targetBeforeRow,float4 targetAfterRow,
     }
     float age=elapsed+(alpha-1.f)*dt;
     if(age<lockedAt||age>=endAt)return;
+    if(tick.partitionCount!=0&&cmiPartitionBlocksContact(before,position,int(tick.partitionCount),
+            tick.controls-tick.partitionCount))return;
     uint oldTarget;
     batches.InterlockedCompareExchange(domeContactOffset(attackSlot),0u,target,oldTarget);
     if(oldTarget!=0u)return;
-    float hitTime=seconds+(alpha-1.f)*dt;
+    float hitTime=tick.seconds+(alpha-1.f)*dt;
     batches.Store4(domeContactOffset(attackSlot)+16u,asuint(float4(position,hitTime<0.f?hitTime+104857.6f:hitTime)));
 }

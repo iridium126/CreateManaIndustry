@@ -119,6 +119,28 @@ float3 stormVec3(float x,float y,float z) { return float3(x,y,z); }
 #include "StormNavigation.hlsli"
 #include "StormDome.hlsli"
 #include "StormHelix.hlsli"
+#define CMI_PARTITION_FN
+#define CMI_PARTITION_PARAMETERS , uint first
+#define CMI_PARTITION_LOW(i) controls[first + uint(i)].a.xyz
+#define CMI_PARTITION_HIGH(i) controls[first + uint(i)].b.xyz
+#include "storm_partition.glsl"
+#undef CMI_PARTITION_HIGH
+#undef CMI_PARTITION_LOW
+#undef CMI_PARTITION_PARAMETERS
+#undef CMI_PARTITION_FN
+
+bool resolvePartitionMotion(StormTick tick, vec3 before, float scale, inout vec3 position, inout vec3 velocity) {
+    if(tick.partitionCount==0)return false;
+    vec3 clipped=cmiPartitionMove(before,position,scale,int(tick.partitionCount),tick.controls-tick.partitionCount);
+    vec3 difference=abs(clipped-position);
+    if(difference.x+difference.y+difference.z<.0001f)return false;
+    position=clipped;
+    if(difference.x>.0001f)velocity.x=0.f;
+    if(difference.y>.0001f)velocity.y=0.f;
+    if(difference.z>.0001f)velocity.z=0.f;
+    return true;
+}
+
 #include "StormContact.hlsli"
 #include "StormColumn.hlsli"
 #include "StormMotion.hlsli"

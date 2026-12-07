@@ -260,6 +260,57 @@ public final class StormTricksterGameTests {
         }
     }
 
+    @GameTest(template = "trickster_stock_test")
+    public static void partitionStopsBeamAndMemberMelee(GameTestHelper helper) {
+        try (var f = new Fixture(helper)) {
+            var cell = BlockPos.containing(f.position);
+            var bounds = new com.iridium126.createmanaindustry.compat.trickster.partition.PartitionBounds(
+                    cell.getX() - 1, cell.getY(), cell.getZ(), cell.getX() + 1, cell.getY() + 2, cell.getZ());
+            helper.assertTrue(com.iridium126.createmanaindustry.compat.trickster.partition.PartitionManager.create(f.player, f.chain, bounds),
+                    "Could not create Partition");
+            var data = f.level.getData(CMIAttachments.STORM_DATA.get());
+            var identity = StormIdentity.of(f.level, data);
+            var contact = new com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormHitPacket(
+                    identity.dimension(), identity.epoch(), 0, 1, f.position.x, f.position.y, f.position.z,
+                    (float) f.position.x, (float) f.position.y + .3f, (float) f.position.z);
+            float hp = data.hpOf(0);
+            helper.assertTrue(StormMelee.attack(f.player, data, identity, contact, new StormMelee.Attempts()) == null
+                    && data.hpOf(0) == hp, "Player hit a shielded Storm member");
+            // GPU pick distance rounds down in 1/32-block steps. Its inflated hitbox can also
+            // protrude past the membrane even though the member's center stays behind it.
+            var pick = new com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormHitPacket(
+                    identity.dimension(), identity.epoch(), 0, 1, f.position.x, f.position.y + .3, cell.getZ() - .02,
+                    (float) f.position.x, (float) f.position.y + .3f, cell.getZ() + .25f);
+            helper.assertTrue(StormMelee.attack(f.player, data, identity, pick, new StormMelee.Attempts()) == null
+                    && data.hpOf(0) == hp, "Pick point before Partition hid a member across the face");
+            var near = new com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormHitPacket(
+                    identity.dimension(), identity.epoch(), 0, 1, pick.x(), pick.y(), pick.z(),
+                    pick.memberX(), pick.memberY(), cell.getZ() - 1f);
+            helper.assertTrue(StormMelee.attack(f.player, data, identity, near, new StormMelee.Attempts()) != null
+                    && data.hpOf(0) < hp, "Partition blocked a member on the player's side");
+            Vec3 start = f.position.add(0, .5, -1);
+            long tick = f.level.getGameTime();
+            var columns = new StarfallColumns();
+            var roster = java.util.stream.IntStream.range(0, 64).toArray();
+            float now = StarfallColumns.clock(tick);
+            columns.reserve(new com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnPacket(
+                    identity.dimension(), identity.epoch(), 1, false, 0, now - 2, now - 1, now + 1, now + 2, now + 3,
+                    (float)f.position.x, (float)f.position.y, (float)f.position.z, 90, 0, 0, 4, roster), new java.util.BitSet());
+            float playerHealth = f.player.getHealth();
+            helper.assertTrue(columns.contact(f.player, data, identity, 1, identity.epoch(), tick, now, f.position)
+                    && f.player.getHealth() == playerHealth, "Storm contact damaged a shielded player");
+            var terrain = BlockPos.containing(f.position.add(0, .5, 2));
+            f.level.setBlockAndUpdate(terrain, Blocks.STONE.defaultBlockState());
+            for (boolean drill : new boolean[] {false, true}) {
+                var shot = new StormRingBeam(f.level, start, new Vec3(0, 0, 1), tick, drill);
+                helper.assertTrue(Math.abs(shot.shot.distance() - .5) < 1e-5
+                        && shot.shot.face() == net.minecraft.core.Direction.NORTH, "Wrong beam impact plane");
+                shot.advance(f.level, tick + 2, hit -> { throw new AssertionError("Beam tried to blast terrain across Partition"); });
+            }
+            helper.succeed();
+        }
+    }
+
     private static VectorFragment vector(Vec3 point) {
         return new VectorFragment(new org.joml.Vector3d(point.x, point.y, point.z));
     }

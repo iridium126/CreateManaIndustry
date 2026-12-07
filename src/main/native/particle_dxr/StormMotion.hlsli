@@ -81,7 +81,8 @@ vec3 correctedVelocity(inout StormStepMember member,StormTick tick,vec3 position
 }
 
 bool stepColumn(StormTick tick,inout StormStepMember member,
-        inout StormDomeMember assignment,inout StormRoute route,inout StormCollision terrain,vec3 target,vec3 homeVelocity) {
+        inout StormDomeMember assignment,inout StormRoute route,inout StormCollision terrain,vec3 target,vec3 homeVelocity,
+        inout bool partitionSwept) {
     StormColumn column=columns[assignment.slot];
     if(column.identity!=tick.identity||column.id!=assignment.id||!column.state
         ||assignment.phase==DomeReleasePending)return false;
@@ -139,6 +140,8 @@ bool stepColumn(StormTick tick,inout StormStepMember member,
         move.marker=5.f;
     }
     if(move.exited&&(flags&StormCoverageUnknown)==0u)velocity=move.exitVelocity;
+    if(resolvePartitionMotion(tick,before,terrain.bodyScale,position,velocity))flags|=StormTerrainClipped;
+    partitionSwept=true;
     columnStates[row]=state;
     columnContact(assignment.slot,column,state,tick,before,position,now,dt,flags);
     if((move.bloomStarted||state.phase==columnBloom)&&asuint(tick.targetAfter.w)!=0u

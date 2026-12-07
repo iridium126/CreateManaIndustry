@@ -6,7 +6,6 @@ import com.iridium126.createmanaindustry.compat.hextrick.execution.CastingContex
 import com.iridium126.createmanaindustry.compat.hextrick.execution.CircleSourceDescriptor;
 import com.iridium126.createmanaindustry.compat.trickster.anima.BatteryAnima;
 import com.iridium126.createmanaindustry.compat.trickster.casting.*;
-import com.iridium126.createmanaindustry.compat.trickster.net.ClientboundPartitionPacket;
 import com.iridium126.createmanaindustry.compat.trickster.sharedfate.SharedFateManager;
 import java.util.*;
 import net.minecraft.core.registries.Registries;
@@ -20,16 +19,15 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
-import net.neoforged.neoforge.network.PacketDistributor;
 import com.iridium126.createmanaindustry.infrastructure.output.CMICommandOutput;
 
-/** Main-thread authority. Sorted X bounds index membership/conflict queries without block enumeration. */
+/** Main-thread authority for live Partition fields and their casting chains. */
 public final class PartitionManager {
-    record Domain(UUID id,CastChain chain,ServerLevel level,PartitionCollision.Barrier barrier,long born) {
+    record Domain(UUID id,CastChain chain,ServerLevel level,PartitionCollision.Barrier barrier) {
     }
     private static final PartitionIndex INDEX = new PartitionIndex();
     private static final Map<UUID,Domain> CHAINS=new HashMap<>();
-    private static final Map<ServerPlayer,Map<UUID,ClientboundPartitionPacket>> KNOWN=new WeakHashMap<>();
+    private static Domain[] tickDomains;
     private static final ThreadLocal<UUID> IGNORED=new ThreadLocal<>();
     private static final ThreadLocal<Level> CAST_WORLD=new ThreadLocal<>();
     public static boolean currentWorldActive() {
@@ -46,20 +44,23 @@ public final class PartitionManager {
     private PartitionManager() {
     }
     public static boolean active(Level level) {
-        return INDEX.active(level);
+        return level instanceof ServerLevel && INDEX.active(level);
     }
     public static boolean anyActive() {
         return !CHAINS.isEmpty();
     }
     public static boolean crosses(Level level,Vec3 from,Vec3 to) {
-        double high=Math.max(from.x,to.x);
-        for(var list:INDEX.before(level,high))for(var d:list) {
-            if(d.chain.id().equals(IGNORED.get()))continue;
-            var b=d.barrier.bounds;
-            if(b.crosses(from.x,from.y,from.z,to.x,to.y,to.z))return true;
-        }
-        return false;
+        return INDEX.crosses(level, from, to, IGNORED.get());
     }
+    public static PartitionHit firstHit(Level level, Vec3 from, Vec3 to) {
+        return level instanceof ServerLevel ? INDEX.firstHit(level, from, to, null, null)
+                : PartitionCollision.firstHit(level, from, to);
+    }
+
+    static PartitionHit firstProjectileHit(Level level, Vec3 from, Vec3 to, net.minecraft.world.entity.Entity projectile) {
+        return INDEX.firstHit(level, from, to, projectile.getBoundingBox(), projectile);
+    }
+
     public static boolean valid(ServerLevel level,PartitionBounds b) {
         try {
             b.cost();
@@ -71,9 +72,7 @@ public final class PartitionManager {
         }
     }
     public static boolean conflict(ServerLevel level,PartitionBounds bounds,UUID chain) {
-        for(var list:INDEX.before(level,bounds.high(0)))for(var d:list)
-        if(!d.chain.id().equals(chain)&&bounds.conflicts(d.barrier.bounds))return true;
-        return false;
+        return INDEX.conflict(level, bounds, chain);
     }
     public static boolean create(ServerPlayer player,CastChain chain,PartitionBounds bounds) {
         return create(player,chain,bounds,new Vec3(bounds.minX()+.5,bounds.minY()+.5,bounds.minZ()+.5),new Vec3(bounds.maxX()+.5,bounds.maxY()+.5,bounds.maxZ()+.5));
@@ -107,14 +106,17 @@ public final class PartitionManager {
     private static void install(ServerLevel level,CastChain chain,SavedPartition saved) {
         UUID id=UUID.randomUUID();
         var barrier=new PartitionCollision.Barrier(id,saved.bounds(),List.of());
-        for(var entity:level.getAllEntities())if(PartitionCollision.straddles(saved.bounds(),PartitionCollision.groupBox(entity)))barrier.escaping.add(entity.getUUID());
+        for(var entity:level.getAllEntities())if(PartitionCollision.straddles(saved.bounds(),PartitionCollision.groupBox(entity)))barrier.addEscaping(entity.getUUID());
         // Prepare everything before swapping the old entry, then publish without invoking user code.
         remove(chain,false);
         chain.partition(saved);
-        var d=new Domain(id,chain,level,barrier,level.getGameTime());
+        var d=new Domain(id,chain,level,barrier);
         CHAINS.put(chain.id(),d);
+        tickDomains = null;
         INDEX.add(d);
         PartitionCollision.put(level,barrier);
+        barrier.takeEscapingChange();
+        PartitionSynchronizer.created(level, barrier);
         persistStaff(level.getServer(),chain);
     }
     public static void resume(CastChain chain,ServerPlayer player) {
@@ -155,8 +157,10 @@ public final class PartitionManager {
             chain.partitionOrigin(null);
         }
         if(old!=null) {
+            tickDomains = null;
             INDEX.remove(old);
             PartitionCollision.remove(old.level,old.id);
+            PartitionSynchronizer.removed(old.level, old.barrier);
             if(forget)persistStaff(old.level.getServer(),chain);
         }
         return old;
@@ -170,12 +174,11 @@ public final class PartitionManager {
         ExecutionScope.resourceTransition();
         HexJitRuntime.invalidate("partition changed");
         SharedFateManager.refresh(server);
-        sync(server);
-    }
-    private static void sync(MinecraftServer server) {
-        PartitionSynchronizer.sync(server, CHAINS.values());
+        PartitionSynchronizer.flush(server);
     }
     public static void register() {
+        PartitionCombat.register();
+        PartitionSynchronizer.register();
         NeoForge.EVENT_BUS.addListener(PartitionManager::joined);
         NeoForge.EVENT_BUS.addListener(PartitionManager::tick);
         NeoForge.EVENT_BUS.addListener(PartitionManager::stopped);
@@ -186,7 +189,8 @@ public final class PartitionManager {
     }
 
     private static void tick(ServerTickEvent.Post event) {
-        for (Domain domain : List.copyOf(CHAINS.values())) {
+        if (tickDomains == null) tickDomains = CHAINS.values().toArray(Domain[]::new);
+        for (Domain domain : tickDomains) {
             if (domain.level.getServer() != event.getServer()) continue;
             if (!domain.chain.live()) {
                 end(domain.chain);
@@ -197,17 +201,17 @@ public final class PartitionManager {
                 end(domain.chain);
                 continue;
             }
-            domain.barrier.escaping.removeIf(id -> {
-                var entity = domain.level.getEntity(id);
-                return entity == null || !PartitionCollision.straddles(domain.barrier.bounds, PartitionCollision.groupBox(entity));
-            });
+            domain.barrier.pruneEscaping(domain.level);
+            if (domain.barrier.takeEscapingChange()) PartitionSynchronizer.escapingChanged(domain.level, domain.barrier);
         }
-        sync(event.getServer());
+        PartitionSynchronizer.flush(event.getServer());
+        PartitionCombat.flush(event.getServer());
     }
 
     private static void stopped(ServerStoppedEvent event) {
         INDEX.clear(event.getServer());
-        CHAINS.values().removeIf(domain -> domain.level.getServer() == event.getServer());
+        if (CHAINS.values().removeIf(domain -> domain.level.getServer() == event.getServer())) tickDomains = null;
         PartitionSynchronizer.stopped(event.getServer());
+        PartitionCombat.stopped(event.getServer());
     }
 }

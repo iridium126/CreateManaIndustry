@@ -222,8 +222,16 @@ public final class CMIParticleCommand {
         float distance = blocked
                 ? Math.clamp((float) hit.getLocation().subtract(origin).dot(direction), 0, ManaBeamEmission.MAX_DISTANCE)
                 : ManaBeamEmission.MAX_DISTANCE;
-        CMIParticleEngine.INSTANCE.spawnManaBeam(level,
-                new ManaBeamEmission(origin, direction, distance, blocked ? hit.getDirection() : null));
+        var partition = com.iridium126.createmanaindustry.compat.trickster.partition.PartitionManager.firstHit(level, origin, end);
+        if (partition != null && partition.fraction() * ManaBeamEmission.MAX_DISTANCE <= distance + 1e-7) {
+            distance = (float)(partition.fraction() * ManaBeamEmission.MAX_DISTANCE);
+            com.iridium126.createmanaindustry.client.greattrick.PartitionClient.previewImpact(partition,
+                    distance / com.iridium126.createmanaindustry.content.allaystorm.StormRingGeometry.BEAM_SPEED);
+            CMIParticleEngine.INSTANCE.spawnManaBeam(level, new ManaBeamEmission(origin, direction, distance, partition.normal()));
+        } else {
+            CMIParticleEngine.INSTANCE.spawnManaBeam(level,
+                    new ManaBeamEmission(origin, direction, distance, blocked ? hit.getDirection() : null));
+        }
         ok(ctx, "Mana beam queued.");
         return Command.SINGLE_SUCCESS;
     }

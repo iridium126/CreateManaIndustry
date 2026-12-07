@@ -230,7 +230,7 @@ __device__ void restoreColumn(StormColumnMember& member,const StormColumn& colum
 }
 
 __device__ void columnContact(StormColumnBatch& batch,const StormColumn& column,const StormColumnMember& state,
-        StormTick tick,vec3 before,vec3 after,float now,float step,unsigned terrainState) {
+        StormTick tick,vec3 before,vec3 after,float now,float step,unsigned terrainState,const StormControl* partitions) {
     unsigned target=__float_as_uint(tick.targetAfter.w);
     if(target==0||state.touchdown<0.f||(terrainState&(StormCoverageUnknown|StormDiscontinuity|StormEmbedded))!=0u)return;
     if(atomicAdd(&batch.contact.target,0u)!=0u)return;
@@ -242,7 +242,9 @@ __device__ void columnContact(StormColumnBatch& batch,const StormColumn& column,
     if(!clipSphereRange(vec3(a.x,0.f,a.z),vec3(b.x,0.f,b.z),4.0001f,first,last)
         ||!clipSphereRange(before-vec3(tick.targetBefore),after-vec3(tick.targetAfter),contactRadius,first,last))return;
     float age=now+(first-1.f)*step;
-    if(age>=end||atomicCAS(&batch.contact.target,0u,target)!=0u)return;
+    auto point=blend(before,after,first);
+    if(age>=end||(tick.partitionCount!=0&&cmiPartitionBlocksContact(before,point,int(tick.partitionCount),partitions))
+            ||atomicCAS(&batch.contact.target,0u,target)!=0u)return;
     float seconds=tick.seconds+(first-1.f)*step;
-    batch.contact.pointTime=blend(before,after,first).row(seconds<0.f?seconds+104857.6f:seconds);
+    batch.contact.pointTime=point.row(seconds<0.f?seconds+104857.6f:seconds);
 }

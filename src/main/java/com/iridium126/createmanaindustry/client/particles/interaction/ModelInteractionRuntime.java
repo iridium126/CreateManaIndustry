@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime;
+import com.iridium126.createmanaindustry.compat.trickster.partition.PartitionManager;
 import com.iridium126.createmanaindustry.infrastructure.config.ClientConfig;
 import com.iridium126.createmanaindustry.mixin.vanilla.MinecraftInvoker;
 
@@ -184,6 +185,8 @@ public final class ModelInteractionRuntime {
                 : current.getLocation().distanceToSqr(eye);
         if ((double) t * (double) t >= currentDistSq)
             return; // a nearer vanilla result (real entity or wall) keeps winning
+        if (lastMemberCenter != null && partitionBlocksPick(mc.level, eye, hitPos))
+            return;
         this.vanillaPickResult = current;
         Allay proxy = this.proxyFor(mc.level);
         proxy.setPos(hitPos.x, hitPos.y, hitPos.z);
@@ -308,9 +311,11 @@ public final class ModelInteractionRuntime {
     private boolean syntheticAttack(Minecraft mc, LocalPlayer player, int idx, Vec3 hitPos, int memberIdx,int token,float hpSnapshot) {
         if (memberIdx >= 0 && AllayStormRuntime.INSTANCE.active()) {
             // Two-argument swing is local prediction; no vanilla swing packet may reset server cooldown.
-            com.iridium126.createmanaindustry.client.allaystorm.StormFeedback.INSTANCE.reportHit(memberIdx, hitPos);
+            if (lastMemberCenter == null) return false;
+            com.iridium126.createmanaindustry.client.allaystorm.StormFeedback.INSTANCE.reportHit(memberIdx, hitPos, lastMemberCenter);
             player.swing(InteractionHand.MAIN_HAND, false);
-            player.resetAttackStrengthTicker();
+            if (!partitionBlocksPick(mc.level, player.getEyePosition(), hitPos))
+                player.resetAttackStrengthTicker();
             return true;
         }
         Allay target = proxyFor(mc.level);
@@ -611,8 +616,17 @@ public final class ModelInteractionRuntime {
      */
     private int hitToken;
     public int hitToken() { return this.hitToken; }
-    public void onHitReadback(int key, int hpBits, int memberIdx, int token, ParticleHitRay ray, long generation) {
+    private Vec3 lastMemberCenter;
+
+    private boolean partitionBlocksPick(ClientLevel level, Vec3 eye, Vec3 hit) {
+        return PartitionManager.firstHit(level, eye, hit) != null
+                || PartitionManager.firstHit(level, eye, lastMemberCenter) != null;
+    }
+
+    public void onHitReadback(int key, int hpBits, int memberIdx, int token, Vec3 memberCenter,
+            ParticleHitRay ray, long generation) {
         lastHitRay=ray;lastHitGeneration=generation;
+        lastMemberCenter = memberCenter;
         this.hitToken = token;
         this.hitKeySnapshot = key;
         this.crosshairHitKey = key;
@@ -623,6 +637,7 @@ public final class ModelInteractionRuntime {
     /** Full hit-snapshot drop (pool reset): keys + HP + member identity. */
     public void dropHitSnapshots() {
         lastHitRay=null;lastHitGeneration=-1;
+        lastMemberCenter = null;
         this.hitToken=0;
         this.hitKeySnapshot = ParticleBuffers.HIT_MISS;
         this.crosshairHitKey = ParticleBuffers.HIT_MISS;
