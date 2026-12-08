@@ -12,29 +12,31 @@ import net.neoforged.neoforgespi.locating.IncompatibleFileReporting;
 import net.neoforged.neoforgespi.locating.ModFileDiscoveryAttributes;
 import net.neoforged.neoforgespi.locating.ModFileLoadingException;
 
-/** Exposes the embedded mod from the distribution's separate service layer. */
+/** Exposes CMI and its optional Braid module from the bootstrap service layer. */
 public final class CMIModLocator implements IModFileCandidateLocator {
-    private static final String MOD_RESOURCE = "/META-INF/jars/createmanaindustry.jar";
-
     @Override
-    @SuppressWarnings("resource") // FML keeps the nested filesystem open for the mod's lifetime.
     public void findCandidates(ILaunchContext context, IDiscoveryPipeline pipeline) {
-        var resource = CMIModLocator.class.getResource(MOD_RESOURCE);
-        // Gradle/IDE runs use a bootstrap-only jar and load main from its source set.
-        if (resource == null) {
-            return;
+        addEmbedded("/META-INF/jars/createmanaindustry.jar", pipeline, false);
+        if (TricksterJarPatchService.needsBraid()) {
+            addEmbedded(TricksterJarPatchService.BRAID_RESOURCE, pipeline, true);
         }
+    }
+
+    @SuppressWarnings("resource") // FML keeps the nested filesystem open for the mod's lifetime.
+    private static void addEmbedded(String name, IDiscoveryPipeline pipeline, boolean required) {
         try {
+            var resource = CMIModLocator.class.getResource(name);
+            // Development loads CMI from its source set and only embeds Braid.
+            if (resource == null && !required) return;
+            if (resource == null) throw new IllegalStateException("Missing resource " + name);
             var nestedPath = Path.of(resource.toURI());
             var uri = new URI("jij:" + nestedPath.toAbsolutePath().toUri().getRawSchemeSpecificPart()).normalize();
             var fileSystem = FileSystems.newFileSystem(uri, Map.of("packagePath", nestedPath));
             var loaded = pipeline.addJarContent(JarContents.of(fileSystem.getPath("/")),
                     ModFileDiscoveryAttributes.DEFAULT, IncompatibleFileReporting.ERROR);
-            if (loaded.isEmpty()) {
-                throw new IllegalStateException("Embedded Create Mana Industry mod was not discovered");
-            }
+            if (loaded.isEmpty()) throw new IllegalStateException("Embedded mod was not discovered");
         } catch (Exception e) {
-            var failure = new ModFileLoadingException("Failed to load embedded Create Mana Industry mod");
+            var failure = new ModFileLoadingException("Failed to load embedded mod " + name);
             failure.initCause(e);
             throw failure;
         }

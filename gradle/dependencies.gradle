@@ -24,7 +24,9 @@ ext.cmiCoordinates = [
         geckolib: "software.bernie.geckolib:geckolib-neoforge-${minecraft_version}:${geckolib_version}",
         accessories: "io.wispforest:accessories-neoforge:${accessories_version}",
         forgifiedFabricApi: "org.sinytra.forgified-fabric-api:forgified-fabric-api:${forgified_fabric_api_version}",
-        owo: "codeberg.master_bw3.trickster:owo-lib-neoforge:${owo_version}@jar",
+        owo: "curse.maven:owo-lib-532610:${owo_neoforge_file_id}",
+        braidUpstream: "maven.modrinth:ccKDOlHs:${owo_braid_version_id}",
+        feyflower: "maven.modrinth:feyflower:${feyflower_version_id}",
         modlauncher: "cpw.mods:modlauncher:${modlauncher_version}",
         connector: "org.sinytra:connector:${connector_version}",
         fabricApi: "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}",
@@ -45,7 +47,6 @@ ext.cmiCoordinates = [
         lithostitched: "curse.maven:lithostitched-936015:${lithostitched_file_id}",
         trickster: "curse.maven:trickster-${trickster_project_id}:${trickster_file_id}",
         cicada: "curse.maven:cicada-989574:${cicada_file_id}",
-        lavender: "curse.maven:lavender-api-962916:${lavender_file_id}",
         cardinalComponents: "curse.maven:cardinal-components-api-318449:${cardinal_components_file_id}"
 ].plus(cmiHexalCoordinates).asImmutable()
 
@@ -108,6 +109,7 @@ dependencies {
     }
     // GLSL transformer is supplied by Iris at runtime; never bundle it.
     compileOnly(coordinates.owo) { transitive = false }
+    compileOnly(coordinates.fabricLoader) { transitive = false }
 
     compileOnly coordinates.hexcasting
     compileOnly coordinates.hexal
@@ -122,23 +124,33 @@ dependencies {
      'curios', 'geckolib', 'strutYourStuff', 'accessories', 'lithostitched'].each { key ->
         declare('localRuntime', key)
     }
-    localRuntime(coordinates.owo) { transitive = false }
-    ['cicada', 'lavender', 'cardinalComponents'].each { key -> runtimeOnly coordinates[key] }
-    tricksterLocalRuntime coordinates.trickster
+    // Keep these originals in mods so the same early locator handles dev and installed runs.
+    ['trickster', 'feyflower', 'owo'].each { key -> tricksterLocalRuntime coordinates[key] }
+    ['cicada', 'cardinalComponents'].each { key -> runtimeOnly coordinates[key] }
+    braidOwo coordinates.owo
+    braidConnector (coordinates.connector + ':full')
+    braidCompatCompileOnly(coordinates.accessories) { transitive = false }
+    if (remapped.useCache) {
+        braidNamed files(remapped.artifacts.braid)
+    } else {
+        braidNamed project(path: ':loom-remap', configuration: 'namedBraid')
+    }
 
     // Connector and the bootstrap service must be visible before mod discovery.
     additionalRuntimeClasspath coordinates.connector
     additionalRuntimeClasspath files(tasks.named('bootstrapJar'))
     if (remapped.useCache) {
-        compileOnly files(remapped.artifacts.values())
+        compileOnly files(remapped.artifacts.trickster, remapped.artifacts.fabricApi, remapped.artifacts.feyflower)
     } else {
         compileOnly project(path: ':loom-remap', configuration: 'namedFabricApi')
         compileOnly project(path: ':loom-remap', configuration: 'namedTrickster')
+        compileOnly project(path: ':loom-remap', configuration: 'namedFeyflower')
     }
 
     testImplementation platform(coordinates.junit)
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testImplementation sourceSets.bootstrap.output
+    testRuntimeOnly files(tasks.named('bootstrapJar'))
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     testRuntimeOnly coordinates.modlauncher
     testRuntimeOnly coordinates.glslTransformer

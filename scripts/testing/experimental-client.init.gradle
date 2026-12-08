@@ -24,7 +24,7 @@ gradle.projectsEvaluated {
         throw new GradleException('A diagnostic shader pack requires -PexperimentDiagnostics, Iris, and a readable pack')
     def packFile = shaderPack == null ? null : p.file(shaderPack)
     if (packFile != null) p.neoForge.runs.client.systemProperty('cmi.testDiagnosticShaderPack', 'true')
-    p.tasks.named('copyTricksterToRunMods', Copy).configure { into(new File(runDir, 'mods')) }
+    p.tasks.named('copyTricksterToRunMods').configure { into(new File(runDir, 'mods')) }
     def prepare = p.tasks.register('prepareExperimentalClient') {
         dependsOn(p.tasks.named('copyTricksterToRunMods'))
         doLast {

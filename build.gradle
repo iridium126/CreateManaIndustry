@@ -21,7 +21,6 @@ sourceSets.main.resources {
 }
 
 apply from: file('gradle/repositories.gradle')
-apply from: file('gradle/packaging.gradle')
 apply from: file('gradle/gpu-resources.gradle')
 apply from: file('gradle/particle-native.gradle')
 apply from: file('gradle/sable-lift-native.gradle')
@@ -60,12 +59,42 @@ neoForge {
     }
 }
 
+apply from: file('gradle/braid-compat.gradle')
+apply from: file('gradle/packaging.gradle')
 apply from: file('gradle/dependencies.gradle')
 
-// Trickster's original jar is installed as a mod, not a duplicate launch-classpath entry.
-def copyTricksterToRunMods = tasks.register('copyTricksterToRunMods', Copy) {
-    from(configurations.tricksterLocalRuntime)
-    into(layout.projectDirectory.dir('run/mods'))
+// Keep released mods in the same discovery path as a player's install. The
+// early patch owns in-place edits, so a later Gradle launch must preserve them.
+abstract class InstallTricksterRuntime extends DefaultTask {
+    @InputFiles @PathSensitive(PathSensitivity.NAME_ONLY) abstract ConfigurableFileCollection getReleases()
+    @Internal abstract DirectoryProperty getModsDirectory()
+    @Input abstract Property<Boolean> getIncludeTrickster()
+
+    void into(File directory) {
+        modsDirectory.set(directory)
+    }
+
+    @TaskAction void install() {
+        def directory = modsDirectory.get().asFile.toPath()
+        java.nio.file.Files.createDirectories(directory)
+        releases.files.each { artifact ->
+            boolean wanted = includeTrickster.get() || artifact.name.startsWith('owo-lib-')
+            def target = directory.resolve(artifact.name)
+            def parked = directory.resolve(artifact.name + '.cmi-dev-disabled')
+            if (wanted && !java.nio.file.Files.exists(target)) {
+                if (java.nio.file.Files.exists(parked)) java.nio.file.Files.move(parked, target)
+                else java.nio.file.Files.copy(artifact.toPath(), target)
+            } else if (!wanted && java.nio.file.Files.isRegularFile(target) && !java.nio.file.Files.exists(parked)) {
+                java.nio.file.Files.move(target, parked)
+            }
+        }
+    }
+}
+
+def copyTricksterToRunMods = tasks.register('copyTricksterToRunMods', InstallTricksterRuntime) {
+    releases.from(configurations.tricksterLocalRuntime)
+    modsDirectory.set(layout.projectDirectory.dir('run/mods'))
+    includeTrickster.convention(true)
 }
 tasks.matching { it.name in ['runClient', 'runServer', 'runGameTestServer', 'runData'] }.configureEach {
     // ModDev writes the bootstrap classpath to a text file; retain its producer explicitly.

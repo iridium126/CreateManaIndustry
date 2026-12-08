@@ -1,0 +1,21 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "MIT"
+
+[[mods]]
+modId = "cmi_braid_compat"
+version = "0.13.0-alpha.15.1"
+displayName = "CMI Braid Compatibility"
+description = "Braid UI support for Trickster and Feyflower with NeoForge owo."
+
+[[mixins]]
+config = "cmi_braid_compat.mixins.json"
+
+[[accessTransformers]]
+file = "META-INF/cmi_braid_compat.at.cfg"
+
+[[dependencies.cmi_braid_compat]]
+modId = "owo"
+type = "required"
+ordering = "AFTER"
+side = "BOTH"

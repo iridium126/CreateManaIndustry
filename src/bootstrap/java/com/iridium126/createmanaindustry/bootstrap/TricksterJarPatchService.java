@@ -1,78 +1,49 @@
 package com.iridium126.createmanaindustry.bootstrap;
 
+import com.electronwill.nightconfig.core.Config;
+import com.electronwill.nightconfig.toml.TomlParser;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import cpw.mods.modlauncher.api.IEnvironment;
 import cpw.mods.modlauncher.api.ITransformationService;
 import cpw.mods.modlauncher.api.ITransformer;
-import org.objectweb.asm.ClassReader;
-import org.objectweb.asm.ClassWriter;
-import org.objectweb.asm.Opcodes;
-import org.objectweb.asm.commons.ClassRemapper;
-import org.objectweb.asm.commons.Remapper;
-import org.objectweb.asm.tree.ClassNode;
-import org.objectweb.asm.tree.AnnotationNode;
-import org.objectweb.asm.tree.MethodNode;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.FileTime;
+import java.nio.file.StandardOpenOption;
+import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.Enumeration;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
+import java.util.zip.ZipException;
 
-/**
- * Adapts Trickster's keybinding handlers to NeoForge before Connector scans them.
- */
+/** Adapts original Fabric jars before Connector reads their metadata or runs Adapter. */
 public final class TricksterJarPatchService implements ITransformationService {
-    private static final String LOG_PREFIX = "[CMI/bootstrap] ";
-    private static final String CONNECTOR_SERVICE = "connector_loader";
-    private static final String TRICKSTER_ID = "trickster";
-    private static final String EXPECTED_MIXIN_CLASS_SHA256 =
-            "47a8849c8056c8f7776d3aa83cd359247ebf1b640a2994dd8f230c8ab6af7769";
-    private static final String TEMPLATE_CLASS =
-            "com/iridium126/createmanaindustry/bootstrap/TricksterKeyBindingPatch";
-    private static final String MIXIN_CLASS =
-            "dev/enjarai/trickster/mixin/client/key/KeyBindingMixin";
-    private static final String MIXIN_ENTRY = MIXIN_CLASS + ".class";
-    private static final String WORLD_MIXIN_ENTRY =
-            "dev/enjarai/trickster/mixin/chunk_pinning/ServerWorldMixin.class";
-    private static final String EXPECTED_WORLD_MIXIN_SHA256 =
-            "2ba126372f77660835ad7d363098c7ec01accb44eb9b536d9589d7d97a3e27c7";
-    private static final String WORLD_PIN_TARGET = "method_39998(Lnet/minecraft/class_1923;)Z";
-    private static final String PATCH_MARKER_ENTRY = "META-INF/cmi/trickster-keybinding-patch.txt";
-    // Existing installations carry this marker verbatim. The original class hashes
-    // and the patched method signatures determine whether the patch applies.
-    private static final byte[] PATCH_MARKER = (
-            "patch=cmi-trickster-keybinding-beta56-v4\n"
-                    + "tricksterVersion=2.0.0-beta.56\n"
-                    + "sourceClassSha256=" + EXPECTED_MIXIN_CLASS_SHA256 + "\n"
-                    + "handlers=native-neoforge-keymapping-lookup\n"
-                    + "worldPinTarget=" + WORLD_PIN_TARGET + "\n"
-    ).getBytes(StandardCharsets.UTF_8);
-    private static final String APPLY_KEYBIND_CONTEXT_DESCRIPTOR =
-            "(Ljava/util/Map;Ljava/lang/Object;"
-                    + "Lcom/llamalad7/mixinextras/injector/wrapoperation/Operation;)Ljava/lang/Object;";
-    private static final String SKIP_ADDING_CONTEXTUAL_KEYS_DESCRIPTOR =
-            "(Ljava/util/Map;Ljava/lang/Object;Ljava/lang/Object;"
-                    + "Lcom/llamalad7/mixinextras/injector/wrapoperation/Operation;)Ljava/lang/Object;";
-    private static final List<MethodSignature> KEYBINDING_HANDLERS = List.of(
-            new MethodSignature("applyKeybindContext", APPLY_KEYBIND_CONTEXT_DESCRIPTOR, 3),
-            new MethodSignature("applyKeybindContext2", APPLY_KEYBIND_CONTEXT_DESCRIPTOR, 3),
-            new MethodSignature("skipAddingContextualKeys", SKIP_ADDING_CONTEXTUAL_KEYS_DESCRIPTOR, 4)
-    );
+    static final String BRAID_RESOURCE = "/META-INF/jars/cmi_braid_compat.jar";
+    static final String MARKER = "META-INF/cmi/owo-bridge.json";
+    static final String LEGACY_MARKER = "META-INF/cmi/trickster-keybinding-patch.txt";
+    private static final int REVISION = 1;
+    private static final int DETAIL_LIMIT = 20;
+    private static volatile boolean braidRequired;
+
     @Override
     public String name() {
         return "cmi_trickster_patch";
@@ -80,18 +51,17 @@ public final class TricksterJarPatchService implements ITransformationService {
 
     @Override
     public void initialize(IEnvironment environment) {
-        // The filesystem patch must run from onLoad, before Connector begins scanning mods.
     }
 
     @Override
     public void onLoad(IEnvironment environment, Set<String> otherServices) {
-        if (!otherServices.contains(CONNECTOR_SERVICE)) {
-            return;
+        if (!otherServices.contains("connector_loader")) return;
+        var gameDir = environment.getProperty(IEnvironment.Keys.GAMEDIR.get()).orElse(Path.of("."));
+        try {
+            braidRequired = patchMods(gameDir.resolve("mods"));
+        } catch (IOException | RuntimeException exception) {
+            warn("Compatibility check failed in " + gameDir, exception);
         }
-
-        Path gameDirectory = environment.getProperty(IEnvironment.Keys.GAMEDIR.get())
-                .orElse(Path.of(".").toAbsolutePath().normalize());
-        patchInstalledTrickster(gameDirectory.resolve("mods"));
     }
 
     @Override
@@ -99,584 +69,280 @@ public final class TricksterJarPatchService implements ITransformationService {
         return List.of();
     }
 
-    private static void patchInstalledTrickster(Path modsDirectory) {
-        if (!Files.isDirectory(modsDirectory)) {
-            log("INFO", "Connector is present, but no mods directory was found at " + modsDirectory + ".");
-            return;
-        }
+    static boolean needsBraid() {
+        return braidRequired;
+    }
 
-        List<InstalledJar> tricksterJars = findTricksterJars(modsDirectory);
-        if (tricksterJars.isEmpty()) {
-            return;
-        }
-        if (tricksterJars.size() != 1) {
-            log("WARNING", "Found " + tricksterJars.size()
-                    + " Trickster jars; skipping the automatic patch to avoid changing an ambiguous installation.");
-            return;
-        }
-
-        InstalledJar trickster = tricksterJars.getFirst();
-        try {
-            if (trickster.patchMarker() != null) {
-                if (MessageDigest.isEqual(PATCH_MARKER, trickster.patchMarker())
-                        && hasPatchedTricksterMixins(trickster.path())) {
-                    log("INFO", "Trickster " + trickster.version() + " was already patched.");
-                } else {
-                    log("WARNING", "A patch marker or modified KeyBindingMixin was found in " + trickster.path()
-                            + ", but it does not match this patch. The jar was left unchanged.");
+    static boolean patchMods(Path directory) throws IOException {
+        if (!Files.isDirectory(directory)) return false;
+        try (var channel = FileChannel.open(directory.resolve(".patch.lock"),
+                StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             var lock = channel.lock()) {
+            Map<String, List<ModJar>> candidates = new HashMap<>();
+            try (var paths = Files.list(directory)) {
+                for (Path path : paths.filter(Files::isRegularFile)
+                        .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar")).toList()) {
+                    ModJar mod = identify(path);
+                    if (mod != null) candidates.computeIfAbsent(mod.id(), ignored -> new ArrayList<>()).add(mod);
                 }
-                return;
             }
-
-            String actualClassSha256 = mixinClassSha256(trickster.path());
-            if (!EXPECTED_MIXIN_CLASS_SHA256.equals(actualClassSha256)) {
-                log("WARNING", "Trickster " + trickster.version()
-                        + " has an unrecognized KeyBindingMixin.class."
-                        + " Expected SHA-256 " + EXPECTED_MIXIN_CLASS_SHA256 + ", found " + actualClassSha256
-                        + ". The jar was left unchanged.");
-                return;
+            if (!candidates.containsKey("trickster") && !candidates.containsKey("feyflower")) return false;
+            ModJar trickster = single(candidates, "trickster");
+            ModJar feyflower = single(candidates, "feyflower");
+            // A patched jar requires the embedded Braid module, so Braid stays required even
+            // when the other upstream jar can no longer be patched.
+            boolean patched = (trickster != null && trickster.patched()) || (feyflower != null && feyflower.patched());
+            if (trickster == null || feyflower == null) return patched;
+            ModJar owo = single(candidates, "owo");
+            if (owo == null) return patched;
+            if (!owo.nativeMod()) {
+                warn("Install a single NeoForge owo provider: " + owo.path(), null);
+                return patched;
             }
-
-            patchJar(trickster.path());
-        } catch (Exception exception) {
-            log("WARNING", "Could not patch Trickster at " + trickster.path()
-                    + ". Automatic patching did not complete; check for a .backup file before retrying.", exception);
-        }
-    }
-
-    private static List<InstalledJar> findTricksterJars(Path modsDirectory) {
-        List<InstalledJar> result = new ArrayList<>();
-        try (DirectoryStream<Path> entries = Files.newDirectoryStream(modsDirectory)) {
-            for (Path path : entries) {
-                if (!Files.isRegularFile(path)
-                        || !path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar")) {
-                    continue;
+            if (candidates.containsKey("cmi_braid_compat")) {
+                warn("Braid is already installed separately: " + candidates.get("cmi_braid_compat"), null);
+                return false;
+            }
+            var braid = TricksterJarPatchService.class.getResourceAsStream(BRAID_RESOURCE);
+            if (braid == null) {
+                warn("CMI is missing " + BRAID_RESOURCE, null);
+                return patched;
+            }
+            try (braid) {
+                var links = OwoLinks.load(owo.path(), braid);
+                boolean tricksterReady = patchIndependently(trickster, links);
+                boolean feyflowerReady = patchIndependently(feyflower, links);
+                if (!links.unresolved().isEmpty()) {
+                    warn("Unresolved links against the installed owo: " + summarize(links.unresolved()), null);
                 }
-                inspectTricksterJar(path, result);
+                return patched || tricksterReady || feyflowerReady;
             }
-        } catch (IOException exception) {
-            log("WARNING", "Could not scan " + modsDirectory + " for Trickster jars.", exception);
-        }
-        return result;
-    }
-
-    private static void inspectTricksterJar(Path path, List<InstalledJar> result) {
-        try (JarFile jar = new JarFile(path.toFile(), false)) {
-            JarEntry metadataEntry = jar.getJarEntry("fabric.mod.json");
-            if (metadataEntry == null) {
-                return;
-            }
-
-            byte[] metadata = readBounded(jar, metadataEntry, 1_048_576);
-            String id = topLevelJsonString(metadata, "id");
-            if (!TRICKSTER_ID.equals(id)) {
-                return;
-            }
-
-            String version = topLevelJsonString(metadata, "version");
-            JarEntry markerEntry = jar.getJarEntry(PATCH_MARKER_ENTRY);
-            byte[] marker = markerEntry == null ? null : readBounded(jar, markerEntry, 4096);
-            result.add(new InstalledJar(path, version, marker));
-        } catch (IOException ignored) {
-            // Ignore unrelated or malformed jars; Connector/FML will report those itself.
         }
     }
 
-    private static String topLevelJsonString(byte[] jsonBytes, String wantedKey) {
-        try {
-            return new JsonObjectFieldReader(new String(jsonBytes, StandardCharsets.UTF_8))
-                    .readStringField(wantedKey);
-        } catch (IllegalArgumentException exception) {
-            return null;
-        }
+    private static ModJar single(Map<String, List<ModJar>> candidates, String id) {
+        var matches = candidates.getOrDefault(id, List.of());
+        if (matches.size() == 1) return matches.getFirst();
+        warn("Expected one " + id + " in mods, found " + matches.stream().map(ModJar::path).toList(), null);
+        return null;
     }
 
-    private static void patchJar(Path jarPath) throws IOException {
-        Path backupPath = jarPath.resolveSibling(jarPath.getFileName() + ".backup");
-        FileTime originalModifiedTime = Files.getLastModifiedTime(jarPath);
-        Path temporaryPath = Files.createTempFile(
-                jarPath.getParent(), jarPath.getFileName().toString() + ".", ".cmi-patching-tmp");
-
-        boolean replacedOriginal = false;
-        try {
-            try (JarFile input = new JarFile(jarPath.toFile(), false);
-                 JarOutputStream output = new JarOutputStream(Files.newOutputStream(temporaryPath))) {
-                Enumeration<JarEntry> entries = input.entries();
-                boolean foundMixin = false;
-                boolean foundWorldMixin = false;
-                while (entries.hasMoreElements()) {
-                    JarEntry entry = entries.nextElement();
-                    String name = entry.getName();
-                    if (isSignatureFile(name) || PATCH_MARKER_ENTRY.equals(name)) {
-                        continue;
-                    }
-
-                    byte[] content;
-                    if (MIXIN_ENTRY.equals(name)) {
-                        if (foundMixin) {
-                            throw new IOException("The jar contains duplicate " + MIXIN_ENTRY + " entries");
+    private static ModJar identify(Path path) throws IOException {
+        try (var jar = new JarFile(path.toFile(), false)) {
+            boolean patched = jar.getJarEntry(MARKER) != null;
+            var toml = jar.getJarEntry("META-INF/neoforge.mods.toml");
+            if (toml != null) {
+                try (var reader = new InputStreamReader(jar.getInputStream(toml), StandardCharsets.UTF_8)) {
+                    List<Config> mods = new TomlParser().parse(reader).getOrElse("mods", List.of());
+                    for (Config mod : mods) {
+                        String id = mod.get("modId");
+                        if ("owo".equals(id) || "cmi_braid_compat".equals(id)) {
+                            return new ModJar(path, id, mod.get("version"), true, patched);
                         }
-                        foundMixin = true;
-                        content = patchMixinClass(readBounded(input, entry, 4 * 1024 * 1024));
-                    } else if (WORLD_MIXIN_ENTRY.equals(name)) {
-                        if (foundWorldMixin) {
-                            throw new IOException("Duplicate " + WORLD_MIXIN_ENTRY);
-                        }
-                        foundWorldMixin = true;
-                        content = patchWorldMixin(readBounded(input, entry, 4 * 1024 * 1024));
-                    } else {
-                        content = readBounded(input, entry, Integer.MAX_VALUE);
-                    }
-
-                    JarEntry outputEntry = new JarEntry(name);
-                    if (entry.getTime() >= 0) {
-                        outputEntry.setTime(entry.getTime());
-                    }
-                    if (entry.getComment() != null) {
-                        outputEntry.setComment(entry.getComment());
-                    }
-                    output.putNextEntry(outputEntry);
-                    if (content.length != 0) {
-                        output.write(content);
-                    }
-                    output.closeEntry();
-                }
-
-                if (!foundMixin || !foundWorldMixin) {
-                    throw new IOException("The jar is missing a required Trickster mixin");
-                }
-
-                JarEntry marker = new JarEntry(PATCH_MARKER_ENTRY);
-                marker.setTime(originalModifiedTime.toMillis());
-                output.putNextEntry(marker);
-                output.write(PATCH_MARKER);
-                output.closeEntry();
-            }
-
-            Files.setLastModifiedTime(temporaryPath, originalModifiedTime);
-            verifyPatchedJar(temporaryPath);
-            createOrVerifyBackup(jarPath, backupPath);
-            moveReplacing(temporaryPath, jarPath);
-            replacedOriginal = true;
-            verifyPatchedJar(jarPath);
-            log("INFO", "Patched Trickster before Connector scanned it."
-                    + " The original jar is backed up as " + backupPath.getFileName() + ".");
-        } catch (IOException exception) {
-            if (replacedOriginal) {
-                try {
-                    Files.copy(backupPath, jarPath, StandardCopyOption.REPLACE_EXISTING);
-                } catch (IOException rollbackException) {
-                    exception.addSuppressed(rollbackException);
-                }
-            }
-            throw exception;
-        } finally {
-            Files.deleteIfExists(temporaryPath);
-        }
-    }
-
-    private static byte[] patchMixinClass(byte[] originalClass) throws IOException {
-        String classSha256 = sha256(originalClass);
-        if (!EXPECTED_MIXIN_CLASS_SHA256.equals(classSha256)) {
-            throw new IOException("Unsupported " + MIXIN_ENTRY + " SHA-256: " + classSha256);
-        }
-
-        ClassReader reader = new ClassReader(originalClass);
-        ClassNode classNode = new ClassNode(Opcodes.ASM9);
-        reader.accept(classNode, 0);
-        if (!MIXIN_CLASS.equals(classNode.name)) {
-            throw new IOException("Unexpected class name in " + MIXIN_ENTRY + ": " + classNode.name);
-        }
-
-        ClassNode template = readPatchTemplate();
-        for (MethodSignature signature : KEYBINDING_HANDLERS) {
-            List<MethodNode> matches = classNode.methods.stream()
-                    .filter(method -> method.name.equals(signature.name()) && method.desc.equals(signature.descriptor()))
-                    .toList();
-            if (matches.size() != 1
-                    || (matches.getFirst().access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC))
-                    != (Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC)
-                    || matches.getFirst().parameters == null
-                    || matches.getFirst().parameters.size() != signature.parameterCount()) {
-                throw new IOException("Unexpected " + signature.name() + " method in " + MIXIN_ENTRY);
-            }
-            MethodNode replacement = template.methods.stream()
-                    .filter(method -> method.name.equals(signature.name())).findFirst()
-                    .orElseThrow(() -> new IOException("Patch template is missing " + signature.name()));
-            classNode.methods.set(classNode.methods.indexOf(matches.getFirst()), replacement);
-        }
-
-        ClassWriter writer = new ClassWriter(reader, 0);
-        classNode.accept(writer);
-        byte[] patchedClass = writer.toByteArray();
-        verifyPatchedMixinClass(patchedClass);
-        return patchedClass;
-    }
-
-    private static ClassNode readPatchTemplate() throws IOException {
-        ClassNode template = new ClassNode(Opcodes.ASM9);
-        try (InputStream input = TricksterJarPatchService.class.getResourceAsStream("/" + TEMPLATE_CLASS + ".class")) {
-            if (input == null) {
-                throw new IOException("Missing keybinding patch template");
-            }
-            // The source jar is intermediary mapped. Connector subsequently maps
-            // these descriptors and setDown calls along with Trickster's helper.
-            new ClassReader(input).accept(new ClassRemapper(template, new Remapper() {
-                @Override
-                public String map(String name) {
-                    return switch (name) {
-                        case TEMPLATE_CLASS -> MIXIN_CLASS;
-                        case "net/minecraft/client/KeyMapping" -> "net/minecraft/class_304";
-                        case "com/mojang/blaze3d/platform/InputConstants$Key" -> "net/minecraft/class_3675$class_306";
-                        default -> name;
-                    };
-                }
-
-                @Override
-                public String mapMethodName(String owner, String name, String descriptor) {
-                    return owner.equals("net/minecraft/client/KeyMapping") && name.equals("setDown")
-                            && descriptor.equals("(Z)V") ? "method_23481" : name;
-                }
-            }), 0);
-        }
-        return template;
-    }
-
-    private static byte[] patchWorldMixin(byte[] originalClass) throws IOException {
-        if (!EXPECTED_WORLD_MIXIN_SHA256.equals(sha256(originalClass))) {
-            throw new IOException("Unsupported " + WORLD_MIXIN_ENTRY + " SHA-256");
-        }
-        ClassReader reader = new ClassReader(originalClass);
-        ClassNode node = new ClassNode(Opcodes.ASM9);
-        reader.accept(node, 0);
-        AnnotationNode inject = worldPinInjection(node);
-        int methodIndex = inject.values.indexOf("method");
-        if (methodIndex < 0 || !List.of("method_39998").equals(inject.values.get(methodIndex + 1))) {
-            throw new IOException("Unexpected worldPinTick target");
-        }
-        // NeoForge adds a BlockPos overload with the same mapped name. A bare
-        // name selects both overloads and gives the ChunkPos handler a bad ABI.
-        inject.values.set(methodIndex + 1, new ArrayList<>(List.of(WORLD_PIN_TARGET)));
-        ClassWriter writer = new ClassWriter(reader, 0);
-        node.accept(writer);
-        return writer.toByteArray();
-    }
-
-    private static AnnotationNode worldPinInjection(ClassNode node) throws IOException {
-        for (MethodNode method : node.methods) {
-            if (method.name.equals("worldPinTick") && method.visibleAnnotations != null) {
-                for (AnnotationNode annotation : method.visibleAnnotations) {
-                    if (annotation.desc.equals("Lorg/spongepowered/asm/mixin/injection/Inject;")) {
-                        return annotation;
                     }
                 }
             }
+            byte[] fabric = entry(jar, "fabric.mod.json");
+            if (fabric != null) {
+                var json = json(fabric);
+                String id = json.get("id").getAsString();
+                if (Set.of("trickster", "feyflower", "owo", "owo-sentinel").contains(id)) {
+                    return new ModJar(path, id.equals("owo-sentinel") ? "owo" : id,
+                            json.get("version").getAsString(), false, patched);
+                }
+            }
+        } catch (ZipException | RuntimeException exception) {
+            // FML reports malformed candidates during discovery.
         }
-        throw new IOException("Missing worldPinTick injection");
+        return null;
     }
 
-    private static void verifyPatchedJar(Path jarPath) throws IOException {
-        try (JarFile jar = new JarFile(jarPath.toFile(), false)) {
-            JarEntry metadata = jar.getJarEntry("fabric.mod.json");
-            if (metadata == null
-                    || !TRICKSTER_ID.equals(topLevelJsonString(readBounded(jar, metadata, 1_048_576), "id"))) {
-                throw new IOException("Patched jar metadata did not verify");
-            }
-
-            JarEntry marker = jar.getJarEntry(PATCH_MARKER_ENTRY);
-            if (marker == null || !MessageDigest.isEqual(PATCH_MARKER, readBounded(jar, marker, 4096))) {
-                throw new IOException("Patched jar marker did not verify");
-            }
-
-            JarEntry mixin = jar.getJarEntry(MIXIN_ENTRY);
-            if (mixin == null) {
-                throw new IOException("Patched jar is missing " + MIXIN_ENTRY);
-            }
-            verifyPatchedMixinClass(readBounded(jar, mixin, 4 * 1024 * 1024));
-            JarEntry worldMixin = jar.getJarEntry(WORLD_MIXIN_ENTRY);
-            if (worldMixin == null) {
-                throw new IOException("Missing " + WORLD_MIXIN_ENTRY);
-            }
-            ClassNode world = new ClassNode(Opcodes.ASM9);
-            new ClassReader(readBounded(jar, worldMixin, 4 * 1024 * 1024)).accept(world, 0);
-            AnnotationNode inject = worldPinInjection(world);
-            int methodIndex = inject.values.indexOf("method");
-            if (methodIndex < 0 || !List.of(WORLD_PIN_TARGET).equals(inject.values.get(methodIndex + 1))) {
-                throw new IOException("Patched worldPinTick target did not verify");
-            }
-        }
-    }
-
-    private static boolean hasPatchedTricksterMixins(Path jarPath) {
+    private static boolean patchIndependently(ModJar mod, OwoLinks links) {
+        Set<String> missing = new TreeSet<>();
         try {
-            verifyPatchedJar(jarPath);
+            patch(mod, links, missing);
             return true;
-        } catch (IOException exception) {
+        } catch (IOException | RuntimeException exception) {
+            warn(mod.id() + " " + mod.version() + " (" + mod.path() + ")", exception);
             return false;
-        }
-    }
-
-    private static void verifyPatchedMixinClass(byte[] classBytes) throws IOException {
-        ClassNode classNode = new ClassNode(Opcodes.ASM9);
-        new ClassReader(classBytes).accept(classNode, ClassReader.SKIP_FRAMES);
-        if (!MIXIN_CLASS.equals(classNode.name)) {
-            throw new IOException("Unexpected class name in patched " + MIXIN_ENTRY + ": " + classNode.name);
-        }
-        ClassNode template = readPatchTemplate();
-        for (MethodSignature signature : KEYBINDING_HANDLERS) {
-            MethodNode expected = template.methods.stream().filter(method -> method.name.equals(signature.name()))
-                    .findFirst().orElseThrow(() -> new IOException("Missing patch template handler"));
-            List<MethodNode> matches = classNode.methods.stream()
-                    .filter(method -> method.name.equals(signature.name()) && method.desc.equals(expected.desc))
-                    .toList();
-            if (matches.size() != 1
-                    || (matches.getFirst().access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC))
-                    != (Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC)
-                    || matches.getFirst().visibleAnnotations == null
-                    || !matches.getFirst().visibleAnnotations.stream().anyMatch(annotation ->
-                    annotation.desc.equals("Lcom/llamalad7/mixinextras/injector/wrapoperation/WrapOperation;"))
-                    || matches.getFirst().instructions.size() == 0) {
-                throw new IOException("Patched class did not preserve the " + signature.name() + " handler");
+        } finally {
+            if (!missing.isEmpty()) {
+                warn(mod.id() + " " + mod.version() + " skipped patches: " + summarize(missing), null);
             }
         }
     }
 
-    private static void createOrVerifyBackup(Path jarPath, Path backupPath) throws IOException {
-        if (Files.exists(backupPath)) {
-            if (!EXPECTED_MIXIN_CLASS_SHA256.equals(mixinClassSha256(backupPath))) {
-                throw new IOException("Refusing to overwrite an existing non-matching backup: " + backupPath);
+    private static void patch(ModJar mod, OwoLinks links, Set<String> missing) throws IOException {
+        Path path = mod.path();
+        String installedHash = sha256(path);
+        String originalHash = installedHash;
+        Path source = path;
+        Map<String, byte[]> changes;
+        try (var jar = new JarFile(path.toFile(), false)) {
+            var marker = entry(jar, MARKER);
+            if (marker != null) {
+                JsonObject record = verifyContents(jar, marker);
+                if (record.get("revision").getAsInt() == REVISION
+                        && UpstreamOwoPatch.changes(jar, links, mod.id(), null).isEmpty()) return;
+                originalHash = record.get("originalSha256").getAsString();
+                source = backupPath(path, originalHash);
+                if (!Files.isRegularFile(source) || !sha256(source).equals(originalHash)) {
+                    throw new IOException("Original backup required to refresh " + path + ": " + source);
+                }
             }
-            return;
         }
-        Files.copy(jarPath, backupPath, StandardCopyOption.COPY_ATTRIBUTES);
-        if (!EXPECTED_MIXIN_CLASS_SHA256.equals(mixinClassSha256(backupPath))) {
-            Files.deleteIfExists(backupPath);
-            throw new IOException("The original jar backup did not match the verified class fingerprint");
+        try (var jar = new JarFile(source.toFile(), false)) {
+            changes = UpstreamOwoPatch.changes(jar, links, mod.id(), missing);
         }
-    }
 
-    private static void moveReplacing(Path source, Path target) throws IOException {
+        Path temporary = Files.createTempFile(path.getParent(), path.getFileName() + ".", ".cmi-patching-tmp");
         try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (java.nio.file.AtomicMoveNotSupportedException exception) {
-            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+            rewrite(source, temporary, changes, originalHash);
+            try (var jar = new JarFile(temporary.toFile(), false)) {
+                verify(jar, links, mod.id());
+            }
+            Files.setLastModifiedTime(temporary, Files.getLastModifiedTime(path));
+            Path backup = source.equals(path) ? backup(path, originalHash) : source;
+            if (!sha256(path).equals(installedHash)) throw new IOException("Original changed during verification: " + path);
+            Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            System.out.println("[CMI/bootstrap] Patched " + mod.id() + " " + mod.version() + "; backup " + backup);
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    private static void rewrite(Path source, Path target, Map<String, byte[]> changes, String originalHash) throws IOException {
+        try (var jar = new JarFile(source.toFile(), false);
+             var out = new JarOutputStream(Files.newOutputStream(target))) {
+            MessageDigest contents = digest();
+            Set<String> written = new HashSet<>();
+            for (var entries = jar.entries(); entries.hasMoreElements();) {
+                var original = entries.nextElement();
+                String name = original.getName();
+                if (name.equals(MARKER) || name.equals(LEGACY_MARKER) || isSignatureFile(name)) continue;
+                // Repeated directory entries are legal input but would break the output stream.
+                if (!written.add(name)) {
+                    if (original.isDirectory()) continue;
+                    throw new IOException("Duplicate JAR entry " + name);
+                }
+                byte[] data = changes.containsKey(name) ? changes.get(name) : entry(jar, original);
+                if (data == null) continue;
+                var next = new JarEntry(name);
+                next.setTime(original.getTime());
+                out.putNextEntry(next);
+                out.write(data);
+                out.closeEntry();
+                hashEntry(contents, name, data);
+            }
+            var marker = new JsonObject();
+            marker.addProperty("revision", REVISION);
+            marker.addProperty("originalSha256", originalHash);
+            marker.addProperty("contentsSha256", HexFormat.of().formatHex(contents.digest()));
+            out.putNextEntry(new JarEntry(MARKER));
+            out.write(marker.toString().getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
         }
     }
 
     private static boolean isSignatureFile(String name) {
-        String upperName = name.toUpperCase(Locale.ROOT);
-        if (!upperName.startsWith("META-INF/")) {
-            return false;
-        }
-        String fileName = upperName.substring("META-INF/".length());
-        if (fileName.contains("/")) {
-            return false;
-        }
-        return fileName.endsWith(".SF")
-                || fileName.endsWith(".RSA")
-                || fileName.endsWith(".DSA")
-                || fileName.endsWith(".EC")
-                || fileName.startsWith("SIG-");
+        String upper = name.toUpperCase(Locale.ROOT);
+        return upper.startsWith("META-INF/") && upper.indexOf('/', "META-INF/".length()) == -1
+                && (upper.endsWith(".SF") || upper.endsWith(".RSA") || upper.endsWith(".DSA") || upper.endsWith(".EC"));
     }
 
-    private static byte[] readBounded(JarFile jar, JarEntry entry, int maximumBytes) throws IOException {
-        if (entry.getSize() > maximumBytes) {
-            throw new IOException("Entry exceeds size limit: " + entry.getName());
+    private static void verify(JarFile jar, OwoLinks links, String id) throws IOException {
+        verifyContents(jar, entry(jar, MARKER));
+        if (!UpstreamOwoPatch.changes(jar, links, id, null).isEmpty()) {
+            throw new IOException("Required patch is incomplete in " + jar.getName());
         }
-        try (InputStream input = jar.getInputStream(entry);
-             ByteArrayOutputStream output = new ByteArrayOutputStream(
-                     entry.getSize() > 0 ? (int) Math.min(entry.getSize(), 8192) : 256)) {
-            byte[] buffer = new byte[8192];
-            int read;
-            while ((read = input.read(buffer)) != -1) {
-                if ((long) output.size() + read > maximumBytes) {
-                    throw new IOException("Entry exceeds size limit: " + entry.getName());
-                }
-                output.write(buffer, 0, read);
+    }
+
+    private static JsonObject verifyContents(JarFile jar, byte[] markerBytes) throws IOException {
+        var marker = json(markerBytes);
+        MessageDigest hash = digest();
+        for (var entries = jar.entries(); entries.hasMoreElements();) {
+            var next = entries.nextElement();
+            if (!next.getName().equals(MARKER)) hashEntry(hash, next.getName(), entry(jar, next));
+        }
+        if (marker.get("revision").getAsInt() < 1 || marker.get("revision").getAsInt() > REVISION
+                || !marker.get("originalSha256").getAsString().matches("[a-f0-9]{64}")
+                || !marker.get("contentsSha256").getAsString().equals(HexFormat.of().formatHex(hash.digest()))) {
+            throw new IOException("Invalid CMI patch marker or modified patched contents in " + jar.getName());
+        }
+        return marker;
+    }
+
+    private static Path backupPath(Path original, String hash) throws IOException {
+        Path destination = original.resolveSibling(original.getFileName() + ".backup");
+        if (Files.exists(destination) && sha256(destination).equals(hash)) return destination;
+        Path alternative = original.resolveSibling(original.getFileName() + "." + hash + ".backup");
+        return Files.exists(destination) || Files.exists(alternative) ? alternative : destination;
+    }
+
+    private static Path backup(Path original, String hash) throws IOException {
+        Path destination = backupPath(original, hash);
+        if (!Files.exists(destination)) {
+            Path staged = Files.createTempFile(original.getParent(), original.getFileName() + ".", ".cmi-backup-tmp");
+            try {
+                Files.copy(original, staged, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
+                if (!sha256(staged).equals(hash)) throw new IOException("Backup copy did not match " + original);
+                Files.move(staged, destination, StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                Files.deleteIfExists(staged);
             }
-            return output.toByteArray();
+        }
+        if (!sha256(destination).equals(hash)) throw new IOException("Backup content does not match " + destination);
+        return destination;
+    }
+
+    static JsonObject json(byte[] bytes) {
+        return JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+    }
+
+    static byte[] entry(JarFile jar, String name) throws IOException {
+        var entry = jar.getJarEntry(name);
+        return entry == null ? null : entry(jar, entry);
+    }
+
+    static byte[] entry(JarFile jar, JarEntry entry) throws IOException {
+        try (var in = jar.getInputStream(entry)) {
+            return in.readAllBytes();
         }
     }
 
-    private static String mixinClassSha256(Path jarPath) throws IOException {
-        try (JarFile jar = new JarFile(jarPath.toFile(), false)) {
-            JarEntry mixin = jar.getJarEntry(MIXIN_ENTRY);
-            if (mixin == null) {
-                throw new IOException("The jar does not contain " + MIXIN_ENTRY);
-            }
-            return sha256(readBounded(jar, mixin, 4 * 1024 * 1024));
-        }
+    private static void hashEntry(MessageDigest hash, String name, byte[] bytes) {
+        hash.update(name.getBytes(StandardCharsets.UTF_8));
+        hash.update((byte) 0);
+        hash.update(digest().digest(bytes));
     }
 
-    private static String sha256(byte[] bytes) {
+    static String sha256(Path path) throws IOException {
+        MessageDigest digest = digest();
+        try (var in = new DigestInputStream(Files.newInputStream(path), digest)) {
+            in.transferTo(OutputStream.nullOutputStream());
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static MessageDigest digest() {
         try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(bytes));
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 is not available", exception);
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
         }
     }
 
-    /** Mirrors the main-source layout: [CMI/bootstrap] [LEVEL]  message. */
-    private static void log(String level, String message) {
-        System.err.println(LOG_PREFIX + "[" + level + "]  " + message);
+    private static String summarize(Collection<String> details) {
+        if (details.size() <= DETAIL_LIMIT) return String.join("; ", details);
+        return String.join("; ", details.stream().limit(DETAIL_LIMIT).toList())
+                + " (+" + (details.size() - DETAIL_LIMIT) + " more)";
     }
 
-    private static void log(String level, String message, Throwable exception) {
-        log(level, message);
-        System.err.println(LOG_PREFIX + "[" + level + "]  cause: " + exception);
-        exception.printStackTrace(System.err);
+    private static void warn(String message, Exception exception) {
+        System.err.println("[CMI/bootstrap] " + message + (exception == null ? "" : ": " + exception.getMessage()));
+        if (exception != null && Boolean.getBoolean("cmi.bootstrap.debug")) exception.printStackTrace(System.err);
     }
 
-    private record InstalledJar(Path path, String version, byte[] patchMarker) {}
-
-    private record MethodSignature(String name, String descriptor, int parameterCount) {}
-
-    private static final class JsonObjectFieldReader {
-        private final String json;
-        private int index;
-
-        private JsonObjectFieldReader(String json) {
-            this.json = json;
-        }
-
-        private String readStringField(String wantedKey) {
-            skipWhitespace();
-            expect('{');
-            skipWhitespace();
-            if (consume('}')) {
-                return null;
-            }
-
-            while (true) {
-                String key = readString();
-                skipWhitespace();
-                expect(':');
-                skipWhitespace();
-                if (wantedKey.equals(key)) {
-                    return peek('"') ? readString() : null;
-                }
-                skipValue();
-                skipWhitespace();
-                if (consume('}')) {
-                    return null;
-                }
-                expect(',');
-                skipWhitespace();
-            }
-        }
-
-        private void skipValue() {
-            skipWhitespace();
-            if (peek('"')) {
-                readString();
-                return;
-            }
-            if (consume('{')) {
-                skipWhitespace();
-                if (consume('}')) {
-                    return;
-                }
-                while (true) {
-                    readString();
-                    skipWhitespace();
-                    expect(':');
-                    skipValue();
-                    skipWhitespace();
-                    if (consume('}')) {
-                        return;
-                    }
-                    expect(',');
-                    skipWhitespace();
-                }
-            }
-            if (consume('[')) {
-                skipWhitespace();
-                if (consume(']')) {
-                    return;
-                }
-                while (true) {
-                    skipValue();
-                    skipWhitespace();
-                    if (consume(']')) {
-                        return;
-                    }
-                    expect(',');
-                }
-            }
-
-            int valueStart = index;
-            while (index < json.length() && ",]} \t\r\n".indexOf(json.charAt(index)) < 0) {
-                index++;
-            }
-            if (index == valueStart) {
-                throw new IllegalArgumentException("Missing JSON value");
-            }
-        }
-
-        private String readString() {
-            skipWhitespace();
-            expect('"');
-            StringBuilder value = new StringBuilder();
-            while (index < json.length()) {
-                char current = json.charAt(index++);
-                if (current == '"') {
-                    return value.toString();
-                }
-                if (current != '\\') {
-                    value.append(current);
-                    continue;
-                }
-                if (index >= json.length()) {
-                    throw new IllegalArgumentException("Incomplete JSON escape");
-                }
-                char escaped = json.charAt(index++);
-                switch (escaped) {
-                    case '"', '\\', '/' -> value.append(escaped);
-                    case 'b' -> value.append('\b');
-                    case 'f' -> value.append('\f');
-                    case 'n' -> value.append('\n');
-                    case 'r' -> value.append('\r');
-                    case 't' -> value.append('\t');
-                    case 'u' -> {
-                        if (index + 4 > json.length()) {
-                            throw new IllegalArgumentException("Incomplete unicode escape");
-                        }
-                        try {
-                            value.append((char) Integer.parseInt(json.substring(index, index + 4), 16));
-                        } catch (NumberFormatException exception) {
-                            throw new IllegalArgumentException("Invalid unicode escape", exception);
-                        }
-                        index += 4;
-                    }
-                    default -> throw new IllegalArgumentException("Invalid JSON escape");
-                }
-            }
-            throw new IllegalArgumentException("Unterminated JSON string");
-        }
-
-        private void skipWhitespace() {
-            while (index < json.length() && Character.isWhitespace(json.charAt(index))) {
-                index++;
-            }
-        }
-
-        private boolean peek(char expected) {
-            return index < json.length() && json.charAt(index) == expected;
-        }
-
-        private boolean consume(char expected) {
-            if (!peek(expected)) {
-                return false;
-            }
-            index++;
-            return true;
-        }
-
-        private void expect(char expected) {
-            if (!consume(expected)) {
-                throw new IllegalArgumentException("Expected '" + expected + "' in JSON");
-            }
-        }
+    private record ModJar(Path path, String id, String version, boolean nativeMod, boolean patched) {
     }
 }

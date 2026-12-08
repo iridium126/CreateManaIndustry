@@ -42,7 +42,9 @@ def specifications = [
         cardinal: [task: 'extractCardinalBase', configuration: 'cardinalComponentsDistribution', coordinate: cmiCoordinates.cardinalComponents,
                    pattern: 'META-INF/jars/cardinal-components-base-.*\\.jar', output: '.gradle/cmi/optional-apis/cardinal-components-base.jar'],
         endec: [task: 'extractEndecNetty', configuration: 'owoCodecDistribution', coordinate: cmiCoordinates.owo,
-                pattern: 'META-INF/jars/netty-.*\\.jar', output: '.gradle/cmi/optional-apis/endec-netty.jar']
+                pattern: 'META-INF/jars/netty-.*\\.jar', output: '.gradle/cmi/optional-apis/endec-netty.jar'],
+        feyflowerHtml: [task: 'extractFeyflowerHtml', configuration: 'feyflowerDistribution', coordinate: cmiCoordinates.feyflower,
+                        pattern: 'META-INF/jars/j2html-.*\\.jar', output: '.gradle/cmi/optional-apis/feyflower-j2html.jar']
 ]
 def outputs = [:]
 specifications.each { key, spec ->

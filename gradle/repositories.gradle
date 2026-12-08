@@ -1,21 +1,4 @@
 repositories {
-    exclusiveContent {
-        forRepository {
-            ivy {
-                name = "TricksterOwoRelease"
-                url = uri("https://codeberg.org/master_bw3/trickster/releases/download/${owo_release}/")
-                patternLayout {
-                    artifact "[artifact]-[revision].[ext]"
-                }
-                metadataSources {
-                    artifact()
-                }
-            }
-        }
-        filter {
-            includeModule "codeberg.master_bw3.trickster", "owo-lib-neoforge"
-        }
-    }
     mavenCentral()
     exclusiveContent {
         forRepository {

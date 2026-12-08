@@ -1,6 +1,8 @@
 // One settings-time decision, reused by the root dependency declarations.
 def artifacts = [
         trickster: new File(settingsDir, "loom-remap/remapped-libs/trickster-${providers.gradleProperty('trickster_project_id').get()}-${providers.gradleProperty('trickster_file_id').get()}-named.jar"),
+        braid: new File(settingsDir, "loom-remap/remapped-libs/owo-braid-${providers.gradleProperty('owo_braid_version_id').get()}-named.jar"),
+        feyflower: new File(settingsDir, "loom-remap/remapped-libs/feyflower-${providers.gradleProperty('feyflower_version_id').get()}-named.jar"),
         fabricApi: new File(settingsDir, "loom-remap/remapped-libs/fabric-api-${providers.gradleProperty('fabric_api_version').get()}-named.jar")
 ]
 gradle.ext.cmiRemappedLibraries = [

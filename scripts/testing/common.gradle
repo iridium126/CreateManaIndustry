@@ -28,9 +28,9 @@ if (!extensions.extraProperties.has('configureCmiGameTests')) {
                 }
             }
         }
-        tasks.named('copyTricksterToRunMods', Copy).configure {
+        tasks.named('copyTricksterToRunMods').configure {
             into(new File(runDir, 'mods'))
-            enabled = options.trickster != false
+            includeTrickster.set(options.trickster != false)
         }
 
         if (options.resources) suite.resources.srcDir(file(options.resources))

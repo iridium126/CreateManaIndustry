@@ -9,7 +9,7 @@ def performanceInputs = files('build.gradle', 'settings.gradle', 'gradle.propert
         'src/main/gpu/particle-resources.json', 'src/main/native/prebuilt/windows-x86_64/particle-optix.json',
         'src/main/native/prebuilt/windows-x86_64/particle-dxr.json')
 def identityPaths = ['build.gradle', 'settings.gradle', 'gradle.properties',
-        'gradle', 'loom-remap', 'src/bootstrap', 'src/main', 'src/generated']
+        'gradle', 'loom-remap', 'src/bootstrap', 'src/braidCompat', 'src/braidTool', 'src/main', 'src/generated']
 def gitOutput = { List<String> arguments ->
     def process = new ProcessBuilder(['git'] + arguments).directory(identityRoot).redirectErrorStream(true).start()
     byte[] output = process.inputStream.bytes
@@ -68,6 +68,7 @@ def bootstrapJar = tasks.register('bootstrapJar', Jar) {
     archiveClassifier = 'bootstrap'
     destinationDirectory = layout.buildDirectory.dir('internal')
     from(sourceSets.bootstrap.output)
+    from(tasks.named('braidCompatJar').flatMap { it.archiveFile }) { into('META-INF/jars') }
     manifest.attributes('FMLModType': 'LIBRARY', 'Automatic-Module-Name': 'createmanaindustry.bootstrap')
 }
 
@@ -82,6 +83,7 @@ tasks.named('jar', Jar) {
 }
 def distributionJar = tasks.register('distributionJar', Jar) {
     from(sourceSets.bootstrap.output)
+    from(tasks.named('braidCompatJar').flatMap { it.archiveFile }) { into('META-INF/jars') }
     from(tasks.named('jar').flatMap { it.archiveFile }) {
         into('META-INF/jars')
         rename { 'createmanaindustry.jar' }
