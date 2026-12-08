@@ -1,12 +1,5 @@
 {
   "createmanaindustry.configuration.dlss": "DLSS Super Resolution",
-  "createmanaindustry.configuration.iterationRpRtx": "IterationRP RTX",
-  "createmanaindustry.configuration.iterationRpRtx.enableDxr": "DXR Ray Tracing",
-  "createmanaindustry.configuration.iterationRpRtx.enableDxr.tooltip": "Uses the DXR backend for supported ray intervals. Reload the shader pack after changing this setting.",
-  "createmanaindustry.configuration.iterationRpRtx.enableRayReconstruction": "DLSS Ray Reconstruction",
-  "createmanaindustry.configuration.iterationRpRtx.enableRayReconstruction.tooltip": "Reconstructs at native resolution or at the selected DLSS Super Resolution ratio. Reload the shader pack after changing this setting.",
-  "createmanaindustry.configuration.iterationRpRtx.enableNrd": "NVIDIA Real-Time Denoisers",
-  "createmanaindustry.configuration.iterationRpRtx.enableNrd.tooltip": "Denoises supported lighting signals. Reload the shader pack after changing this setting.",
   "createmanaindustry.configuration.dlss.enabled": "Enable DLSS",
   "createmanaindustry.configuration.dlss.enabled.tooltip": "Lets your RTX GPU render at a lower resolution and rebuild a sharp image with AI, improving frame rate. Can be used together with XeSS Frame Generation.",
   "createmanaindustry.configuration.dlss.renderScale": "Render scale",

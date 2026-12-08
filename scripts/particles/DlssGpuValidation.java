@@ -45,7 +45,7 @@ public final class DlssGpuValidation {
             verify(adapter.luid(), directory, cache, 640, 360, 960, 540, null, DlssPack.Encoding.SILDUR);
             verifyIrisTargets();
             verifyIrisHistoryOverwrite();
-            verifyIrisCutHistoryCopy();
+            verifyIrisHistoryPlaneCopy();
             verifyIrisMutableDepth(GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, GL_DEPTH_ATTACHMENT);
             verifyIrisMutableDepth(GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, GL_DEPTH_STENCIL_ATTACHMENT);
             if (flags.contains("--optix")) verifyOptixInterop();
@@ -428,52 +428,50 @@ public final class DlssGpuValidation {
         }
     }
 
-    private static void verifyIrisCutHistoryCopy() {
-        int width = 1707, height = 1067, outputWidth = 2560, outputHeight = 1600;
+    /**
+     * The IterationRP cut replaces its own draw with an exact copy of the promoted scene into the bound
+     * history attachment. The production method needs a live DLSS session, so this covers its GL contract.
+     */
+    private static void verifyIrisHistoryPlaneCopy() {
+        int width = 2560, height = 1600;
         int scene = glCreateTextures(GL_TEXTURE_2D), history = glCreateTextures(GL_TEXTURE_2D);
-        int framebuffer = glCreateFramebuffers(), query = glGenQueries();
-        var attachments = new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap();
-        attachments.put(0, history);
-        double[][] samples = new double[3][40];
-        try (var targets = new DlssIrisTargets()) {
-            glTextureStorage2D(scene, 1, GL_RGBA16F, width, height);
-            glTextureStorage2D(history, 1, GL_RGBA16F, width, height);
+        int other = glCreateTextures(GL_TEXTURE_2D), framebuffer = glCreateFramebuffers();
+        int previous = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
+        try {
+            for (int texture : new int[]{scene, history}) {
+                glTextureStorage2D(texture, 1, GL_RGBA16F, width, height);
+                glTextureParameteri(texture, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTextureParameteri(texture, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            }
+            glTextureStorage2D(other, 1, GL_RGBA8, width, height);
             glClearTexImage(scene, 0, GL_RGBA, GL_FLOAT, new float[]{.25f, .5f, 1, .75f});
             glNamedFramebufferTexture(framebuffer, GL_COLOR_ATTACHMENT0, history, 0);
-            targets.register(scene, outputWidth, outputHeight, false, false);
-            targets.register(history, outputWidth, outputHeight, false, true);
-            for (int iteration = -6; iteration < samples[0].length; iteration++) {
-                for (int i = 0; i < samples.length; i++) {
-                    int route = Math.floorMod(iteration + i, samples.length);
-                    targets.nextFrame();
-                    int source = targets.texture(scene);
-                    if (route == 2) targets.prepareHistoryCopy(framebuffer, source, outputWidth, outputHeight);
-                    glBeginQuery(GL_TIME_ELAPSED, query);
-                    targets.framebuffer(framebuffer, false, attachments, true);
-                    if (route != 2) {
-                        int promoted = targets.texture(history);
-                        glCopyImageSubData(source, GL_TEXTURE_2D, 0, 0, 0, 0, promoted, GL_TEXTURE_2D,
-                                0, 0, 0, 0, outputWidth, outputHeight, 1);
-                    } else require(targets.copyPreparedHistory(), "A complete history overwrite must publish at the cut");
-                    glEndQuery(GL_TIME_ELAPSED);
-                    double duration = glGetQueryObjectui64(query, GL_QUERY_RESULT) / 1e6;
-                    if (iteration >= 0) samples[route][iteration] = duration;
-                    targets.finish();
-                    float[] pixel = read(history, width - 1, height - 1, GL_RGBA, 4);
-                    require(pixel[0] == .25f && pixel[1] == .5f && pixel[2] == 1 && pixel[3] == .75f,
-                            "Direct history overwrite must preserve RGBA at the far corner");
-                }
-            }
-            require(glGetError() == GL_NO_ERROR, "Unexpected GL error in Iris cut history copy");
-            for (var durations : samples) java.util.Arrays.sort(durations);
-            System.out.printf("PASS full Iris history overwrite GPU P50/P95 A1 %.3f/%.3f A2 %.3f/%.3f B %.3f/%.3f ms%n",
-                    samples[0][19], samples[0][37], samples[1][19], samples[1][37], samples[2][19], samples[2][37]);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
+            int bound = glGetFramebufferAttachmentParameteri(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                    GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+            require(bound == history, "The cut pass must expose its history attachment on color attachment 0");
+            require(historyPlane(scene, width, height) && historyPlane(bound, width, height) && scene != bound,
+                    "A promoted scene and its history must be distinct output-sized RGBA16F planes");
+            require(!historyPlane(other, width, height), "A non-RGBA16F attachment must be rejected");
+            glCopyImageSubData(scene, GL_TEXTURE_2D, 0, 0, 0, 0, bound, GL_TEXTURE_2D, 0, 0, 0, 0, width, height, 1);
+            float[] pixel = read(history, width - 1, height - 1, GL_RGBA, 4);
+            require(pixel[0] == .25f && pixel[1] == .5f && pixel[2] == 1 && pixel[3] == .75f,
+                    "The history overwrite must preserve RGBA at the far corner");
+            require(glGetError() == GL_NO_ERROR, "Unexpected GL error in Iris history plane copy");
+            System.out.println("PASS Iris history plane copy");
         } finally {
-            glDeleteQueries(query);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previous);
             glDeleteFramebuffers(framebuffer);
             glDeleteTextures(scene);
             glDeleteTextures(history);
+            glDeleteTextures(other);
         }
+    }
+
+    private static boolean historyPlane(int texture, int width, int height) {
+        return texture != 0 && glGetTextureLevelParameteri(texture, 0, GL_TEXTURE_INTERNAL_FORMAT) == GL_RGBA16F
+                && glGetTextureLevelParameteri(texture, 0, GL_TEXTURE_WIDTH) == width
+                && glGetTextureLevelParameteri(texture, 0, GL_TEXTURE_HEIGHT) == height;
     }
 
     private static void verifyIrisMutableDepth(int format, int type, int attachment) {

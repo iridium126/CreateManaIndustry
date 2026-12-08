@@ -5,9 +5,6 @@ import com.google.common.collect.ImmutableSet;
 import java.util.Map;
 import net.irisshaders.iris.gl.program.Program;
 import net.irisshaders.iris.gl.framebuffer.ViewportData;
-import net.irisshaders.iris.gl.framebuffer.GlFramebuffer;
-import net.irisshaders.iris.gl.blending.BlendModeOverride;
-import net.irisshaders.iris.gl.program.ComputeProgram;
 import net.irisshaders.iris.pipeline.CompositeRenderer;
 import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 import net.irisshaders.iris.shaderpack.properties.PackDirectives;
@@ -36,12 +33,6 @@ public final class DlssIrisAccess {
         @Accessor("stageReadsFromAlt") ImmutableSet<Integer> cmi$flipped();
         @Accessor("drawBuffers") int[] cmi$drawBuffers();
         @Accessor("viewportScale") ViewportData cmi$viewport();
-        @Accessor("framebuffer") GlFramebuffer cmi$framebuffer();
-        @Accessor("viewWidth") int cmi$viewWidth();
-        @Accessor("viewHeight") int cmi$viewHeight();
-        @Accessor("mipmappedBuffers") ImmutableSet<Integer> cmi$mipmapped();
-        @Accessor("blendModeOverride") BlendModeOverride cmi$blend();
-        @Accessor("computes") ComputeProgram[] cmi$compute();
     }
 
     @Mixin(value = RenderTargets.class, remap = false)
