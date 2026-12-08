@@ -55,7 +55,7 @@ public final class RenderTerrain implements AutoCloseable {
 
     /** A collision box alone says nothing about the visible material. */
     @SuppressWarnings("deprecation")
-    public static boolean opaque(ClientLevel level,BlockPos position,BlockState state){
+    static boolean opaque(ClientLevel level,BlockPos position,BlockState state){
         return state.getRenderShape()==net.minecraft.world.level.block.RenderShape.MODEL
             &&ItemBlockRenderTypes.getChunkRenderType(state)==RenderType.solid()
             &&state.isSolidRender(level,position)
@@ -86,19 +86,16 @@ public final class RenderTerrain implements AutoCloseable {
     long scene(){return scene;}
 
     public static void blockChanged(ClientLevel level,BlockPos pos){
-        com.iridium126.createmanaindustry.client.dlss.IterationRpTraceTerrain.blockChanged(level,pos);
         var a=active;if(a==null||a.level!=level)return;
         int x=pos.getX()>>4,y=pos.getY()>>4,z=pos.getZ()>>4;
         // Block shape and solid-render tests can depend on neighboring blocks.
         for(int dx=-1;dx<=1;dx++)for(int dy=-1;dy<=1;dy++)for(int dz=-1;dz<=1;dz++)a.cache.dirty(new Section(x+dx,y+dy,z+dz));
     }
     public static void chunkChanged(ClientLevel level,int x,int z){
-        com.iridium126.createmanaindustry.client.dlss.IterationRpTraceTerrain.chunkChanged(level,x,z);
         var a=active;if(a==null||a.level!=level)return;
         for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++)a.cache.dirtyColumn(x+dx,z+dz);
     }
     public static void cubeChanged(long packed){
-        com.iridium126.createmanaindustry.client.dlss.IterationRpTraceTerrain.cubeChanged();
         var a=active;if(a==null)return;
         var cube=AllvrCubePos.fromLong(packed);int n=AllvrCoords.DIAMETER_IN_BLOCKS/16;
         for(int x=-1;x<=n;x++)for(int y=-1;y<=n;y++)for(int z=-1;z<=n;z++)

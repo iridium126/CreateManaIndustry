@@ -1,8 +1,5 @@
 package com.iridium126.createmanaindustry.client.render.shaderpack;
 
-import com.google.gson.JsonParser;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
@@ -38,24 +35,6 @@ class ShaderPackIntegrationAbiTest {
         var constructor = finals.methods.stream().filter(m -> m.name.equals("<init>")).findFirst().orElseThrow();
         assertEquals("Lcom/google/common/collect/ImmutableSet;", Type.getArgumentTypes(constructor.desc)[6].getDescriptor());
     }
-    @Test void irisPipelineRtxBridgeIsLoadableOutsideTheMixinPackage() throws Exception {
-        String mixinPackage;
-        try (var config = getClass().getResourceAsStream("/createmanaindustry.mixins.json")) {
-            assertNotNull(config);
-            mixinPackage = JsonParser.parseReader(new InputStreamReader(config, StandardCharsets.UTF_8))
-                    .getAsJsonObject().get("package").getAsString().replace('.', '/') + "/";
-        }
-        var mixin = read(mixinPackage + "iris/XessFgIrisMixin");
-        String bridge = "com/iridium126/createmanaindustry/client/dlss/IterationRpPipelineAccess";
-        assertTrue(mixin.interfaces.contains(bridge));
-        for (String implemented : mixin.interfaces) {
-            assertFalse(implemented.startsWith(mixinPackage),
-                    () -> "Iris must be able to load its injected interface " + implemented);
-        }
-        int access = read(bridge).access;
-        assertEquals(Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE,
-                access & (Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE));
-    }
     private static int call(MethodNode method, String owner, String name, String descriptor) {
         var positions = new java.util.ArrayList<Integer>();
         for (int i = 0; i < method.instructions.size(); i++)
@@ -74,7 +53,6 @@ class ShaderPackIntegrationAbiTest {
                 if(!annotation.desc.equals("Lorg/spongepowered/asm/mixin/injection/Inject;"))continue;
                 var selectors=(java.util.List<?>)annotationValue(annotation,"method");
                 assertEquals(1,selectors.size());String selector=(String)selectors.getFirst();
-                if (!selector.startsWith("<init>")) continue;
                 var targets=pack.methods.stream().filter(m->selector.equals(m.name+m.desc)).toList();
                 assertEquals(1,targets.size(),"constructor injection must select exactly one actual overload");
                 var target=targets.getFirst();assertEquals("<init>",target.name);
@@ -91,21 +69,6 @@ class ShaderPackIntegrationAbiTest {
             }
         }
         assertEquals(2,hooks);
-    }
-    @Test void iterationRpGuidesJoinIrisImageListAfterPropertiesAreParsed() throws Exception {
-        var pack = read("net/irisshaders/iris/shaderpack/ShaderPack");
-        var pipeline = read("net/irisshaders/iris/pipeline/IrisRenderingPipeline");
-        var constructor = pipeline.methods.stream().filter(m -> m.name.equals("<init>")
-                && m.desc.equals("(Lnet/irisshaders/iris/shaderpack/programs/ProgramSet;)V")).findFirst().orElseThrow();
-        call(constructor, pack.name, "getIrisCustomImages", "()Ljava/util/List;");
-        assertTrue(pack.fields.stream().anyMatch(f -> f.name.equals("irisCustomImages") && f.desc.equals("Ljava/util/List;")));
-        var mixin = read("com/iridium126/createmanaindustry/mixin/iris/ShaderPackSessionMixin");
-        var handler = mixin.methods.stream().filter(m -> m.name.equals("cmi$options")).findFirst().orElseThrow();
-        var annotation = handler.visibleAnnotations.stream().filter(a -> a.desc.endsWith("/Inject;")).findFirst().orElseThrow();
-        var points = (java.util.List<?>) annotationValue(annotation, "at");
-        assertEquals("TAIL", annotationValue((AnnotationNode) points.getFirst(), "value"));
-        assertTrue(java.util.Arrays.stream(handler.instructions.toArray()).anyMatch(i -> i instanceof FieldInsnNode f
-                && f.getOpcode() == Opcodes.PUTFIELD && f.name.equals("irisCustomImages") && f.desc.equals("Ljava/util/List;")));
     }
     private static Object annotationValue(AnnotationNode annotation,String key){
         for(int i=0;i<annotation.values.size();i+=2)if(key.equals(annotation.values.get(i)))return annotation.values.get(i+1);

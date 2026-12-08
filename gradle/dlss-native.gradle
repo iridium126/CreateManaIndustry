@@ -1,9 +1,7 @@
 def nativeBundle = file('src/main/native/prebuilt/windows-x86_64/dlss')
 def nativeManifest = new File(nativeBundle, 'release.properties')
 def resourceOutput = layout.buildDirectory.dir('generated/dlssNativeResources')
-def bundleMembers = ['CmiDlssSr.dll', 'nvngx_dlss.dll', 'nvngx_dlssd.dll', 'LICENSE.txt', 'NRD-LICENSE.txt',
-                     'NVAPI-LICENSE.txt', 'MathLib-LICENSE.txt',
-                     'ShaderMake-LICENSE.txt', 'release.properties']
+def bundleMembers = ['CmiDlssSr.dll', 'nvngx_dlss.dll', 'LICENSE.txt', 'release.properties']
 def prepareDlssNativeResources = tasks.register('prepareDlssNativeResources') {
     inputs.files(bundleMembers.collect { new File(nativeBundle, it) })
     outputs.dir(resourceOutput)
