@@ -52,9 +52,8 @@ Other integrations include stonecutting recipes for non-great-spell patterns, ac
 an Iota from an item on a Depot or Placard, lighting Blaze Burners or Allay Burners, and querying
 players in spell circles.
 
-Guide content is available as a Lavender category extending Trickster's guidebook and as a Mana
-Industry category in Hexcasting's Patchouli book, with English and Simplified Chinese
-localization.
+The Mana Industry guide is available in English and Simplified Chinese in Trickster beta.59's
+Feyflower guidebook. Hexcasting's Patchouli book also includes a Mana Industry category.
 
 ### Trickster, Bits 'n' Bobs, and Ars Nouveau
 

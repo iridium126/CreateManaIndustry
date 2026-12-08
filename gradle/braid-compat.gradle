@@ -1,0 +1,64 @@
+sourceSets {
+    braidTool
+    braidCompat {
+        compileClasspath += sourceSets.main.compileClasspath
+    }
+}
+
+configurations {
+    ['braidNamed', 'braidOwo', 'braidConnector'].each { name ->
+        create(name) {
+            canBeConsumed = false
+            transitive = false
+        }
+    }
+}
+
+dependencies {
+    braidToolImplementation 'com.google.code.gson:gson:2.10.1'
+    ['asm', 'asm-commons', 'asm-tree'].each {
+        braidToolImplementation "org.ow2.asm:${it}:9.8"
+    }
+}
+
+abstract class AssembleBraidArguments implements CommandLineArgumentProvider {
+    @InputFiles @PathSensitive(PathSensitivity.NONE) abstract ConfigurableFileCollection getNamed()
+    @InputFiles @PathSensitive(PathSensitivity.NONE) abstract ConfigurableFileCollection getOwo()
+    @InputFiles @PathSensitive(PathSensitivity.NONE) abstract ConfigurableFileCollection getConnector()
+    @InputFile @PathSensitive(PathSensitivity.NONE) abstract RegularFileProperty getMinecraft()
+    @Internal abstract DirectoryProperty getExtracted()
+
+    @Override Iterable<String> asArguments() {
+        [named.singleFile.absolutePath, owo.singleFile.absolutePath, connector.singleFile.absolutePath,
+         extracted.get().asFile.absolutePath, minecraft.get().asFile.absolutePath]
+    }
+}
+
+def extracted = layout.buildDirectory.dir('generated/braid-compat/classes')
+def extractBraid = tasks.register('extractBraid', JavaExec) {
+    dependsOn 'createMinecraftArtifacts'
+    classpath = sourceSets.braidTool.runtimeClasspath
+    mainClass = 'com.iridium126.createmanaindustry.braidtool.BraidAssembler'
+    outputs.dirs(extracted)
+    def args = objects.newInstance(AssembleBraidArguments)
+    args.named.from(configurations.braidNamed)
+    args.owo.from(configurations.braidOwo)
+    args.connector.from(configurations.braidConnector)
+    args.minecraft.set(layout.buildDirectory.file("moddev/artifacts/neoforge-${neo_version}.jar"))
+    args.extracted.set(extracted)
+    argumentProviders.add(args)
+}
+def extractedClasses = files(extracted).builtBy(extractBraid)
+dependencies {
+    compileOnly extractedClasses
+    testRuntimeOnly extractedClasses
+}
+tasks.register('braidCompatJar', Jar) {
+    archiveFileName = 'cmi_braid_compat.jar'
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    destinationDirectory = layout.buildDirectory.dir('internal')
+    from(sourceSets.braidCompat.output)
+    from(extractedClasses)
+    manifest.attributes('Automatic-Module-Name': 'cmi_braid_compat')
+}

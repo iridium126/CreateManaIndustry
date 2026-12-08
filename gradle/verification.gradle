@@ -31,7 +31,22 @@ abstract class SableAbiArguments implements CommandLineArgumentProvider {
     }
 }
 
+abstract class BraidBaselineArguments implements CommandLineArgumentProvider {
+    @InputFiles @PathSensitive(PathSensitivity.NONE) abstract ConfigurableFileCollection getUpstream()
+
+    @Override Iterable<String> asArguments() {
+        upstream.files.collect { artifact ->
+            def id = ['trickster', 'feyflower', 'owo'].find { artifact.name.startsWith(it + '-') }
+            if (!id) throw new GradleException("Unknown Braid compatibility fixture ${artifact}")
+            "-Dcmi.test.${id}=${artifact.absolutePath}".toString()
+        }
+    }
+}
+
 tasks.named('test', Test) {
+    def braid = objects.newInstance(BraidBaselineArguments)
+    braid.upstream.from(configurations.tricksterLocalRuntime)
+    jvmArgumentProviders.add(braid)
     def sable = objects.newInstance(SableAbiArguments)
     sable.distribution.from(configurations.sableDistribution)
     jvmArgumentProviders.add(sable)

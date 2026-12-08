@@ -1,17 +1,24 @@
 package com.iridium126.createmanaindustry.bootstrap;
 
+import com.google.gson.JsonParser;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+import org.objectweb.asm.tree.MethodNode;
 
-import java.io.InputStream;
-import java.lang.reflect.Method;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
+import java.util.function.UnaryOperator;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
@@ -21,145 +28,184 @@ import static org.junit.jupiter.api.Assertions.*;
 class TricksterJarPatchServiceTest {
     private static final String MIXIN = "dev/enjarai/trickster/mixin/client/key/KeyBindingMixin.class";
     private static final String WORLD_MIXIN = "dev/enjarai/trickster/mixin/chunk_pinning/ServerWorldMixin.class";
-    private static final String MARKER = "META-INF/cmi/trickster-keybinding-patch.txt";
-    private static final byte[] EXTRA = "custom translation".getBytes(StandardCharsets.UTF_8);
 
     @TempDir Path mods;
+    private Path trickster;
+    private Path feyflower;
+    private Path owo;
+    private String originalOwo;
 
-    @Test
-    void patchesOriginalAndPreservesResourcesBackupAndIdempotence() throws Exception {
-        Path jar = writeJar("trickster.jar", "2.0.0-beta.56", originalClass(), null);
-        byte[] originalJar = Files.readAllBytes(jar);
-        patch();
-        assertPatched(jar);
-        assertArrayEquals(originalJar, Files.readAllBytes(mods.resolve("trickster.jar.backup")));
-        byte[] patchedJar = Files.readAllBytes(jar);
-        patch();
-        assertArrayEquals(patchedJar, Files.readAllBytes(jar));
+    @BeforeEach
+    void installReleasedArtifacts() throws IOException {
+        trickster = install("trickster");
+        feyflower = install("feyflower");
+        owo = install("owo");
+        originalOwo = sha(owo);
     }
 
     @Test
-    void leavesOldPatchAndBackupUnchanged() throws Exception {
-        Path backup = writeJar("trickster.jar.backup", "2.0.0-beta.56", originalClass(), null);
-        byte[] originalBackup = Files.readAllBytes(backup);
-        ClassNode node = new ClassNode();
-        new ClassReader(originalClass()).accept(node, 0);
-        node.methods.stream().filter(method -> isWrapper(method.name)).forEach(method -> method.parameters.clear());
-        ClassWriter writer = new ClassWriter(new ClassReader(originalClass()), 0);
-        node.accept(writer);
-        Path jar = writeJar("trickster.jar", "2.0.0-beta.56", writer.toByteArray(), "legacy-v2");
-        assertUnchanged(jar);
-        assertArrayEquals(originalBackup, Files.readAllBytes(backup));
+    void firstAndSecondLaunchKeepOfficialOwoAndOriginalBackups() throws IOException {
+        String rawTrickster = sha(trickster);
+        String rawFeyflower = sha(feyflower);
+        byte[] chunkInjection = read(trickster, WORLD_MIXIN);
+        assertTrue(TricksterJarPatchService.patchMods(mods));
+        assertEquals(rawTrickster, sha(backup(trickster)));
+        assertEquals(rawFeyflower, sha(backup(feyflower)));
+        assertArrayEquals(chunkInjection, read(trickster, WORLD_MIXIN));
+        assertPatched(trickster);
+        assertPatched(feyflower);
+        String patchedTrickster = sha(trickster);
+        String patchedFeyflower = sha(feyflower);
+        assertTrue(TricksterJarPatchService.patchMods(mods));
+        assertEquals(patchedTrickster, sha(trickster));
+        assertEquals(patchedFeyflower, sha(feyflower));
+        assertEquals(originalOwo, sha(owo));
     }
 
     @Test
-    void patchesMatchingBytecodeRegardlessOfVersionMetadata() throws Exception {
-        Path jar = writeJar("trickster.jar", "2.0.0-beta.57", originalClass(), null);
-        byte[] original = Files.readAllBytes(jar);
-        patch();
-        assertPatched(jar);
-        assertArrayEquals(original, Files.readAllBytes(mods.resolve("trickster.jar.backup")));
+    void interruptedWithOnlyTricksterPatched() throws IOException {
+        resumeAfterRestoring(feyflower, trickster);
     }
 
     @Test
-    void refusesChangedClassAndAmbiguousInstallation() throws Exception {
-        ClassNode node = new ClassNode();
-        new ClassReader(originalClass()).accept(node, 0);
-        node.sourceFile = "Modified.java";
-        ClassWriter writer = new ClassWriter(0);
-        node.accept(writer);
-        Path jar = writeJar("trickster.jar", "2.0.0-beta.56", writer.toByteArray(), null);
-        assertUnchanged(jar);
-        jar = writeJar("trickster.jar", "2.0.0-beta.56", originalClass(), null);
-        writeJar("duplicate.jar", "2.0.0-beta.56", originalClass(), null);
-        assertUnchanged(jar);
-        assertFalse(Files.exists(mods.resolve("trickster.jar.backup")));
+    void interruptedWithOnlyFeyflowerPatched() throws IOException {
+        resumeAfterRestoring(trickster, feyflower);
+    }
+
+    private void resumeAfterRestoring(Path incomplete, Path complete) throws IOException {
+        assertTrue(TricksterJarPatchService.patchMods(mods));
+        Files.copy(backup(incomplete), incomplete, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        assertNull(read(incomplete, TricksterJarPatchService.MARKER));
+        String before = sha(complete);
+        assertTrue(TricksterJarPatchService.patchMods(mods));
+        assertEquals(before, sha(complete));
+        assertPatched(incomplete);
+        assertEquals(originalOwo, sha(owo));
     }
 
     @Test
-    void leavesOriginalIntactWhenBackupDoesNotMatch() throws Exception {
-        Path jar = writeJar("trickster.jar", "2.0.0-beta.56", originalClass(), null);
-        Path backup = mods.resolve("trickster.jar.backup");
-        Files.writeString(backup, "unrelated backup");
-        assertUnchanged(jar);
-        assertEquals("unrelated backup", Files.readString(backup));
+    void sameFilenameWithNewMetadataAndResourcesPreservesBothBackups() throws IOException {
+        String firstRaw = sha(trickster);
+        assertTrue(TricksterJarPatchService.patchMods(mods));
+        Files.copy(backup(trickster), trickster, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        replace(trickster, Map.of("fabric.mod.json", raw -> {
+            var metadata = JsonParser.parseString(new String(raw, StandardCharsets.UTF_8)).getAsJsonObject();
+            metadata.addProperty("version", "2.0.0-beta.123");
+            return metadata.toString().getBytes(StandardCharsets.UTF_8);
+        }), "custom.txt");
+        String renewed = sha(trickster);
+        assertTrue(TricksterJarPatchService.patchMods(mods));
+        assertPatched(trickster);
+        assertNotNull(read(trickster, "custom.txt"));
+        assertEquals(firstRaw, sha(backup(trickster)));
+        assertEquals(renewed, sha(trickster.resolveSibling("trickster.jar." + renewed + ".backup")));
     }
 
-    private void assertUnchanged(Path jar) throws Exception {
-        byte[] before = Files.readAllBytes(jar);
-        patch();
-        assertArrayEquals(before, Files.readAllBytes(jar));
+    @Test
+    void missingDependencyLeavesBothUpstreamJarsIntact() throws IOException {
+        String first = sha(trickster);
+        String second = sha(feyflower);
+        Files.delete(owo);
+        assertFalse(TricksterJarPatchService.patchMods(mods));
+        assertEquals(first, sha(trickster));
+        assertEquals(second, sha(feyflower));
+        assertFalse(Files.exists(backup(trickster)));
+        assertFalse(Files.exists(backup(feyflower)));
     }
 
-    private static byte[] originalClass() throws Exception {
-        try (InputStream input = TricksterJarPatchServiceTest.class.getClassLoader().getResourceAsStream(MIXIN)) {
-            assertNotNull(input, "Raw Trickster runtime dependency is required");
-            return input.readAllBytes();
+    @Test
+    void mismatchedInjectionLeavesItsJarIntactAndStillRequiresBraid() throws IOException {
+        replace(trickster, Map.of(MIXIN, raw -> {
+            var node = new ClassNode();
+            new ClassReader(raw).accept(node, 0);
+            AnnotationNode injection = node.methods.stream().filter(m -> m.name.equals("applyKeybindContext"))
+                    .findFirst().orElseThrow().visibleAnnotations.getFirst();
+            injection.values.set(injection.values.indexOf("method") + 1, java.util.List.of("unrelated"));
+            var writer = new ClassWriter(0);
+            node.accept(writer);
+            return writer.toByteArray();
+        }), null);
+        String changed = sha(trickster);
+        assertTrue(TricksterJarPatchService.patchMods(mods));
+        assertEquals(changed, sha(trickster));
+        assertFalse(Files.exists(backup(trickster)));
+        assertPatched(feyflower);
+        assertEquals(originalOwo, sha(owo));
+    }
+
+    @Test
+    void unresolvedUpstreamLinkStillPatches() throws IOException {
+        replace(trickster, Map.of(MIXIN, raw -> {
+            var node = new ClassNode();
+            new ClassReader(raw).accept(node, 0);
+            var probe = new MethodNode(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "cmi$probe", "()V", null, null);
+            probe.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "io/wispforest/owo/Owo",
+                    "cmi$missing", "()V", false));
+            probe.instructions.add(new InsnNode(Opcodes.RETURN));
+            node.methods.add(probe);
+            var writer = new ClassWriter(0);
+            node.accept(writer);
+            return writer.toByteArray();
+        }), null);
+        assertTrue(TricksterJarPatchService.patchMods(mods));
+        assertPatched(trickster);
+        assertPatched(feyflower);
+    }
+
+    @Test
+    void modifiedCompiledJarIsRejectedButStillRequiresBraid() throws IOException {
+        assertTrue(TricksterJarPatchService.patchMods(mods));
+        replace(feyflower, Map.of(), "unexpected.txt");
+        String before = sha(feyflower);
+        assertTrue(TricksterJarPatchService.patchMods(mods));
+        assertEquals(before, sha(feyflower));
+    }
+
+    private Path install(String mod) throws IOException {
+        Path target = mods.resolve(mod + ".jar");
+        return Files.copy(Path.of(System.getProperty("cmi.test." + mod)), target);
+    }
+
+    private static void assertPatched(Path jar) throws IOException {
+        assertNotNull(read(jar, TricksterJarPatchService.MARKER));
+        try (var file = new JarFile(jar.toFile())) {
+            assertTrue(file.stream().noneMatch(entry -> entry.getName().contains("owo-sentinel")));
+            var dependencies = TricksterJarPatchService.json(read(jar, "fabric.mod.json")).getAsJsonObject("depends");
+            assertTrue(dependencies.has("cmi_braid_compat"));
+            assertEquals("*", dependencies.get("owo").getAsString());
         }
     }
 
-    private Path writeJar(String name, String version, byte[] mixin, String marker) throws Exception {
-        Path path = mods.resolve(name);
-        try (JarOutputStream output = new JarOutputStream(Files.newOutputStream(path))) {
-            entry(output, "fabric.mod.json", ("{\"id\":\"trickster\",\"version\":\"" + version + "\"}")
-                    .getBytes(StandardCharsets.UTF_8));
-            entry(output, MIXIN, mixin);
-            try (InputStream input = getClass().getClassLoader().getResourceAsStream(WORLD_MIXIN)) {
-                assertNotNull(input);
-                entry(output, WORLD_MIXIN, input.readAllBytes());
+    private static String sha(Path target) throws IOException {
+        return TricksterJarPatchService.sha256(target);
+    }
+
+    private static Path backup(Path jar) {
+        return jar.resolveSibling(jar.getFileName() + ".backup");
+    }
+
+    private static byte[] read(Path jar, String entry) throws IOException {
+        try (var file = new JarFile(jar.toFile())) {
+            return TricksterJarPatchService.entry(file, entry);
+        }
+    }
+
+    private static void replace(Path jar, Map<String, UnaryOperator<byte[]>> changes, String extra) throws IOException {
+        Path temp = Files.createTempFile(jar.getParent(), "variant", ".tmp");
+        try (var original = new JarFile(jar.toFile()); var output = new JarOutputStream(Files.newOutputStream(temp))) {
+            for (var entries = original.entries(); entries.hasMoreElements();) {
+                var entry = entries.nextElement();
+                output.putNextEntry(new JarEntry(entry.getName()));
+                byte[] data = TricksterJarPatchService.entry(original, entry);
+                output.write(changes.getOrDefault(entry.getName(), UnaryOperator.identity()).apply(data));
+                output.closeEntry();
             }
-            entry(output, "assets/trickster/lang/custom.json", EXTRA);
-            if (marker != null) entry(output, MARKER, marker.getBytes(StandardCharsets.UTF_8));
-        }
-        return path;
-    }
-
-    private static void entry(JarOutputStream output, String name, byte[] bytes) throws Exception {
-        output.putNextEntry(new JarEntry(name));
-        output.write(bytes);
-        output.closeEntry();
-    }
-
-    private void patch() throws Exception {
-        Method method = TricksterJarPatchService.class.getDeclaredMethod("patchInstalledTrickster", Path.class);
-        method.setAccessible(true);
-        method.invoke(null, mods);
-    }
-
-    private static boolean isWrapper(String name) {
-        return name.equals("applyKeybindContext") || name.equals("applyKeybindContext2")
-                || name.equals("skipAddingContextualKeys");
-    }
-
-    private static void assertPatched(Path path) throws Exception {
-        try (JarFile jar = new JarFile(path.toFile())) {
-            assertTrue(new String(jar.getInputStream(jar.getJarEntry(MARKER)).readAllBytes(), StandardCharsets.UTF_8)
-                    .contains("beta56-v4"));
-            assertArrayEquals(EXTRA, jar.getInputStream(jar.getJarEntry("assets/trickster/lang/custom.json")).readAllBytes());
-            ClassNode world = new ClassNode();
-            new ClassReader(jar.getInputStream(jar.getJarEntry(WORLD_MIXIN))).accept(world, 0);
-            var inject = world.methods.stream().filter(m -> m.name.equals("worldPinTick")).findFirst().orElseThrow()
-                    .visibleAnnotations.getFirst();
-            assertEquals(java.util.List.of("method_39998(Lnet/minecraft/class_1923;)Z"),
-                    inject.values.get(inject.values.indexOf("method") + 1));
-            ClassNode node = new ClassNode();
-            new ClassReader(jar.getInputStream(jar.getJarEntry(MIXIN))).accept(node, 0);
-            ClassNode original = new ClassNode();
-            new ClassReader(originalClass()).accept(original, 0);
-            assertEquals(original.methods.size(), node.methods.size());
-            for (var method : node.methods) {
-                if (!isWrapper(method.name)) {
-                    var before = original.methods.stream().filter(m -> m.name.equals(method.name)).findFirst().orElseThrow();
-                    assertEquals(before.desc, method.desc);
-                    assertEquals(before.instructions.size(), method.instructions.size());
-                    continue;
-                }
-                assertTrue(method.desc.startsWith("(Lnet/neoforged/neoforge/client/settings/KeyMappingLookup;"));
-                assertEquals(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC, method.access);
-                assertTrue(method.visibleAnnotations.stream().anyMatch(annotation ->
-                        annotation.desc.endsWith("/WrapOperation;") && annotation.values.contains(0)));
-                assertTrue(method.instructions.size() > 0);
+            if (extra != null) {
+                output.putNextEntry(new JarEntry(extra));
+                output.write(1);
+                output.closeEntry();
             }
         }
+        Files.move(temp, jar, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     }
 }
