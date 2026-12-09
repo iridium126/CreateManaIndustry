@@ -2,8 +2,9 @@
   "name": "hexcasting.entry.createmanaindustry.ysm_model_editing",
   "category": "hexcasting:createmanaindustry",
   "icon": "minecraft:player_head[minecraft:profile={name:'Iridium126'}]",
-  "sortnum": 6,
+  "sortnum": 5,
   "advancement": "hexcasting:enlightenment",
+  "entry_color": "54398a",
   "read_by_default": true,
   "flag": "mod:yes_steve_model",
   "pages": [
@@ -16,7 +17,7 @@
       "op_id": "createmanaindustry:ysm_model_read",
       "anchor": "createmanaindustry:ysm_model_read",
       "input": "entity",
-      "output": "list of groups",
+      "output": "list",
       "text": "hexcasting.page.createmanaindustry.ysm_model_editing.read"
     },
     {
@@ -24,7 +25,7 @@
       "op_id": "createmanaindustry:ysm_geometry_get",
       "anchor": "createmanaindustry:ysm_geometry_get",
       "input": "group or cube, number",
-      "output": "value",
+      "output": "any",
       "text": "hexcasting.page.createmanaindustry.ysm_model_editing.get"
     },
     {
@@ -55,7 +56,7 @@
       "type": "hexcasting:pattern",
       "op_id": "createmanaindustry:ysm_geometry_set",
       "anchor": "createmanaindustry:ysm_geometry_set",
-      "input": "group or cube, number, value",
+      "input": "group or cube, number, any",
       "output": "group or cube",
       "text": "hexcasting.page.createmanaindustry.ysm_model_editing.set"
     },
@@ -71,7 +72,7 @@
       "type": "hexcasting:pattern",
       "op_id": "createmanaindustry:ysm_model_apply",
       "anchor": "createmanaindustry:ysm_model_apply",
-      "input": "player, list of groups",
+      "input": "entity, list",
       "output": "",
       "text": "hexcasting.page.createmanaindustry.ysm_model_editing.apply"
     },
@@ -79,7 +80,7 @@
       "type": "hexcasting:pattern",
       "op_id": "createmanaindustry:ysm_model_restore",
       "anchor": "createmanaindustry:ysm_model_restore",
-      "input": "player",
+      "input": "entity",
       "output": "",
       "text": "hexcasting.page.createmanaindustry.ysm_model_editing.restore"
     },
@@ -87,7 +88,7 @@
       "type": "hexcasting:pattern",
       "op_id": "createmanaindustry:ysm_model_export",
       "anchor": "createmanaindustry:ysm_model_export",
-      "input": "list of groups",
+      "input": "list",
       "output": "",
       "text": "hexcasting.page.createmanaindustry.ysm_model_editing.export"
     }

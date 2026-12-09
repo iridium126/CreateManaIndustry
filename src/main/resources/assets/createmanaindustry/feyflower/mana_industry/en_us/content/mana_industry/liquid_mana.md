@@ -10,22 +10,21 @@
 }
 ```
 
-Mana can be carried through pipes. A bucket of Liquid Mana contains **2,048 G** by default; the server may change this amount. Fluid quantities given here assume the default setting.
+Mana can be carried through pipes. A bucket of Liquid Mana contains **2,048 G** by default, the server may
+change this amount. Fluid quantities given here assume the default setting.
 
-Liquid Mana supplies **traditional mana**. It does not refill Knots holding other mana types.
 
-;;;;;
-
-#<feyflower:page-title title="Drawing from Knots" />
-
-Pass a [Knot](*trickster:items/mana/knots) holding traditional mana through an Item Drain to recover it as Liquid Mana. A Spout can refill a Knot with that same fluid, up to the Knot's own capacity.
-
-The fluid is also used in [Knot production](*createmanaindustry:mana_industry/incomplete_knots).
+Liquid Mana supplies **traditional mana**. It cannot refill a Knot holding any other mana type.
 
 ;;;;;
 
-#<feyflower:page-title title="Bottling Mana" />
+#<feyflower:page-title title="Drawing and Bottling" />
 
-Fill a Glass Bottle with **250 mB** of Liquid Mana to obtain [Esoteric Mana](*trickster:items/mana/esoteric_mana). Each bottle represents 512 G. Emptying it through an Item Drain returns the Glass Bottle.
+Pass a [Knot](*trickster:items/mana/knots) holding traditional mana through an Item Drain to recover that mana
+as Liquid Mana, and a Spout can refill a Knot from the same fluid up to its capacity. The fluid is also what
+[Knot production](*createmanaindustry:mana_industry/incomplete_knots) consumes.
 
-A [Kinetic Mana Generator](*createmanaindustry:mana_industry/charging_knots) can supply the Knots from which this mana is drawn.
+
+Fill a Glass Bottle with **250 mB** of Liquid Mana to obtain
+[Esoteric Mana](*trickster:items/mana/esoteric_mana). Each bottle represents 512 G, and emptying it through
+an Item Drain returns the Glass Bottle.

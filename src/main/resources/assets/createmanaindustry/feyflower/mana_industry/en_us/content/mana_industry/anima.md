@@ -17,24 +17,23 @@
 }
 ```
 
-The soul used by [Great Tricks](*createmanaindustry:mana_industry/great_tricks) is measured in **Anima**.
+The soul spent by [Great Tricks](*createmanaindustry:mana_industry/great_tricks) is measured in **Anima**.
 
-A Spout can fill a Hex Casting **Media Battery** with Liquid Soul. A bucket supplies **32 Anima** by default, adjustable by the server.
 
-Liquid Soul can be condensed from the soul mist produced by a burning Allay Burner. Condensation requires Coolant.
-
-;;;;;
-
-#<feyflower:page-title title="Battery Capacity" />
-
-Soul capacity follows the battery's actual maximum media capacity. By default, each amethyst-dust equivalent of capacity allows **0.125 Anima**.
-
-A battery holding 64,000 dust equivalents can therefore also store 8,000 Anima. Media and soul have separate balances; filling soul does not change the media already stored.
+A Spout can fill a Hex Casting **Media Battery** with Liquid Soul. A bucket supplies **32 Anima** by default,
+and a server may change this amount. Liquid Soul can be condensed from the soul mist produced by a burning
+Allay Burner, and condensation requires Coolant.
 
 ;;;;;
 
-#<feyflower:page-title title="Paying for a Trick" />
+#<feyflower:page-title title="Capacity and Payment" />
 
-Carry batteries holding Anima in the inventory. Casting draws from them in inventory order, using several batteries if needed.
+Only a Media Battery accepts Liquid Soul. Its soul capacity follows the battery's own maximum media capacity,
+so a partly filled battery has the same soul capacity as a full one. By default, each amethyst-dust
+equivalent of capacity allows **0.125 Anima**; a battery rated for 64,000 dust equivalents can therefore also
+store 8,000 Anima. Media and soul keep separate balances.
 
-An insufficient balance causes a blunder without making a partial soul payment. Near capacity, a Spout accepts only fluid that fits. Anima cannot currently be recovered through an Item Drain.
+
+Carry batteries holding Anima in the inventory: casting draws from them in inventory order, using several if
+needed, and an insufficient balance causes a blunder without a partial payment. Near capacity a Spout accepts
+only the fluid that fits, and Anima cannot currently be recovered through an Item Drain.
