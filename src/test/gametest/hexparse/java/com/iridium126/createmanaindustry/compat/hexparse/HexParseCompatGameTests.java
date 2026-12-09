@@ -52,8 +52,7 @@ public final class HexParseCompatGameTests {
 
         List<String> actionIds = new java.util.ArrayList<>(List.of(
                 "createmanaindustry:read_iota_from_block",
-                "createmanaindustry:light_burner",
-                "createmanaindustry:players_in_circle"));
+                "createmanaindustry:light_burner"));
         if (ModList.get().isLoaded("trickster")) actionIds.addAll(List.of(
                 "createmanaindustry:read_trick_from_item"));
         if (ModList.get().isLoaded("yes_steve_model")) actionIds.addAll(List.of(

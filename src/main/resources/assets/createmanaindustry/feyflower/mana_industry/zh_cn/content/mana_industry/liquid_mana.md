@@ -10,22 +10,16 @@
 }
 ```
 
-魔力也可以经由管道输送。每桶液态魔力默认含有 **2,048G**；服务器可修改此值。因此，下文的液量示例均以默认设定为准。
+魔力可以经由管道输送。每桶液态魔力默认含有 **2,048G**，服务器可以修改此值。下文的液量均以默认设定为准。
 
-液态魔力提供的是**传统魔力**。其他类型的魔力不能用这份液体补充。
 
-;;;;;
-
-#<feyflower:page-title title="从晶结取用" />
-
-把存有传统魔力的[晶结](*trickster:items/mana/knots)送入分液池，即可取出液态魔力。反过来，注液器也可用它补充晶结，直至晶结自身的容量上限。
-
-这与[制造未完成晶结](*createmanaindustry:mana_industry/incomplete_knots)所用的是同一种液体。
+液态魔力提供的是**常规魔力**，无法补充存有其他类型魔力的晶结。
 
 ;;;;;
 
-#<feyflower:page-title title="装入玻璃瓶" />
+#<feyflower:page-title title="取用与装瓶" />
 
-向玻璃瓶注入 **250mB** 液态魔力，可制成[隐秘魔力](*trickster:items/mana/esoteric_mana)。每瓶对应512G；用分液池倒空后会留下玻璃瓶。
+把存有常规魔力的[晶结](*trickster:items/mana/knots)送入分液池，即可将其中的魔力取出为液态魔力；注液器也可用同样的液体补充晶结，直至其容量上限。[晶结的制作](*createmanaindustry:mana_industry/incomplete_knots)消耗的也是这种液体。
 
-也可以用[动力注魔台](*createmanaindustry:mana_industry/charging_knots)先补充晶结，再把魔力取出装瓶。
+
+向玻璃瓶注入 **250mB** 液态魔力，可制成[隐秘魔力](*trickster:items/mana/esoteric_mana)。每瓶对应 512G；用分液池倒空后会留下玻璃瓶。

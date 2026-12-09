@@ -9,9 +9,11 @@
 }
 ```
 
-The Kinetic Mana Generator uses rotation to refill [Knots](*trickster:items/mana/knots). Place a [Charging Array](*trickster:items/mana/charging_array), [Spell Construct](*trickster:items/infrastructure/spell_construct), or [Modular Spell Construct](*trickster:items/infrastructure/modular_spell_construct) immediately against its output face. Insert a Knot and connect rotational power.
-
-Its shaft connection is on the opposite face.
+The Kinetic Mana Generator uses rotation to refill [Knots](*trickster:items/mana/knots). Place a
+[Charging Array](*trickster:items/mana/charging_array),
+[Spell Construct](*trickster:items/infrastructure/spell_construct), or
+[Modular Spell Construct](*trickster:items/infrastructure/modular_spell_construct) immediately against its
+output face, insert a Knot, and connect rotational power. Its shaft connection is on the opposite face.
 
 ;;;;;
 
@@ -19,24 +21,23 @@ Its shaft connection is on the opposite face.
 
 The scroll control sets the stress demand per unit of rotational speed, from **4 to 256**, with a default of 4.
 
-With default settings, mana supplied each Tick is:
+
+With default settings, the mana supplied each Tick is:
 
 **stress setting × absolute speed × 0.001 G**
 
-At a setting of 4 and a speed of 256, the generator supplies 1.024 G per Tick. The server can adjust the conversion rate.
+At a setting of 4 and a speed of 256, the generator supplies 1.024 G per Tick. A server may adjust the
+conversion rate.
 
 ;;;;;
 
 #<feyflower:page-title title="Receiving the Mana" />
 
-A Charging Array divides the supply by the number of Knots it contains. Both types of Spell Construct receive mana through their central Knot. Only containers able to accept traditional mana benefit; full or infinite Knots cannot store more.
+A Charging Array divides the supply by the number of Knots it holds, and an empty Array charges nothing.
+Both types of Spell Construct receive mana through their central Knot. Only a Knot able to accept traditional
+mana benefits; one that is full, infinite, or holding another mana type cannot store more. Charging stops
+without rotation, and while the network is overstressed.
 
-Charging stops without rotation or while the network is overstressed.
 
-;;;;;
-
-#<feyflower:page-title title="Moving Knots" />
-
-Mechanical Arms can use Charging Arrays and both types of Spell Construct as input or output points. Arrays expose all their Knot slots. Constructs expose only their central Knot slot, not their Spell Cores.
-
-Take charged Knots away for later use, or leave them in the construct that draws from them.
+Mechanical Arms can use all three as input or output points. Arrays expose every Knot slot; Constructs
+expose only their central Knot, not their Spell Cores.
