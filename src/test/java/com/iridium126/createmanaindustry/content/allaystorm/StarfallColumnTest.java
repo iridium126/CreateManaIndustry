@@ -130,6 +130,23 @@ class StarfallColumnTest {
         assertEquals(0,StarfallColumnRules.renderSeconds(1<<21,0));
         assertTrue(StormAttackMembers.elapsed(StarfallColumnRules.renderSeconds(1<<21,.5f),StarfallColumnRules.renderSeconds((1<<21)-1,.5f))>0);
     }
+    @Test void columnClockRoundTripsThroughWholeTicks(){
+        for(long tick:new long[]{0,4,12345,1L<<21,(1L<<21)+7})
+            assertEquals(tick&((1<<21)-1),Math.round(StarfallColumns.clock(tick)*20f)&((1<<21)-1));
+    }
+    @Test void widestGatherBudgetStillValidatesAsAColumnPacket(){
+        // The removed legacy bound used to cap this; the schedule must still survive its own wire contract.
+        float farthest=283+(float)(StormMemberReturns.CAP*StormMemberReturns.BOOST);
+        float gather=StormNearbyRoster.gatherSeconds(farthest,StormMotion.INTERCEPT-StormMotion.COLUMN_ORBIT);
+        float start=100,assemble=start+gather;
+        float descent=StarfallColumnRules.descentSeconds(112+6-64.02f);
+        float touch=assemble+descent;
+        float bloomEnd=touch+StarfallColumnRules.delay(63)+StarfallColumnRules.ARRIVAL_GRACE+StarfallColumnRules.BLOOM;
+        float end=bloomEnd+Math.max(4,descent*.5f);
+        var p=new ClientboundStormColumnPacket(Level.OVERWORLD.location(),87,1,false,123,start,assemble,touch,bloomEnd,end,1500,64.02f,-2300,120,1500,-2300,32,IntStream.range(0,64).toArray());
+        var b=new RegistryFriendlyByteBuf(Unpooled.buffer(),RegistryAccess.EMPTY,ConnectionType.OTHER);
+        try{ClientboundStormColumnPacket.STREAM_CODEC.encode(b,p);assertDoesNotThrow(()->ClientboundStormColumnPacket.STREAM_CODEC.decode(b));}finally{b.release();}
+    }
     @Test void gatheringOrbitsAtAStableHeightAndHasVerticalClearance(){
         for(int rank=0;rank<64;rank++){
             Vec3 p=StarfallColumnRules.gather(Vec3.ZERO,rank,123,0),q=StarfallColumnRules.gather(Vec3.ZERO,rank,123,.1);

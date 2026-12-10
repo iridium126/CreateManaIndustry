@@ -22,18 +22,25 @@ import net.minecraft.world.phys.Vec3;
 public final class StarfallColumns {
     private static final class Active {
         final ClientboundStormColumnPacket packet;
+        /** Bloom and expiry bounds on the wrapped tick clock; the packet carries the same instants in seconds. */
+        final long bloomEnd,end;
         final BitSet completed=new BitSet();
         final AllayDome.Contacts reported=new AllayDome.Contacts();
-        Active(ClientboundStormColumnPacket packet){this.packet=packet;}
+        Active(ClientboundStormColumnPacket packet,long bloomEnd,long end){
+            this.packet=packet;this.bloomEnd=bloomEnd;this.end=end;
+        }
     }
     private final LinkedHashMap<Integer,Active> columns=new LinkedHashMap<>();
     public final StormAttackStats stats=new StormAttackStats();
     public List<ClientboundStormColumnPacket> snapshots(){return columns.values().stream().map(a->a.packet).toList();}
     public boolean isEmpty(){return columns.isEmpty();}
     void reserve(ClientboundStormColumnPacket packet,BitSet reserved){
+        reserve(packet,reserved,tickOf(packet.bloomEnd()),tickOf(packet.end()));
+    }
+    private void reserve(ClientboundStormColumnPacket packet,BitSet reserved,long bloomEnd,long end){
         if(packet.members().length!=64||columns.size()>=64||columns.containsKey(packet.id()))throw new IllegalArgumentException("Column capacity or roster");
         for(int member:packet.members())if(reserved.get(member))throw new IllegalArgumentException("Member already reserved");
-        columns.put(packet.id(),new Active(packet));StormAttackMembers.reserve(reserved,packet.members());
+        columns.put(packet.id(),new Active(packet,bloomEnd,end));StormAttackMembers.reserve(reserved,packet.members());
     }
     public void clear(){columns.clear();}
     public void abort(int id,BitSet reserved,Consumer<ClientboundStormColumnPacket> send){
@@ -41,8 +48,11 @@ public final class StarfallColumns {
         StormAttackMembers.releaseUnfinished(reserved,active.packet.members(),active.completed);
         send.accept(active.packet.aborted());
     }
-    public static float clock(long tick){return (tick&((1<<21)-1))/20f;}
-    private static float time(ClientboundStormColumnPacket p,float now){return p.start()+StormAttackMembers.elapsed(now,p.start());}
+    private static final long WRAP=1L<<21;
+    public static float clock(long tick){return (tick&(WRAP-1))/20f;}
+    private static long tickOf(float seconds){return Math.round(seconds*20f)&(WRAP-1);}
+    /** Shortest signed difference on the wrapped tick clock. */
+    private static long elapsed(long now,long then){long d=(now-then)&(WRAP-1);return d>=WRAP/2?d-WRAP:d;}
 
     public void tick(ServerLevel level,AllayStormData data,double cx,double cz,List<ServerPlayer> players,
                      BitSet reserved,IntSupplier ids,Consumer<ClientboundStormColumnPacket> send){
@@ -56,12 +66,12 @@ public final class StarfallColumns {
     void tick(ServerLevel level,AllayStormData data,double cx,double cz,List<ServerPlayer> due,
                      BitSet reserved,IntSupplier ids,Consumer<ClientboundStormColumnPacket> send,StormMemberReturns.Release expired,
                      java.util.function.Supplier<StormNearbyRoster> nearby){
-        long tick=level.getGameTime();float now=clock(tick);
+        long tick=level.getGameTime()&(WRAP-1);
         var currentIdentity=StormIdentity.of(level,data);
         var it=columns.values().iterator();
         while(it.hasNext()){
-            var a=it.next();var p=a.packet;float at=time(p,now);
-            boolean expiring=at>p.end()||a.completed.cardinality()==64;
+            var a=it.next();var p=a.packet;
+            boolean expiring=elapsed(tick,a.end)>0||a.completed.cardinality()==64;
             // Frozen footprints remain independent of their triggering player.
             if(expiring||!data.active||p.epoch()!=currentIdentity.epoch()||!p.dimension().equals(currentIdentity.dimension())){
                 if(!expiring)send.accept(p.aborted());
@@ -78,7 +88,7 @@ public final class StarfallColumns {
             if(available<64){stats.count(data.aliveCount()<64?StormAttackStats.Reason.TOO_FEW:StormAttackStats.Reason.RESERVED);continue;}
             int seed=level.random.nextInt(1<<24);
             float gather=ServerConfig.stormChaseY-8;
-            List<Vec3> occupied=columns.values().stream().map(a->a.packet).filter(p->time(p,now)<=p.bloomEnd()).map(p->new Vec3(p.x(),p.y(),p.z())).toList();
+            List<Vec3> occupied=columns.values().stream().filter(a->elapsed(tick,a.bloomEnd)<=0).map(a->new Vec3(a.packet.x(),a.packet.y(),a.packet.z())).toList();
             Vec3 landing=StarfallColumnRules.landing(player.getX(),player.getZ(),cx,cz,radius,seed,occupied,(x,z)->terrain(level,x,z,gather,Double.NaN));
             if(landing==null){stats.count(StormAttackStats.Reason.RESOURCE);continue;}
             var slots=new Vec3[StarfallColumnRules.MEMBERS];
@@ -87,16 +97,16 @@ public final class StarfallColumns {
             var match=nearby.get().match(slots,seed);
             int[] roster=match.members();
             if(roster.length!=slots.length){stats.count(StormAttackStats.Reason.RESERVED);continue;}
-            float y=(float)ground(level,landing.x,landing.z)+.02f,start=now+.2f;
-            float legacy=Math.max(4,(radius*2+16)*2/StormAttackMembers.SPEED);
-            float assemble=start+Math.min(legacy,StormNearbyRoster.gatherSeconds(match.farthest(),StormMotion.INTERCEPT-StormMotion.COLUMN_ORBIT));
-            float touch=assemble+StarfallColumnRules.descentSeconds(gather+6-y);
-            float bloomEnd=touch+StarfallColumnRules.delay(63)+StarfallColumnRules.ARRIVAL_GRACE+StarfallColumnRules.BLOOM;
-            float end=bloomEnd+Math.max(4,StarfallColumnRules.descentSeconds(gather+6-y)*.5f);
+            float y=(float)ground(level,landing.x,landing.z)+.02f;
+            long start=tick+4;
+            long assemble=start+Math.round(20*StormNearbyRoster.gatherSeconds(match.farthest(),StormMotion.INTERCEPT-StormMotion.COLUMN_ORBIT));
+            long touch=assemble+Math.round(20*StarfallColumnRules.descentSeconds(gather+6-y));
+            long bloomEnd=touch+Math.round(20*(StarfallColumnRules.delay(63)+StarfallColumnRules.ARRIVAL_GRACE+StarfallColumnRules.BLOOM));
+            long end=bloomEnd+Math.round(20*Math.max(4,StarfallColumnRules.descentSeconds(gather+6-y)*.5f));
             int id=ids.getAsInt();
-            var packet=new ClientboundStormColumnPacket(level.dimension().location(),StormIdentity.of(level,data).epoch(),id,false,seed,start,assemble,touch,bloomEnd,end,
+            var packet=new ClientboundStormColumnPacket(level.dimension().location(),StormIdentity.of(level,data).epoch(),id,false,seed,clock(start),clock(assemble),clock(touch),clock(bloomEnd),clock(end),
                 (float)landing.x,y,(float)landing.z,gather,(float)cx,(float)cz,radius,roster);
-            reserve(packet,reserved);available-=64;send.accept(packet);stats.count(StormAttackStats.Reason.LAUNCHED);
+            reserve(packet,reserved,bloomEnd,end);available-=64;send.accept(packet);stats.count(StormAttackStats.Reason.LAUNCHED);
         }
     }
 

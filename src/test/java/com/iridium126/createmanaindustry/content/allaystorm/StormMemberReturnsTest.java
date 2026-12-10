@@ -13,7 +13,7 @@ class StormMemberReturnsTest {
         assertEquals(43.5,returns.penalty(3,1100,home),1e-9);
         assertEquals(0,returns.penalty(3,1220,home),1e-9);
         returns.released(4,1000,new Vec3(500,64,0),0);
-        assertEquals(96,returns.penalty(4,1000,home),1e-9);
+        assertEquals(StormMemberReturns.CAP*StormMemberReturns.BOOST,returns.penalty(4,1000,home),1e-9);
         returns.dead(4);assertEquals(0,returns.penalty(4,1000,home));
         returns.clear();assertEquals(0,returns.penalty(3,1000,home));
     }

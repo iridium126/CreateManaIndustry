@@ -71,6 +71,32 @@ class StormNearbyRosterTest {
         assertNotEquals(0, picked);
     }
 
+    @Test void growthBornMembersYieldToSettledNeighbours() {
+        var center = new Vec3(0, 128, 0);
+        var data = AllayStormData.create(BlockPos.containing(center), 16, 0, 1234);
+        var reserved = new BitSet();
+        float radius = AllayStormData.vortexRadius(data.count);
+        var phase = AllayStormPhases.evaluate(data.creationRadius, data.finalRadius, (float) data.growthPerSecond,
+                data.createdAtGameTime, 1000, data.count, data.stormSeed);
+        var home = StormNearbyRoster.home(StormMemberHash.memberSeed(data.stormSeed, 0), radius, phase, center);
+        var slots = new Vec3[]{home};
+        assertEquals(0, new StormNearbyRoster(data, center, 1000, reserved).match(slots, 7).members()[0]);
+        var returns = new StormMemberReturns();
+        returns.released(0, 1000, StormBirthRules.ring(0, radius, center), StormBirthRules.MARGIN);
+        int picked = new StormNearbyRoster(data, center, 1000, reserved, returns, 1000).match(slots, 7).members()[0];
+        assertNotEquals(0, picked);
+    }
+
+    @Test void birthRingMatchesTheShaderContract() {
+        var center = new Vec3(10, 128, -5);
+        assertEquals(new Vec3(132, 128, -5), StormBirthRules.ring(0, 2, center));
+        double angle = 2.399963, reach = 122;
+        assertEquals(new Vec3(10 + Math.cos(angle) * reach, 128, -5 + Math.sin(angle) * reach),
+                StormBirthRules.ring(1, 2, center));
+        assertEquals(120 + AllayStormData.RADIUS_MAX, StormBirthRules.maxReach());
+        assertTrue(StormMemberReturns.CAP >= StormBirthRules.maxReach() + StormBirthRules.MARGIN);
+    }
+
     @Test void exhaustedReservationsDoNotReturnPartialRosters() {
         var data = AllayStormData.create(BlockPos.ZERO, 16, 0, 1);
         var reserved = new BitSet();

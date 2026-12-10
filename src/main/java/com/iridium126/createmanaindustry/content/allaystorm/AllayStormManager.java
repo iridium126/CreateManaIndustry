@@ -692,8 +692,16 @@ public final class AllayStormManager {
         if (n <= 0)
             return;
         rt.growthAcc -= n;
+        int from = data.count;
         data.count = Math.min(max, data.count + n);
         level.setData(CMIAttachments.STORM_DATA.get(), data);
+        // New indices spawn on the growth ring client-side, not at their analytic
+        // home; the return estimate has to start from where they actually are.
+        long now = level.getGameTime();
+        Vec3 center = new Vec3(rt.chaseX, ServerConfig.stormChaseY, rt.chaseZ);
+        double radius = AllayStormData.vortexRadius(data.count);
+        for (int member = from; member < data.count; member++)
+            rt.returns.released(member, now, StormBirthRules.ring(member, radius, center), StormBirthRules.MARGIN);
     }
 
     /**
