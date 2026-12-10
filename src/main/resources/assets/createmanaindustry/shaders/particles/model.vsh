@@ -45,6 +45,10 @@ uniform vec4 uHeldItemUV[7]; // per-tier atlas rects {uvMin.xy, uvMax.xy}, slot 
 // fixed base of the held-item CARRIER region inside the sort buffer
 // (= the pool capacity; keygen appends carrier instances there)
 uniform uint uCarrierBase;
+// sort-buffer metadata tail slot (index == capacity + CARRIER_CAP). It holds
+// THIS generation's exact MODEL item count inside the same buffer as the
+// permutation, so the reversed read below can never mix generations.
+uniform int cmi_MetaSlot;
 layout(location = 15) in uint cmi_ModelInstanceKind;
 uniform samplerBuffer cmi_AnchoredAllays;
 
@@ -57,11 +61,12 @@ layout(std430, binding = BIND_MODELGEO) readonly buffer ModelGeo { float v[]; } 
 
 out vec2 vUv;
 out vec3 vColor;
-out float vDist;
-flat out float vSeg; // 0 = opaque cutout segment, 1 = translucent blended (from partId)
+// bit 2 = translucent (blended) segment, bits 0..1 = storm traits. One flat
+// interpolant instead of two; vSeg/vStormTraits are not captured by any
+// transform-feedback fixture, vOverlay/vNormalView/vColor are and stay split.
+flat out int vFlags;
 flat out vec3 vNormalView; // view-space surface normal for vanilla-style diffuse
 flat out float vOverlay; // 1.0 = vanilla hurt overlay active (hurt timer or corpse)
-flat out int vStormTraits;
 
 void main() {
     // The held-item segment (partId 7) is a SEPARATE draw command (cmd3) whose
@@ -78,7 +83,7 @@ void main() {
     // explicit translucent id set {4,5,6}: partId 7 (held item) is a cutout
     // part inside the OPAQUE-class segments, so the old pid >= 4 test would
     // shunt it into the blended sub-draw
-    vSeg = (pid >= 4 && pid <= 6) ? 1.0 : 0.0;
+    vFlags = (pid >= 4 && pid <= 6) ? 4 : 0;
     if (cmi_ModelInstanceKind != 0u) {
         vec4 position;
         vec3 normal;
@@ -87,17 +92,31 @@ void main() {
         gl_Position = ProjMat * ModelViewMat * position;
         vUv = vec2(geo.v[vb + 3u], geo.v[vb + 4u]);
         vNormalView = normalize(mat3(ModelViewMat) * normal);
-        vDist = length(position.xyz);
         vColor = vec3(1.0);
         vOverlay = 0.0;
-        vStormTraits = 0;
         return;
     }
     uvec2 item;
     if (pid == 7) {
         item = sortedKv.kv[uCarrierBase + uint(gl_InstanceID)];
     } else {
-        item = sortedKv.kv[uint(gl_InstanceID)];
+        // The MODEL partition is depth-ordered far -> near. The OPAQUE body
+        // (pid 0..3, cmd2) reverses its slot so instances arrive NEAREST first
+        // across the indirect draw, letting early-Z collapse dense overlaps
+        // from k shaded layers per pixel to ~1 -- the same fix the shader-pack
+        // merged program applies through cmi_SegmentMode 1. The translucent
+        // parts (pid 4..6, cmd4) keep the native back-to-front order, which is
+        // load-bearing for blending. N_model comes from this buffer's metadata
+        // tail slot, and a stale indirect count is clamped into [0, N) so an
+        // aborted frame degrades to a harmless duplicate instance.
+        uint iid = uint(gl_InstanceID);
+        if (pid <= 3) {
+            uint nModel = max(sortedKv.kv[cmi_MetaSlot].x, 1u);
+            uint slot = iid < nModel ? (nModel - 1u - iid) : (nModel - 1u);
+            item = sortedKv.kv[slot];
+        } else {
+            item = sortedKv.kv[iid];
+        }
         // Type check kept purely as a corruption guard: the partition guarantees
         // every body item here is sort-type 0 (MODEL), so this branch never fires
         // on a healthy frame. (Carrier entries carry the same payload layout;
@@ -133,7 +152,7 @@ void main() {
     // multiplier -- the header's storm slot 18.x selects the constant 1.0.
     bool stormMember = emitters.u[hb + 18u].x > .5;
     int traits = stormMember ? max(0, int(p2.y) - 1) : 0;
-    vStormTraits = traits;
+    vFlags |= traits & 3;
     if ((traits & 1) != 0 && (traits & 2) == 0) {
         gl_Position = vec4(0., 0., 2., 1.);
         return;
@@ -238,7 +257,6 @@ void main() {
     vNormalView = normalize(mat3(ModelViewMat) * nWorld);
 
     gl_Position = ProjMat * ModelViewMat * vec4(world - uCamPos, 1.0);
-    vDist = length(world - uCamPos);
 
     // colour keyframes as the fullbright tint (default presets stay white)
     int cc = max(1, min(8, int(emitters.u[hb + 6u].z)));

@@ -101,20 +101,35 @@ final class StormLodTarget implements AutoCloseable {
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER,source);RenderSystem.viewport(viewport[0],viewport[1],width,height);RenderSystem.enableScissor(viewport[0]+x,viewport[1]+y,w,h);
             int composite=ParticlePrograms.INSTANCE.lodComposite();com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(composite);
             int fallback=Arrays.stream(colors).filter(id->id!=0).findFirst().orElseThrow();
+            int attachmentMask=0;
             for(int slot=0;slot<8;slot++){
                 GpuTexture2DState.bind(slot,colors[slot]!=0?colors[slot]:fallback);GL33.glBindSampler(slot,0);
                 setIntUniform(composite,"uColors["+slot+"]",slot);
                 GL30.glDisablei(GL11.GL_BLEND,slot);GL30.glColorMaski(slot,true,true,true,true);
+                if(colors[slot]!=0)attachmentMask|=1<<slot;
             }
             GpuTexture2DState.bind(8,depth);GpuTexture2DState.bind(9,direct ? liveDepth : sceneDepth);
             GL33.glBindSampler(8,depthSampler);GL33.glBindSampler(9,depthSampler);
             setIntUniform(composite,"uLodDepth",8);setIntUniform(composite,"uSceneDepth",9);
-            setMat4Uniform(composite,"uInverseLodProjection",new Matrix4f(lodProjection).invert());setMat4Uniform(composite,"uInverseSceneProjection",new Matrix4f(sceneProjection).invert());setMat4Uniform(composite,"uSceneProjection",sceneProjection);
+            // Per-projection scalars: (1/P00, 1/P11, P20, P21) and (P22, P32).
+            // Only the depth range differs between the scene and the extended LOD
+            // projection, so the ray term is identical -- it is still evaluated
+            // per projection to stay exact for jittered or otherwise modified
+            // matrices.
+            uniform4f(composite,loc(composite,"uLodRay"),1f/lodProjection.m00(),1f/lodProjection.m11(),lodProjection.m20(),lodProjection.m21());
+            uniform2f(composite,loc(composite,"uLodRange"),lodProjection.m22(),lodProjection.m32());
+            uniform4f(composite,loc(composite,"uSceneRay"),1f/sceneProjection.m00(),1f/sceneProjection.m11(),sceneProjection.m20(),sceneProjection.m21());
+            uniform2f(composite,loc(composite,"uSceneRange"),sceneProjection.m22(),sceneProjection.m32());
+            // Only active draw buffers can receive a colour fetch; the direct
+            // path masks depth writes off for the colour pass, so its depth
+            // export is skipped as well.
+            setIntUniform(composite,"uAttachmentMask",attachmentMask);
             RenderSystem.enableDepthTest();RenderSystem.depthFunc(GL11.GL_ALWAYS);RenderSystem.disableCull();
             compositeTiming.begin(profiling,profiling,profileFrame,profileGeneration);
             try{
                 if (direct) GL45.glTextureBarrier();
                 setIntUniform(composite,"uDepthOnly",0);
+                setIntUniform(composite,"uWriteDepth",direct?0:1);
                 RenderSystem.depthMask(!direct);
                 GL11.glDrawArrays(GL11.GL_TRIANGLES,0,3);
                 if (direct) {

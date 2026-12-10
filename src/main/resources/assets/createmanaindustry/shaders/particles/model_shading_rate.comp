@@ -1,0 +1,70 @@
+// MODEL shading-rate image generator (GL_NV_shading_rate_image, optional path).
+// One invocation per slot of the committed MODEL permutation: it projects the
+// instance's conservative body envelope into the tile grid of the shading-rate
+// image and lowers the tile's rate index with atomicMin, so inside a tile
+// shared by several instances the FINEST rate any of them needs wins. Tiles
+// nobody touched keep the cleared sentinel and are converted back to 1x1, so
+// geometry that is not a MODEL instance is never coarsened.
+//
+// Rate index: 0 = 1 invocation per pixel, 1 = 1 per 2x2, 2 = 1 per 4x4.
+// The decision uses the projected body height, which is exactly the quantity
+// that makes a coarse alpha test invisible.
+layout(local_size_x = 64) in;
+#pragma cmi_include chunks/model_size.glsl
+// The only engine binding point left free by src/main/gpu/particle-resources.json.
+#ifndef CMI_SHADING_RATE_INDEX_BINDING
+#define CMI_SHADING_RATE_INDEX_BINDING 26
+#endif
+
+layout(std430, binding = BIND_POOL_WRITE) readonly buffer ParticleRead { vec4 data[]; } particles;
+layout(std430, binding = BIND_EMITTER) readonly buffer EmitterBuf { vec4 u[]; } emitters;
+layout(std430, binding = BIND_SORT_WRITE) readonly buffer SortBuf { uvec2 kv[]; } sortedKv;
+layout(std430, binding = CMI_SHADING_RATE_INDEX_BINDING) coherent buffer ShadingRateIndex { uint words[]; } rateIndex;
+
+uniform int uMetaSlot;
+uniform mat4 uView;
+uniform mat4 uProjection;
+uniform vec3 uCamPos;
+uniform vec2 uViewport;
+uniform ivec2 uTiles;
+uniform float uFinePixels;
+uniform float uMidPixels;
+
+void main() {
+    uint rank = gl_GlobalInvocationID.x;
+    // Same generation as the permutation itself: the metadata tail slot lives
+    // in this buffer, so an aborted frame can never pair a fresh count with a
+    // stale array.
+    if (rank >= sortedKv.kv[uMetaSlot].x) return;
+    uvec2 item = sortedKv.kv[rank];
+    if ((item.y & 3u) != 0u) return;
+    uint inst = item.y >> 2u;
+    uint base = inst * 4u;
+    vec4 p0 = particles.data[base + 0u];
+    vec4 p3 = particles.data[base + 3u];
+    uint hb = floatBitsToUint(p3.w) * VEC4_PER_EMITTER;
+    bool storm = emitters.u[hb + 18u].x > .5;
+    float size = cmiModelSize(p0, p3, emitters.u[hb + 5u].z, emitters.u[hb + 5u].w,
+            emitters.u[hb + 6u].x, storm) * (storm ? particles.data[base + 2u].x : 1.0);
+    if (!(size > 0.0)) return;
+    // Feet origin plus the body centre: the envelope covers the pose, the wings
+    // and a carried sword, and over-marking a tile only ever costs a finer rate
+    // somewhere else, never a coarser one where a near instance sits.
+    vec3 centre = p0.xyz + vec3(0.0, size, 0.0);
+    vec4 view = uView * vec4(centre - uCamPos, 1.0);
+    float depth = -view.z;
+    if (depth <= 0.0) return;
+    vec4 clip = uProjection * view;
+    vec2 ndc = clip.xy / clip.w;
+    vec2 radius = vec2(uProjection[0][0], uProjection[1][1]) * (2.0 * size / depth);
+    vec2 lo = (ndc - radius) * 0.5 + 0.5;
+    vec2 hi = (ndc + radius) * 0.5 + 0.5;
+    if (hi.x <= 0.0 || hi.y <= 0.0 || lo.x >= 1.0 || lo.y >= 1.0) return;
+    float pixels = (2.0 * size / depth) * uProjection[1][1] * uViewport.y * 0.5;
+    uint rate = pixels >= uFinePixels ? 0u : (pixels >= uMidPixels ? 1u : 2u);
+    ivec2 first = clamp(ivec2(floor(lo * vec2(uTiles))), ivec2(0), uTiles - 1);
+    ivec2 last = clamp(ivec2(floor(hi * vec2(uTiles))), ivec2(0), uTiles - 1);
+    for (int y = first.y; y <= last.y; y++)
+        for (int x = first.x; x <= last.x; x++)
+            atomicMin(rateIndex.words[y * uTiles.x + x], rate);
+}
