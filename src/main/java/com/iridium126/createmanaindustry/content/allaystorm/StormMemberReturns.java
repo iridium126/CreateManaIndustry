@@ -16,8 +16,13 @@ final class StormMemberReturns {
     static final double SPEED = 5;
     /** Gather-equivalent distance per block of return distance (gather ~7.5 b/s). */
     static final double BOOST = 1.5;
-    /** Upper bound on the raw return estimate, blocks. */
-    static final double CAP = 64;
+    /**
+     * Upper bound on the raw return estimate, blocks: the growth ring's
+     * farthest reach plus the spawn margin. Attack release points on a large
+     * storm sit further out than that ring's inner edge, so this also stops
+     * truncating their estimate.
+     */
+    static final double CAP = StormBirthRules.maxReach() + StormBirthRules.MARGIN;
 
     private long[] released;
     private float[] x, y, z, margin;
