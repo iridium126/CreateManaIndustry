@@ -177,6 +177,10 @@ public final class ParticleRenderer {
             com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE.bind(prog,false);
         com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE.bindRenderClock(prog,com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.displayTimeSec()-com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE.timeSec());
             setFloatUniform(prog,"uTimeSec",ClientGpuScene.INSTANCE.displayTimeSec());
+            // Shading-rate image for this frame's permutation; built before the
+            // draw inputs so the pass can save and restore its own bindings.
+            ModelShadingRate.INSTANCE.prepare(view, projectionMatrix,
+                    ordinary ? mainPermutation() : gpu.sortBuffer(0), camera.getPosition());
             gpu.bindModelDrawInputs(ordinary ? mainPermutation() : gpu.sortBuffer(0));
             gpu.bindAllayAnimation(prog);
 
@@ -188,6 +192,10 @@ public final class ParticleRenderer {
             setFloatUniform(prog, "uTimeSec", ClientGpuScene.INSTANCE.displayTimeSec());
             // fixed base of the held-item carrier region inside the sort buffer
             setUIntUniform(prog, "uCarrierBase", gpu.carrierBase());
+            // metadata tail slot of the SAME sort buffer: carries this
+            // generation's exact MODEL count for model.vsh's nearest-first
+            // cutout read, so the reversed index can never mix generations.
+            setIntUniform(prog, "cmi_MetaSlot", gpu.metaSlotIndex());
             uploadStormItemUniforms(prog);
             allayAtlas.bind(1);
             setIntUniform(prog, "uSprite", 1);
@@ -216,7 +224,12 @@ public final class ParticleRenderer {
             }
             if (!combined && ordinary) {
                 gpu.bindDrawIndirect();
-                gpu.drawModelSegments();
+                ModelShadingRate.INSTANCE.begin();
+                try {
+                    gpu.drawModelSegments();
+                } finally {
+                    ModelShadingRate.INSTANCE.end();
+                }
             }
 
             RenderSystem.depthMask(true);

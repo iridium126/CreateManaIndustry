@@ -1,6 +1,6 @@
-// MODEL particle fragment shader, two segments selected by the flat vSeg
-// varying (fed by the baseInstance-driven mode attribute in the vertex stage,
-// so ONE glMultiDrawElementsIndirect renders both):
+// MODEL particle fragment shader, two segments selected by bit 2 of the flat
+// vFlags varying (fed by the vertex stage's partId, so ONE
+// glMultiDrawElementsIndirect renders both):
 //   segment 0 -- opaque cutout (head/skin/arms): fullbright texel (vanilla
 //       renders the allay with block light 15, AllayRenderer.getBlockLightLevel),
 //       alpha discard at 0.5, depth WRITES -- self-occlusion and occlusion
@@ -12,15 +12,13 @@
 //       the documented tradeoff) while the double-wound shell keeps a single
 //       blend per pixel from BOTH sides.
 uniform sampler2D uSprite;
-uniform float uFadeDist;
 
 in vec2 vUv;
 in vec3 vColor;
-in float vDist;
-flat in float vSeg;
+// bit 2 = translucent (blended) segment, bits 0..1 = storm traits
+flat in int vFlags;
 flat in vec3 vNormalView;
 flat in float vOverlay; // vanilla hurt overlay flag (hurt timer or corpse)
-flat in int vStormTraits;
 
 out vec4 fragColor;
 
@@ -43,8 +41,10 @@ void main() {
     vec4 tex = texture(uSprite, vUv);
     // MODEL distance is a whole-instance cutoff in the vertex/cull paths.
     // double-wound shells expose either winding; orient the normal against the
-    // real facing so both sides of wings/cloak shade identically
-    vec3 n = normalize(vNormalView);
+    // real facing so both sides of wings/cloak shade identically. The varying
+    // is flat and already normalized in the vertex stage, so no per-fragment
+    // normalize is needed here.
+    vec3 n = vNormalView;
     if (!gl_FrontFacing)
         n = -n;
     // minecraft_mix_light verbatim (light.glsl): (l0 + l1) * POWER + AMBIENT.
@@ -66,12 +66,13 @@ void main() {
     // segments (vanilla renders the cloak through the same entity program).
     if (vOverlay > 0.5)
         shaded.rgb = mix(shaded.rgb, vec3(1.0, 0.0, 0.0), 77.0 / 255.0);
-    if ((vStormTraits & 2) != 0) {
+    int traits = vFlags & 3;
+    if ((traits & 2) != 0) {
         float rim = 1.0 - smoothstep(.1, .55, abs(n.z));
-        if ((vStormTraits & 1) != 0 && (rim < .5 || tex.a < .02)) discard;
+        if ((traits & 1) != 0 && (rim < .5 || tex.a < .02)) discard;
         shaded = mix(shaded, vec3(1.0), rim);
     }
-    if (vSeg < 0.5) {
+    if ((vFlags & 4) == 0) {
         if (tex.a < 0.5)
             discard;
         fragColor = vec4(shaded, 1.0);

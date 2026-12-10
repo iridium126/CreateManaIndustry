@@ -475,6 +475,16 @@ public final class XessFgRuntime {
             owner.gpuMotion.lod(program, sceneProjection, lodProjection);
     }
 
+    /**
+     * True while the MODEL programs write object motion vectors. Coarse
+     * shading would make those outputs blocky, so the MODEL variable-rate
+     * path stays off for the whole capture.
+     */
+    public static boolean objectMotionCaptureActive() {
+        var owner = INSTANCE;
+        return owner.gpuMotion != null && owner.captureObjects();
+    }
+
     public static MotionScope auxiliaryView() {
         var gpuMotion = INSTANCE.gpuMotion;
         return gpuMotion != null && RiftRenderFrame.auxiliary() ? gpuMotion.suspend() : MotionScope.INACTIVE;

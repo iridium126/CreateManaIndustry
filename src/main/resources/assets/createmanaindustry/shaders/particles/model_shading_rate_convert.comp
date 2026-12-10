@@ -1,0 +1,21 @@
+// Shading-rate index -> R8UI shading-rate image. The palette index written by
+// model_shading_rate.comp is a uint buffer; GL_NV_shading_rate_image requires
+// an R8UI texture, so this pass maps the reduced index (and the untouched
+// sentinel back to 0 = 1x1) into the image the rasterizer samples.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#ifndef CMI_SHADING_RATE_INDEX_BINDING
+#define CMI_SHADING_RATE_INDEX_BINDING 26
+#endif
+
+layout(std430, binding = CMI_SHADING_RATE_INDEX_BINDING) readonly buffer ShadingRateIndex { uint words[]; } rateIndex;
+layout(binding=0,r8ui) writeonly uniform uimage2D uRateImage;
+
+uniform ivec2 uTiles;
+
+void main() {
+    ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+    if (at.x >= uTiles.x || at.y >= uTiles.y) return;
+    uint value = rateIndex.words[at.y * uTiles.x + at.x];
+    imageStore(uRateImage, at, uvec4(value > 2u ? 0u : value, 0u, 0u, 0u));
+}
