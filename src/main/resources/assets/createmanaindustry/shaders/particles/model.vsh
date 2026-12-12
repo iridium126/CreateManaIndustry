@@ -16,14 +16,19 @@
 // non-carriers skip those invocations entirely.
 //
 // The mesh renders as THREE sub-draws issued by ONE glMultiDrawElementsIndirect
-// (commands 2/3/4): cmd2 the body's opaque parts (head/skin/arms, cutout +
-// depth write in fsh), cmd3 the held item (same cutout class), cmd4 the
-// translucent parts (cloak + wings, alpha blend WITH depth writes so ghost
-// surfaces occlude like tinted glass), depth-sorted together with the ALPHA
-// sprites. Because the index ranges are disjoint, the segment id is derived
-// purely from the vertex's own partId (explicit translucent set {4,5,6}) and
-// handed to the fragment stage as a flat varying -- no per-draw uniform or
-// attribute is needed.
+// (commands 2/3/4): cmd2 the body's opaque parts (head/skin/arms plus the wing
+// rects the bake variant placed there, cutout + depth write in fsh), cmd3 the
+// held item (same cutout class), cmd4 the translucent parts (cloak plus the
+// remaining wing rects, alpha blend WITH depth writes so ghost surfaces
+// occlude like tinted glass), depth-sorted together with the ALPHA sprites.
+// Because the index ranges are disjoint, the segment id is derived purely from
+// the vertex's own partId (explicit translucent set {4,5,6}) and handed to the
+// fragment stage as a flat varying -- no per-draw uniform or attribute is
+// needed. Wing rects keep pid 4/5, so on THIS self-drawn path they stay in the
+// blended class with their far-to-near read wherever the bake put them; the
+// shader-pack merged program selects the class per DRAW instead, so a wing
+// rect baked into cmd2 is alpha-tested there and rides the nearest-first order
+// with early-Z.
 //
 // Transform chain replicates vanilla LivingEntityRenderer:
 //   world = feet + Ry(pi - yaw) * S(-1,-1,1) * T(0,-1.501,0) * partChain / 16

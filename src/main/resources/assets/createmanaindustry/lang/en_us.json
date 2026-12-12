@@ -719,6 +719,8 @@
   "createmanaindustry.configuration.stormLod1Distance.tooltip": "Distance in blocks where distant body geometry changes to billboards.",
   "createmanaindustry.configuration.stormLodDistance": "Distant member limit",
   "createmanaindustry.configuration.stormLodDistance.tooltip": "Display/subscription distance in blocks, capped by the server's stormLodMaxDistance. 0 disables distant members.",
+  "createmanaindustry.configuration.wingSegments": "Wing segment bake",
+  "createmanaindustry.configuration.wingSegments.tooltip": "Which index segment the allay wing geometry is baked into. Read once when the MODEL geometry is baked at startup, so a change requires restarting the game. GHOST keeps both wings whole in the blended ghost segment; SPLIT cuts each wing at v=24 so the opaque bar joins the cutout segment (nearest-first order and early-Z under shader packs) and the translucent tail stays in the ghost segment; CUTOUT puts both wings whole into the cutout segment.",
   "createmanaindustry.configuration.sameFateMaxParticles": "Shared Fate particle capacity",
   "createmanaindustry.configuration.sameFateMaxParticles.tooltip": "Maximum ribbon, star and dissolution records within the shared GPU pool.",
   "createmanaindustry.configuration.riftSkyClipping": "Clip rift sky",

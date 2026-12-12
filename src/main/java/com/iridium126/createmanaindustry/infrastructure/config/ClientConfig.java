@@ -35,6 +35,7 @@ public final class ClientConfig {
     public static final int DEFAULT_STORM_LOD_1_DISTANCE = 1024;
     public static final int DEFAULT_STORM_LOD_DISTANCE = 4096;
     public static final boolean DEFAULT_STORM_VARIABLE_RATE_SHADING = false;
+    public static final ModelWingSegments DEFAULT_WING_SEGMENTS = ModelWingSegments.SPLIT;
     public static final boolean DEFAULT_HEX_PARTICLE_REDIRECT = true;
     public static final boolean DEFAULT_HEX_PATTERN_REDIRECT = true;
     public static final int DEFAULT_HEX_PATTERN_GPU_BUDGET_MIB = 16;
@@ -59,6 +60,7 @@ public final class ClientConfig {
     private static ModConfigSpec.IntValue PARTITION_MAX_PARTICLES, SAME_FATE_MAX_PARTICLES;
     private static ModConfigSpec.BooleanValue MODEL_SHADOW_CASTING;
     private static ModConfigSpec.BooleanValue STORM_VARIABLE_RATE_SHADING;
+    private static ModConfigSpec.EnumValue<ModelWingSegments> WING_SEGMENTS;
     private static ModConfigSpec.EnumValue<StormSimulationBackend> STORM_BACKEND;
     private static ModConfigSpec.ConfigValue<String> STORM_GPU;
     private static final ModConfigSpec.BooleanValue XESS_FG_ENABLED;
@@ -158,6 +160,8 @@ public final class ClientConfig {
                 .define("shaderPackShadowCasting", true);
         STORM_VARIABLE_RATE_SHADING = BUILDER.comment("Shade the opaque MODEL segments (body and held item) once per 2x2 pixels through GL_NV_shading_rate_image; the blended ghost segment keeps full resolution. Requires an NVIDIA GPU with that extension; ignored everywhere else, and suppressed while object motion capture is active.")
                 .define("variableRateShading", DEFAULT_STORM_VARIABLE_RATE_SHADING);
+        WING_SEGMENTS = BUILDER.comment("Which index segment the allay wing geometry is baked into. Read once when the MODEL geometry is baked at startup, so a change requires restarting the game. GHOST keeps both wings whole in the blended ghost segment; SPLIT cuts each wing at v=24 so the opaque bar joins the cutout segment (nearest-first order and early-Z under shader packs) and the translucent tail stays in the ghost segment; CUTOUT puts both wings whole into the cutout segment.")
+                .gameRestart().defineEnum("wingSegments", DEFAULT_WING_SEGMENTS);
         ALLAY_FEATHER_RATE = BUILDER.comment("Target total feathers per second over the whole 2R field at storm radius 32, scaled by (R/32)^2. Spawn points are sampled uniformly across the 2R disk and accepted with weight 1 inside R and (2R - d)/R out to 2R, so density falls off linearly from R to 2R. 0 stops new feathers; existing ones finish their lifetime.")
                 .defineInRange("allayFeatherMaxSpawnPerSecond",DEFAULT_ALLAY_FEATHER_RATE,0,2000);
         ALLAY_GOLD_RATE = BUILDER.comment("Target total gold particles per second over the whole 2R field at storm radius 32, scaled by (R/32)^2. Uses the same radial weight as feathers. 0 stops new particles.")
@@ -223,6 +227,7 @@ public final class ClientConfig {
     public static boolean shaderPackIntegration = DEFAULT_SHADER_PACK_INTEGRATION;
     public static boolean modelShadowCasting = true;
     public static boolean stormVariableRateShading = DEFAULT_STORM_VARIABLE_RATE_SHADING;
+    public static ModelWingSegments wingSegments = DEFAULT_WING_SEGMENTS;
     public record StormSimulation(StormSimulationBackend backend, StormSimulationGpu gpu) {}
     public static volatile StormSimulation stormSimulation = new StormSimulation(
             StormSimulationBackend.AUTO, StormSimulationGpu.FOLLOW_MINECRAFT);
@@ -278,6 +283,7 @@ public final class ClientConfig {
             sameFateMaxParticles = SAME_FATE_MAX_PARTICLES.get();
             modelShadowCasting = MODEL_SHADOW_CASTING.get();
             stormVariableRateShading = STORM_VARIABLE_RATE_SHADING.get();
+            wingSegments = WING_SEGMENTS.get();
             stormSimulation = new StormSimulation(STORM_BACKEND.get(), StormSimulationGpu.parse(STORM_GPU.get()));
                 particleReceiveShadows = PARTICLE_RECEIVE_SHADOWS.get();
             allayFeatherMaxSpawnPerSecond = ALLAY_FEATHER_RATE.get();

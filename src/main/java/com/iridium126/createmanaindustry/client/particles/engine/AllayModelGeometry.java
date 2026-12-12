@@ -3,6 +3,11 @@ package com.iridium126.createmanaindustry.client.particles.engine;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.iridium126.createmanaindustry.CreateManaIndustry;
+import com.iridium126.createmanaindustry.infrastructure.config.ClientConfig;
+import com.iridium126.createmanaindustry.infrastructure.config.ModelWingSegments;
+import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
+
 /**
  * Static vertex bake of the vanilla allay entity model ({@code AllayModel.
  * createBodyLayer()}) for MODEL particles, emitted as an INDEXED mesh: 4
@@ -18,20 +23,30 @@ import java.util.List;
  * Some faces are culled at bake time because their UV rects in
  * {@code allay_0.png} are verified ALL fully transparent -- every fragment
  * they produce is discarded anyway: the cloak's TOP/BOTTOM caps (x[2,8) x
- * y[16,18)) and each wing's EAST face (x[24,32) x y[19,24); only the wing's
- * WEST rect x[16,24) carries the art). Emitting them would cost 8 double-wound
+ * y[16,18)) and each wing's EAST face (the zero-width column x=24, y[22,27);
+ * only the wing's WEST rect x[16,24) x y[22,27) carries the art). Emitting them
+ * would cost 8 double-wound
  * cap triangles plus 4+4 wing triangles per instance, and under shader packs
  * whose entity alpha test is looser than GREATER 0.1 they form an INVISIBLE
  * DEPTH-OCCLUDING SHELL (the ghost segment writes depth). If the texture is
  * ever replaced, re-verify these UV rects before re-enabling those faces.
  * <p>
  * The mesh is split into three contiguous index ranges so the model renders as
- * three sub-draws: the body-opaque segment (head, skin, arms) and the held
- * item's CARRIER segment keep the cutout + depth-write path (the carrier
- * segment is drawn with its own instance permutation, so only carrier
- * instances pay the item's vertices), and the TRANSLUCENT segment (cloak +
- * wings — the texture's alpha&lt;255 texels) draws alpha-blended without depth
- * writes after every other particle pass.
+ * three sub-draws: the body-opaque segment (head, skin, arms and whichever
+ * wing rects the bake variant places there) and the held item's CARRIER segment
+ * keep the cutout + depth-write path (the carrier segment is drawn with its own
+ * instance permutation, so only carrier instances pay the item's vertices), and
+ * the TRANSLUCENT segment (cloak and the remaining wing rects — the texture's
+ * alpha&lt;255 texels) draws alpha-blended with depth writes after every other
+ * particle pass. Which segment a wing rect lands in is decided ONCE here from
+ * {@link ClientConfig#wingSegments}: {@code GHOST} keeps both wings whole in the
+ * translucent segment; {@code SPLIT} (default) cuts each wing at v=24 so the
+ * opaque bar joins the cutout segment, where the merged pack draw runs it
+ * through the pack's entity alpha test with the nearest-first order and early-Z
+ * collapses occluded bar fragments before the pack's fragment shader runs,
+ * while the tail keeps the ghost draw's far-to-near blend; {@code CUTOUT}
+ * puts both wings whole into the cutout segment. Changing the option afterwards
+ * has no effect until the game restarts.
  * <p>
  * Part ids: 0=head, 1=body skin, 2=right_arm, 3=left_arm, 4=right_wing,
  * 5=left_wing, 6=body cloak (shares the body transform; sorted into the
@@ -68,10 +83,11 @@ public final class AllayModelGeometry {
     static final int[] INDICES;
     /**
      * {@code INDICES[0 .. BODY_OPAQUE_INDEX_COUNT)} = body-opaque cutout
-     * range (indirect cmd2); {@code [BODY_OPAQUE_INDEX_COUNT ..
+     * range (indirect cmd2): head, skin, arms and the wing rects the bake
+     * variant places there; {@code [BODY_OPAQUE_INDEX_COUNT ..
      * OPAQUE_INDEX_COUNT)} = the held item's CARRIER segment (cmd3, drawn
      * only for carrier instances); the remainder = translucent blended
-     * segment (cmd4).
+     * segment (cmd4): cloak and the remaining wing rects.
      */
     public static final int BODY_OPAQUE_INDEX_COUNT;
     /** LOD1 shares the head and skin prefix and scales the skin in its vertex path. */
@@ -125,6 +141,18 @@ public final class AllayModelGeometry {
         cube(verts, idx, 2, 23, 0, -0.75f, -0.5f, -1f, 1f, 4f, 2f, -0.01f, false, 0);
         // part 3: left_arm  texOffs(23,6) box(-0.25,-0.5,-1, 1,4,2) inflate -0.01
         cube(verts, idx, 3, 23, 6, -0.25f, -0.5f, -1f, 1f, 4f, 2f, -0.01f, false, 0);
+        // parts 4/5: wings — the bake variant (read once, see the class
+        // javadoc) decides which rect of each wing lands in THIS segment; the
+        // remainder is emitted below the translucent split.
+        ModelWingSegments wingSegments = ClientConfig.wingSegments;
+        if (wingSegments == ModelWingSegments.SPLIT) {
+            // opaque bar: the lower two texel rows (y[22,24), alpha 255 only)
+            wing(verts, idx, 4, 1, 3);
+            wing(verts, idx, 5, 1, 3);
+        } else if (wingSegments == ModelWingSegments.CUTOUT) {
+            wing(verts, idx, 4, 1, 6);
+            wing(verts, idx, 5, 1, 6);
+        }
         // the held item's index range STARTS here: cmd2 (body cutout) ends and
         // the cmd3 carrier segment begins at this boundary
         BODY_OPAQUE_INDEX_COUNT = idx.size();
@@ -133,24 +161,26 @@ public final class AllayModelGeometry {
         // translucent index split below
         HeldItemGeometry.appendQuads(verts, idx);
         OPAQUE_INDEX_COUNT = idx.size();
-        // ---- translucent segment (alpha blend; cloak + wings are double-wound
-        // so both shell sides are visible under cull — the sub-draw writes
-        // depth, which keeps each pixel to a single blend) ----
+        // ---- translucent segment (alpha blend; cloak and the wing rects this
+        // variant keeps here are double-wound so both shell sides are visible
+        // under cull — the sub-draw writes depth, which keeps each pixel to a
+        // single blend) ----
         // part 6: body cloak texOffs(0,16) box(-1.5,0,-1, 3,5,2) inflate -0.2
         // (side texels are alpha 131-160 — genuinely translucent; the TOP/BOTTOM
         // cap texels x[2,8) x y[16,18) are ALL alpha 0, so those two faces are
         // baked out below — see the class javadoc for the full rationale)
         cube(verts, idx, 6, 0, 16, -1.5f, 0f, -1f, 3f, 5f, 2f, -0.2f, true,
                 (1 << AXIS_UP) | (1 << AXIS_DOWN));
-        // parts 4/5: wings texOffs(16,14) box(0,1,0, 0,5,8) — zero-thickness:
-        // dx=0 leaves only the WEST/EAST quads, which sample DIFFERENT rects —
-        // WEST x[16,24) carries the wing art, EAST x[24,32) is ALL alpha 0 —
-        // so EAST is baked out and ONE double-wound WEST quad serves both sides
-        // (model.fsh flips the shading normal on !gl_FrontFacing)
-        cube(verts, idx, 4, 16, 14, 0f, 1f, 0f, 0f, 5f, 8f, 0f, true,
-                (1 << AXIS_EAST));
-        cube(verts, idx, 5, 16, 14, 0f, 1f, 0f, 0f, 5f, 8f, 0f, true,
-                (1 << AXIS_EAST));
+        // parts 4/5: the translucent tail (texel rows 24-26, where the five
+        // alpha<255 texels sit) for SPLIT, both whole wings for GHOST,
+        // nothing for CUTOUT
+        if (wingSegments == ModelWingSegments.SPLIT) {
+            wing(verts, idx, 4, 3, 6);
+            wing(verts, idx, 5, 3, 6);
+        } else if (wingSegments == ModelWingSegments.GHOST) {
+            wing(verts, idx, 4, 1, 6);
+            wing(verts, idx, 5, 1, 6);
+        }
 
         VERTICES = new float[verts.size()];
         for (int i = 0; i < VERTICES.length; i++)
@@ -158,9 +188,25 @@ public final class AllayModelGeometry {
         INDICES = new int[idx.size()];
         for (int i = 0; i < INDICES.length; i++)
             INDICES[i] = idx.get(i);
+        CreateManaIndustry.LOGGER.info(CMILog.PARTICLES
+                + "MODEL geometry baked: wing segments {}, cmd2 {} indices, cmd4 {} indices",
+                wingSegments, BODY_OPAQUE_INDEX_COUNT, INDICES.length - OPAQUE_INDEX_COUNT);
     }
 
     private AllayModelGeometry() {
+    }
+
+    /**
+     * One wing's zero-thickness WEST quad between model y {@code y0} and
+     * {@code y1}: the vanilla texOffs(16,14) box(0,1,0, 0,5,8) rect sliced by
+     * rows (v = 22 + (y - 1), so the slice's texOffs v is 13 + y0). dx=0 leaves
+     * only the WEST/EAST quads, which sample DIFFERENT rects — WEST x[16,24)
+     * carries the wing art, EAST's zero-width column x=24 is ALL alpha 0 — so
+     * EAST stays baked out and ONE double-wound WEST quad serves both sides
+     * (model.fsh flips the shading normal on !gl_FrontFacing).
+     */
+    private static void wing(List<Float> out, List<Integer> idx, int partId, int y0, int y1) {
+        cube(out, idx, partId, 16, 13 + y0, 0f, y0, 0f, 0f, y1 - y0, 8f, 0f, true, (1 << AXIS_EAST));
     }
 
     /**

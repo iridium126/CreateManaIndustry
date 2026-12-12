@@ -5,7 +5,9 @@
 //       renders the allay with block light 15, AllayRenderer.getBlockLightLevel),
 //       alpha discard at 0.5, depth WRITES -- self-occlusion and occlusion
 //       of/by later passes stay correct.
-//   segment 1 -- translucent blend (cloak + wings): the texture's alpha<255
+//   segment 1 -- translucent blend (cloak + wings, including any wing rect
+//       whose index range sits in cmd2 for the merged path: this path keys the
+//       class off partId): the texture's alpha<255
 //       texels (cloak is alpha 160) composite with normal alpha blending;
 //       depth test stays on AND depth is written, so the ghost surfaces
 //       occlude what is drawn after them (sprites behind a cloak are hidden,

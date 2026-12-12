@@ -719,6 +719,8 @@
   "createmanaindustry.configuration.stormLod1Distance.tooltip": "远景模型切换为方形粒子的距离，单位为格。",
   "createmanaindustry.configuration.stormLodDistance": "远景成员距离上限",
   "createmanaindustry.configuration.stormLodDistance.tooltip": "显示与订阅距离（格），实际取服务端 stormLodMaxDistance 与本值的较小者。0 关闭远景成员。",
+  "createmanaindustry.configuration.wingSegments": "翅膀烘焙分段",
+  "createmanaindustry.configuration.wingSegments.tooltip": "悦灵翅膀几何烘焙进哪个索引段。只在启动烘焙 MODEL 几何时读取一次，修改后需重启游戏。GHOST：整片翅膀留在混合的 ghost 段；SPLIT：在 v=24 处切开，不透明条进裁剪段（光影包下最近优先并启用 early-Z），半透明尾部留在 ghost 段；CUTOUT：整片翅膀进裁剪段。",
   "createmanaindustry.configuration.sameFateMaxParticles": "同命粒子容量",
   "createmanaindustry.configuration.sameFateMaxParticles.tooltip": "共享 GPU 池内飘带、星点与消散记录的最大数量。",
   "createmanaindustry.configuration.riftSkyClipping": "裂口天空裁剪",
