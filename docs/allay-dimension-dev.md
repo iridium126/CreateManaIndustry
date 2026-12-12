@@ -71,7 +71,7 @@ ALLVR 的目标是在一个普通 NeoForge 1.21.1 维度中提供可扩展的三
 ## 6. 配置、注册与验证
 
 - 客户端总 LOD 开关：`rendering.lod`，定义于 `ClientConfig`。
-- 维度/类型：`AllvrDimensions`；维度 JSON：`data/createmanaindustry/dimension/allay_dimension.json`。
+- 维度/类型：`AllvrDimensions`；维度 JSON：`data/createmanaindustry/dimension/allay_dimension.json`。维度条目带有 `createmanaindustry:optional_mod`（`modid` 为 `sodium`）条件，仅在 Sodium ≥ 0.8.13 时注册。
 - 服务端保存目录和区域文件由 `AllvrRegionCubeStorage` 决定；不复制 CubicChunks/regionlib 文件格式。
 
 建议验证顺序：
@@ -79,7 +79,7 @@ ALLVR 的目标是在一个普通 NeoForge 1.21.1 维度中提供可扩展的三
 1. 创建维度并在 `Y=-128/384` 两侧穿越，确认方块、碰撞和客户端不崩溃。
 2. 修改带方块实体的 Cube，离开加载范围后重新进入，确认保存、恢复和 ticker。
 3. 两个客户端同时观察同一 Cube，确认 full snapshot、block update、forget 顺序。
-4. Sodium **0.8.13+mc1.21.1** 是客户端必需依赖；不验证不受支持的无 Sodium 回退。Voxy **0.2.15-beta+1.21.1-neoforge** 可选，分别验证存在与缺失的场景。
+4. Sodium **0.8.13+mc1.21.1** 是可选依赖；安装受支持版本时验证 ALLVR 近景，未安装或低于 0.8.13 时确认维度不注册且行为等同无 Sodium。Voxy **0.2.15-beta+1.21.1-neoforge** 可选，分别验证存在与缺失的场景。
 5. 进行资源重载、换维度、退出重进和服务器停止，确认 epoch、线程和 GL 资源清理。
 
 ## 7. 验收边界

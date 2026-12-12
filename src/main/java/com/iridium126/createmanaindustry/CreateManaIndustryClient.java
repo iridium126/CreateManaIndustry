@@ -215,7 +215,8 @@ public class CreateManaIndustryClient {
             // request/response protocol or server-side LOD state anymore.
             com.iridium126.createmanaindustry.client.dimension.lod.voxy.AllvrVoxyClientIngest.tick();
         }
-        com.iridium126.createmanaindustry.client.dimension.render.sodium.AllvrSodiumBridge.tick();
+        if (CreateManaIndustry.SODIUM_ACTIVE)
+            com.iridium126.createmanaindustry.client.dimension.render.sodium.AllvrSodiumBridge.tick();
     }
 
     /** Releases the GPU particle engine's resources when the game shuts down. */
@@ -282,11 +283,14 @@ public class CreateManaIndustryClient {
     @SubscribeEvent
     private static void onClientSetup(FMLClientSetupEvent event) {
         var sodium = com.iridium126.createmanaindustry.client.dimension.render.sodium.AllvrSodiumCompatibilityProbe.probe();
-        if (!sodium.available()) {
-            throw new IllegalStateException("Sodium terrain ABI mismatch: " + sodium.reason());
+        if (sodium.available()) {
+            CreateManaIndustry.LOGGER.info(CMILog.ALLVR + "Sodium native terrain bridge enabled: adapter Sodium_0813_1211 ({})",
+                sodium.reason());
+        } else {
+            // Optional dependency: without a supported Sodium build the Allay
+            // terrain bridge stays off, exactly like an install without Sodium.
+            CreateManaIndustry.LOGGER.info(CMILog.ALLVR + "Sodium terrain bridge inactive: {}", sodium.reason());
         }
-        CreateManaIndustry.LOGGER.info(CMILog.ALLVR + "Sodium native terrain bridge enabled: adapter Sodium_0813_1211 ({})",
-            sodium.reason());
         event.enqueueWork(() -> {
             try {
                 com.iridium126.createmanaindustry.client.particles.engine.spatial.ParticleNativeModules.prepareOptix();
@@ -346,7 +350,8 @@ public class CreateManaIndustryClient {
             // queues are cleared when the client level goes away.
             com.iridium126.createmanaindustry.client.dimension.lod.voxy.AllvrVoxyClientIngest.clear();
             // and the Sodium-side section registrations with them
-            com.iridium126.createmanaindustry.client.dimension.render.sodium.AllvrSodiumBridge.clear();
+            if (CreateManaIndustry.SODIUM_ACTIVE)
+                com.iridium126.createmanaindustry.client.dimension.render.sodium.AllvrSodiumBridge.clear();
             // The reset must be SYNCHRONOUS here (NeoForge posts Unload inside
             // setLevel, BEFORE the dimension loading screen): the old queued
             // clear() was only drained at the new level's first compute frame,

@@ -52,12 +52,12 @@ Trickster beta.59 的 Feyflower 指南书收录了“魔法工业”章节，提
 | Minecraft | 1.21.1 |
 | NeoForge | 21.1.236 或更高版本 |
 | 机械动力（Create） | 6.0.10 或更高版本 |
-| Sodium |  0.8.13 或更高版本 |
 
-以下模组均为可选依赖；安装后会启用对应联动：
+以下模组均为可选依赖；安装后会启用对应联动，低于最低版本的安装按未安装处理：
 
 | 模组 | 最低版本 | 联动内容 |
 |---|---:|---|
+| [Sodium](https://modrinth.com/mod/sodium) | 0.8.13 | 悦灵维度地形渲染；仅在安装受支持的 Sodium 时注册该维度 |
 | [Hexcasting](https://modrinth.com/mod/hexcasting) | 0.12.0-devel-pre-64 | 施法物品自动化、媒质存储与自定义图案 |
 | [Trickster](https://modrinth.com/mod/trickster) | 2.0.0-beta.56 | 晶结、法术、组构台与动能链接 |
 | [Ars Nouveau](https://modrinth.com/mod/ars-nouveau) | 5.13.0 | 液态魔源 |

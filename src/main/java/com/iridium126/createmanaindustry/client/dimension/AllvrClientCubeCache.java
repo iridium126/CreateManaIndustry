@@ -206,7 +206,7 @@ public final class AllvrClientCubeCache {
     /** Drops every streamed cube (level unload / dimension switch / logout). */
     public static void clear() {
         CLIENT_SESSION_EPOCH.incrementAndGet();
-        AllvrSodiumBridge.clear();
+        if (CreateManaIndustry.SODIUM_ACTIVE) AllvrSodiumBridge.clear();
         synchronized (LOCK) {
             if (lightEngine != null) {
                 lightEngine.clear();
@@ -385,7 +385,7 @@ public final class AllvrClientCubeCache {
 
     private static void notifyCubePublished(long cubePos) {
         com.iridium126.createmanaindustry.client.allaystorm.StormCollisionRuntime.cubeChanged(cubePos);
-        AllvrSodiumBridge.onCubeApplied(cubePos);
+        if (CreateManaIndustry.SODIUM_ACTIVE) AllvrSodiumBridge.onCubeApplied(cubePos);
         com.iridium126.createmanaindustry.client.dimension.lod.voxy.AllvrVoxyClientIngest
             .onCubeApplied(cubePos);
     }
@@ -445,7 +445,7 @@ public final class AllvrClientCubeCache {
             lightEngine.onCubeUnloaded(unloaded);
         }
         com.iridium126.createmanaindustry.client.allaystorm.StormCollisionRuntime.cubeChanged(cubePos);
-        AllvrSodiumBridge.onCubeForgotten(cubePos);
+        if (CreateManaIndustry.SODIUM_ACTIVE) AllvrSodiumBridge.onCubeForgotten(cubePos);
         // Voxy deliberately retains its LOD when a near cube is forgotten;
         // the next cube publication will overwrite the affected sections.
     }
@@ -669,7 +669,7 @@ public final class AllvrClientCubeCache {
         }
         // The cache is updated before the Sodium notification so its build
         // snapshot always observes the new state.
-        AllvrSodiumBridge.onBlockChanged(pos, oldState, newState);
+        if (CreateManaIndustry.SODIUM_ACTIVE) AllvrSodiumBridge.onBlockChanged(pos, oldState, newState);
         if (lightEngine != null) {
             lightEngine.onBlockChanged(pos);
         }

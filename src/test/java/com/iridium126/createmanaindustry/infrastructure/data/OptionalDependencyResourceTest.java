@@ -23,10 +23,13 @@ import org.junit.jupiter.api.Test;
 /**
  * Data-pack resources that reference optional mods must carry a
  * {@code neoforge:conditions} gate. Without it, RecipeManager, LootDataType and
- * TagLoader report parse errors whenever the dependency is not installed.
+ * TagLoader report parse errors whenever the dependency is not installed. The
+ * gate must be the version-aware {@code createmanaindustry:optional_mod}
+ * condition so builds below the minimum behave like an absent mod.
  */
 class OptionalDependencyResourceTest {
 
+    private static final String CONDITION_TYPE = "createmanaindustry:optional_mod";
     private static final String RECIPE_DIR = "/data/createmanaindustry/recipe";
     private static final String CONDITIONAL_BLOCK = "createmanaindustry:kinetic_mana_generator";
 
@@ -63,6 +66,23 @@ class OptionalDependencyResourceTest {
                 "/data/createmanaindustry/advancement/recipes/misc/kinetic_mana_generator.json")) {
             assertModLoaded(readResource(name), name, "trickster");
         }
+    }
+
+    @Test
+    void hexcastingGatedWorldgenUsesVersionAwareCondition() throws IOException {
+        for (String name : List.of(
+                "/data/createmanaindustry/dimension/allay_dimension.json",
+                "/data/createmanaindustry/worldgen/biome/crystal_bloom_plains.json",
+                "/data/createmanaindustry/worldgen/configured_feature/natural_small_tree.json",
+                "/data/createmanaindustry/worldgen/placed_feature/natural_small_tree.json")) {
+            assertModLoaded(readResource(name), name, "hexcasting");
+        }
+    }
+
+    @Test
+    void allayDimensionRequiresCompatibleSodium() throws IOException {
+        assertModLoaded(readResource("/data/createmanaindustry/dimension/allay_dimension.json"),
+                "allay_dimension.json", "sodium");
     }
 
     @Test
@@ -116,13 +136,13 @@ class OptionalDependencyResourceTest {
         for (JsonElement condition : conditions) {
             if (!condition.isJsonObject()) continue;
             JsonObject object = condition.getAsJsonObject();
-            if ("neoforge:mod_loaded".equals(string(object, "type"))
+            if (CONDITION_TYPE.equals(string(object, "type"))
                     && mod.equals(string(object, "modid"))) {
                 declared = true;
                 break;
             }
         }
-        assertTrue(declared, source + ": missing neoforge:mod_loaded condition for " + mod);
+        assertTrue(declared, source + ": missing " + CONDITION_TYPE + " condition for " + mod);
     }
 
     private static String string(JsonObject object, String key) {

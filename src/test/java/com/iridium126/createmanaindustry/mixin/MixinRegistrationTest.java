@@ -6,6 +6,7 @@ import com.electronwill.nightconfig.toml.TomlParser;
 import com.google.gson.JsonParser;
 import com.iridium126.createmanaindustry.infrastructure.config.ExperimentalStartup.Settings;
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig.HexJitMode;
+import com.iridium126.createmanaindustry.infrastructure.loading.OptionalModVersions;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -14,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import net.neoforged.neoforgespi.language.IModFileInfo;
@@ -101,6 +103,43 @@ class MixinRegistrationTest {
         assertTrue(MixinGroups.IRIS.enabled(true, off, mods("99.0", "iris")));
         assertFalse(MixinGroups.IRIS.enabled(false, off, mods("99.0", "iris")));
         assertFalse(MixinGroups.JEI.enabled(true, off, all));
+        assertFalse(MixinGroups.SODIUM.enabled(true, off, all));
+        assertFalse(MixinGroups.SODIUM.enabled(true, off, mods("0.8.12+mc1.21.1", "sodium")));
+        assertTrue(MixinGroups.SODIUM.enabled(true, off, mods("0.8.13+mc1.21.1", "sodium")));
+        assertTrue(MixinGroups.SODIUM.enabled(true, off, mods("0.8.14+mc1.21.1", "sodium")));
+        assertFalse(MixinGroups.SODIUM.enabled(false, off, mods("0.8.13+mc1.21.1", "sodium")));
+        assertFalse(MixinGroups.FEATHER_SHADOWS.enabled(true, off,
+                modVersions(Map.of("iris", "1.8.14-beta.1", "sodium", "0.8.12+mc1.21.1"))));
+        assertTrue(MixinGroups.FEATHER_SHADOWS.enabled(true, off,
+                modVersions(Map.of("iris", "1.8.14-beta.1", "sodium", "0.8.13+mc1.21.1"))));
+        assertFalse(MixinGroups.FEATHER_SHADOWS.enabled(true, off,
+                mods("0.8.13+mc1.21.1", "sodium")));
+        assertFalse(MixinGroups.TRICKSTER.enabled(false, off, mods("2.0.0-beta.55", "trickster")));
+        assertTrue(MixinGroups.TRICKSTER.enabled(false, off, mods("2.0.0-beta.56", "trickster")));
+        assertFalse(MixinGroups.HEX.enabled(false, off, mods("0.12.0-devel-pre-63", "hexcasting")));
+        assertTrue(MixinGroups.HEX.enabled(false, off, mods("0.12.0-devel-pre-64", "hexcasting")));
+        assertFalse(MixinGroups.BITS_AND_BOBS.enabled(false, off,
+                mods("2.1.8", "bits_n_bobs", "trickster")));
+        assertTrue(MixinGroups.BITS_AND_BOBS.enabled(false, off,
+                mods("2.1.9-beta", "bits_n_bobs", "trickster")));
+        assertFalse(MixinGroups.VOXY.enabled(true, off, mods("0.2.14", "voxy")));
+        assertTrue(MixinGroups.VOXY.enabled(true, off, mods("0.2.15-beta+1.21.1-neoforge", "voxy")));
+        assertFalse(MixinGroups.JEI.enabled(true, off, mods("19.38.0", "jei")));
+        assertTrue(MixinGroups.JEI.enabled(true, off, mods("19.39.0.368", "jei")));
+        assertFalse(MixinGroups.IRIS.enabled(true, off, mods("1.8.13", "iris")));
+        assertTrue(MixinGroups.IRIS.enabled(true, off, mods("1.8.14-beta.1+mc1.21.1", "iris")));
+        assertTrue(OptionalModVersions.supports(OptionalModVersions.HEXPARSE,
+                modFile("hexparse", "1.21.1-1.11.2.pre53.fix2")));
+        assertFalse(OptionalModVersions.supports(OptionalModVersions.HEXPARSE,
+                modFile("hexparse", "1.21.1-1.11.2.pre52")));
+        assertTrue(OptionalModVersions.supports(OptionalModVersions.ARS_NOUVEAU,
+                modFile("ars_nouveau", "5.13.0.1389")));
+        assertFalse(OptionalModVersions.supports(OptionalModVersions.ARS_NOUVEAU,
+                modFile("ars_nouveau", "5.12.9")));
+        assertTrue(OptionalModVersions.supports(OptionalModVersions.HEXAL,
+                modFile("hexal", "0.3.1-NEOFORGE-DEVEL-pre-15")));
+        assertFalse(OptionalModVersions.supports(OptionalModVersions.HEXAL,
+                modFile("hexal", "0.3.1-NEOFORGE-DEVEL-pre-14")));
         var legacySable = mods("2.0.5", "create", "sable");
         assertFalse(MixinGroups.SABLE.enabled(false, server, legacySable));
         assertFalse(MixinGroups.PACKAGE_SABLE.enabled(true, client, legacySable));
@@ -132,6 +171,10 @@ class MixinRegistrationTest {
     private static Function<String, IModFileInfo> mods(String version, String... ids) {
         var present = Set.of(ids);
         return id -> present.contains(id) ? modFile(id, version) : null;
+    }
+
+    private static Function<String, IModFileInfo> modVersions(Map<String, String> versions) {
+        return id -> versions.containsKey(id) ? modFile(id, versions.get(id)) : null;
     }
 
     private static IModFileInfo modFile(String modId, String version) {

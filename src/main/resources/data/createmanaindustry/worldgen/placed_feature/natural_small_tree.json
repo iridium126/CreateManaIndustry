@@ -1,6 +1,6 @@
 {
   "neoforge:conditions": [
-    { "type": "neoforge:mod_loaded", "modid": "hexcasting" }
+    { "type": "createmanaindustry:optional_mod", "modid": "hexcasting" }
   ],
   "feature": "createmanaindustry:natural_small_tree",
   "placement": [

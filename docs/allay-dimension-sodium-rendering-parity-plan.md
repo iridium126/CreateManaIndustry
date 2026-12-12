@@ -1,6 +1,6 @@
 # ALLVR × Sodium 近景渲染
 
-Sodium 是 ALLVR 的唯一近景地形渲染器。它是客户端必需依赖；NeoForge 限定 Sodium `[0.8.13,0.8.14)`，`AllvrSodiumCompatibilityProbe` 另检查实际 ABI。没有无 Sodium 的 ALLVR 自研地形回退。
+Sodium 是 ALLVR 的唯一近景地形渲染器，但为可选依赖：代码要求 Sodium `0.8.13+`，`AllvrSodiumCompatibilityProbe` 另检查实际 ABI。未安装 Sodium 或版本低于 0.8.13 时与未安装状态一致（无 ALLVR 自研地形回退）；悦灵维度仅在安装受支持版本的 Sodium 时注册（`createmanaindustry:optional_mod` 数据包条件，`modid` 为 `sodium`）。
 
 ## 数据与坐标
 

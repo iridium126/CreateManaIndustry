@@ -101,12 +101,12 @@ Java 21 is required.
 | Minecraft | 1.21.1 |
 | NeoForge | 21.1.236 or newer |
 | Create | 6.0.10 or newer |
-| Sodium | 0.8.13 or newer |
 
-The following mods are optional. Their integration is enabled when the mod is installed:
+The following mods are optional. Their integration is enabled when the mod is installed; a build below the listed minimum version is treated exactly like an uninstalled mod.
 
 | Mod | Minimum version | Integration |
 |---|---:|---|
+| [Sodium](https://modrinth.com/mod/sodium) | 0.8.13 | Allay dimension terrain rendering; the dimension is only registered when a supported Sodium build is installed |
 | [Hexcasting](https://modrinth.com/mod/hexcasting) | 0.12.0-devel-pre-64 | Casting-item automation, media storage, and custom patterns |
 | [Trickster](https://modrinth.com/mod/trickster) | 2.0.0-beta.56 | Knots, spells, constructs, and kinetic links |
 | [Ars Nouveau](https://modrinth.com/mod/ars-nouveau) | 5.13.0 | Liquid Source |

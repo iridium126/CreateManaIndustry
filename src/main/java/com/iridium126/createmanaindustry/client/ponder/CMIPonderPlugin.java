@@ -9,7 +9,6 @@ import net.createmod.ponder.api.scene.PonderStoryBoard;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Items;
-import net.neoforged.fml.ModList;
 
 /** Optional scenes use registry IDs; their classes are referenced only inside the dependency gate. */
 public class CMIPonderPlugin implements PonderPlugin {
@@ -54,22 +53,22 @@ public class CMIPonderPlugin implements PonderPlugin {
         add(helper, "rose_quartz", ProcessingPonderScenes::roseQuartz, PROCESSING, "molten_rose_quartz_bucket", "create:rose_quartz");
         add(helper, "coolant", ProcessingPonderScenes::coolant, PROCESSING, "coolant_bucket", "condenser");
         add(helper, "liquid_source", ProcessingPonderScenes::source, PROCESSING, "liquid_source_bucket");
-        if (ModList.get().isLoaded("trickster") && available("incomplete_emerald_knot", "trickster:emerald_knot", "trickster:cracked_emerald_knot")) {
+        if (CreateManaIndustry.TRICKSTER_ACTIVE && available("incomplete_emerald_knot", "trickster:emerald_knot", "trickster:cracked_emerald_knot")) {
             add(helper, "trickster_knots", TricksterPonderScenes::knots, MAGIC, "incomplete_emerald_knot", "incomplete_prismatic_knot", "incomplete_diamond_knot", "incomplete_echo_knot", "incomplete_astral_knot", "trickster:emerald_knot");
         }
-        if (ModList.get().isLoaded("trickster") && available("kinetic_mana_generator", "trickster:charging_array", "trickster:emerald_knot")) {
+        if (CreateManaIndustry.TRICKSTER_ACTIVE && available("kinetic_mana_generator", "trickster:charging_array", "trickster:emerald_knot")) {
             add(helper, "trickster_charging", TricksterPonderScenes::charging, MAGIC, "kinetic_mana_generator", "trickster:charging_array", "trickster:spell_construct", "trickster:modular_spell_construct", "create:mechanical_arm");
         }
-        if (ModList.get().isLoaded("trickster") && available("trickster:spell_construct")) {
+        if (CreateManaIndustry.TRICKSTER_ACTIVE && available("trickster:spell_construct")) {
             add(helper, "trickster_display", TricksterPonderScenes::display, MAGIC, "trickster:spell_construct", "trickster:modular_spell_construct", "create:display_link");
         }
-        if (ModList.get().isLoaded("trickster") && ModList.get().isLoaded("bits_n_bobs") && available("kinetics_spell_core", "trickster:modular_spell_construct")) {
+        if (CreateManaIndustry.BNB_ACTIVE && available("kinetics_spell_core", "trickster:modular_spell_construct")) {
             add(helper, "kinetics_core", ChainPonderScenes::core, MAGIC, "kinetics_spell_core", "trickster:modular_spell_construct");
         }
-        if (ModList.get().isLoaded("hexcasting") && available("incomplete_cypher", "hexcasting:cypher", "hexcasting:focus")) {
+        if (CreateManaIndustry.HEX_ACTIVE && available("incomplete_cypher", "hexcasting:cypher", "hexcasting:focus")) {
             add(helper, "hex_spells", HexPonderScenes::spells, MAGIC, "incomplete_cypher", "incomplete_trinket", "incomplete_artifact", "hexcasting:cypher", "hexcasting:trinket", "hexcasting:artifact");
         }
-        if (ModList.get().isLoaded("hexcasting") && available("incomplete_media_battery", "hexcasting:battery", "hexcasting:scroll")) {
+        if (CreateManaIndustry.HEX_ACTIVE && available("incomplete_media_battery", "hexcasting:battery", "hexcasting:scroll")) {
             add(helper, "hex_battery", HexPonderScenes::battery, MAGIC, "incomplete_media_battery", "hexcasting:battery");
             add(helper, "hex_battery_transfer", HexPonderScenes::batteryTransfer, MAGIC, "incomplete_media_battery", "hexcasting:battery", "liquid_media_bucket");
         }
@@ -80,7 +79,7 @@ public class CMIPonderPlugin implements PonderPlugin {
                 .title("The Magic Workshop").description("Heat, coat and process materials with Create machinery").register();
         helper.registerTag(MIST).addToIndex().item(BuiltInRegistries.ITEM.get(id("kinetic_atomizer")), true, false)
                 .title("Working with Mist").description("Make mist, collect it and use it to power machines").register();
-        if (ModList.get().isLoaded("trickster") || ModList.get().isLoaded("hexcasting"))
+        if (CreateManaIndustry.TRICKSTER_ACTIVE || CreateManaIndustry.HEX_ACTIVE)
             helper.registerTag(MAGIC).addToIndex().item(BuiltInRegistries.ITEM.get(id("liquid_media_bucket")), true, false)
                     .title("Magic Automation").description("Charge, assemble and connect magical items").register();
         tag(helper, AllCreatePonderTags.ARM_TARGETS, "allay_burner", "trickster:charging_array", "trickster:spell_construct", "trickster:modular_spell_construct");
@@ -89,11 +88,11 @@ public class CMIPonderPlugin implements PonderPlugin {
                 "amethyst_deposited_iron_sheet", "amethyst_deposited_copper_sheet", "amethyst_deposited_golden_sheet", "amethyst_deposited_brass_sheet",
                 "rose_quartz_deposited_iron_sheet", "rose_quartz_deposited_copper_sheet", "rose_quartz_deposited_golden_sheet", "rose_quartz_deposited_brass_sheet");
         tag(helper, MIST, "kinetic_atomizer", "mana_cogwheel", "allay_burner", "liquid_soul_bucket", "condenser", "exposed_condenser", "weathered_condenser", "oxidized_condenser", "waxed_condenser", "waxed_exposed_condenser", "waxed_weathered_condenser", "waxed_oxidized_condenser");
-        if (ModList.get().isLoaded("trickster"))
+        if (CreateManaIndustry.TRICKSTER_ACTIVE)
             tag(helper, MAGIC, "kinetic_mana_generator", "incomplete_emerald_knot", "incomplete_prismatic_knot", "incomplete_diamond_knot", "incomplete_echo_knot", "incomplete_astral_knot", "trickster:emerald_knot", "trickster:charging_array", "trickster:spell_construct", "trickster:modular_spell_construct");
-        if (ModList.get().isLoaded("trickster") && ModList.get().isLoaded("bits_n_bobs"))
+        if (CreateManaIndustry.BNB_ACTIVE)
             tag(helper, MAGIC, "kinetics_spell_core");
-        if (ModList.get().isLoaded("hexcasting"))
+        if (CreateManaIndustry.HEX_ACTIVE)
             tag(helper, MAGIC, "incomplete_cypher", "incomplete_trinket", "incomplete_artifact", "incomplete_media_battery", "hexcasting:cypher", "hexcasting:trinket", "hexcasting:artifact", "hexcasting:battery");
         tag(helper, AllCreatePonderTags.KINETIC_SOURCES, "mana_cogwheel");
         tag(helper, AllCreatePonderTags.KINETIC_APPLIANCES, "kinetic_atomizer", "kinetic_mana_generator");

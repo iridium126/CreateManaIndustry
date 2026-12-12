@@ -138,7 +138,8 @@ final class XessFgMotion implements AutoCloseable {
     }
 
     private Map<Key, Stream> previous = new HashMap<>(), current = new HashMap<>();
-    private final boolean sodium = net.neoforged.fml.ModList.get().isLoaded("sodium");
+    private final boolean sodium = com.iridium126.createmanaindustry.infrastructure.loading.OptionalModVersions
+            .active(com.iridium126.createmanaindustry.infrastructure.loading.OptionalModVersions.SODIUM);
     private Selection selection;
     private int vertices;
     private int program, vao, translucentLocation, extentLocation, scaleLocation, jitterLocation;

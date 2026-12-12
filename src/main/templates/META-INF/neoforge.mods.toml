@@ -95,17 +95,21 @@ requiredMods=["hexcasting"]
     ordering="AFTER"
     side="BOTH"
 
-# Sodium is the sole near-terrain renderer for the allay dimension
-# (sodium-parity plan §4.1). Client-only required dependency: dedicated
-# servers never load client render mods, and startup must fail with a clear
-# dependency error instead of silently degrading to the deleted legacy path.
+# Sodium is the near-terrain renderer for the allay dimension, but it stays
+# optional so installs without it (or with a build older than 0.8.13) keep the
+# vanilla path. The minimum version is enforced at runtime
+# (OptionalModVersions.SODIUM); an out-of-range optional versionRange would
+# instead make NeoForge refuse to start.
 [[dependencies.${mod_id}]]
     modId="sodium"
-    type="required"
-    versionRange="[0.8.13,0.8.14)"
+    type="optional"
     ordering="AFTER"
     side="CLIENT"
 
+# The remaining integrations are optional too. Their minimum versions live in
+# OptionalModVersions and are enforced at runtime: a build below the minimum is
+# treated exactly like a missing mod. A metadata versionRange would instead make
+# NeoForge refuse to start, so none is declared here.
 [[dependencies.${mod_id}]]
     modId="create_biotech"
     type="optional"
@@ -115,21 +119,18 @@ requiredMods=["hexcasting"]
 [[dependencies.${mod_id}]]
     modId="trickster"
     type="optional"
-    versionRange="[2.0.0-beta.56,)"
     ordering="AFTER"
     side="BOTH"
 
 [[dependencies.${mod_id}]]
     modId="bits_n_bobs"
     type="optional"
-    versionRange="[2.1.9-beta,)"
     ordering="AFTER"
     side="BOTH"
 
 [[dependencies.${mod_id}]]
     modId="hexcasting"
     type="optional"
-    versionRange="[${hexcasting_version},)"
     ordering="AFTER"
     side="BOTH"
 
@@ -142,14 +143,12 @@ requiredMods=["hexcasting"]
 [[dependencies.${mod_id}]]
     modId="hexparse"
     type="optional"
-    versionRange="[1.21.1-1.11.2.pre53,)"
     ordering="AFTER"
     side="BOTH"
 
 [[dependencies.${mod_id}]]
     modId="ars_nouveau"
     type="optional"
-    versionRange="[5.13.0,)"
     ordering="AFTER"
     side="BOTH"
 

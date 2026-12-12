@@ -5,7 +5,6 @@ import java.util.HashSet;
 import java.util.Set;
 
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-import net.caffeinemc.mods.sodium.client.render.chunk.RenderSectionManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.SectionPos;
@@ -90,7 +89,7 @@ public final class AllvrSodiumBridge {
     }
 
     public static boolean active() {
-        return initialized && AllvrSodiumSectionSource.isAllay(level);
+        return initialized && level != null && level.dimension() == AllvrDimensions.ALLAY_LEVEL;
     }
 
     public static void bindLevel(ClientLevel newLevel) {
@@ -102,7 +101,11 @@ public final class AllvrSodiumBridge {
         AllvrSodiumCompatibilityProbe.Availability availability =
             AllvrSodiumCompatibilityProbe.probe();
         if (!availability.available()) {
-            throw new IllegalStateException("Sodium terrain ABI mismatch: " + availability.reason());
+            // The dimension can arrive from a server even when this client has
+            // no usable Sodium; it then renders like an install without Sodium.
+            CreateManaIndustry.LOGGER.warn(CMILog.ALLVR + "Sodium terrain bridge inactive: {}",
+                availability.reason());
+            return;
         }
         initialized = true;
         resourceRevision++;
@@ -116,12 +119,16 @@ public final class AllvrSodiumBridge {
     }
 
     public static void clear() {
-        AllvrSodiumSectionSource.clear();
-        RenderSectionManager manager = SodiumApi_0813_1211.sectionManager();
-        if (manager != null && active()) {
-            for (long key : OWNED) {
-                SectionPos pos = SectionPos.of(key);
-                SodiumApi_0813_1211.onSectionRemoved(manager, pos.getX(), pos.getY(), pos.getZ());
+        if (AllvrSodiumCompatibilityProbe.probe().available()) {
+            AllvrSodiumSectionSource.clear();
+            if (active()) {
+                var manager = SodiumApi_0813_1211.sectionManager();
+                if (manager != null) {
+                    for (long key : OWNED) {
+                        SectionPos pos = SectionPos.of(key);
+                        SodiumApi_0813_1211.onSectionRemoved(manager, pos.getX(), pos.getY(), pos.getZ());
+                    }
+                }
             }
         }
         OWNED.clear();
@@ -328,7 +335,7 @@ public final class AllvrSodiumBridge {
                         } else if (AllvrSodiumSectionSource.hasContent(level, absX,
                             WINDOW.virtualSectionY(absY), absZ,
                             resourceRevision, WINDOW.epoch())) {
-                            RenderSectionManager manager = SodiumApi_0813_1211.sectionManager();
+                            var manager = SodiumApi_0813_1211.sectionManager();
                             if (manager != null && SodiumApi_0813_1211.isSectionBuilt(manager,
                                 virtualPos.getX(), virtualPos.getY(), virtualPos.getZ())) {
                                 enqueueRebuild(key);
@@ -336,7 +343,7 @@ public final class AllvrSodiumBridge {
                                 enqueueReplace(key);
                             }
                         } else {
-                            RenderSectionManager manager = SodiumApi_0813_1211.sectionManager();
+                            var manager = SodiumApi_0813_1211.sectionManager();
                             if (manager != null && SodiumApi_0813_1211.isSectionBuilt(manager,
                                 virtualPos.getX(), virtualPos.getY(), virtualPos.getZ())) {
                                 // A formerly solid section must be rebuilt to
@@ -376,7 +383,7 @@ public final class AllvrSodiumBridge {
         }
         SectionPos pos = SectionPos.of(key);
         AllvrSodiumSectionSource.invalidateSection(pos.getX(), pos.getY(), pos.getZ());
-        RenderSectionManager manager = SodiumApi_0813_1211.sectionManager();
+        var manager = SodiumApi_0813_1211.sectionManager();
         if (manager == null) {
             return;
         }
@@ -435,7 +442,7 @@ public final class AllvrSodiumBridge {
     }
 
     private static void drainAdds() {
-        RenderSectionManager manager = SodiumApi_0813_1211.sectionManager();
+        var manager = SodiumApi_0813_1211.sectionManager();
         if (manager == null) return;
         int budget = SECTION_BUDGET;
         long deadline = System.nanoTime() + SECTION_BUDGET_NANOS;
@@ -456,7 +463,7 @@ public final class AllvrSodiumBridge {
 
     /** Replaces an existing node when an unbuilt/queued section changed. */
     private static void drainReplacements() {
-        RenderSectionManager manager = SodiumApi_0813_1211.sectionManager();
+        var manager = SodiumApi_0813_1211.sectionManager();
         if (manager == null) return;
         int budget = SECTION_BUDGET;
         while (budget-- > 0 && !REPLACE_QUEUE.isEmpty()) {
@@ -474,7 +481,7 @@ public final class AllvrSodiumBridge {
     }
 
     private static void drainRemoves() {
-        RenderSectionManager manager = SodiumApi_0813_1211.sectionManager();
+        var manager = SodiumApi_0813_1211.sectionManager();
         if (manager == null) return;
         int budget = SECTION_BUDGET;
         while (budget-- > 0 && !REMOVE_QUEUE.isEmpty()) {
@@ -491,7 +498,7 @@ public final class AllvrSodiumBridge {
 
     /** Coalesced neighbour invalidations are fed to Sodium gradually. */
     private static void drainRebuilds() {
-        RenderSectionManager manager = SodiumApi_0813_1211.sectionManager();
+        var manager = SodiumApi_0813_1211.sectionManager();
         if (manager == null) return;
         int budget = REBUILD_BUDGET;
         long deadline = System.nanoTime() + REBUILD_BUDGET_NANOS;

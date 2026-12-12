@@ -135,7 +135,10 @@ public final class HexJitMixinChecks {
                 JitCompatibility.verifierInstalled();
             } else JitCompatibility.disable("final transformer verifier unavailable");
             verifyFastActionTargets();
-            if (FMLLoader.getLoadingModList().getModFileById("hexal") != null
+            var hexalFile = FMLLoader.getLoadingModList().getModFileById("hexal");
+            if (hexalFile != null
+                    && com.iridium126.createmanaindustry.infrastructure.loading.OptionalModVersions
+                            .supports(com.iridium126.createmanaindustry.infrastructure.loading.OptionalModVersions.HEXAL, hexalFile)
                     && HEXAL_TICK_HASHES.entrySet().stream().allMatch(target -> matchesHash(target.getKey(), target.getValue())))
                 JitCompatibility.verifyHexalTick();
             verifyNumberLiteralTargets();

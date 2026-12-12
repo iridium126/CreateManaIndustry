@@ -11,6 +11,7 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.ChunkEvent;
+import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.client.packages.world.*;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormWavePacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormBlastPacket;
@@ -65,7 +66,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
     private final BlockPos.MutableBlockPos position=new BlockPos.MutableBlockPos();
     private StormCollisionRuntime(ClientLevel level){
         this.level=level;
-        sable=optionalSable(level,net.neoforged.fml.ModList.get().isLoaded("sable"));
+        sable=optionalSable(level,CreateManaIndustry.SABLE_ACTIVE);
     }
     private static StormMovingTerrain.Source optionalSable(ClientLevel level,boolean loaded){
         return loaded?new StormSableTerrain(level):null;

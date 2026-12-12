@@ -18,7 +18,6 @@ import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeManager;
 import net.minecraft.world.item.crafting.StonecutterRecipe;
-import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
 
@@ -54,8 +53,6 @@ public final class CMISlatePatternRecipes {
         if (!CreateManaIndustry.HEX_ACTIVE)
             return result;
 
-        if (!ModList.get().isLoaded("hexcasting"))
-            return result;
 
         Registry<ActionRegistryEntry> registry;
         try {

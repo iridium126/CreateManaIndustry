@@ -35,9 +35,10 @@ import net.minecraft.world.level.storage.loot.predicates.MatchTool;
 import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
 import net.neoforged.neoforge.client.model.generators.ConfiguredModel;
 import net.neoforged.neoforge.common.conditions.ICondition;
-import net.neoforged.neoforge.common.conditions.ModLoadedCondition;
 import net.neoforged.neoforge.common.ItemAbilities;
 import net.neoforged.neoforge.common.loot.CanItemPerformAbility;
+
+import com.iridium126.createmanaindustry.infrastructure.loading.CMIConditions;
 
 /**
  * Small, project-owned extensions for Create's Registrate instance.
@@ -157,12 +158,12 @@ public final class CMIRegistrateExtensions {
 
     /** Convenience condition for content registered only while Hexcasting is installed. */
     public static ICondition hexcastingCondition() {
-        return new ModLoadedCondition("hexcasting");
+        return new CMIConditions.OptionalModCondition("hexcasting");
     }
 
     /** Convenience condition for content registered only while Trickster is installed. */
     public static ICondition tricksterCondition() {
-        return new ModLoadedCondition("trickster");
+        return new CMIConditions.OptionalModCondition("trickster");
     }
 
     /**

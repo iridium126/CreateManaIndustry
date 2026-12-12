@@ -1,5 +1,6 @@
 package com.iridium126.createmanaindustry.mixin.allvr;
 
+import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.client.dimension.AllvrClientCubeCache;
 import com.iridium126.createmanaindustry.client.dimension.lod.voxy.AllvrVoxyClientIngest;
 import com.iridium126.createmanaindustry.client.dimension.render.sodium.AllvrSodiumBridge;
@@ -24,7 +25,7 @@ public abstract class AllvrMinecraftLevelMixin {
         AllvrVoxyClientIngest.clear();
         if (level != null) {
             AllvrClientCubeCache.onLevelChanged(level);
-            AllvrSodiumBridge.bindLevel(level);
+            if (CreateManaIndustry.SODIUM_ACTIVE) AllvrSodiumBridge.bindLevel(level);
             AllvrVoxyClientIngest.bindLevel(level);
         }
     }

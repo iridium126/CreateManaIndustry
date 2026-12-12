@@ -28,6 +28,8 @@ import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
 @EventBusSubscriber(modid=CreateManaIndustry.MODID)
 public final class RiftTransferCoordinator implements StormRiftTransfers.Controller {
     private static final org.slf4j.Logger LOG=com.mojang.logging.LogUtils.getLogger();
+    // TODO: 悦灵维度尚未完成，暂时关闭风暴裂口传送；维度完成后改回 true 即可恢复整组传送。
+    private static final boolean ALLAY_DIMENSION_TRANSFER_ENABLED=false;
     private static RiftTransferCoordinator instance;
     private record Request(UUID player,ServerLevel source,ServerLevel target,StormIdentity identity,double x,double z,VehicleTransferAdapters.Association association){}
     private final MinecraftServer server;
@@ -56,6 +58,8 @@ public final class RiftTransferCoordinator implements StormRiftTransfers.Control
     public String report(){return "rift-transfer="+(recoveryFault?"journal fault; world ticks held":disabled?"quarantined":!initialized||!recovery.isEmpty()?"recovering":"active")+"; pending="+active.size()+"; recovery="+recovery.size();}
     public void ready(ServerPlayer player,UUID transaction){if(player==null)return;Operation op=active.get(transaction);if(op!=null&&op.published&&player.level()==op.request.target&&op.players.contains(player.getUUID()))op.ready.add(player.getUUID());}
     public void consider(ServerLevel source,AllayStormData storm,double x,double z,ServerLevel target) {
+        // TODO: 悦灵维度尚未完成，暂时关闭入口资格判定，保留下方逻辑待维度完成后恢复。
+        if(!ALLAY_DIMENSION_TRANSFER_ENABLED)return;
         if(target==null||disabled||!initialized||!recovery.isEmpty())return;
         for(ServerPlayer player:source.players())if(!claims.containsKey(player.getUUID())&&server.getTickCount()>=retry.getOrDefault(player.getUUID(),0L)&&RiftRules.eligible(source.dimension()==Level.OVERWORLD,storm.active,storm.count,player.isAlive(),player.getX(),player.getY(),player.getZ(),x,z,source.getMaxBuildHeight()))
             queued.putIfAbsent(player.getUUID(),new Request(player.getUUID(),source,target,StormIdentity.of(source,storm),x,z,VehicleTransferAdapters.association(player)));

@@ -69,6 +69,7 @@ public class CreateManaIndustry {
     public static boolean ARS_ACTIVE = false;
     public static boolean IRIS_ACTIVE = false;
     public static boolean SABLE_ACTIVE = false;
+    public static boolean SODIUM_ACTIVE = false;
 
     /**
      * Data generation must register optional content even when its runtime
@@ -95,12 +96,14 @@ public class CreateManaIndustry {
     }
 
     public CreateManaIndustry(IEventBus modEventBus, ModContainer modContainer) {
-        TRICKSTER_ACTIVE = ModList.get().isLoaded("trickster");
-        BNB_ACTIVE = ModList.get().isLoaded("bits_n_bobs") && ModList.get().isLoaded("trickster");
-        HEX_ACTIVE = ModList.get().isLoaded("hexcasting");
-        ARS_ACTIVE = ModList.get().isLoaded("ars_nouveau");
-        IRIS_ACTIVE = ModList.get().isLoaded("iris");
+        TRICKSTER_ACTIVE = OptionalModVersions.active(OptionalModVersions.TRICKSTER);
+        BNB_ACTIVE = OptionalModVersions.active(OptionalModVersions.BITS_AND_BOBS) && TRICKSTER_ACTIVE;
+        HEX_ACTIVE = OptionalModVersions.active(OptionalModVersions.HEXCASTING);
+        ARS_ACTIVE = OptionalModVersions.active(OptionalModVersions.ARS_NOUVEAU);
+        IRIS_ACTIVE = OptionalModVersions.active(OptionalModVersions.IRIS);
         SABLE_ACTIVE = OptionalModVersions.active(OptionalModVersions.SABLE);
+        SODIUM_ACTIVE = OptionalModVersions.active(OptionalModVersions.SODIUM);
+        com.iridium126.createmanaindustry.infrastructure.loading.CMIConditions.register(modEventBus);
 
         REGISTRATE.registerEventListeners(modEventBus);
         com.iridium126.createmanaindustry.dimension.gen.markov.MarkovTreeFeature.register(modEventBus);
@@ -125,7 +128,7 @@ public class CreateManaIndustry {
         if (HEX_ACTIVE) {
             CMIHexActions.register(modEventBus);
             NeoForge.EVENT_BUS.addListener(CMISlatePatternRecipes::onServerStarted);
-            if (ModList.get().isLoaded("hexparse")) {
+            if (OptionalModVersions.active(OptionalModVersions.HEXPARSE)) {
                 com.iridium126.createmanaindustry.compat.hexparse.HexParseCompat.register();
             }
         }

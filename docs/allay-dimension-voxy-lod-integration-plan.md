@@ -12,4 +12,4 @@ Voxy 是可选客户端适配。近景由 [Sodium 与 Cube 缓存](allay-dimensi
 
 ## 验证
 
-执行 [ALLVR 隔离客户端验证](allay-dimension-validation.md#交给用户的客户端实机验收)，分别用同版本 Sodium、有 Voxy 与无 Voxy 两组。跨 slab、快速移动、反复进出近景并改变方块/光照；检查粗细层更新、无陈旧发布、资源重载和换维度后的恢复。不要把「无 Sodium」作为支持场景。
+执行 [ALLVR 隔离客户端验证](allay-dimension-validation.md#交给用户的客户端实机验收)，分别用同版本 Sodium、有 Voxy 与无 Voxy 两组。跨 slab、快速移动、反复进出近景并改变方块/光照；检查粗细层更新、无陈旧发布、资源重载和换维度后的恢复。近景验收仍需 Sodium；无 Sodium 或低于 0.8.13 时维度不注册，仅确认该回退行为。

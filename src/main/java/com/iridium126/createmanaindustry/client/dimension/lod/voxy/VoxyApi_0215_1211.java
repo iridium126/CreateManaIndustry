@@ -21,13 +21,11 @@ import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
  */
 public final class VoxyApi_0215_1211 {
 
-    /** Voxy's own mod id, as registered in its neoforge.mods.toml. */
-    public static final String VOXY_MOD_ID = "voxy";
-
     private VoxyApi_0215_1211() {}
 
     public static boolean modInstalled() {
-        return net.neoforged.fml.loading.FMLLoader.getLoadingModList().getModFileById(VOXY_MOD_ID) != null;
+        return com.iridium126.createmanaindustry.infrastructure.loading.OptionalModVersions
+                .active(com.iridium126.createmanaindustry.infrastructure.loading.OptionalModVersions.VOXY);
     }
 
     /**

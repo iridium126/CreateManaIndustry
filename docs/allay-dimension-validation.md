@@ -65,7 +65,7 @@ python scripts/prepare-allvr-worldgen-test.py
 
 ## 交给用户的客户端实机验收
 
-必需 Sodium **0.8.13+mc1.21.1**；Voxy **0.2.15-beta+1.21.1-neoforge** 可选。使用独立目录启动，默认由用户操作，不自动关闭：
+Sodium **0.8.13+mc1.21.1** 为可选依赖：验收近景时安装；同时确认未安装或低于 0.8.13 时悦灵维度不注册且行为与无 Sodium 一致。Voxy **0.2.15-beta+1.21.1-neoforge** 可选。使用独立目录启动，默认由用户操作，不自动关闭：
 
 ```powershell
 .\gradlew.bat -I scripts/allvr-client-validation.init.gradle runClient --offline

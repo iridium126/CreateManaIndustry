@@ -6,12 +6,15 @@ import io.yukkuric.hexparse.parsers.nbt2str.INbt2Str;
 import io.yukkuric.hexparse.parsers.str2nbt.IStr2Nbt;
 import net.neoforged.fml.ModList;
 
+import com.iridium126.createmanaindustry.CreateManaIndustry;
+import com.iridium126.createmanaindustry.infrastructure.loading.OptionalModVersions;
+
 /** Installs optional parsers for CMI's custom Hexcasting iotas. */
 public final class HexParseCompat {
     public static void register() {
-        if (!ModList.get().isLoaded("hexparse")) return;
+        if (!OptionalModVersions.active(OptionalModVersions.HEXPARSE)) return;
 
-        if (ModList.get().isLoaded("trickster")) register(TrickIotaHexParseAdapter.INSTANCE, TrickIotaHexParseAdapter.INSTANCE);
+        if (CreateManaIndustry.TRICKSTER_ACTIVE) register(TrickIotaHexParseAdapter.INSTANCE, TrickIotaHexParseAdapter.INSTANCE);
         if (ModList.get().isLoaded("yes_steve_model")) {
             register(YsmIotaHexParseAdapter.CUBE, YsmIotaHexParseAdapter.CUBE);
             register(YsmIotaHexParseAdapter.GROUP, YsmIotaHexParseAdapter.GROUP);

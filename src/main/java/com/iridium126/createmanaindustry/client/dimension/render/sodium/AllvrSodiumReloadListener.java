@@ -22,6 +22,7 @@ public final class AllvrSodiumReloadListener {
 
     @SubscribeEvent
     public static void onRegisterReloadListeners(RegisterClientReloadListenersEvent event) {
+        if (!CreateManaIndustry.SODIUM_ACTIVE) return;
         event.registerReloadListener(new SimplePreparableReloadListener<Void>() {
             @Override
             protected Void prepare(ResourceManager resourceManager, ProfilerFiller profilerFiller) {
