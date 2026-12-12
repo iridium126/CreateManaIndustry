@@ -340,15 +340,6 @@ public final class CMIPackEntityMergeHook {
         bindSharedResources(gpu, publication);
         gpu.bindDrawIndirect();
 
-        // Shading-rate image for this frame's permutation. Scoped to the MODEL
-        // segment draws below; the LOD composite and every other pass keep 1x1.
-        int ratePermutation = publication == null ? -1 : publication.permutation();
-        com.iridium126.createmanaindustry.client.particles.engine.ModelShadingRate.INSTANCE.prepare(
-                CapturedRenderingState.INSTANCE.getGbufferModelView(),
-                CapturedRenderingState.INSTANCE.getGbufferProjection(),
-                ratePermutation >= 0 ? ratePermutation : gpu.sortBuffer(0),
-                Minecraft.getInstance().gameRenderer.getMainCamera().getPosition());
-
         // Cutout segment: native solid-entity treatment -- no blending, depth
         // writes everywhere (early-Z feeder for later passes). The program
         // inherits the pack's entity directives wholesale.
@@ -435,13 +426,8 @@ public final class CMIPackEntityMergeHook {
         bindAtlas(COMPILER.ghostGtextureUnit());
         DRAW_TIMING.begin(ModelMergeTelemetry.Segment.GHOST);boolean ghostDrawn=false;
         try {
-            com.iridium126.createmanaindustry.client.particles.engine.ModelShadingRate.INSTANCE.begin();
-            try {
-                if (combined) anchored.drawGhost();
-                else gpu.drawModelGhost();
-            } finally {
-                com.iridium126.createmanaindustry.client.particles.engine.ModelShadingRate.INSTANCE.end();
-            }
+            if (combined) anchored.drawGhost();
+            else gpu.drawModelGhost();
             ghostDrawn = true;
         } finally { DRAW_TIMING.end(ModelMergeTelemetry.Segment.GHOST, ghostDrawn); }
         }finally{GpuPrograms.clearExternal(ghost);}

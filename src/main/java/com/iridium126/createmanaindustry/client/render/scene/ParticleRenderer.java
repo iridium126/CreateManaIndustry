@@ -177,10 +177,6 @@ public final class ParticleRenderer {
             com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE.bind(prog,false);
         com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE.bindRenderClock(prog,com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.displayTimeSec()-com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE.timeSec());
             setFloatUniform(prog,"uTimeSec",ClientGpuScene.INSTANCE.displayTimeSec());
-            // Shading-rate image for this frame's permutation; built before the
-            // draw inputs so the pass can save and restore its own bindings.
-            ModelShadingRate.INSTANCE.prepare(view, projectionMatrix,
-                    ordinary ? mainPermutation() : gpu.sortBuffer(0), camera.getPosition());
             gpu.bindModelDrawInputs(ordinary ? mainPermutation() : gpu.sortBuffer(0));
             gpu.bindAllayAnimation(prog);
 
@@ -224,11 +220,18 @@ public final class ParticleRenderer {
             }
             if (!combined && ordinary) {
                 gpu.bindDrawIndirect();
-                ModelShadingRate.INSTANCE.begin();
-                try {
+                if (ModelShadingRate.INSTANCE.begin()) {
+                    // The coarse rate covers the opaque-class segments only; the
+                    // blended ghost segment keeps 1x1.
+                    try {
+                        gpu.drawModelCutout();
+                        gpu.drawModelCarrier();
+                    } finally {
+                        ModelShadingRate.INSTANCE.end();
+                    }
+                    gpu.drawModelGhost();
+                } else {
                     gpu.drawModelSegments();
-                } finally {
-                    ModelShadingRate.INSTANCE.end();
                 }
             }
 

@@ -34,6 +34,7 @@ public final class ClientConfig {
     public static final int DEFAULT_ALLAY_GOLD_RATE = 2000;
     public static final int DEFAULT_STORM_LOD_1_DISTANCE = 1024;
     public static final int DEFAULT_STORM_LOD_DISTANCE = 4096;
+    public static final boolean DEFAULT_STORM_VARIABLE_RATE_SHADING = false;
     public static final boolean DEFAULT_HEX_PARTICLE_REDIRECT = true;
     public static final boolean DEFAULT_HEX_PATTERN_REDIRECT = true;
     public static final int DEFAULT_HEX_PATTERN_GPU_BUDGET_MIB = 16;
@@ -57,7 +58,7 @@ public final class ClientConfig {
     private static ModConfigSpec.DoubleValue PARTICLE_BUDGET_MS;
     private static ModConfigSpec.IntValue PARTITION_MAX_PARTICLES, SAME_FATE_MAX_PARTICLES;
     private static ModConfigSpec.BooleanValue MODEL_SHADOW_CASTING;
-    private static ModConfigSpec.BooleanValue MODEL_VRS;
+    private static ModConfigSpec.BooleanValue STORM_VARIABLE_RATE_SHADING;
     private static ModConfigSpec.EnumValue<StormSimulationBackend> STORM_BACKEND;
     private static ModConfigSpec.ConfigValue<String> STORM_GPU;
     private static final ModConfigSpec.BooleanValue XESS_FG_ENABLED;
@@ -142,8 +143,6 @@ public final class ClientConfig {
                 .define("shaderPackIntegration", DEFAULT_SHADER_PACK_INTEGRATION);
         PARTICLE_RECEIVE_SHADOWS = BUILDER.comment("Receive native shader-pack shadows on particles.")
                 .define("receiveShadows", DEFAULT_PARTICLE_RECEIVE_SHADOWS);
-        MODEL_VRS = BUILDER.comment("Coarsen the fragment shading rate of MODEL particles whose projected height is only a few pixels, through GL_NV_shading_rate_image. Requires an NVIDIA GPU with that extension; ignored everywhere else, and suppressed while object motion capture is active.")
-                .define("modelVariableRateShading", true);
         PARTITION_MAX_PARTICLES = BUILDER.comment("Maximum Partition membrane/edge samples within the shared GPU pool; 0 disables samples.")
                 .defineInRange("partitionMaxParticles", DEFAULT_PARTITION_MAX_PARTICLES, 0, 1048576);
         SAME_FATE_MAX_PARTICLES = BUILDER.comment("Maximum Shared Fate ribbon, star and dissolution records within the shared GPU pool.")
@@ -157,6 +156,8 @@ public final class ClientConfig {
                 .define("simulationGpu", StormSimulationGpu.DEFAULT_VALUE, StormSimulationGpu::valid);
         MODEL_SHADOW_CASTING = BUILDER.comment("Cast MODEL particle shadows through the Iris shadow pass.")
                 .define("shaderPackShadowCasting", true);
+        STORM_VARIABLE_RATE_SHADING = BUILDER.comment("Shade the opaque MODEL segments (body and held item) once per 2x2 pixels through GL_NV_shading_rate_image; the blended ghost segment keeps full resolution. Requires an NVIDIA GPU with that extension; ignored everywhere else, and suppressed while object motion capture is active.")
+                .define("variableRateShading", DEFAULT_STORM_VARIABLE_RATE_SHADING);
         ALLAY_FEATHER_RATE = BUILDER.comment("Target total feathers per second over the whole 2R field at storm radius 32, scaled by (R/32)^2. Spawn points are sampled uniformly across the 2R disk and accepted with weight 1 inside R and (2R - d)/R out to 2R, so density falls off linearly from R to 2R. 0 stops new feathers; existing ones finish their lifetime.")
                 .defineInRange("allayFeatherMaxSpawnPerSecond",DEFAULT_ALLAY_FEATHER_RATE,0,2000);
         ALLAY_GOLD_RATE = BUILDER.comment("Target total gold particles per second over the whole 2R field at storm radius 32, scaled by (R/32)^2. Uses the same radial weight as feathers. 0 stops new particles.")
@@ -221,7 +222,7 @@ public final class ClientConfig {
     public static int particleFadeDistance = DEFAULT_PARTICLE_FADE_DISTANCE;
     public static boolean shaderPackIntegration = DEFAULT_SHADER_PACK_INTEGRATION;
     public static boolean modelShadowCasting = true;
-    public static boolean modelVrs = true;
+    public static boolean stormVariableRateShading = DEFAULT_STORM_VARIABLE_RATE_SHADING;
     public record StormSimulation(StormSimulationBackend backend, StormSimulationGpu gpu) {}
     public static volatile StormSimulation stormSimulation = new StormSimulation(
             StormSimulationBackend.AUTO, StormSimulationGpu.FOLLOW_MINECRAFT);
@@ -276,7 +277,7 @@ public final class ClientConfig {
             partitionMaxParticles = PARTITION_MAX_PARTICLES.get();
             sameFateMaxParticles = SAME_FATE_MAX_PARTICLES.get();
             modelShadowCasting = MODEL_SHADOW_CASTING.get();
-            modelVrs = MODEL_VRS.get();
+            stormVariableRateShading = STORM_VARIABLE_RATE_SHADING.get();
             stormSimulation = new StormSimulation(STORM_BACKEND.get(), StormSimulationGpu.parse(STORM_GPU.get()));
                 particleReceiveShadows = PARTICLE_RECEIVE_SHADOWS.get();
             allayFeatherMaxSpawnPerSecond = ALLAY_FEATHER_RATE.get();
