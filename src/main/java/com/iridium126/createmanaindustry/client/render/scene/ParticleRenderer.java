@@ -60,7 +60,10 @@ public final class ParticleRenderer {
             gpu.beginBindings();
             poseTboState.capture();
             boolean queryActive = false;
-            try {
+            // Units 1 and 2 carry vanilla's overlay and lightmap samplers. Raw unbinds here would
+            // leave GlStateManager's per-unit cache stale, so the next ShaderInstance.apply() skips
+            // rebinding and the hand samples an unbound texture.
+            try (var textures = new com.iridium126.createmanaindustry.client.gpu.state.GpuTexture2DState(1, 2)) {
                 if (drawTimer!=null&&drawTimer.begin(true,ClientGpuScene.INSTANCE.renderFrameToken(),publication.generation()))
                     queryActive = true;
 
@@ -135,11 +138,6 @@ public final class ParticleRenderer {
                 try {
                     GL13.glActiveTexture(GL13.GL_TEXTURE0);
                     GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
-                    GL13.glActiveTexture(GL13.GL_TEXTURE1);
-                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
-                    GL13.glActiveTexture(GL13.GL_TEXTURE2);
-                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
-                    GL13.glActiveTexture(GL13.GL_TEXTURE0);
                 } catch (RuntimeException | LinkageError ignoredCleanup) {
                     // see above
                 }

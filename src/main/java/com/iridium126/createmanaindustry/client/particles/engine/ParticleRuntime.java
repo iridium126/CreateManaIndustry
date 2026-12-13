@@ -482,6 +482,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
     public FrameCandidate prepareInput(Camera camera,Matrix4fc view,Matrix4fc projection,DeltaTracker delta,
             com.iridium126.createmanaindustry.client.gpu.frame.GpuFrameCoordinator coordinator,float scale,long simulationTick) {
         var frame=frameCandidate;
+        frame.unitState=new com.iridium126.createmanaindustry.client.gpu.state.GpuTexture2DState(1);
         frame.camera=camera;frame.view=view;frame.projectionMatrix=projection;frame.deltaTracker=delta;frame.frameCoordinator=coordinator;
         frame.snapshot=null;frame.stormBatch=null;frame.targetAim=null;frame.targetIdentity=null;
         frame.attackBatch=false;frame.spatial=null;frame.committed=false;frame.step=0;frame.simulationTick=simulationTick;
@@ -496,6 +497,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         catch(RuntimeException|LinkageError failure){frame.close();throw failure;}
     }
     public final class FrameCandidate implements AutoCloseable {
+        private com.iridium126.createmanaindustry.client.gpu.state.GpuTexture2DState unitState;
         private Camera camera;private Matrix4fc view,projectionMatrix;private DeltaTracker deltaTracker;
         private com.iridium126.createmanaindustry.client.gpu.frame.GpuFrameCoordinator frameCoordinator;
         private boolean hasWork,committed;private int step;private long simulationTick;
@@ -1407,11 +1409,18 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                 GL13.glActiveTexture(GL13.GL_TEXTURE0);
                 GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
                 GL13.glActiveTexture(GL13.GL_TEXTURE1);
-                GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
                 GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
                 GL13.glActiveTexture(GL13.GL_TEXTURE2);
                 GL11.glBindTexture(org.lwjgl.opengl.GL31.GL_TEXTURE_BUFFER, 0);
                 GL13.glActiveTexture(GL13.GL_TEXTURE0);
+            } catch (RuntimeException | LinkageError ignoredCleanup) {
+                // see above
+            }
+            try {
+                // Unit 1 carries vanilla's overlay and lightmap samplers. A raw unbind leaves
+                // GlStateManager's per-unit cache stale, so the next ShaderInstance.apply()
+                // skips rebinding and samples an unbound texture; restore the captured binding.
+                if (unitState != null) { unitState.close(); unitState = null; }
             } catch (RuntimeException | LinkageError ignoredCleanup) {
                 // see above
             }

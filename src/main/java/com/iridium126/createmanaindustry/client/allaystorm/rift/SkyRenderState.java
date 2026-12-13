@@ -51,7 +51,11 @@ public final class SkyRenderState implements AutoCloseable {
             if(independentBlend){var b=blendState[i];GL40.glBlendFuncSeparatei(i,b[0],b[1],b[2],b[3]);GL40.glBlendEquationSeparatei(i,b[4],b[5]);}
         }
         GL11.glScissor(scissorBox[0],scissorBox[1],scissorBox[2],scissorBox[3]);
-        if(scissor)GlStateManager._enableScissorTest();else GlStateManager._disableScissorTest();
+        // prepare() already cleared GlStateManager's cached state through RenderSystem, so a cached
+        // restore alone leaves a raw glEnable from inside the scope (RiftVisibility.scissor) active:
+        // restore the captured state on the driver first, then resync the cache.
+        if(scissor){GL11.glEnable(GL11.GL_SCISSOR_TEST);GlStateManager._enableScissorTest();}
+        else{GL11.glDisable(GL11.GL_SCISSOR_TEST);GlStateManager._disableScissorTest();}
         if(stencil)GL11.glEnable(GL11.GL_STENCIL_TEST);else GL11.glDisable(GL11.GL_STENCIL_TEST);
     }
 }
