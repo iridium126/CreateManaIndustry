@@ -1336,6 +1336,32 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
                 2L * INDIRECT_STRIDE, 3, INDIRECT_STRIDE);
     }
 
+    /**
+     * Draws the same THREE sub-draws as {@link #drawModelSegments()}, but as two
+     * multi-draws with {@code afterCutoutAndCarrier} run between them: the cutout
+     * + carrier commands (2/3) in the first, the ghost command (4) in the second,
+     * so a caller can scope state around that pair alone (the MODEL shading
+     * rate). Same whole-frame diagnostic stage labels as the one-multi-draw form.
+     */
+    public void drawModelSegments(Runnable afterCutoutAndCarrier) {
+        if(com.iridium126.createmanaindustry.client.gpu.profile.GpuTimingObserver.active()){
+            ParticleDiagnostics.INSTANCE.drawCall();ParticleDiagnostics.INSTANCE.drawCall();ParticleDiagnostics.INSTANCE.drawCall();
+            GpuBindings.prepareStorage();
+            ParticleFrameStages.draw("native.model.body",()->GL43.glMultiDrawElementsIndirect(GL11.GL_TRIANGLES,GL11.GL_UNSIGNED_INT,2L*INDIRECT_STRIDE,1,INDIRECT_STRIDE));
+            ParticleFrameStages.draw("native.model.carrier",()->GL43.glMultiDrawElementsIndirect(GL11.GL_TRIANGLES,GL11.GL_UNSIGNED_INT,3L*INDIRECT_STRIDE,1,INDIRECT_STRIDE));
+            afterCutoutAndCarrier.run();
+            ParticleFrameStages.draw("native.model.ghost",()->GL43.glMultiDrawElementsIndirect(GL11.GL_TRIANGLES,GL11.GL_UNSIGNED_INT,4L*INDIRECT_STRIDE,1,INDIRECT_STRIDE));
+            return;
+        }
+        ParticleDiagnostics.INSTANCE.drawCall();ParticleDiagnostics.INSTANCE.drawCall();
+        GpuBindings.prepareStorage();
+        GL43.glMultiDrawElementsIndirect(GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT,
+                2L * INDIRECT_STRIDE, 2, INDIRECT_STRIDE);
+        afterCutoutAndCarrier.run();
+        GL43.glMultiDrawElementsIndirect(GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT,
+                4L * INDIRECT_STRIDE, 1, INDIRECT_STRIDE);
+    }
+
     /** Draws ONLY the CUTOUT MODEL body segment (command 2) -- shader-pack early path. */
     public void drawModelCutout() {
         ParticleDiagnostics.INSTANCE.drawCall();

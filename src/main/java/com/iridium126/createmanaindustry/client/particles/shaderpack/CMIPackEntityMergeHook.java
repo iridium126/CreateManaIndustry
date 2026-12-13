@@ -358,7 +358,10 @@ public final class CMIPackEntityMergeHook {
         bindAtlas(COMPILER.gtextureUnit());
         DRAW_TIMING.begin(ModelMergeTelemetry.Segment.BODY);boolean bodyDrawn=false;
         try {
-            com.iridium126.createmanaindustry.client.particles.engine.ModelShadingRate.INSTANCE.begin();
+            // Coarse 2x2 shading for the cutout draw (ordinary + anchored bodies). A
+            // pack whose entity fragment writes gl_FragDepth keeps 1x1, as the LOD
+            // composite does: coarse shading exports one depth per 2x2 block.
+            if(!COMPILER.writesFragmentDepth())com.iridium126.createmanaindustry.client.particles.engine.ModelShadingRate.INSTANCE.begin();
             try {
                 if (combined) anchored.drawBody();
                 else gpu.drawModelCutout();
@@ -448,7 +451,7 @@ public final class CMIPackEntityMergeHook {
         if(!net.irisshaders.iris.gl.blending.BlendModeStorage.isBlendLocked())RenderSystem.disableBlend();
         DRAW_TIMING.begin(ModelMergeTelemetry.Segment.CARRIER);boolean success=false;
         try{
-            com.iridium126.createmanaindustry.client.particles.engine.ModelShadingRate.INSTANCE.begin();
+            if(!COMPILER.writesFragmentDepth())com.iridium126.createmanaindustry.client.particles.engine.ModelShadingRate.INSTANCE.begin();
             try{gpu.drawModelCarrier();success=true;}
             finally{com.iridium126.createmanaindustry.client.particles.engine.ModelShadingRate.INSTANCE.end();}
         }finally{DRAW_TIMING.end(ModelMergeTelemetry.Segment.CARRIER,success);}

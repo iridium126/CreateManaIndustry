@@ -14,20 +14,26 @@ import org.lwjgl.opengl.NVShadingRateImage;
 import java.nio.ByteBuffer;
 
 /**
- * Optional variable-rate shading for the opaque MODEL segments through
+ * Optional variable-rate shading for the MODEL cutout and carrier draws through
  * {@code GL_NV_shading_rate_image}, at a fixed 1 invocation per 2x2 pixels.
  *
- * <p>The shading rate is framebuffer/viewport state, not per-draw state: every
- * draw issued while the image is bound is affected. This class therefore scopes
- * it to the opaque MODEL draws themselves ({@link #begin()} / {@link #end()}):
- * the blended ghost segment and the LOD composite (it writes
- * {@code gl_FragDepth}) keep 1x1.
+ * <p>The shading rate is context state, not per-draw state: every draw issued
+ * while the image is bound is affected. This class therefore scopes it to those
+ * two draws alone ({@link #begin()} / {@link #end()}): the ghost draw and the
+ * LOD composite (it writes {@code gl_FragDepth}) keep 1x1. The scope follows
+ * the DRAW, not the blended/opaque class of a rect -- on the self-drawn path
+ * {@code model.vsh} keys that class off partId, so wing rects the bake placed
+ * in the cutout segment are coarsened with it -- and every MODEL instance in
+ * those draws is affected, storm member or not. Anchored bodies share the
+ * cutout draw on both the self-drawn and the shader-pack path, so they are
+ * coarsened with it on either.
  *
  * <p>The image stores one constant palette index, so every tile a draw covers
  * is coarsened equally; it is sized to the current viewport because the
  * rasterizer samples it per texel rectangle of the framebuffer. It is disabled
  * entirely while object motion capture is active, because coarse shading would
- * make the motion vectors blocky.
+ * make the motion vectors blocky; the shader-pack merge also keeps it closed
+ * for a pack whose entity fragment stage writes {@code gl_FragDepth}.
  */
 public final class ModelShadingRate {
     public static final ModelShadingRate INSTANCE = new ModelShadingRate();
@@ -70,8 +76,9 @@ public final class ModelShadingRate {
             previousEnable = GL11.glIsEnabled(NVShadingRateImage.GL_SHADING_RATE_IMAGE_NV);
             previousImage = GL11.glGetInteger(NVShadingRateImage.GL_SHADING_RATE_IMAGE_BINDING_NV);
             NVShadingRateImage.glShadingRateImagePaletteNV(0, 0, PALETTE);
-            GL11.glEnable(NVShadingRateImage.GL_SHADING_RATE_IMAGE_NV);
             NVShadingRateImage.glBindShadingRateImageNV(rateImage);
+            // Switched on last: a call that fails above leaves the rate untouched.
+            GL11.glEnable(NVShadingRateImage.GL_SHADING_RATE_IMAGE_NV);
             open = true;
             return true;
         } catch (RuntimeException | LinkageError failure) {

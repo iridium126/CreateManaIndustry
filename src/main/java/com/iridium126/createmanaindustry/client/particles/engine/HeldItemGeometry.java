@@ -50,8 +50,8 @@ import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
  *
  * <p>Vertex record: pos.xyz in ITEM-MODEL space ([0,1], NOT 1/16 units — the
  * display transform maps it into the hand's model frame), canonical uv.xy,
- * partId 7 (the carrier cutout segment; {@code vSeg} selects translucent parts
- * by the explicit id set {4,5,6}), face normal axis id.
+ * partId 7 (the carrier cutout segment; bit 2 of {@code vFlags} marks the
+ * translucent parts by the explicit id set {4,5,6}), face normal axis id.
  */
 public final class HeldItemGeometry {
 

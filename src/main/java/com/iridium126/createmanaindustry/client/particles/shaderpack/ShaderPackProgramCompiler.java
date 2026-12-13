@@ -152,6 +152,28 @@ public final class ShaderPackProgramCompiler {
     public String receiverStatus(){return com.iridium126.createmanaindustry.client.particles.engine.ModelShadowFrame.receivesShadows()?"native":(unshadowed()?"unshadowed: ":"native receiving fallback: ")+receiverStatus;}
     private String featherOptimization="pending";
     public String featherOptimization(){return "shared entity program; "+featherOptimization;}
+    private boolean packWritesFragmentDepth;
+    /**
+     * True when the pack's entity fragment stage assigns {@code gl_FragDepth}. The
+     * merged cutout and carrier programs inherit that stage, and coarse shading
+     * would export ONE depth per 2x2 block, so the MODEL shading-rate scope stays
+     * closed for such packs as it is for the LOD composite.
+     */
+    public boolean writesFragmentDepth(){return packWritesFragmentDepth;}
+    /** A real assignment in pack GLSL: {@code ==} comparisons never match. */
+    private static final Pattern FRAGMENT_DEPTH_WRITE = Pattern.compile("gl_FragDepth\\s*[-+*/]?=(?!=)");
+    private static final Pattern BLOCK_COMMENT = Pattern.compile("/\\*(?s).*?\\*/");
+    private static final Pattern LINE_COMMENT = Pattern.compile("//[^\\n]*");
+
+    /**
+     * Verdict for one include-resolved, preprocessed fragment source. Conservative
+     * by design: a helper the entity program never calls still counts, while a
+     * commented-out write or a comparison does not.
+     */
+    static boolean writesFragmentDepth(String fragment) {
+        String code = LINE_COMMENT.matcher(BLOCK_COMMENT.matcher(fragment).replaceAll("")).replaceAll("");
+        return FRAGMENT_DEPTH_WRITE.matcher(code).find();
+    }
     private FeatherLeafSway.Plan leafSway;
     private FeatherLeafSway.Plan solidLeafSway, cutoutLeafSway;
     private String leafSwayStatus="pending";
@@ -258,6 +280,8 @@ public final class ShaderPackProgramCompiler {
             var fragRef = refProgram.getFragmentSource().orElse(null);
             if (vertRef == null || fragRef == null)
                 return fail("Entities program source missing vertex or fragment");
+            // Verdict on the include-resolved, preprocessed entity fragment source.
+            packWritesFragmentDepth=writesFragmentDepth(fragRef);
 
             // Hurt-overlay path decision (MUST precede buildMergedSource — its
             // cmi_Tint line differs between the variants). EXACT: the merged
@@ -390,6 +414,7 @@ public final class ShaderPackProgramCompiler {
                     SHADER_NAME, GHOST_SHADER_NAME, this.gtextureUnit, this.ghostGtextureUnit,
                     inheritedAlpha);
             CreateManaIndustry.LOGGER.info(CMILog.PARTICLES + "model entity context: allayId={}, {}",entityContext.allayId(),blendPlan.report());
+            if(packWritesFragmentDepth)CreateManaIndustry.LOGGER.info(CMILog.PARTICLES + "pack entity merge: {} writes gl_FragDepth; MODEL shading rate stays 1x1",sourceProgram);
             return true;
         } catch (Exception e) {
             if(leafSway!=null&&allowLeafSway){
@@ -449,7 +474,7 @@ public final class ShaderPackProgramCompiler {
     /** Drops compiled state (pipeline changed, reload, or failure). */
     public void reset() {
         leafSway=null;solidLeafSway=null;cutoutLeafSway=null;leafSwayStatus="pending";FeatherLeafSway.compiled(null,null,-1);
-        releasePrograms();optimizationReport="pending";sourceProgram="pending";featherOptimization="pending";
+        releasePrograms();optimizationReport="pending";sourceProgram="pending";featherOptimization="pending";packWritesFragmentDepth=false;
         receiverStatus="effective material programs not checked";
         entityContext=ModelEntityContext.NEUTRAL;blendPlan=ModelBlendPlan.LEGACY;
         this.entitiesShader = null;

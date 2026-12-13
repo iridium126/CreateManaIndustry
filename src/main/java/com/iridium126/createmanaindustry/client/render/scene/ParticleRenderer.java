@@ -155,8 +155,9 @@ public final class ParticleRenderer {
         /** All package box/rig mesh groups share one indirect multi-draw submission. */
 
         /**
-         * Body, held-item carriers and translucent cloak/wings share one element multi-draw.
-         * Disjoint index ranges select vertex partId; each command reads its own permutation
+         * Body, held-item carriers and translucent cloak/wings share one element multi-draw,
+         * or two while the MODEL shading rate is active (the ghost segment stays outside the
+         * rate at 1x1). Disjoint index ranges select vertex partId; each command reads its own permutation
          * partition. All segments blend and write depth, preserving the existing ghost
          * occlusion semantics. Indexed MODEL geometry and package vertex attributes currently
          * use different programs/VAOs, so they require separate submissions.
@@ -208,7 +209,20 @@ public final class ParticleRenderer {
             if (combined) {
                 anchored.captureTextureBinding();
                 try {
-                    anchored.drawAll();
+                    if (ModelShadingRate.INSTANCE.begin()) {
+                        // Two multi-draws: the cutout + anchored body + held item commands
+                        // (0..2) under the coarse rate, both ghosts (3..4) at 1x1. Without
+                        // the rate the same five commands stay one multi-draw, so hardware
+                        // without GL_NV_shading_rate_image pays nothing for the split.
+                        try {
+                            anchored.drawCutoutAndCarrier();
+                        } finally {
+                            ModelShadingRate.INSTANCE.end();
+                        }
+                        anchored.drawGhost();
+                    } else {
+                        anchored.drawAll();
+                    }
                 } catch (RuntimeException | LinkageError failure) {
                     if (anchored.pending(frameToken)) throw failure;
                     combined = false;
@@ -219,15 +233,16 @@ public final class ParticleRenderer {
             if (!combined && ordinary) {
                 gpu.bindDrawIndirect();
                 if (ModelShadingRate.INSTANCE.begin()) {
-                    // The coarse rate covers the opaque-class segments only; the
-                    // blended ghost segment keeps 1x1.
+                    // The coarse rate covers the cutout + carrier draws (commands
+                    // 2/3); the ghost draw (command 4) keeps 1x1. The scope is per
+                    // DRAW, not per blend class: on this self-drawn path model.vsh
+                    // keys the class off partId, so wing rects the bake placed in
+                    // the cutout segment are blended AND coarsened.
                     try {
-                        gpu.drawModelCutout();
-                        gpu.drawModelCarrier();
+                        gpu.drawModelSegments(ModelShadingRate.INSTANCE::end);
                     } finally {
                         ModelShadingRate.INSTANCE.end();
                     }
-                    gpu.drawModelGhost();
                 } else {
                     gpu.drawModelSegments();
                 }

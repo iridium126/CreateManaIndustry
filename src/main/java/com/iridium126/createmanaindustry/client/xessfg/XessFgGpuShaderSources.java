@@ -95,7 +95,8 @@ public final class XessFgGpuShaderSources {
                     cmiFgRecord(cmiFgKey, cmiFgRemoveExternalJitter(gl_Position), true);
                 """);
         String coverage = spark ? "max(max(fragColor.r, fragColor.g), fragColor.b)" : "fragColor.a";
-        String translucent = spark ? "true" : sprite ? "uMode == 0" : "vSeg > 0.5";
+        // model.fsh packs the old vSeg/vStormTraits pair into vFlags: bit 2 = blended segment.
+        String translucent = spark ? "true" : sprite ? "uMode == 0" : "(vFlags & 4) != 0";
         String decoratedFragment = fragment(fragment, "cmiFgPublish(" + coverage + ", " + translucent + ", false);");
         return decoratedVertex == null || decoratedFragment == null ? null : new Pair(decoratedVertex, decoratedFragment);
     }

@@ -158,7 +158,7 @@ public final class ClientConfig {
                 .define("simulationGpu", StormSimulationGpu.DEFAULT_VALUE, StormSimulationGpu::valid);
         MODEL_SHADOW_CASTING = BUILDER.comment("Cast MODEL particle shadows through the Iris shadow pass.")
                 .define("shaderPackShadowCasting", true);
-        STORM_VARIABLE_RATE_SHADING = BUILDER.comment("Shade the opaque MODEL segments (body and held item) once per 2x2 pixels through GL_NV_shading_rate_image; the blended ghost segment keeps full resolution. Requires an NVIDIA GPU with that extension; ignored everywhere else, and suppressed while object motion capture is active.")
+        STORM_VARIABLE_RATE_SHADING = BUILDER.comment("Shade the MODEL cutout and held-item draws once per 2x2 pixels through GL_NV_shading_rate_image; the ghost draw keeps full resolution. Applies to every MODEL particle in those draws, not only Allay Storm members. Requires an NVIDIA GPU with that extension; ignored everywhere else, and suppressed while object motion capture is active or a shader pack's entity shader writes fragment depth.")
                 .define("variableRateShading", DEFAULT_STORM_VARIABLE_RATE_SHADING);
         WING_SEGMENTS = BUILDER.comment("Which index segment the allay wing geometry is baked into. Read once when the MODEL geometry is baked at startup, so a change requires restarting the game. GHOST keeps both wings whole in the blended ghost segment; SPLIT cuts each wing at v=24 so the opaque bar joins the cutout segment (nearest-first order and early-Z under shader packs) and the translucent tail stays in the ghost segment; CUTOUT puts both wings whole into the cutout segment.")
                 .gameRestart().defineEnum("wingSegments", DEFAULT_WING_SEGMENTS);

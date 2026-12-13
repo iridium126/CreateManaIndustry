@@ -166,9 +166,12 @@ public final class BurnerAllayGpu {
     public void captureTextureBinding() { textureState.capture(); }
     public void restoreTextureBinding() { textureState.restore(); }
 
+    // Combined command layout: 0 cutout, 1 anchored body, 2 held item, 3 ghost, 4 anchored ghost.
     public void drawAll() { draw(0, COMMAND_COUNT); }
     public void drawBody() { draw(0, 2); }
     public void drawGhost() { draw(3, 2); }
+    /** Cutout + anchored body + held item (commands 0..2): the span the MODEL shading rate scopes on the self-drawn path. */
+    public void drawCutoutAndCarrier() { draw(0, 3); }
 
     private void draw(int offset, int commands) {
         try {
