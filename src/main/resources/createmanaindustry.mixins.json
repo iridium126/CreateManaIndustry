@@ -106,6 +106,7 @@
     "fluids.GenericItemEmptyingMixin",
     "fluids.FluidNetworkMixin",
     "burner.BlazeBurnerBlockEntityAccessor",
+    "hexcasting.AllayAiInvoker",
     "hexcasting.FillingBySpoutHexMixin",
     "hexcasting.StormHexIotaMixin",
     "hexcasting.StormHexQueryScopeMixin",

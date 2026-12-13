@@ -3,6 +3,7 @@ package com.iridium126.createmanaindustry.content.allaystorm;
 import com.iridium126.createmanaindustry.CMIAttachments;
 import com.iridium126.createmanaindustry.CMIBlocks;
 import com.iridium126.createmanaindustry.CMIFluids;
+import com.iridium126.createmanaindustry.compat.hexcasting.network.ClientboundMindReturnedPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets;
 import com.iridium126.createmanaindustry.content.burner.AllayBurnerBlock;
 import com.iridium126.createmanaindustry.content.burner.AllayBurnerBlockEntity;
@@ -473,6 +474,38 @@ public final class StormSummoningGameTests {
             for (int i = 0; i < port.inventory.getSlots(); i++) count += port.inventory.getStackInSlot(i).getCount();
             return count;
         }
+    }
+
+    @GameTest(template = TEMPLATE, batch = BATCH)
+    public static void ritualStripsBrainsweptStateFromMembers(GameTestHelper h) {
+        var level = h.getLevel();
+        var saved = level.getData(CMIAttachments.STORM_DATA.get());
+        boolean vanilla = ServerConfig.stormSummonConvertVanillaAllays;
+        boolean burners = ServerConfig.stormSummonConvertBurnerAllays;
+        boolean biotech = ServerConfig.stormSummonConvertBiotechAllays;
+        var anchor = h.absolutePos(new BlockPos(3, 4, 3));
+        var allay = h.spawn(EntityType.ALLAY, 3, 3, 3);
+        allay.getPersistentData().putBoolean(ClientboundMindReturnedPacket.BRAINSWEPT_TAG, true);
+        try {
+            level.setData(CMIAttachments.STORM_DATA.get(), new AllayStormData());
+            ServerConfig.stormSummonConvertVanillaAllays = true;
+            ServerConfig.stormSummonConvertBurnerAllays = false;
+            ServerConfig.stormSummonConvertBiotechAllays = false;
+            var result = StormSummoning.summon(level, anchor, Vec3.atCenterOf(anchor));
+            var data = level.getData(CMIAttachments.STORM_DATA.get());
+            h.assertTrue(result != null && result.vanilla() >= 1,
+                    "The ritual did not convert the brainswept allay");
+            h.assertTrue(data.spellState.values().stream().noneMatch(state ->
+                            state.getCompound("NeoForgeData").getBoolean(ClientboundMindReturnedPacket.BRAINSWEPT_TAG)),
+                    "A storm member kept the brainswept flag");
+        } finally {
+            AllayStormManager.stopStorm(level);
+            level.setData(CMIAttachments.STORM_DATA.get(), saved);
+            ServerConfig.stormSummonConvertVanillaAllays = vanilla;
+            ServerConfig.stormSummonConvertBurnerAllays = burners;
+            ServerConfig.stormSummonConvertBiotechAllays = biotech;
+        }
+        h.succeed();
     }
 
     private static FakePlayer fake(ServerLevel level) {

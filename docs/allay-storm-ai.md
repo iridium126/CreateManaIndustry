@@ -112,6 +112,8 @@ Dome保留流线暂停和严格退出条件，排队、资源不足、路径容�
 | `stormSummonConvertVanillaAllays` | 开 | 选取已加载区块内的原版悦灵 |
 | `stormSummonConvertBurnerAllays` | 开 | 选取已加载区块内的燃烧室悦灵 |
 | `stormSummonConvertBiotechAllays` | 开 | 选取已加载区块内的 Create-Biotech 物流悦灵 |
+| `stormSpellSummon` | 开 | 允许「归还意识」卓越法术触发召唤仪式 |
+| `stormSpellThreshold` | 64 | 1–4096；单次施法内的成功次数阈值 |
 | `stormGrowthPerSecond` | 20 | 0–2048；0关闭增长 |
 | `stormCorrectionHz` | 5 | 0.5–20 |
 | `stormHelixIntervalMin`／`stormHelixIntervalMax` | 30／60秒 | 每条玩家时钟5–600 |
@@ -127,6 +129,10 @@ Dome保留流线暂停和严格退出条件，排队、资源不足、路径容�
 Starfall 每柱固定 64 名；这不是配置项。旧配置不迁移。
 
 权限 2 可执行 `/cmi particle allaystorm [count]`、`/cmi particle allaystorm status` 和 `/cmi particle allaystorm stop`。省略数量或指定 1024 时执行召唤仪式，同一维度已有风暴时拒绝启动。达到本场生成上限且存活数低于千分之一时，风暴消散并让幸存成员恢复为原版悦灵。
+
+「归还意识」卓越法术（`createmanaindustry:return_mind`，图案原型 `wewewewewewdqwdwewdqweeeweed`/西）同样能触发召唤仪式。它是 brainsweep 的对称逆操作：向量指向 brainsweep 产物方块、实体为该配方接受的悦灵且当前处于 brainswept 时，方块还原为配方输入方块并归还意识，费用取该配方的 `cost`。成功次数记在 transient 的 casting image 组件里，因此「一次施法」等于一次求值批次（法杖一个图案、戒指整段程序、法术环一块石板）。达到 `stormSpellThreshold` 后每次成功先尝试仪式：仪式提交则当场扣费、还原、召唤并抛出 `MishapMediaOverflow`（青色 conjure 粒子，中止施法）；该维度已有风暴时该次等同普通返还，不中断。
+
+风暴成员永远不携带 `hexcasting:brainswept`：转化、载入、暂停还原与消散时都会剥除该标记，被夺走意识的悦灵进入风暴即等于取回意识，因此「归还意识」对成员只会以 `MishapBadBrainsweep` 失败，不会抢救成员或改变编队。
 
 代码入口：`content/allaystorm/` 管理数据、调度、规则与网络；`client/allaystorm/` 管理镜像、提交、反馈及专用碰撞；`shaders/particles/chunks/` 管理运动与姿态。
 

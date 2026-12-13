@@ -93,6 +93,12 @@ public class CreateManaIndustryClient {
         }
         ClientboundStormDamagePacket.installClientHandler(AllayStormClientHandler::onDamage);
         ClientboundStormPositionsPacket.installClientHandler(AllayStormClientHandler::onPositions);
+        com.iridium126.createmanaindustry.compat.hexcasting.network.ClientboundMindReturnedPacket.installClientHandler(packet -> {
+            var level = net.minecraft.client.Minecraft.getInstance().level;
+            if (level != null && level.getEntity(packet.entityId()) instanceof net.minecraft.world.entity.Mob mob)
+                mob.getPersistentData().remove(
+                        com.iridium126.createmanaindustry.compat.hexcasting.network.ClientboundMindReturnedPacket.BRAINSWEPT_TAG);
+        });
         ClientboundStormCenterPacket.installClientHandler(AllayStormClientHandler::onCenter);
         com.iridium126.createmanaindustry.client.allaystorm.lod.StormLodClient.install();
         com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket.installClientHandler(com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE::outer);

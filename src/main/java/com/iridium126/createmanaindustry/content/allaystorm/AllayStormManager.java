@@ -1080,7 +1080,7 @@ public final class AllayStormManager {
             proxy = new StormMemberProxy(level, member, sample, data.hpOf(sample.member()), combat);
             var saved = data.spellState.get(sample.member());
             if (saved == null) return proxy;
-            proxy.load(saved);
+            proxy.load(stripBrainswept(saved));
             runtime(level).spellMembers.put(sample.member(), proxy);
         }
         proxy.updateSample(sample, data.hpOf(sample.member()), combat);
@@ -1200,6 +1200,19 @@ public final class AllayStormManager {
         publishMemberDamage(level, runtime(level), member.storm(), member.index(), dealt, 0, 0, light,
                 died, attacker == null ? -1 : attacker.getId(), false, false, 0, position);
         if (died && reactions) proxy.finishDeathReactions();
+    }
+
+    /**
+     * Storm members never keep Hexcasting's brainswept flag: the storm owns their
+     * minds, so a converted husk has to come back whole when the storm disperses.
+     * Hexcasting stores that flag in the entity's persistent data, which
+     * {@code Entity#saveWithoutId} writes under {@code NeoForgeData}.
+     */
+    private static net.minecraft.nbt.CompoundTag stripBrainswept(net.minecraft.nbt.CompoundTag state) {
+        if (!state.contains("NeoForgeData", net.minecraft.nbt.Tag.TAG_COMPOUND)) return state;
+        state.getCompound("NeoForgeData").remove(
+                com.iridium126.createmanaindustry.compat.hexcasting.network.ClientboundMindReturnedPacket.BRAINSWEPT_TAG);
+        return state;
     }
 
     static void commitSpellState(StormMemberProxy proxy, DamageSource source) {
@@ -1396,7 +1409,7 @@ public final class AllayStormManager {
         int index = member.index();
         var sample = new StormInteractionPackets.Sample(index, position, Vec3.ZERO);
         var proxy = new StormMemberProxy(level, member, sample, AllayStormData.MAX_HP, false);
-        proxy.load(state.copy());
+        proxy.load(stripBrainswept(state.copy()));
         proxy.setPos(position);
         proxy.setDeltaMovement(Vec3.ZERO);
         if (proxy.getHealth() <= 0) return false;
@@ -1777,6 +1790,15 @@ public final class AllayStormManager {
         resetCenter(level, data);
     }
 
+    /**
+     * Runs the summoning ritual on behalf of a spell. Returns {@code false} when
+     * the dimension already owns a storm (or a source could not be committed),
+     * which leaves the caller free to treat that cast as an ordinary one.
+     */
+    public static boolean summonRitual(ServerLevel level, BlockPos anchor, Vec3 origin) {
+        return StormSummoning.summon(level, anchor, origin) != null;
+    }
+
     record RitualStart(AllayStormData data, List<StormMemberProxy> members, StormInteractionPackets.Ritual launch) {}
 
     static RitualStart prepareRitual(ServerLevel level, BlockPos anchor, List<StormSummoning.Source> converted) {
@@ -1793,7 +1815,7 @@ public final class AllayStormManager {
             var sample = new StormInteractionPackets.Sample(i, source.position(), Vec3.ZERO);
             var proxy = new StormMemberProxy(level, new StormInteractionSamples.Member(identity, i),
                     sample, AllayStormData.MAX_HP, false);
-            proxy.load(source.state().copy());
+            proxy.load(stripBrainswept(source.state().copy()));
             proxy.setUUID(proxy.member().uuid());
             proxy.setPos(source.position());
             proxy.setDeltaMovement(Vec3.ZERO);
@@ -1857,7 +1879,8 @@ public final class AllayStormManager {
         for (int i = data.dead.nextClearBit(0); i < data.count; i = data.dead.nextClearBit(i + 1)) {
             var member = new StormInteractionSamples.Member(identity, i).uuid();
             var saved = data.spellState.get(i);
-            var state = saved == null ? new net.minecraft.nbt.CompoundTag() : saved.copy();
+            // Spawned members have no captured state at all; only converted ones can carry the flag.
+            var state = saved == null ? new net.minecraft.nbt.CompoundTag() : stripBrainswept(saved.copy());
             state.putFloat("Health", data.hpOf(i));
             var position = rt.dispersalPositions.getOrDefault(i, center);
             storage.enqueue(member, new StormMaterialization.Pending(

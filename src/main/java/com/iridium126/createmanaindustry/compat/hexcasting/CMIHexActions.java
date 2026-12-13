@@ -32,6 +32,13 @@ public class CMIHexActions {
                             HexPattern.fromAngleString("qwawq", HexDir.NORTH_EAST),
                             OpLightBurner.INSTANCE));
 
+    /** Great spell: the reverse of brainsweep, allays only. */
+    public static final DeferredHolder<ActionRegistryEntry, ActionRegistryEntry> RETURN_MIND =
+            ACTIONS.register("return_mind", () ->
+                    new ActionRegistryEntry(
+                            HexPattern.fromAngleString("wewewewewewdqwdwewdqweeeweed", HexDir.WEST),
+                            OpReturnMind.INSTANCE));
+
     public static void register(IEventBus modEventBus) {
         CMIHexImageComponents.register(modEventBus);
         ACTIONS.register(modEventBus);

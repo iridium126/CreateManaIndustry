@@ -133,6 +133,8 @@ public final class ServerConfig {
     private static ModConfigSpec.DoubleValue STORM_CORRECTION_HZ;
     private static ModConfigSpec.IntValue STORM_MAX_COUNT;
     private static ModConfigSpec.BooleanValue STORM_SUMMON_VANILLA, STORM_SUMMON_BURNERS, STORM_SUMMON_BIOTECH;
+    private static ModConfigSpec.BooleanValue STORM_SPELL_SUMMON;
+    private static ModConfigSpec.IntValue STORM_SPELL_THRESHOLD;
     private static ModConfigSpec.IntValue STORM_LOD_MAX_DISTANCE;
     private static ModConfigSpec.DoubleValue STORM_GROWTH_PER_SECOND;
     private static ModConfigSpec.DoubleValue STORM_HELIX_CHANCE;
@@ -284,6 +286,12 @@ public final class ServerConfig {
         STORM_SUMMON_VANILLA = BUILDER.define("stormSummonConvertVanillaAllays", true);
         STORM_SUMMON_BURNERS = BUILDER.define("stormSummonConvertBurnerAllays", true);
         STORM_SUMMON_BIOTECH = BUILDER.define("stormSummonConvertBiotechAllays", true);
+        STORM_SPELL_SUMMON = BUILDER
+                .comment("Whether the Returning the Mind great spell may finish an Allay Storm summoning ritual. When false the spell only restores the allay: no ritual attempt, no counter, no mishap.")
+                .define("stormSpellSummon", true);
+        STORM_SPELL_THRESHOLD = BUILDER
+                .comment("Successful Returning the Mind runs inside ONE cast (one pattern evaluation batch) before the spell attempts the summoning ritual. Every later success in that cast retries the ritual; an already-active storm leaves the run as a plain restore.")
+                .defineInRange("stormSpellThreshold", 64, 1, 4096);
         STORM_GROWTH_PER_SECOND = BUILDER
                 .comment("Members the storm generates per second while below stormMaxCount (growth runs on the server tick regardless of whether any player is in range). New members spawn on a ring just outside the visible envelope and fly to their storm positions. 0 disables growth (storms spawn at their initial count and never grow).")
                 .defineInRange("stormGrowthPerSecond", 20.0, 0.0, 2048.0);
@@ -547,6 +555,8 @@ public final class ServerConfig {
     public static boolean stormSummonConvertVanillaAllays = true;
     public static boolean stormSummonConvertBurnerAllays = true;
     public static boolean stormSummonConvertBiotechAllays = true;
+    public static boolean stormSpellSummon = true;
+    public static int stormSpellThreshold = 64;
     public static int stormLodMaxDistance=4096;
     public static double stormGrowthPerSecond = 20.0;
     public static double stormHelixChance=.5;
@@ -647,6 +657,8 @@ public final class ServerConfig {
             stormSummonConvertVanillaAllays = STORM_SUMMON_VANILLA.get();
             stormSummonConvertBurnerAllays = STORM_SUMMON_BURNERS.get();
             stormSummonConvertBiotechAllays = STORM_SUMMON_BIOTECH.get();
+            stormSpellSummon = STORM_SPELL_SUMMON.get();
+            stormSpellThreshold = STORM_SPELL_THRESHOLD.get();
             stormLodMaxDistance=STORM_LOD_MAX_DISTANCE.get();
             stormGrowthPerSecond = STORM_GROWTH_PER_SECOND.get();
             stormHelixIntervalMin=Math.min(STORM_HELIX_INTERVAL_MIN.get(),STORM_HELIX_INTERVAL_MAX.get());stormHelixIntervalMax=Math.max(STORM_HELIX_INTERVAL_MIN.get(),STORM_HELIX_INTERVAL_MAX.get());

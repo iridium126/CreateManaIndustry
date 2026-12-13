@@ -38,7 +38,6 @@ import java.util.function.Supplier;
 final class StormSummoning {
     static final int POPULATION = 1024;
     private static final ResourceLocation BIOTECH_PORT = ResourceLocation.parse("create_biotech:allay_port");
-    private static final Set<ServerLevel> IN_PROGRESS = new HashSet<>();
     enum Kind { VANILLA, BURNER, COURIER }
     record Result(int vanilla, int burners, int couriers) {
         int converted() { return vanilla + burners + couriers; }
@@ -49,12 +48,8 @@ final class StormSummoning {
     private StormSummoning() {}
 
     static Result summon(ServerLevel level, BlockPos anchor, Vec3 origin) {
-        if (level.getData(CMIAttachments.STORM_DATA.get()).active || !IN_PROGRESS.add(level)) return null;
-        try {
-            return prepare(level, anchor, origin);
-        } finally {
-            IN_PROGRESS.remove(level);
-        }
+        if (level.getData(CMIAttachments.STORM_DATA.get()).active) return null;
+        return prepare(level, anchor, origin);
     }
 
     private static Result prepare(ServerLevel level, BlockPos anchor, Vec3 origin) {
