@@ -26,7 +26,7 @@ public final class OpenGlStormScene implements AutoCloseable {
     private int program,meta,metaTexture,input,output,outputTexture;
     private final int[] states=new int[2],textures=new int[2];
     private int read;
-    private final int probes=2;
+    private static final int probes=SpatialQueryRuntime.MOTION_PROBES;
     private final SpatialTerrain terrain=new SpatialTerrain(SpatialTerrain.COLLISION);
     private GlSpatialIndex glIndex;
     private int hintsMembers;
@@ -56,7 +56,11 @@ public final class OpenGlStormScene implements AutoCloseable {
         images();bind(0,target);bind(5,terrain.buffer());ui(program,"terrainCount",terrain.count());
         pair(program,"nonce",nonce);pair(program,"epoch",epoch);pair(program,"sourceTick",sourceTick);pair(program,"scene",scene);com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1f(program,GpuUniforms.loc(program,"timeSec"),time);
         int members=memberRange();ui(program,"memberRange",members);
-        phase(1,members+terrain.count());
+        // Terrain lives after the fixed member range and survives packet rewrites.
+        boolean changed=terrainRevision!=terrain.revision();
+        flag(program,"copyTerrain",changed);
+        phase(1,members+(changed?terrain.count():0));
+        terrainRevision=terrain.revision();
     }
     private int memberRange(){return Math.clamp(AllayStormRuntime.INSTANCE.generatedMemberCount(),0,CAPACITY);}
     public void begin(long tick,float time,long nextResourceEpoch){
@@ -64,7 +68,7 @@ public final class OpenGlStormScene implements AutoCloseable {
         // A pool reset can reuse every member token without changing the Storm identity.
         // Never restore motion or consume native hints across that resource boundary.
         if(!java.util.Objects.equals(next,identity)||resourceEpoch!=nextResourceEpoch){identity=next;resourceEpoch=nextResourceEpoch;scene=EPOCHS.getAndIncrement();for(int b:states)GpuReplayCommands.clearNamedBufferData(b,GL30.GL_R32UI,GL30.GL_RED_INTEGER,GL11.GL_UNSIGNED_INT,(IntBuffer)null);AllayAnimationGpu.barrier();}
-        terrain.refresh();terrainRevision=terrain.revision();
+        terrain.refresh();
         hintsMembers=memberRange();
         hintsNonce=++nonce;packet(input,tick-1,hintsNonce,time-.05f);var center=AllayStormRuntime.INSTANCE.center();
         glIndex.queryRange(input,output,hintsNonce,epoch,tick-1,scene,probes,0,

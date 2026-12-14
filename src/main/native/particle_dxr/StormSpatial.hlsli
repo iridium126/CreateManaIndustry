@@ -1,3 +1,4 @@
+#include "storm_probe.glsl"
 void storeInstance(uint index,float3 position,float3 half,uint mask,uint2 blas) {
     uint offset=index*64u;
     instances.Store4(offset,asuint(float4(half.x,0,0,position.x)));
@@ -70,10 +71,12 @@ void queryMotion(uint index:SV_DispatchThreadID) {
     float reach=max(.05f,min(speed,steering.w)*.1f+.34f),clearance=reach;
     float3 hint=0;
     for(uint probe=0;probe<simulationProbes;++probe) {
-        uint side=simulationProbes==2?uint((tick.tick==0?0:tick.tick-1)%3u):max(1u,probe)-1u;
+        uint sourceTick=tick.tick==0?0u:uint(tick.tick-1);
+        uint rayId=CMI_STORM_RAY(simulationProbes,probe,sourceTick,index);
+        uint side=max(1u,rayId)-1u;
         RayDesc ray;
         ray.Origin=member.position.xyz;
-        ray.Direction=probe==0?forward:forward*.906307787f+(right*circleCos[side]+up*circleSin[side])*.422618262f;
+        ray.Direction=rayId==0?forward:forward*.906307787f+(right*circleCos[side]+up*circleSin[side])*.422618262f;
         ray.TMin=0.f;
         ray.TMax=reach;
         RayQuery<RAY_FLAG_FORCE_OPAQUE|RAY_FLAG_CULL_BACK_FACING_TRIANGLES|RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;

@@ -53,6 +53,14 @@ public final class StormDisplayTransferGpuValidation {
             String adapter=List.of(args).stream().filter(arg->arg.startsWith("--dxr-adapter="))
                     .map(arg->arg.substring("--dxr-adapter=".length())).findFirst().orElse("");
             if (List.of(args).contains("--renderer-only")) return;
+            if (List.of(args).contains("--probe-trace")) {
+                boolean dxr=List.of(args).contains("--dxr");
+                String device=dxr?StormGpuDevices.discoverDxr().stream()
+                        .filter(gpu->adapter.isEmpty()||gpu.selection().label().equalsIgnoreCase(adapter))
+                        .findFirst().orElseThrow().selection().uuid():StormGpuDevices.discoverCuda().getFirst().uuid();
+                traceProbes(new StormControlNative(dxr),device);
+                return;
+            }
             if (List.of(args).contains("--interaction-only")) {
                 validatePartitionContact();
                 validatePickingCenter();
@@ -700,13 +708,13 @@ public final class StormDisplayTransferGpuValidation {
                 :List.of(StormGpuDevices.discoverCuda().getFirst().uuid());
         check(!devices.isEmpty(),"Native GPU enumeration");
         for(String device:devices) validateStagedGameplay(api,device,geodes,moving);
-        if(moving) benchmarkMovingTerrain(api,devices.getFirst());
+        if(moving) for(int probes:new int[]{2,SpatialQueryRuntime.MOTION_PROBES}) benchmarkMovingTerrain(api,devices.getFirst(),probes);
     }
 
     private static void validateStagedGameplay(StormControlNative api,String device,boolean geodes,boolean moving) throws Exception {
         try(var stage=new StormStagedDisplay(CAPACITY)){
-            long worker=api.dxr()?StormDxrNative.create(CAPACITY,device,stage.mappings,2,0,0)
-                    :SpatialNative.createStagedStormControl(CAPACITY,device,stage.mappings,2);
+            long worker=api.dxr()?StormDxrNative.create(CAPACITY,device,stage.mappings,SpatialQueryRuntime.MOTION_PROBES,0,0)
+                    :SpatialNative.createStagedStormControl(CAPACITY,device,stage.mappings,SpatialQueryRuntime.MOTION_PROBES);
             long deadline=System.nanoTime()+180_000_000_000L;
             try{
                 var journal=new StormControlJournal();
@@ -777,11 +785,45 @@ public final class StormDisplayTransferGpuValidation {
         return timing==null?0:java.util.Arrays.stream(timing,0,7).sum();
     }
 
-    private static void benchmarkMovingTerrain(StormControlNative api,String device) throws Exception {
+    private static void traceProbes(StormControlNative api,String device) throws Exception {
+        int n=256,probes=SpatialQueryRuntime.MOTION_PROBES;
+        try(var stage=new StormStagedDisplay(n)){
+            long worker=api.dxr()?StormDxrNative.create(n,device,stage.mappings,probes,0,0)
+                    :SpatialNative.createStagedStormControl(n,device,stage.mappings,probes);
+            long deadline=System.nanoTime()+180_000_000_000L;
+            try {
+                var journal=new StormControlJournal();
+                var batch=BufferUtils.createByteBuffer(STORM_DOME_BATCH_BYTES);
+                var lines=new ArrayList<String>();
+                lines.add("tick,member,x,y,z,vx,vy,vz");
+                for(int i=0;i<48;i++){
+                    var params=new StormControlJournal.Parameters(1,true,n,19,0,64,0,2,i*.05f,0,0,1,1+i*.05f,6,false);
+                    journal.appendWorldSample(20+i,params,i==0?List.of(StormControlJournal.Command.lifecycle(true),
+                            StormControlJournal.Command.spawn(0,n,false)):List.of(),i==0?movingTerrainPages():null,
+                            StormControlJournal.Target.ABSENT,0,List.of(new StormControlJournal.Float4(0,65,0,64)),true,null,List.of(),false);
+                    submitMovingTick(api,worker,journal,batch,deadline,false);
+                    int count=batch.getInt(STORM_POSITION_BATCH_OFFSET);
+                    check(count==n,"Probe trace population "+count);
+                    for(int m=0,row=STORM_POSITION_BATCH_OFFSET+16;m<count;m++,row+=STORM_POSITION_ROW_BYTES){
+                        float x=batch.getFloat(row+8),y=batch.getFloat(row+12),z=batch.getFloat(row+16);
+                        check(Float.isFinite(x)&&Float.isFinite(y)&&Float.isFinite(z),"Nonfinite motion");
+                        lines.add(i+","+(int)batch.getFloat(row)+","+x+","+y+","+z+","+batch.getFloat(row+20)+","+batch.getFloat(row+24)+","+batch.getFloat(row+28));
+                    }
+                }
+                var dir=Path.of(System.getProperty("cmi.benchmark.output","build/benchmarks/current"));
+                Files.createDirectories(dir);
+                Files.write(dir.resolve(api.dxr()?"dxr-motion.csv":"optix-motion.csv"),lines);
+            } finally {
+                while(!api.closeStormControl(worker)){check(System.nanoTime()<deadline,"Trace worker retirement");Thread.sleep(1);}
+            }
+        }
+    }
+
+    private static void benchmarkMovingTerrain(StormControlNative api,String device,int probes) throws Exception {
         int population=65536;
         try(var stage=new StormStagedDisplay(population)){
-            long worker=api.dxr()?StormDxrNative.create(population,device,stage.mappings,2,0,0)
-                    :SpatialNative.createStagedStormControl(population,device,stage.mappings,2);
+            long worker=api.dxr()?StormDxrNative.create(population,device,stage.mappings,probes,0,0)
+                    :SpatialNative.createStagedStormControl(population,device,stage.mappings,probes);
             long deadline=System.nanoTime()+180_000_000_000L;
             var journal=new StormControlJournal();
             var p=new StormControlJournal.Parameters(1,true,population,19,0,64,0,16,0,0,0,1,1,6,false);
@@ -806,7 +848,7 @@ public final class StormDisplayTransferGpuValidation {
                         prior=scene;
                     }
                     java.util.Arrays.sort(times);
-                    System.out.println("Moving terrain native 65536 scenario="+scenario+" p50Ms="+times[times.length/2]+" maxMs="+times[times.length-1]
+                    System.out.println("Moving terrain native 65536 probes="+probes+" scenario="+scenario+" p50Ms="+times[times.length/2]+" maxMs="+times[times.length-1]
                             +" poseUploadBytes="+uploadBytes);
                 }
             }finally{

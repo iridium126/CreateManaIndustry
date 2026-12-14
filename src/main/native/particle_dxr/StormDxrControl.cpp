@@ -144,7 +144,7 @@ public:
             : capacity(capacity),probes(probes),id(std::move(id)),renderLuid(renderLuid),shared(!maps[0]) {
         if (shared && (!renderLuid || renderNodes != 1))
             throw std::runtime_error("Storm DXR sharing requires OpenGL on D3D12 node 0");
-        if (!capacity || capacity>131072 || (probes!=2&&probes!=4))
+        if (!capacity || capacity>131072 || (probes!=1&&probes!=2&&probes!=4))
             throw std::runtime_error("Invalid DXR Storm capacity or probe count");
         for (unsigned slot=0;slot<slots;++slot) displays[slot].mapping=maps[slot];
         try {

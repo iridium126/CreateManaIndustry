@@ -558,7 +558,7 @@ class StormControlSession {
 public:
     StormControlSession(unsigned cap,void* bridge,unsigned probes,const std::string& uuid={},
             const std::array<unsigned char*,slots>& mappings={}):capacity(cap),ownsContext(!uuid.empty()) {
-        if(!capacity||capacity>131072||(probes!=2&&probes!=4))
+        if(!capacity||capacity>131072||(probes!=1&&probes!=2&&probes!=4))
             throw std::runtime_error("Invalid native Storm capacity or probe count");
         memberMarks.resize(capacity);
         try {

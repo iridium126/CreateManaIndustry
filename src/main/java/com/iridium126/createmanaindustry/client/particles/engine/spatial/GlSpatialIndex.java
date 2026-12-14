@@ -27,7 +27,7 @@ public final class GlSpatialIndex implements AutoCloseable {
     private static void bind(int at,int buffer){GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,at,buffer);}
     private void ui(String name,int n){com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1ui(program,GpuUniforms.loc(program,name),n);}
     private void pair(String name,long n){com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform2ui(program,GpuUniforms.loc(program,name),(int)n,(int)(n>>>32));}
-    private void phase(int n,int groups){ui("phase",n);GpuReplayCommands.dispatchCompute(Math.max(1,groups),1,1);GpuReplayCommands.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT|GL42.GL_TEXTURE_FETCH_BARRIER_BIT|GL42.GL_BUFFER_UPDATE_BARRIER_BIT);}
+    private void phase(int n,int groups){ui("phase",n);GpuReplayCommands.dispatchCompute(Math.max(1,groups),1,1);GpuReplayCommands.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT|(n==8?GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT|GL42.GL_TEXTURE_FETCH_BARRIER_BIT|GL42.GL_BUFFER_UPDATE_BARRIER_BIT:0));}
     public void query(int input,int output,long nonce,long epoch,long sourceTick,long scene,int probes,int kind,float x,float y,float z){
         query(input,output,nonce,epoch,sourceTick,scene,probes,kind,x,y,z,capacity,terrainCapacity,false);
     }

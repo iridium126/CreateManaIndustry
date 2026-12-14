@@ -525,13 +525,8 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
         this.histSSBO = createBuffer((long) RADIX_BINS * 4, null);
         this.offsetSSBO = createBuffer((long) (RADIX_BINS + 1) * 4, null);
         this.bakeMetaSSBO = createBuffer(CollisionBake.MAX_SLICES * 16L, null);
-        // Boids spatial hash: heads table followed by the per-live-index next
-        // chain array, sized by POOL CAPACITY so every storm member (up to the
-        // 131072 stress cap) keeps neighbour coupling regardless of how sprite
-        // indices interleave in the dense prefix. heads is cleared every time
-        // gridbuild.comp runs (the pass itself is storm-gated in the engine);
-        // next needs no clearing (written before read via atomicExchange).
-        this.gridSSBO = createBuffer((GRID_TABLE + (long) cap) * 4L, null);
+        // Preserve the fixed shader header. Feather state grows on demand after it.
+        this.gridSSBO = createBuffer(GRID_TABLE * 4L, null);
         // CPU melee-damage queue: uvec4 count header + vec4 entries. NOT ringed:
         // the GL command stream orders this frame's update before the next
         // frame's CPU header rewrite, and the engine uploads the header every
@@ -944,14 +939,12 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
     }
     public int ensureGridExtra(int words) {
         if(gridExtraWords>=words)return gridExtraBase;
-        int prefix=GRID_TABLE+capacity,base=alignGridWords(prefix);
+        int base=alignGridWords(GRID_TABLE);
         int next=createBuffer((long)(base+words)*4,null);
-        GpuBindings.bind(GL31.GL_COPY_READ_BUFFER,gridSSBO);GpuBindings.bind(GL31.GL_COPY_WRITE_BUFFER,next);
-        com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.copyBufferSubData(GL31.GL_COPY_READ_BUFFER,GL31.GL_COPY_WRITE_BUFFER,0,0,(long)prefix*4);
         com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(gridSSBO);
         gridSSBO=next;gridExtraBase=base;gridExtraWords=words;beginBindings();return base;
     }
-    /** Binds the boids spatial-hash buffer at its fixed binding. */
+    /** Binds the feather state buffer at its fixed binding. */
     public void bindGrid() {
         bindBase(GL43.GL_SHADER_STORAGE_BUFFER, GRID_BB, this.gridSSBO);
     }
@@ -1111,23 +1104,7 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
     }
 
 
-    /**
-     * Zeroes the heads table ({@link #GRID_TABLE} ints) ahead of each
-     * gridbuild dispatch; the {@code next} chain half needs no clearing because
-     * every slot is written before it can be traversed.
-     */
-    public void clearGridHeads() {
-        com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(org.lwjgl.opengl.GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
-        try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
-            java.nio.IntBuffer zero = stack.mallocInt(1);
-            zero.put(0).flip();
-            GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER, this.gridSSBO);
-            com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.clearBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, GL30.GL_R32UI,
-                    0, (long) GRID_TABLE * 4, GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT, zero);
-        }
-    }
-
-    /** Physical GL buffer id of the boids grid (heads+next). */
+    /** Storage shared by the feather simulation and display. */
     public int gridBufferId() {
         return this.gridSSBO;
     }

@@ -1,5 +1,6 @@
 #include <cuda_runtime.h>
 #include "StormStep.h"
+#include "storm_probe.glsl"
 #include "Spatial.h"
 #include "StormTerrain.h"
 
@@ -704,8 +705,9 @@ extern "C" __global__ void prepareStormSpatial(SpatialParams params){
     auto origin=make_float3(position.x,position.y,position.z);
     StormCollision terrain{params.stormTerrain};
     for(unsigned k=0;k<params.probes;k++){
-        unsigned side=params.probes==2?unsigned(params.generation%3):k-1u;
-        auto ray=k?forward*.906307787f+(right*cs[side]+up*sn[side])*.422618262f:forward;
+        unsigned rayId=CMI_STORM_RAY(params.probes,k,unsigned(params.generation),index);
+        unsigned side=rayId?rayId-1u:0u;
+        auto ray=rayId?forward*.906307787f+(right*cs[side]+up*sn[side])*.422618262f:forward;
         auto end=vec3(position)+ray*reach;
         auto& result=params.stormTerrainHints[index*params.probes+k];
         result=make_float4(0,0,0,-1);

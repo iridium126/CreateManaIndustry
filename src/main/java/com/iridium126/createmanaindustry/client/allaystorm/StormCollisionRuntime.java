@@ -331,7 +331,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
             var changes=current.gpuCursor.poll();if(changes!=null)current.gpu.offer(changes);
             if(surfaceBegin!=0)StormSurfaceCapture.captureRemaining(Math.max(0,1_000_000-(System.nanoTime()-surfaceBegin)));
             long before=current.gpu.uploaded();current.gpu.pump(131072,500_000);surfaceUploadBudget=(int)Math.max(0,131072-(current.gpu.uploaded()-before));current.gpu.bind(program);
-            for(int part:com.iridium126.createmanaindustry.client.particles.engine.DomeBodyContacts.related(program))bindMoving(part);
+            bindMoving(program);
             current.edits.retire(current.cache,current.gpu::published);
             current.edits.prepare();
             bindEdits(program);
@@ -344,17 +344,12 @@ public final class StormCollisionRuntime implements AutoCloseable {
     /** Reuse this frame's immutable publication without a second capture budget. */
     public static void bindCurrent(int program){
         boolean available=current!=null&&current.error.isEmpty();
-        for(int part:com.iridium126.createmanaindustry.client.particles.engine.DomeBodyContacts.related(program)){
-            com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1i(part,com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.loc(part,"uStormCollisionEnabled"),current==null?0:1);
-            if(!available)com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1i(part,com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.loc(part,"uStormCollisionOn"),0);
-        }
-        // The GPU owner already fans the immutable publication out to all parts.
+        com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1i(program,com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.loc(program,"uStormCollisionEnabled"),current==null?0:1);
+        if(!available)com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1i(program,com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.loc(program,"uStormCollisionOn"),0);
         if(available)current.gpu.bind(program);
-        for(int part:com.iridium126.createmanaindustry.client.particles.engine.DomeBodyContacts.related(program)){
-            if(available)bindEdits(part);
-            else GpuUniforms.setIntUniform(part,"uStormTerrainEdited",0);
-            bindMoving(part);
-        }
+        if(available)bindEdits(program);
+        else GpuUniforms.setIntUniform(program,"uStormTerrainEdited",0);
+        bindMoving(program);
     }
     /** Impact only samples stationary terrain and the existing edit overlay. */
     public static void bindImpact(int program){

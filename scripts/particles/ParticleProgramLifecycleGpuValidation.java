@@ -91,7 +91,7 @@ public final class ParticleProgramLifecycleGpuValidation {
     private static void lifecycle() throws Exception {
         var programs = new ParticlePrograms();
         try {
-            var rejected = new Compiler("dome_contacts.comp");
+            var rejected = new Compiler("dome_audit.comp");
             check(!rebuild(programs, rejected) && !programs.ready(), "Failed first load became available");
             retired(rejected.created);
 
@@ -103,11 +103,11 @@ public final class ParticleProgramLifecycleGpuValidation {
             check(!programs.needsRebuild(), "Committed program set remained dirty");
             Set<Integer> original = owned(programs);
             check(original.equals(first.created), "Compiled/committed program ownership differs");
-            check(programs.domeContacts() != 0 && original.contains(programs.domeContacts()),
-                    "Dome contact kernel was not committed");
+            check(programs.domeAudit() != 0 && original.contains(programs.domeAudit()),
+                    "Dome audit kernel was not committed");
             programs.configureStatic(131072);
 
-            for (String failure : List.of("dome_contacts.comp", "model.vsh")) {
+            for (String failure : List.of("dome_audit.comp", "model.vsh")) {
                 var candidate = new Compiler(failure);
                 programs.requestRebuild();
                 check(!rebuild(programs, candidate), "Incomplete reload was published: " + failure);
@@ -121,7 +121,7 @@ public final class ParticleProgramLifecycleGpuValidation {
             check(owned(programs).equals(next.created), "Replacement program set was not fully committed");
             retired(original);
             programs.delete();
-            check(!programs.ready() && programs.domeContacts() == 0, "Delete retained ready state");
+            check(!programs.ready() && programs.domeAudit() == 0, "Delete retained ready state");
             retired(next.created);
             programs.delete();
             check(GL11.glGetError() == GL11.GL_NO_ERROR, "Program lifecycle caused GL errors");

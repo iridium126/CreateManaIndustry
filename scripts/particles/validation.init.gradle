@@ -80,6 +80,7 @@ allprojects {
             if (project.hasProperty('stormRingOnly')) args '--ring-only'
             if (project.hasProperty('stormGeodeOnly')) args '--geode-only'
             if (project.hasProperty('stormGeodePressure')) args '--geode-pressure'
+            if (project.hasProperty('stormProbeTrace')) args '--probe-trace'
             if (project.hasProperty('stormMovingOnly')) args '--moving-only'
             if (project.hasProperty('stormInteractionOnly')) args '--interaction-only'
             if (project.hasProperty('stormDxrBirth')) args '--dxr-birth'
@@ -547,7 +548,6 @@ allprojects {
             if(project.hasProperty('domeFps')) systemProperty 'cmi.dome.step',(1d/project.property('domeFps').toDouble()).toString()
             if(project.hasProperty('domeJitter')) systemProperty 'cmi.dome.jitter','true'
             if(project.hasProperty('domeReturningTraffic')) systemProperty 'cmi.dome.returningTraffic','true'
-            if(project.hasProperty('domeBodyDiagnostic')) systemProperty 'cmi.dome.bodyDiagnostic','true'
             if(project.hasProperty('domeTerrainFilter')) systemProperty 'cmi.dome.terrainFilter', project.property('domeTerrainFilter')
             if(project.hasProperty('domeTerrainPlans')) systemProperty 'cmi.dome.terrainPlans', file(project.property('domeTerrainPlans')).absolutePath
             if(project.hasProperty('domeTerrainEvidence')) systemProperty 'cmi.dome.terrainEvidence', file(project.property('domeTerrainEvidence')).absolutePath
@@ -556,7 +556,6 @@ allprojects {
             dependsOn 'compileStarfallHarness'
             classpath = files(layout.buildDirectory.dir('starfall-harness')) + validationClasspath
             mainClass = 'DomeGpuValidation'
-            if (project.hasProperty('domeNoCorrections')) systemProperty 'cmi.dome.noCorrections','true'
             if (project.hasProperty('domeLifecycleOnly')) systemProperty 'cmi.dome.lifecycleOnly','true'
             if (project.hasProperty('domeGeometry')) systemProperty 'cmi.dome.geometryOnly','true'
             if (project.hasProperty('domeJitter')) systemProperty 'cmi.dome.jitter','true'
@@ -938,7 +937,7 @@ allprojects {
         }
         // Single-file source launchers and the precompiled harnesses both see the shared GL helper.
         tasks.configureEach { task ->
-            if (task instanceof JavaExec || (task instanceof JavaCompile && task.name != 'compileGpuValidationSupport')) {
+            if ((task instanceof JavaExec && task.name != 'extractBraid') || (task instanceof JavaCompile && !(task.name in ['compileGpuValidationSupport','compileBraidToolJava','compileJava','compileTestJava']))) {
                 task.classpath += gpuSupportClasses
             }
         }

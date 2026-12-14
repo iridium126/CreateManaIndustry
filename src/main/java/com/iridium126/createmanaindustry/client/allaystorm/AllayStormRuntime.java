@@ -484,12 +484,8 @@ public final class AllayStormRuntime {
         return this.stormKillEmitId >= 0;
     }
 
-    /**
-     * The grid pass must run when storm steering can execute: an active storm,
-     * or a kill request still standing (whose targets are still in the read
-     * pool until the next update compacts them away).
-     */
-    public boolean needsGridPass() {
+    /** Includes pending kills until the update that retires them commits. */
+    public boolean needsStormUpdate() {
         return this.stormActive || this.stormKillEmitId >= 0;
     }
 

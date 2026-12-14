@@ -404,7 +404,11 @@ public final class ParticleEngineGpuValidation {
         double norm=Math.sqrt(right[0]*right[0]+right[1]*right[1]+right[2]*right[2]);for(int k=0;k<3;k++)right[k]/=norm;
         double[] up={right[1]*forward[2]-right[2]*forward[1],right[2]*forward[0]-right[0]*forward[2],right[0]*forward[1]-right[1]*forward[0]};
         double reach=Math.max(.05,Math.min(speed,data.getFloat(at+28))*.1+.34),nearest=reach;double[] cs={1,-.5,-.5},sn={0,.866025404,-.866025404};
-        for(int ray=0;ray<probes;ray++){int side=probes==2?1:ray-1;double[] dir=new double[3];for(int k=0;k<3;k++)dir[k]=ray==0?forward[k]:forward[k]*.906307787+(right[k]*cs[side]+up[k]*sn[side])*.422618262;
+        for(int ray=0;ray<probes;ray++){
+            int step=(int)((data.getLong(24)+own)%6);
+            int side=probes==1?step/2:probes==2?(int)(data.getLong(24)%3):ray-1;
+            boolean forwardRay=probes==1?step%2==0:ray==0;
+            double[] dir=new double[3];for(int k=0;k<3;k++)dir[k]=forwardRay?forward[k]:forward[k]*.906307787+(right[k]*cs[side]+up[k]*sn[side])*.422618262;
             for(int row=0;row<n+terrain;row++){if(row==own)continue;int b=128+row*64;double entry=-Double.MAX_VALUE,exit=reach;
                 for(int k=0;k<3;k++){double center=data.getFloat(b+k*4)+(row<n?data.getFloat(b+16+k*4)*.05:0),extent=row<n?data.getFloat(b+12)+Math.abs(data.getFloat(b+16+k*4))*.05:data.getFloat(b+16+k*4),origin=data.getFloat(at+k*4);
                     if(Math.abs(dir[k])<1e-8){if(origin<center-extent||origin>center+extent){exit=-1;break;}}
@@ -941,7 +945,7 @@ public final class ParticleEngineGpuValidation {
             compactPoses(cases);
             if(options.contains("--native-helix-only"))nativeHelixLaunch(cases);
             else if(Arrays.asList(args).contains("--storm-timeline-only")){nativeStormTimeline(cases);nativeDomePartialTerrain(cases);nativeFeatherImpact(cases);}
-            else{localCorrection(cases);contacts(cases);interpolation(cases);displayPublication(cases);featherPixels(cases);conservativeVisibility(cases,!Arrays.asList(args).contains("--gl-only"));glQueries(cases);geometry(cases,!Arrays.asList(args).contains("--gl-only"));for(String shader:List.of("spatial/motion.comp","update.comp","wavecontact.comp","dome_contacts.comp","dome_contact_control.comp","dome_contact_apply.comp","dome_contact_audit.comp","storm_projection.comp"))GL20.glDeleteProgram(program(shader));if(!Arrays.asList(args).contains("--gl-only")){nativeQueries(cases);nativeRing(cases);nativeWorkerQueue(cases);nativeStormTimeline(cases);nativeHelixLaunch(cases);}}
+            else{localCorrection(cases);contacts(cases);interpolation(cases);displayPublication(cases);featherPixels(cases);conservativeVisibility(cases,!Arrays.asList(args).contains("--gl-only"));glQueries(cases);geometry(cases,!Arrays.asList(args).contains("--gl-only"));for(String shader:List.of("spatial/motion.comp","update.comp","wavecontact.comp","dome_audit.comp","storm_projection.comp"))GL20.glDeleteProgram(program(shader));if(!Arrays.asList(args).contains("--gl-only")){nativeQueries(cases);nativeRing(cases);nativeWorkerQueue(cases);nativeStormTimeline(cases);nativeHelixLaunch(cases);}}
             if(!Arrays.asList(args).contains("--storm-timeline-only")&&!Arrays.asList(args).contains("--native-helix-only")
                     &&!Arrays.asList(args).contains("--gl-only")){nativeDomePartialTerrain(cases);nativeFeatherImpact(cases);}
             }

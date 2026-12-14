@@ -165,7 +165,7 @@ public final class StormCollisionGpu implements AutoCloseable {
         GL13.glActiveTexture(GL13.GL_TEXTURE0);lastUpload=System.nanoTime()-began;if(lastUpload>nanos)overruns++;
     }
     public void bind(int program){
-        for(int part:com.iridium126.createmanaindustry.client.particles.engine.DomeBodyContacts.related(program))bindSingle(part);
+        bindSingle(program);
     }
     private void bindSingle(int program){
         boolean ready=current>=0;

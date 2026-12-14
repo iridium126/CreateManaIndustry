@@ -15,7 +15,7 @@ vec3 cmiSpatialPreference(uint member,vec3 position,vec3 velocity,uint token,uin
  if(!uSpatialEnabled||!uSpatialHintsEnabled||member>=uSpatialHintMembers)return vec3(0);
  uvec4 header=imageLoad(cmiSpatialHints,0),source=imageLoad(cmiSpatialHints,1);
  uvec4 target=imageLoad(cmiSpatialHints,2),publication=imageLoad(cmiSpatialHints,4);
- if(header.x!=0x4131314fu||header.y!=12u||any(notEqual(header.zw,uSpatialNonce))||
+ if(header.x!=0x4131314fu||header.y!=uint(CMI_RESOURCE_ABI)||any(notEqual(header.zw,uSpatialNonce))||
     any(notEqual(source.xy,uSpatialEpoch))||any(notEqual(target.xy,uSpatialTick))||target.w!=0u||
     any(notEqual(publication.xy,uSpatialScene))||publication.z!=1u)return vec3(0);
  int at=int(8u+member*4u);

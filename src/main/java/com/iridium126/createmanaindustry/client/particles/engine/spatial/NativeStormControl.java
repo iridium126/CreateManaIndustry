@@ -133,7 +133,7 @@ final class NativeStormControl {
         StormDxrSharedDisplay shared=null;
         try{
             result=MemoryUtil.memAlloc(STORM_DOME_BATCH_BYTES).order(ByteOrder.LITTLE_ENDIAN);
-            int probes=2;
+            int probes=SpatialQueryRuntime.MOTION_PROBES;
             simulationGpu=selection.dxr()?"":selection.model();
             if(selection.dxr() && selection.shared()){
                 shared=new StormDxrSharedDisplay();

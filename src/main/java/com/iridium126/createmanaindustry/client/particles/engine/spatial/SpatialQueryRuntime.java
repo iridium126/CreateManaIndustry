@@ -9,6 +9,8 @@ import java.util.Locale;
 
 /** Selects the Storm simulation owner at an identity boundary. */
 public final class SpatialQueryRuntime implements AutoCloseable {
+    // Motion only. Visibility and reference queries have their own budgets.
+    static final int MOTION_PROBES=1;
     public static final SpatialQueryRuntime INSTANCE=new SpatialQueryRuntime();
     private ClientConfig.StormSimulation selected=new ClientConfig.StormSimulation(
             StormSimulationBackend.AUTO,StormSimulationGpu.FOLLOW_MINECRAFT);

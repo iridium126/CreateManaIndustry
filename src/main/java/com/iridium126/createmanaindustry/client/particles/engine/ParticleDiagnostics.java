@@ -21,7 +21,7 @@ public final class ParticleDiagnostics {
     private final double[] cpu = new double[SAMPLES], allocations = new double[SAMPLES];
     private final Map<String, Double> gpu = new LinkedHashMap<>();
     private final com.sun.management.ThreadMXBean memory = ManagementFactory.getThreadMXBean() instanceof com.sun.management.ThreadMXBean m ? m : null;
-    public enum UpdateStage { INPUT_PREPARE, INPUT_STATE, INPUT_ALLOCATOR, INPUT_RESET, INPUT_DAMAGE, INPUT_GRID, PREPARE, RECOVERY, GENERIC, MODEL, DOME_CONTACTS, DEPENETRATION, NAVIGATION, FEEDBACK, PUBLICATION }
+    public enum UpdateStage { INPUT_PREPARE, INPUT_STATE, INPUT_ALLOCATOR, INPUT_RESET, INPUT_DAMAGE, PREPARE, RECOVERY, GENERIC, MODEL, DOME_AUDIT, DEPENETRATION, NAVIGATION, FEEDBACK, PUBLICATION }
     private final EnumMap<UpdateStage,com.iridium126.createmanaindustry.client.gpu.profile.GpuPassTelemetry> updates=new EnumMap<>(UpdateStage.class);
     private UpdateStage activeUpdate;
     private UpdateStage activePreparation;

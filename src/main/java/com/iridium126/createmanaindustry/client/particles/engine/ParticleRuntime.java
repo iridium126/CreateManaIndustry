@@ -832,38 +832,15 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                 ParticleDiagnostics.INSTANCE.endPreparation(true);
             }
 
-            // Boids spatial hash (storm swarms): built from the SAME committed
-            // read pool + prev-counter slot update.comp consumes below. Gated to
-            // frames where storm steering can actually execute: an active storm,
-            // or a kill request still standing (a stop whose frame aborted
-            // before the swap leaves its targets alive in the READ pool — the
-            // re-fired uKillEmit below expires them the moment a frame commits,
-            // and any thread reaching the storm blocks then finds THIS frame's
-            // freshly built grid). Non-storm emitters carry motion mode 0 in
-            // header slot 18 and never touch the structure, so skipping both the
-            // heads clear and the dispatch on stormless frames is safe.
-            if (nativeStorm==null&&AllayStormRuntime.INSTANCE.needsGridPass()) {
-                ParticleDiagnostics.INSTANCE.beginPreparation(ParticleDiagnostics.UpdateStage.INPUT_GRID,updateFrame,updateGeneration);
-                ParticleRuntime.this.gpu.clearGridHeads();
-                com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(ParticleRuntime.this.programs.grid());
-                ParticleRuntime.this.gpu.bindParticleRead(0);
-                ParticleRuntime.this.gpu.bindPrevCounter(ParticleBuffers.PREVCOUNTER_BINDING, ParticleRuntime.this.lastGoodSlot);
-                ParticleRuntime.this.gpu.bindEmitters(5);
-                ParticleRuntime.this.gpu.bindGrid();
-                ParticleRuntime.this.gpu.bindPopulationRead(ParticleRuntime.this.programs.grid());
-                ParticleRuntime.this.gpu.dispatch(ParticleBuffers.STORM_DISPATCH);
-                com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
-                ParticleDiagnostics.INSTANCE.endPreparation(true);
-            }
             ParticleDiagnostics.INSTANCE.mark("update");
             inputPrepared=true;}finally{ParticleDiagnostics.INSTANCE.endUpdate(inputPrepared);}
             ParticleDiagnostics.INSTANCE.beginUpdate(ParticleDiagnostics.UpdateStage.PREPARE,updateFrame,updateGeneration);boolean prepareDone=false;int playerCount=0;
             try{
-            playerCount=AllayStormRuntime.INSTANCE.needsGridPass()||gpu.allayAnimation().allocated()||feathers.needsPlayers()?AllayStormRuntime.INSTANCE.collectSyncedPlayers():0;
-            if(AllayStormRuntime.INSTANCE.needsGridPass()||gpu.allayAnimation().allocated()||feathers.needsPlayers())gpu.uploadPlayerSnapshot(AllayStormRuntime.INSTANCE,playerCount);
+            playerCount=AllayStormRuntime.INSTANCE.needsStormUpdate()||gpu.allayAnimation().allocated()||feathers.needsPlayers()?AllayStormRuntime.INSTANCE.collectSyncedPlayers():0;
+            if(AllayStormRuntime.INSTANCE.needsStormUpdate()||gpu.allayAnimation().allocated()||feathers.needsPlayers())gpu.uploadPlayerSnapshot(AllayStormRuntime.INSTANCE,playerCount);
             feathers.begin();feathers.players(playerCount);
             com.iridium126.createmanaindustry.client.allaystorm.StormCollisionRuntime.prepare(ParticleRuntime.this.programs.update());
-            if(nativeStorm==null&&AllayStormRuntime.INSTANCE.needsGridPass())spatial=com.iridium126.createmanaindustry.client.particles.engine.spatial.SpatialQueryRuntime.INSTANCE.begin(simulationTick,AllayStormRuntime.INSTANCE.timeSec(),gpu.identityEpoch());
+            if(nativeStorm==null&&AllayStormRuntime.INSTANCE.needsStormUpdate())spatial=com.iridium126.createmanaindustry.client.particles.engine.spatial.SpatialQueryRuntime.INSTANCE.begin(simulationTick,AllayStormRuntime.INSTANCE.timeSec(),gpu.identityEpoch());
             gpu.beginBindings();
             prepareDone=true;}finally{ParticleDiagnostics.INSTANCE.endUpdate(prepareDone);}
             gpu.simulationParameters().upload(cap,dt,playerCount,collisionBake.ready());
@@ -962,23 +939,20 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                 AllayAnimationGpu.barrier();
                 firstDone=true;}finally{ParticleDiagnostics.INSTANCE.endUpdate(firstDone);}
             }
-            finishSimulation(playerCount);
+            finishSimulation();
         }
-        private void finishSimulation(int playerCount){
+        private void finishSimulation(){
             if(nativeStorm!=null){step=1;return;}
             int partitions = gpu.stormPartitions(net.minecraft.client.Minecraft.getInstance().level);
             if (partitions != 0) gpu.bindCorrections();
             long updateFrame=com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.renderFrameToken(),updateGeneration=committedGeneration+1;
             if(StarfallGpuBuffers.INSTANCE.hasDome()){
-                ParticleDiagnostics.INSTANCE.beginUpdate(ParticleDiagnostics.UpdateStage.DOME_CONTACTS,updateFrame,updateGeneration);boolean domeDone=false;try{
-                int domeProgram=ParticleRuntime.this.programs.domeContacts();
-                for(int part:DomeBodyContacts.related(domeProgram)){
-                    com.iridium126.createmanaindustry.client.allaystorm.StormCollisionRuntime.bindCurrent(part);
-                    setIntUniform(part,"uStormPartitions",partitions);
-                }
-                DomeBodyContacts.run(programs.grid(),domeProgram,gpu.particleReadBufferId(),gpu.counterBufferId(lastGoodSlot),
-                        gpu.particleWriteBufferId(),gpu.counterBufferId(slot),gpu.gridBufferId(),AllayStormRuntime.INSTANCE.timeSec(),dt,
-                        playerCount,StarfallGpuBuffers.INSTANCE,gpu.candidatePopulationBuffer(),gpu.dispatchBufferId());
+                ParticleDiagnostics.INSTANCE.beginUpdate(ParticleDiagnostics.UpdateStage.DOME_AUDIT,updateFrame,updateGeneration);boolean domeDone=false;try{
+                int audit=programs.domeAudit();
+                com.iridium126.createmanaindustry.client.allaystorm.StormCollisionRuntime.bindCurrent(audit);
+                DomeAudit.run(audit,gpu.particleReadBufferId(),gpu.counterBufferId(lastGoodSlot),
+                        gpu.particleWriteBufferId(),gpu.counterBufferId(slot),AllayStormRuntime.INSTANCE.timeSec(),dt,
+                        StarfallGpuBuffers.INSTANCE,gpu.candidatePopulationBuffer(),gpu.dispatchBufferId());
                 ParticleRuntime.this.gpu.bindParticleRead(0);ParticleRuntime.this.gpu.bindPrevCounter(ParticleBuffers.PREVCOUNTER_BINDING,ParticleRuntime.this.lastGoodSlot);domeDone=true;}finally{ParticleDiagnostics.INSTANCE.endUpdate(domeDone);}
             }
             ParticleDiagnostics.INSTANCE.beginUpdate(ParticleDiagnostics.UpdateStage.DEPENETRATION,updateFrame,updateGeneration);boolean depenDone=false;try{

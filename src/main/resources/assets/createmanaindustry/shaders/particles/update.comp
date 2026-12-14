@@ -67,9 +67,7 @@ uniform float uDt;
 uniform int  uCollisionOn; // 1 = collision texture/SSBO bound & valid
 #endif
 
-// ---- storm swarm (separation spatial hash) --------------------------------
-// Spatial hash built by gridbuild.comp earlier THIS frame against the same
-// read pool / previous-frame counter slot this pass consumes.
+// Feather state shares the historical grid buffer layout.
 layout(std430, binding = BIND_GRID) buffer GridBuf {
     int heads[GRID_TABLE]; // bucket head: live index + 1 (0 = empty bucket)
     int next[];            // sized by pool capacity on the Java side
@@ -651,10 +649,9 @@ void main() {
                 bool fading=returning&&(phase>=7u||(!domeReturn&&!localReturn));
                 if(returning&&!fading)CMI_STATE(starStateWrite,CMI_GATHER_STREAK+member)=0u;
                 if(fading){
-                    // Existing contact scratch is unused by arrived members.
                     // Fade the cached offsets onto the current ordinary pose,
                     // including when the last attack has already disappeared.
-                    uint scratch=CMI_DOME_CONTACT_DELTA+member*4u;
+                    uint scratch=CMI_DOME_POSE_FADE+member*4u;
                     float ordinarySpeed=length(vel),ordinaryYaw=length(vel.xz)>.05?atan(vel.x,vel.z):-cmiHash1(p3.z*3.7)*6.28318530718,ordinaryPitch=ordinarySpeed>.0001?asin(clamp(vel.y/ordinarySpeed,-1.,1.)):0.;
                     bool fresh=!valid||(CMI_STATE(starStateRead,CMI_GATHER_STREAK+member)&0x80000000u)==0u;
                     vec4 offsets;float elapsed;

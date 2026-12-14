@@ -16,9 +16,11 @@ Storm 默认 `AUTO`，优先选择可用的 OptiX、再考虑 DXR，原生失败
 
 ## 空间查询
 
-默认每成员两条探针，预测范围 0.10 秒；前向一条、随 tick 轮转的 25° 锥面一条。`cmi.particle.wideBudget=true` 使用四探针、64 项访问、最近 8 项；默认局部预算为 32/4。修正一次，位移不超过 0.03 格，并复核当前地形和速度限制。预算耗尽、覆盖未知和残留重叠分别标记，不增加就绪人数、不缩小集结分母、不证明无接触。
+OpenGL、OptiX 和 DXR 共用 `chunks/storm_probe.glsl`。每个需要避让的成员每模拟步采样一次，预测范围为 0.10 秒。稳定成员编号与源 tick 决定采样相位，六步中三次朝前，另三次分别采样 25° 锥面上相隔 120° 的方向。固定场景下六步累计权重与原双探针相同。运动中的成员可能短暂穿插。双探针和四探针保留用于对照验证。
 
-已进入有效 Dome 编队路径的成员按时钟求值，不叠加普通避让。Dome 保留生产 contact/control/apply/audit、地形和就绪审核，查询故障不会进入全池参考枚举。跨 tick 攻击接触检查整个运动段，并裁剪到原攻击窗口；身份、存活状态、攻击 ID、传送包络和发送时期限再次核验。
+编队按轨迹和时钟跟随。成员之间仅做软避让，地形碰撞、脱困和玩家命中使用独立判定。OpenGL 的 `dome_audit.comp` 负责集结就绪、受阻退出、攻击完成和计数，保留返回姿态过渡。运动查询结果与当前 ABI、身份、时间和位置匹配后才参与转向。地形代理仅在版本变化时复制到 OpenGL 查询输入。
+
+可用 `scripts/particles/gpu.init.gradle` 的 `runParticleSuite -PparticleSuite=StormProbeGpuValidation` 检查六步累计方向、最近距离和 GL 索引耗时。三端对照先用 `scripts/particles/validation.init.gradle` 执行 `validateStormDisplayTransferGpu -PstormProbeTrace -PbenchmarkOutput=build/benchmarks/storm-probes`，再加 `-PstormDxr` 生成 DXR 轨迹。最后用前一个 GPU 脚本运行 `StormProbeTraceGpuValidation`，从 OptiX 的首步位置和速度开始回放。测试覆盖 256 名成员、48 步空旷场景，按成员和 tick 比较位置，不依赖 GPU 输出顺序。上述脚本使用 `--no-configuration-cache`。
 
 GL 使用 GPU Morton 排序、Karras LBVH 和有界栈遍历，输出最近距离和方向。每射线最多 256 节点，预算耗尽返回未知，不转全池枚举。
 

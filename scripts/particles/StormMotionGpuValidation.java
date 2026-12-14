@@ -99,7 +99,7 @@ public class StormMotionGpuValidation extends StarfallColumnGpuValidation {
   }
  }
  static void domeFastNeighbor(){
-  int gridProgram=compile("gridbuild.comp"),body=compile("dome_contacts.comp");
+  int body=compile("dome_audit.comp");
   try(var fixture=new Fixture(2,2,2);var gpu=new StarfallGpuBuffers()){
    var original=bytes(128);particle(original,0,2,0,0,20);particle(original,1,2,-6,0,20);original.putFloat(12,1).putFloat(64+12,12289).putFloat(64+16,32);
    var candidate=bytes(128);candidate.put(original.duplicate()).clear();candidate.putFloat(64,2);
@@ -110,11 +110,12 @@ public class StormMotionGpuValidation extends StarfallColumnGpuValidation {
    for(int pass=0;pass<2;pass++){
     if(pass==1){gpu.commit();gpu.rebuild(new ClientboundStormWavePacket[]{dome,null,null,null});gpu.prepare(100000);gpu.bind(body,true);}
     put(output,candidate);int state=GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,28);DomeExitGpuValidation.writeRange(state,0,bytes(8).putInt(0,71).putInt(4,1));bind(5,fixture.emit);bind(21,map);
-    DomeBodyContacts.run(gridProgram,body,fixture.pool,fixture.previous,output,fixture.counter,grid,12,.25f,0,gpu);
-    var result=read(output,128);var diagnostic=bytes(4);GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,state);GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER,StarfallGpuBuffers.DOME_CONTACT_ARGS*4L,diagnostic);check(diagnostic.getInt(0)>0,"Dome missed a 32m/s cross-attack or released neighbor");
+    DomeAudit.run(body,fixture.pool,fixture.previous,output,fixture.counter,12,.25f,gpu);
+    var result=read(output,128);for(int i=0;i<2;i++)for(int k:new int[]{0,4,8,16,20,24})
+     check(result.getInt(i*64+k)==candidate.getInt(i*64+k),"Dome audit altered cross-attack motion");
     check(result.getFloat(64)==2&&result.getFloat(64+16)==32,"Dome solver changed another attack's member");check(Math.sqrt(Math.pow(result.getFloat(0),2)+Math.pow(result.getFloat(4),2)+Math.pow(result.getFloat(8),2))<=2.001,"High-speed neighbor forced Dome past its own eight m/s budget");
    }
-  }finally{retire(gridProgram,body);}
+  }finally{retire(body);}
  }
  static void danceBoundary(){
   int program=compileText("Dance boundary",source("chunks/allay_pose.glsl")+"layout(local_size_x=64)in;layout(std430,binding=10)buffer Result{uint value[];}result;void main(){uint row=gl_GlobalInvocationID.x;if(row>=144u)return;float distances[4]=float[4](0.,19.999,20.,20.001);result.value[row]=uint(cmiStormAnimOverride(distances[row%4u],100.,.123,float(row/4u)));}");

@@ -136,7 +136,7 @@ public final class DomePathGpuValidation extends ModelPopulationGpuValidation {
   }
  }
  static void auditWindows()throws Exception{
-  int program=compile("dome_contact_audit.comp");
+  int program=compile("dome_audit.comp");
   for(int scenario=0;scenario<8;scenario++)try(var fixture=new Fixture(1,1,1);var gpu=new StarfallGpuBuffers();var collision=new StormCollisionGpu()){
    var packet=plan(0);int member=scenario==7?31:0;if(scenario==7){int[] shuffled=packet.members().clone();shuffled[0]=31;shuffled[31]=0;packet=packet.withMembers(shuffled);}float[] frozen=new float[66];Arrays.fill(frozen,0);packet=packet.withGatherFlows(new DomeGatherState(frozen));gpu.rebuild(new ClientboundStormWavePacket[]{packet,null,null,null});warmDome(gpu,program);
    var goal=DomeTemplate.gatherPoint(0,0).add(0,-.3,0);var data=bytes(64);particle(data,0,2,(float)goal.x,(float)goal.z,20);data.putFloat(4,(float)goal.y+3).putFloat(12,member+1);fixture.build(data,1);put(fixture.previous,bytes(16).putInt(0,1));

@@ -18,10 +18,12 @@ class StormClientContractTest {
         assertTrue((long)StarfallGpuBuffers.STATE_WORDS*Integer.BYTES<=32L*1024*1024);
         assertEquals(131072,StarfallGpuBuffers.DOME_PATH_RECORDS);
         assertEquals(16,StarfallGpuBuffers.NAV_EXTRA_WORDS);
-        try(var source=getClass().getResourceAsStream("/assets/createmanaindustry/shaders/particles/chunks/dome_path_state.glsl")){
-            assertNotNull(source);String text=new String(source.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
-            assertMacroOffset(text,"CMI_DOME_PATH_BASE",StarfallGpuBuffers.DOME_PATH_BASE);
-        }
+        String prelude=com.iridium126.createmanaindustry.client.particles.engine.ParticlePrograms.commonPrelude();
+        assertMacroOffset(prelude,"CMI_DOME_AUDIT_ARGS",StarfallGpuBuffers.DOME_AUDIT_ARGS);
+        assertMacroOffset(prelude,"CMI_DOME_FLOW_STATE",StarfallGpuBuffers.DOME_FLOW_STATE);
+        assertMacroOffset(prelude,"CMI_DOME_PATH_BASE",StarfallGpuBuffers.DOME_PATH_BASE);
+        assertEquals(StarfallGpuBuffers.DOME_POSE_FADE+4*StarfallGpuBuffers.ROSTER,StarfallGpuBuffers.DOME_AUDIT_ARGS);
+        assertEquals(StarfallGpuBuffers.DOME_AUDIT_ARGS+4,StarfallGpuBuffers.DOME_POSE);
     }
     @Test void helixWindowLayoutMatchesShaderAndDoesNotRequireDomeStorage() throws Exception {
         assertEquals(4*4096*4,StarfallGpuBuffers.HELIX_BLOCK_WORDS);
@@ -32,7 +34,6 @@ class StormClientContractTest {
             assertNotNull(source);String text=new String(source.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
             assertMacroOffset(text,"CMI_HELIX_BLOCK_WINDOW",StarfallGpuBuffers.HELIX_BLOCK_WINDOW);
             assertMacroOffset(text,"CMI_DOME_JOIN",StarfallGpuBuffers.DOME_JOIN);
-            assertMacroOffset(text,"CMI_DOME_FLOW_STATE",StarfallGpuBuffers.DOME_FLOW_STATE);
         }
     }
     private static void assertMacroOffset(String text,String name,int expected){

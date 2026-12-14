@@ -12,7 +12,7 @@ public class DomeExitGpuValidation extends DomeGpuValidation {
     static final int INSIDE=0x10000000,ENTERED=0x20000000;
     static void writeRange(int buffer,long offset,ByteBuffer value){GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,buffer);GL15.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER,offset,value);}
     static class Probe implements AutoCloseable {
-        final int update=compile("update.comp"),gridProgram=compile("gridbuild.comp"),body=compile("dome_contacts.comp"),contact=compile("wavecontact.comp");
+        final int update=compile("update.comp"),body=compile("dome_audit.comp"),contact=compile("wavecontact.comp");
         final Fixture q=new Fixture(1,1,1);
         final StarfallGpuBuffers gpu=new StarfallGpuBuffers();
         final int output=q.alloc(bytes(64)),grid=q.alloc(bytes((ParticleBuffers.GRID_TABLE+1)*4)),damage=q.alloc(bytes(16)),players=q.alloc(bytes(64)),correction=q.alloc(bytes(32)),map=q.alloc(bytes(4)),reports=q.alloc(bytes(4+16384*24)),stamps=q.alloc(bytes(16));
@@ -32,10 +32,9 @@ public class DomeExitGpuValidation extends DomeGpuValidation {
         int step(float time,float dt){
             put(q.pool,data);put(q.counter,bytes(16));var pg=new StormPlayerGrid();pg.build(new float[]{data.getFloat(0),data.getFloat(4)+.3f,data.getFloat(8)},1);var pp=bytes(pg.words()*4);for(int k=0;k<pg.words();k++)pp.putFloat(k*4,pg.data()[k]);GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,players);GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER,pp,GL15.GL_DYNAMIC_COPY);
             bind(0,q.pool);bind(1,output);bind(3,q.counter);bind(5,q.emit);bind(13,grid);bind(14,q.previous);bind(16,damage);bind(18,players);bind(19,correction);bind(21,map);
-            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,grid);GL43.glClearBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER,GL30.GL_R32UI,0,ParticleBuffers.GRID_TABLE*4L,GL30.GL_RED_INTEGER,GL11.GL_UNSIGNED_INT,(IntBuffer)null);dispatch(gridProgram,1);
             gpu.clock(time);gpu.prepare(100000+frame++);gpu.bind(update,true);f(update,"uTimeSec",time);f(update,"uDt",dt);dispatch(update,1);
             if(Float.isFinite(blockedOverride)){writeRange(GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,28),StarfallGpuBuffers.GATHER_BLOCKED*4L,bytes(4).putFloat(0,blockedOverride));blockedOverride=Float.NaN;}
-            DomeBodyContacts.run(gridProgram,body,q.pool,q.previous,output,q.counter,grid,time,dt,1,gpu);data=read(output,64);
+            DomeAudit.run(body,q.pool,q.previous,output,q.counter,time,dt,gpu);data=read(output,64);
             int state=GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,28);int flags=read(state,8).getInt(4);gpu.commit();return flags;
         }
         void released(int flags,String label){
@@ -46,7 +45,7 @@ public class DomeExitGpuValidation extends DomeGpuValidation {
             bind(0,q.pool);bind(1,output);bind(14,q.previous);bind(21,map);bind(22,reports);bind(30,stamps);put(reports,bytes(4+16384*24));gpu.bind(contact,false);ui(contact,"uLocalWaveMask",1);f(contact,"uTimeSec",40);f(contact,"uDt",.05f);GL41.glProgramUniform3f(contact,GL20.glGetUniformLocation(contact,"uLocalPlayerPos"),data.getFloat(0),data.getFloat(4),data.getFloat(8));GL41.glProgramUniform4fv(contact,GL20.glGetUniformLocation(contact,"uWaveTarget"),new float[]{0,0,0,id,0,0,0,0,0,0,0,0,0,0,0,0});dispatch(contact,1);
             var hits=read(reports,4+16384*24);for(int k=0;k<hits.getInt(0);k++)check(hits.getFloat(4+k*24)<0,label+": contact reported after release");
         }
-        public void close(){gpu.close();q.close();for(int p:new int[]{update,gridProgram,body,contact}){com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.clearUniformProgram(p);deleteProgram(p);}}
+        public void close(){gpu.close();q.close();for(int p:new int[]{update,body,contact}){com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.clearUniformProgram(p);deleteProgram(p);}}
     }
     static void gates(){
         try(var p=new Probe()){

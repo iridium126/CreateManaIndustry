@@ -70,7 +70,6 @@ const uint CMI_DOME_DATA=205552u;
 vec4 cmiDomeRing(uint a){return cmiStarVec(CMI_DOME_DATA+8u+cmiMajorRank(a)*16u);}
 // Per-flow clocks are tiny; rank-to-flow lookup is loaded once with v4 metadata.
 const uint CMI_DOME_FLOW_MAP=405252u,CMI_DOME_FLOW_SOURCE=417540u;
-#define CMI_DOME_FLOW_STATE (2364504u)
 #define CMI_DOME_GATHER_WINDOW CMI_DOME_JOIN
 uint cmiDomeFlow(uint a){return cmiStarWord(CMI_DOME_FLOW_MAP+cmiMajorRank(a));}
 uint cmiDomePauseAssignment=0u;float cmiDomePauseCached=0.;

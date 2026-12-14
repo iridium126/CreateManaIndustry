@@ -84,11 +84,7 @@ public final class ParticlePrograms {
         new Specification("radix_scan.comp",null,(owner,id)->owner.radixScan=id),
         new Specification("radix_scatter.comp",null,(owner,id)->owner.radixScatter=id),
         new Specification("capture.comp",null,(owner,id)->owner.capture=id),
-        new Specification("gridbuild.comp",null,(owner,id)->owner.grid=id),
-        new Specification("dome_contacts.comp",null,(owner,id)->owner.domeContacts=id),
-        new Specification("dome_contact_control.comp",null,(owner,id)->owner.domeControl=id),
-        new Specification("dome_contact_apply.comp",null,(owner,id)->owner.domeApply=id),
-        new Specification("dome_contact_audit.comp",null,(owner,id)->owner.domeAudit=id),
+        new Specification("dome_audit.comp",null,(owner,id)->owner.domeAudit=id),
         new Specification("dome_path.comp",null,(owner,id)->owner.domePath=id),
         new Specification("storm_depenetration_prepare.comp",null,(owner,id)->owner.depenetrationPrepare=id),
         new Specification("storm_depenetration_schedule.comp",null,(owner,id)->owner.depenetrationSchedule=id),
@@ -195,11 +191,12 @@ public final class ParticlePrograms {
         sb.append("#define CMI_DEPEN_MASK (").append(com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.DEPEN_MASK).append("u)\n");
         sb.append("#define CMI_DEPEN_CONTROL (").append(com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.DEPEN_CONTROL).append("u)\n");
         sb.append("#define CMI_DEPEN_JOBS (").append(com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.DEPEN_JOBS).append("u)\n");
-        sb.append("#define CMI_DOME_CONTACT_DELTA (").append(com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.DOME_CONTACT_DELTA).append("u)\n");
-        sb.append("#define CMI_DOME_CONTACT_QUEUE (").append(com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.DOME_CONTACT_QUEUE).append("u)\n");
-        sb.append("#define CMI_DOME_CONTACT_ARGS (").append(com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.DOME_CONTACT_ARGS).append("u)\n");
+        sb.append("#define CMI_DOME_POSE_FADE (").append(com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.DOME_POSE_FADE).append("u)\n");
+        sb.append("#define CMI_DOME_AUDIT_ARGS (").append(com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.DOME_AUDIT_ARGS).append("u)\n");
         sb.append("#define CMI_DOME_HANDOFF_SECONDS ").append(com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.HANDOFF_SECONDS).append("\n");
         sb.append("#define CMI_DOME_POSE (").append(com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.DOME_POSE).append("u)\n");
+        sb.append("#define CMI_DOME_FLOW_STATE (").append(com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.DOME_FLOW_STATE).append("u)\n");
+        sb.append("#define CMI_DOME_PATH_BASE (").append(com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.DOME_PATH_BASE).append("u)\n");
         sb.append("#define CMI_GEODE_STAGE_BASE (").append(com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.GEODE_STAGE).append("u)\n");
         sb.append("// ==== CMI particle engine common constants ====\n");
         sb.append(com.iridium126.createmanaindustry.client.particles.emitter.ParticleTypes.interpolationShader());
@@ -318,9 +315,8 @@ public final class ParticlePrograms {
     private int radixScan;
     private int radixScatter;
     private int capture;
-    private int grid;           // boids spatial-hash build (storm swarms)
-    private int domeContacts,domeControl,domeApply,domeAudit;
-    public int domeContacts(){return domeContacts;}
+    private int domeAudit;
+    public int domeAudit(){return domeAudit;}
     private int depenetrationPrepare,depenetrationSchedule,depenetration;
     public int depenetrationPrepare(){return depenetrationPrepare;}
     public int depenetrationSchedule(){return depenetrationSchedule;}
@@ -351,8 +347,8 @@ public final class ParticlePrograms {
     /** Captures use published include-expanded source, never a pending resource reload. */
     public String committedPlain(String file){String value=committedSources.get(GLSL_DIR+file);if(value==null)throw new IllegalStateException("Particle source is not published: "+file);return value;}
     public String diagnosticProgramName(int id){
-        if(id==update)return "update_storm_gl.comp";if(id==ordinaryUpdate)return "update_ordinary.comp";if(id==modelUpdate)return "update_model.comp";if(id==grid)return "gridbuild.comp";if(id==prepareDispatch)return "prepare_dispatch.comp";if(id==reset)return "reset.comp";
-        if(id==domeContacts)return "dome_contacts.comp";if(id==domeControl)return "dome_contact_control.comp";if(id==domeApply)return "dome_contact_apply.comp";if(id==domeAudit)return "dome_contact_audit.comp";if(id==domePath)return "dome_path.comp";
+        if(id==update)return "update_storm_gl.comp";if(id==ordinaryUpdate)return "update_ordinary.comp";if(id==modelUpdate)return "update_model.comp";if(id==prepareDispatch)return "prepare_dispatch.comp";if(id==reset)return "reset.comp";
+        if(id==domeAudit)return "dome_audit.comp";if(id==domePath)return "dome_path.comp";
         if(id==depenetrationPrepare)return "storm_depenetration_prepare.comp";if(id==depenetrationSchedule)return "storm_depenetration_schedule.comp";if(id==depenetration)return "storm_depenetration.comp";if(id==columnRecovery)return "column_restore.comp";if(id==waveContact)return "wavecontact.comp";
         return "external-program-binary";
     }
@@ -451,10 +447,7 @@ public final class ParticlePrograms {
             this.radixScan = candidate.radixScan; candidate.radixScan = 0;
             this.radixScatter = candidate.radixScatter; candidate.radixScatter = 0;
             this.capture = candidate.capture; candidate.capture = 0;
-            this.grid = candidate.grid; candidate.grid = 0;
-            this.domeContacts = candidate.domeContacts; candidate.domeContacts = 0;
-            this.domeControl=candidate.domeControl;candidate.domeControl=0;this.domeApply=candidate.domeApply;candidate.domeApply=0;this.domeAudit=candidate.domeAudit;candidate.domeAudit=0;
-            DomeBodyContacts.register(new DomeBodyContacts.Programs(domeControl,domeContacts,domeApply,domeAudit));
+            this.domeAudit = candidate.domeAudit; candidate.domeAudit = 0;
             this.depenetrationPrepare=candidate.depenetrationPrepare;candidate.depenetrationPrepare=0;this.depenetration=candidate.depenetration;candidate.depenetration=0;this.depenetrationSchedule=candidate.depenetrationSchedule;candidate.depenetrationSchedule=0;
             this.domePath = candidate.domePath; candidate.domePath = 0;
             this.hit = candidate.hit; candidate.hit = 0;
@@ -483,8 +476,8 @@ public final class ParticlePrograms {
         return ordinaryUpdate!=0&&modelUpdate!=0&&goldSurface!=0&&featherTools!=0&&featherEmit!=0&&featherRender!=0&&lodPixel!=0&&lodCompute!=0&&lodRender!=0&&lodComposite!=0&&this.modelFilter!=0&&this.modelCompact!=0&&this.allayAnimate!=0&&this.modelPrepare!=0&&this.prepareDispatch != 0 && this.blockEmit != 0 && this.reset != 0 && this.update != 0 && this.emit != 0 && this.render != 0
                 && this.texturedRender != 0 && this.modelRender != 0
                 && this.keygen != 0 && this.ordinaryKeygen!=0&&this.ordinaryCensus!=0 && this.radixHist != 0 && this.radixScan != 0
-                && this.radixScatter != 0 && this.capture != 0 && this.grid != 0
-                && this.hit != 0 && this.damagePrepare!=0 && this.stormPos != 0 && this.columnSnapshot != 0 && this.columnRecovery != 0 && this.waveContact != 0 && this.domeContacts!=0 && this.domeControl!=0 && this.domeApply!=0 && this.domeAudit!=0 && this.domePath!=0 && this.depenetration!=0 && this.depenetrationSchedule!=0 && this.depenetrationPrepare!=0;
+                && this.radixScatter != 0 && this.capture != 0
+                && this.hit != 0 && this.damagePrepare!=0 && this.stormPos != 0 && this.columnSnapshot != 0 && this.columnRecovery != 0 && this.waveContact != 0 && this.domeAudit!=0 && this.domePath!=0 && this.depenetration!=0 && this.depenetrationSchedule!=0 && this.depenetrationPrepare!=0;
     }
 
     public int reset() {
@@ -523,10 +516,6 @@ public final class ParticlePrograms {
 
     public int capture() {
         return this.capture;
-    }
-
-    public int grid() {
-        return this.grid;
     }
 
     public int hit() {
@@ -611,14 +600,13 @@ public final class ParticlePrograms {
     /** Deletes all program ids. Render-thread only. */
     public void delete() {
         updateInterface=null;
-        DomeBodyContacts.unregister(domeContacts);
         if(pendingReload!=null){pendingReload.close();pendingReload=null;}
         committedSources=Map.of();
         committedDigest=null;
         for (int p : new int[] {
                 this.modelFilter,this.modelCompact,this.modelPrepare,this.allayAnimate,this.prepareDispatch, this.reset, this.update,this.ordinaryUpdate,this.modelUpdate, this.emit, this.blockEmit, this.keygen,this.ordinaryKeygen,this.ordinaryCensus,
                 this.radixHist, this.radixScan, this.radixScatter, this.capture,
-                this.grid, this.hit, this.damagePrepare,this.stormPos,this.columnSnapshot,this.columnRecovery, this.waveContact,this.domeContacts,this.domeControl,this.domeApply,this.domeAudit,this.domePath,this.depenetration,this.depenetrationSchedule,this.depenetrationPrepare,
+                this.hit, this.damagePrepare,this.stormPos,this.columnSnapshot,this.columnRecovery, this.waveContact,this.domeAudit,this.domePath,this.depenetration,this.depenetrationSchedule,this.depenetrationPrepare,
                 this.goldSurface,this.featherTools,this.featherEmit,this.featherRender,this.render, this.texturedRender, this.modelRender, this.lodCompute,this.lodRender,this.lodComposite,this.lodPixel }) {
             if (p != 0){com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.clearUniformProgram(p);com.iridium126.createmanaindustry.client.gpu.shader.GpuPrograms.delete(p);}
         }
@@ -627,8 +615,8 @@ public final class ParticlePrograms {
         this.ordinaryUpdate=this.modelUpdate=0;
         this.ordinaryKeygen=this.ordinaryCensus=0;
         this.radixHist = this.radixScan = this.radixScatter = this.capture = 0;
-        this.grid = this.hit = this.damagePrepare = this.stormPos = this.waveContact = 0;
-        this.domeContacts=0;this.domeControl=0;this.domeApply=0;this.domeAudit=0;this.domePath=0;this.depenetration=0;this.depenetrationSchedule=0;this.depenetrationPrepare=0;this.columnSnapshot=0;this.columnRecovery=0;
+        this.hit = this.damagePrepare = this.stormPos = this.waveContact = 0;
+        this.domeAudit=0;this.domePath=0;this.depenetration=0;this.depenetrationSchedule=0;this.depenetrationPrepare=0;this.columnSnapshot=0;this.columnRecovery=0;
         this.goldSurface=this.featherTools=this.featherEmit=this.featherRender=0;
         this.render = this.texturedRender = this.modelRender = 0;
         this.lodCompute=this.lodRender=this.lodComposite=this.lodPixel=0;

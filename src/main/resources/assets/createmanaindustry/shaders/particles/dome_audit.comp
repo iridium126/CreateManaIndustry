@@ -1,0 +1,123 @@
+layout(local_size_x=64) in;
+layout(std430,binding=0) readonly buffer Before {vec4 data[];} beforePool;
+layout(std430,binding=1) buffer Pool {vec4 data[];} pool;
+layout(std430,binding=3) readonly buffer Counter {uint live,spare,models,storms;} counter;
+layout(std430,binding=5) readonly buffer Emitters {vec4 u[];} emitters;
+layout(std430,binding=14) readonly buffer Previous {uint live;} previous;
+layout(std430,binding=18) readonly buffer Players {vec4 pl[];} players;
+layout(std430,binding=21) readonly buffer MemberMap {uint index[];} memberMap;
+layout(std430,binding=27) readonly buffer OldState {uint words[];} starStateRead;
+layout(std430,binding=28) buffer State {uint words[];} state;
+uniform uint uMode;
+uniform float uDt;
+uniform int uPlayerCount;
+uniform bool uCandidateStormRoster;
+#pragma cmi_include chunks/population_read.glsl
+#pragma cmi_include chunks/candidate_storm_roster.glsl
+#define CMI_DOME_RUNTIME_FLOW
+uint cmiDomeFlowWord(uint at){return CMI_STATE(starStateRead,at);}
+#pragma cmi_include chunks/allay_storm.glsl
+#pragma cmi_include chunks/dome_navigation.glsl
+#pragma cmi_include chunks/storm_players.glsl
+#pragma cmi_include chunks/storm_collision.glsl
+#pragma cmi_include chunks/storm_terrain_footprint.glsl
+#pragma cmi_include chunks/dome_motion_budget.glsl
+#pragma cmi_include chunks/dome_gather.glsl
+#pragma cmi_include chunks/dome_path_state.glsl
+#pragma cmi_include chunks/dome_path_segment.glsl
+#define starStateWrite state
+#pragma cmi_include chunks/dome_path_follow.glsl
+#pragma cmi_include chunks/dome_path_cache.glsl
+#undef starStateWrite
+bool cmiDomeOld(uint member,out vec3 old){
+ if(member>=uint(memberMap.index.length()))return false;uint at=memberMap.index[member];if(at==0u||at>previous.live||at*4u>uint(beforePool.data.length()))return false;
+ vec4 p=beforePool.data[(at-1u)*4u];if(cmiStarMember(p.w)!=member)return false;old=p.xyz;return true;
+}
+shared uint gatherReady,gatherEligible;
+#pragma cmi_include chunks/dome_completion.glsl
+#pragma cmi_include chunks/dome_gather_audit.glsl
+void main(){
+ if(uMode==2u){
+  uint slot=gl_WorkGroupID.x,lane=gl_LocalInvocationID.x;
+  if(lane==0u){gatherReady=0u;gatherEligible=0u;}
+  barrier();
+  uint ready=0u,eligible=0u;
+  for(uint k=lane;k<384u;k+=64u){
+   ready+=uint(bitCount(CMI_STATE(state,CMI_GATHER_READY+slot*384u+k)));
+   eligible+=uint(bitCount(CMI_STATE(state,CMI_GATHER_ELIGIBLE+slot*384u+k)));
+  }
+  atomicAdd(gatherReady,ready);atomicAdd(gatherEligible,eligible);
+  barrier();
+  if(lane==0u){
+   CMI_STATE(state,CMI_GATHER_COUNTS+slot*4u)=gatherReady;
+   CMI_STATE(state,CMI_GATHER_COUNTS+slot*4u+1u)=gatherEligible;
+  }
+  return;
+ }
+ // Count comes from the uncommitted storm roster, which includes new arrivals.
+ if(uMode==1u){
+  if(gl_GlobalInvocationID.x==0u){
+   uint count=uCandidateStormRoster?cmiCandidateStormCount(counter.storms):min(counter.live,uint(pool.data.length())/4u);
+   CMI_STATE(state,CMI_DOME_AUDIT_ARGS)=(count+63u)/64u;
+   CMI_STATE(state,CMI_DOME_AUDIT_ARGS+1u)=1u;
+   CMI_STATE(state,CMI_DOME_AUDIT_ARGS+2u)=1u;
+  }
+  return;
+ }
+ uint rank=gl_GlobalInvocationID.x;
+ if(uCandidateStormRoster&&rank>=cmiCandidateStormCount(counter.storms))return;
+ uint i=uCandidateStormRoster?cmiCandidateStormSlot(rank):rank;
+ if(i>=min(counter.live,uint(pool.data.length())/4u))return;
+ uint at=i*4u;vec4 p=pool.data[at],life=pool.data[at+3u];uint emitter=floatBitsToUint(life.w);
+ if(emitter*VEC4_PER_EMITTER+18u>=uint(emitters.u.length())||emitters.u[emitter*VEC4_PER_EMITTER+18u].x<.5)return;
+ float material=emitters.u[emitter*VEC4_PER_EMITTER+7u].x;if(material<1.5||material>=2.5)return;
+ uint member=cmiStarMember(p.w),assignment=cmiStarAssignment(p.w);
+ if(member>=131072u||life.y<=0.||assignment==0u)return;
+ uint owner=cmiStarSlot(assignment);
+ if(owner>=4u||!cmiDome(cmiStarBase(owner)))return;
+ uint phase=CMI_STATE(state,member*2u+1u)&255u;
+ if(phase!=1u&&phase!=4u)return;
+ vec3 old;if(!cmiDomeOld(member,old))return;
+  if(phase==1u){
+   vec3 target,motion;cmiDomeSampleOffset(assignment,0.,target,motion);int terrain=uStormCollisionEnabled?cmiDomeBodyTerrain(target):0;
+   if(cmiDomeGatherAudit(assignment,member,p.xyz,target,terrain,pool.data[at+1u].w))return;
+   uint flow=owner*66u+cmiDomeFlow(assignment),flowAt=CMI_DOME_FLOW_STATE+flow*2u,window=CMI_DOME_GATHER_WINDOW+(owner*12288u+cmiMajorRank(assignment))*8u;
+   uint word=owner*384u+cmiMajorRank(assignment)/32u,bit=1u<<(cmiMajorRank(assignment)&31u);
+   float published=uintBitsToFloat(cmiStarWord(CMI_DOME_FLOW_SOURCE+flow*2u+1u));bool changed=isinf(published)&&uintBitsToFloat(CMI_STATE(state,flowAt+1u))<cmiDomePause(assignment);
+   // The baked lane spacing assumes that near-reference following has taken
+   // ownership. A merely close interceptor still carries a C2 join offset.
+   bool following=(CMI_STATE(state,member*2u+1u)&0x40000000u)!=0u||distance(p.xyz,target)<.04;
+   bool valid=following&&cmiStarWord(2u)!=0u&&!changed&&(CMI_STATE(state,window+7u)&6u)==0u&&terrain==0&&distance(p.xyz,target)<=.4&&distance(pool.data[at+1u].xyz,motion)<=1.;
+   bool same=CMI_STATE(starStateRead,member*2u)==CMI_STATE(state,member*2u)&&(CMI_STATE(starStateRead,member*2u+1u)&255u)==1u&&CMI_STATE(starStateRead,window+5u)==floatBitsToUint(cmiDomePause(assignment));
+   uint streak=valid?(same?min(3u,CMI_STATE(starStateRead,CMI_GATHER_STREAK+member)+1u):1u):0u;CMI_STATE(state,CMI_GATHER_STREAK+member)=streak;
+   if(streak==3u)atomicOr(CMI_STATE(state,CMI_GATHER_READY+word),bit);else atomicAnd(CMI_STATE(state,CMI_GATHER_READY+word),~bit);
+   if(valid&&distance(p.xyz,target)<.04)CMI_STATE(state,member*2u+1u)|=0x40000000u;else CMI_STATE(state,member*2u+1u)&=~0x40000000u;
+  }
+  if(phase==4u){uint a=cmiStarAssignment(p.w),b=cmiStarBase(owner),mapped=cmiDomeMappedRank(a);vec4 record=cmiDomeRecord(a),ring=cmiStarVec(CMI_DOME_DATA+8u+mapped*16u),end=cmiStarVec(CMI_DOME_DATA+16u+mapped*16u);
+   if(CMI_STATE(state,member*2u)!=uint(cmiStarVec(b).x+.5))return;
+   vec3 delta=p.xyz+vec3(0,.3,0)-cmiStarVec(b+24u).xyz;float heading=cmiStarVec(b+20u).z,c=cos(heading),s=sin(heading);vec3 local=vec3(c*delta.x+s*delta.z,delta.y,-s*delta.x+c*delta.z);
+   float radius2=dot(delta,delta);bool inside=radius2<=1024.;
+   uint previousFlags=CMI_STATE(state,member*2u+1u),flags=previousFlags;
+   if(inside)flags|=CMI_DOME_INSIDE_BOUND;
+   // Normal members remain on the cheap inside path. A fresh outer-shell
+   // ingress has neither spatial history nor an exhausted reference route.
+   bool escaped=false;
+   if(!inside)escaped=(flags&CMI_DOME_INSIDE_BOUND)!=0u||cmiDomeElapsed(b,uTimeSec)-(cmiStarVec(b+4u).z-cmiStarVec(b+4u).x)>=record.z;
+   uint base=uint(record.w),count=uint(ring.w);bool core=(base/12u+(mapped-base)%(count/12u))%16u==0u;
+   bool entered=(flags&0x20000000u)!=0u||length(local)<(core?2.:8.5);
+   if(entered)flags|=0x20000000u;
+   if(flags!=previousFlags)CMI_STATE(state,member*2u+1u)=flags;
+   bool finished=entered&&dot(local,end.yzw)>=ring.z;
+   float blocked=uintBitsToFloat(CMI_STATE(state,CMI_GATHER_BLOCKED+member));
+   if(distance(p.xyz,old)<.2*uDt){
+    bool sameAttack=CMI_STATE(starStateRead,member*2u)==CMI_STATE(state,member*2u)&&(CMI_STATE(starStateRead,member*2u+1u)&255u)==4u;
+    float previousBlocked=sameAttack?uintBitsToFloat(CMI_STATE(starStateRead,CMI_GATHER_BLOCKED+member)):0.;
+    blocked=max(blocked,previousBlocked+uDt);
+   }
+   CMI_STATE(state,CMI_GATHER_BLOCKED+member)=floatBitsToUint(blocked);
+   if(finished||escaped||blocked>=.5){
+    uint rank=cmiMajorRank(a),word=owner*384u+rank/32u;
+    CMI_DOME_COMPLETE(state,member,word,1u<<(rank&31u),finished,pool.data[at+1u].w);
+   }
+  }
+}

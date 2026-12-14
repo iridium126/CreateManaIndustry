@@ -13,7 +13,7 @@ public class ShaderEfficiencyUpdateGpuValidation extends HelixGpuValidation {
     record Programs(int update,int recovery,int contacts,int prepare,int schedule,int depen,int path,int feedback) implements AutoCloseable {
         static Programs load(String root) {
             System.setProperty("cmi.efficiency.sourceRoot",root);
-            return new Programs(compile("update.comp"),compile("column_restore.comp"),compile("dome_contacts.comp"),
+            return new Programs(compile("update.comp"),compile("column_restore.comp"),compile("dome_audit.comp"),
                     compile("storm_depenetration_prepare.comp"),compile("storm_depenetration_schedule.comp"),
                     compile("storm_depenetration.comp"),compile("dome_path.comp"),compile("wavecontact.comp"));
         }
@@ -128,7 +128,7 @@ public class ShaderEfficiencyUpdateGpuValidation extends HelixGpuValidation {
             checkpoint.accept("updated");
             if(full){
                 beforeContacts.accept(p);
-                DomeBodyContacts.run(d.gridProgram,p.contacts,d.q.pool,d.q.previous,d.output,d.q.counter,d.grid,time,dt,0,stars);afterContacts.accept(p);checkpoint.accept("contacts");
+                DomeAudit.run(p.contacts,d.q.pool,d.q.previous,d.output,d.q.counter,time,dt,stars);afterContacts.accept(p);checkpoint.accept("contacts");
                 bind(0,d.q.pool);bind(1,d.output);bind(14,d.q.previous);
                 StormDepenetration.run(p.prepare,p.schedule,p.depen,time,stars);checkpoint.accept("depenetrated");
                 if(stars.navigationReady())DomeGatherNavigation.run(p.path,time,stars,d.q.args);
