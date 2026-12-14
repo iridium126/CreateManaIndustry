@@ -20,6 +20,8 @@
     bool cmiCarryingGeode=false;
     bool cmiGeodeChaseCapture=false;
     bool cmiShaftReturning=false;
+    bool cmiWaveReleased=false;
+    uint cmiFreeReturn=0u;
     bool cmiShaftHandoff=false;
     float cmiGeodeCarryBlend=0.;
     bool cmiGeodeReleased=false;
@@ -118,6 +120,7 @@
                     }
                     if(oldPhase!=phase)CMI_STATE(starStateWrite,CMI_GATHER_STREAK+member)=0u;
                 }
+                cmiWaveReleased=phase>=6u&&(oldId!=id||oldPhase<6u);
                 // Bit 8 records lifecycle provenance, never display-cache validity.
                 uint kind=(ownsDome||(a==0u&&wasDome))?0x100u:0u;
                 if(releasedDome&&((oldFlags&0x200u)!=0u||phase==7u||handoffAge+uDt>=.5))kind|=0x200u;
@@ -156,6 +159,10 @@
         bool domeFlow=domeMember&&cmiStarPhase(domeAssignment,uTimeSec)==4.;
         bool domeGather=domeMember&&!domeFlow;
         if(waveEngaged&&!domeGather&&uStarfallEnabled){uint member=cmiStarMember(p0.w);if(member<131072u&&CMI_STATE(starStateWrite,cmiNavigationExtra(member))!=0u)cmiNavigationCancel(member);}
+#ifdef CMI_RING_REPORT
+        if(!cmiOuterFlight)cmiManaRing=cmiRingSample(cmiOuterMember,cmiManaTarget,cmiManaReference,cmiManaAxis,cmiManaPhase);
+#pragma cmi_include chunks/storm_shaft_return.glsl
+#endif
         if(domeGather){cmiDomeGatherSampleValid=true;cmiDomeFollowingPoint=target;cmiDomePoseTangent=vT;}
         vec3 domePreviousPoint=pos,domePreviousVelocity=vel;
         if(domeFlow)cmiDomeSampleOffset(domeAssignment,-uDt,domePreviousPoint,domePreviousVelocity);
@@ -167,7 +174,7 @@
         cmiSpatialDesired=cmiSpatialAnalytic?vec3(0):vT;
         uint queryMember=cmiStarMember(p0.w),queryPhase=uStarfallEnabled&&queryMember<131072u?CMI_STATE(starStateWrite,queryMember*2u+1u)&255u:0u;
         uint queryAttack=uStarfallEnabled&&queryMember<131072u?CMI_STATE(starStateWrite,queryMember*2u):0u;
-        vec3 sepW=cmiSpatialAnalytic?vec3(0):cmiSpatialPreference(queryMember,pos,vel,floatBitsToUint(p3.z),floatBitsToUint(p3.w),queryAttack,queryPhase);
+        vec3 sepW=cmiSpatialAnalytic||cmiShaftReturning||cmiOuterFlight?vec3(0):cmiSpatialPreference(queryMember,pos,vel,floatBitsToUint(p3.z),floatBitsToUint(p3.w),queryAttack,queryPhase);
         sepW *= STORM_W_SEP;
         vec3 repW = vec3(0.0);
         // every synced player repels (all-client-consistent force set).
@@ -175,7 +182,7 @@
         // divides run only for members actually inside player reach.
         // Engaged divers SKIP the repulsion entirely — they must reach their
         // target (separation above still keeps the swarm off itself).
-        if(!waveEngaged)repW=cmiPlayerRepel(pos,STORM_PLAYER_R,STORM_PLAYER_W);
+        if(!waveEngaged&&!cmiShaftReturning)repW=cmiPlayerRepel(pos,STORM_PLAYER_R,STORM_PLAYER_W);
         // whisker cone bends the engaged steering around obstacles (player
         // roofs/walls) instead of stalling against them
         if (waveEngaged && !columnEngaged && !domeGather && !(uStarfallEnabled&&cmiHelix(cmiStarBase(cmiStarSlot(cmiStarAssignment(p0.w)))) ) && (uCollisionOn == 1||cmiStormVoxel) && !(uStarfallEnabled&&(cmiHelix(cmiStarBase(cmiStarSlot(cmiStarAssignment(p0.w))))||cmiDome(cmiStarBase(cmiStarSlot(cmiStarAssignment(p0.w)))))&&cmiStarPhase(cmiStarAssignment(p0.w),uTimeSec)==4.)) {
@@ -276,14 +283,26 @@
                 // It ends after .5 s regardless of visual pose-cache lifetime.
                 candidate=mix(p1.xyz,candidate,clamp((nw-w)/max(1.-w,.000001),0.,1.));
             }
-            if(uStarfallEnabled&&cmiStormVoxel&&!cmiOuterFlight){uint member=cmiStarMember(p0.w);if(member<131072u){uint actual=CMI_STATE(starStateWrite,member*2u+1u)&255u,id=CMI_STATE(starStateWrite,member*2u);
-                if(!waveEngaged&&actual==6u&&id!=0u&&(cmiStarWord(201456u+member/32u)&(1u<<(member&31u)))==0u){cmiNavigationReturnIdentity(member,id);vec3 navigated=cmiNavigationSteer(member,pos,target,candidate,ordinaryCap);candidate=cmiNavigationApplied?cmiGatherVelocity(vel,navigated,ordinaryCap,uDt):navigated;}
-                else if(CMI_STATE(starStateWrite,cmiNavigationExtra(member))!=0u&&CMI_STATE(starStateWrite,cmiNavigationExtra(member))!=3u)cmiNavigationCancel(member);
-            }}
+            if(cmiShaftReturning)candidate=vel;
+            else if((uStarfallEnabled||cmiFreeReturn!=0u)&&cmiStormVoxel){
+                uint member=cmiStarMember(p0.w);
+                if(member<131072u){
+                    uint actual=CMI_STATE(starStateWrite,member*2u+1u)&255u;
+                    uint id=cmiFreeReturn!=0u?cmiFreeReturn:CMI_STATE(starStateWrite,member*2u);
+                    bool home=!cmiOuterFlight&&!waveEngaged&&actual==6u&&id!=0u
+                        &&(cmiStarWord(201456u+member/32u)&(1u<<(member&31u)))==0u;
+                    if(cmiFreeReturn!=0u||home){
+                        cmiNavigationReturnIdentity(member,id);
+                        vec3 navigated=cmiNavigationSteer(member,pos,target,candidate,ordinaryCap,cmiOuterFlight);
+                        candidate=cmiNavigationApplied?cmiGatherVelocity(vel,navigated,ordinaryCap,uDt):navigated;
+                    }else if(CMI_STATE(starStateWrite,cmiNavigationExtra(member))!=0u
+                          &&CMI_STATE(starStateWrite,cmiNavigationExtra(member))!=3u)cmiNavigationCancel(member);
+                }
+            }
             vel=candidate;
         }
 #ifdef CMI_RING_REPORT
-        if(!cmiOuterFlight){
+        if(!cmiOuterFlight&&!cmiShaftReturning){
             uint geodeMember=cmiStarMember(p0.w);
             uint stage=CMI_GEODE_STAGE_BASE+min(geodeMember,131071u)*4u;
             uint geodeExtra=cmiNavigationExtra(geodeMember),marker=geodeExtra+7u;
@@ -301,7 +320,7 @@
                     CMI_STATE(starStateWrite,stage+2u)=floatBitsToUint(length(p1.xz)>.05?atan(-p1.x,p1.z):0.);
                 }
                 CMI_STATE(starStateWrite,stage+1u)=generation;
-                CMI_STATE(starStateWrite,stage+3u)=lane;
+                CMI_STATE(starStateWrite,stage+3u)=lane|0x10000000u;
                 uint next=same?CMI_STATE(starStateRead,stage):0u;
                 bool gather=phase==uint(CMI_RESOURCE_STORM_GEODE_GATHER);
                 bool chase=phase==uint(CMI_RESOURCE_STORM_GEODE_CARRY)&&role==2u;
@@ -371,9 +390,9 @@
                 CMI_STATE(starStateWrite,stage)=next;
             }else if(uDomePoseStorageEnabled&&geodeMember<131072u){
                 if(CMI_STATE(starStateWrite,geodeExtra)==3u)cmiNavigationCancel(geodeMember);
-                CMI_STATE(starStateWrite,stage+3u)=0u;
+
             }
-            cmiManaRing=cmiRingSample(cmiStarMember(p0.w),cmiManaTarget,cmiManaReference,cmiManaAxis,cmiManaPhase);
+
             if(cmiManaRing!=0u){
                 vec3 desired=cmiManaReference+(cmiManaTarget-pos)*4.;
                 float speed=length(desired);
@@ -383,41 +402,14 @@
                 cmiSpatialDesired=cmiManaReference;
             }
         }
-        if(uStormShaftReturns&&uDomePoseStorageEnabled&&cmiOuterMember<131072u){
-            uint memberAt=cmiOuterMember*CMI_GEODE_MEMBER_WORDS,token=cmiGeodeWord(memberAt+6u);
-            if(token!=0u){
-                uint stage=CMI_GEODE_STAGE_BASE+cmiOuterMember*4u;
-                uint phase=CMI_STATE(starStateRead,stage+3u);
-                phase=CMI_STATE(starStateRead,stage)==token&&phase>=4u&&phase<=8u?phase-4u:0u;
-                uint next=4u;
-                if(phase!=4u){
-                    vec4 shaft=cmiGeodeRow(memberAt+8u);
-                    float x=uintBitsToFloat(CMI_STATE(starStateRead,stage+1u));
-                    float zOrY=uintBitsToFloat(CMI_STATE(starStateRead,stage+2u));
-                    vec3 guide=phase==1u?vec3(0.,zOrY,0.):vec3(x,shaft.y,zOrY);
-                    uint seed=cmiOuterMember^floatBitsToUint(p3.z)^floatBitsToUint(uTimeSec);
-                    vec3 waypoint=cmiGeodeReturnTarget(pos,shaft.xyz,shaft.w,cmiStormBodyScale,seed,guide,phase,next);
-                    if(next==3u){
-                        float elapsed=(phase==3u?x:0.)+uDt;
-                        vec3 desired=vel;
-                        vel=cmiGatherVelocity(cmiManaPrior,desired,spMaxV,uDt);
-                        if(cmiGeodeHandoffDone(vel,desired,spMaxV,elapsed))next=4u;
-                        cmiShaftHandoff=true;
-                        spMaxV=max(spMaxV,length(vel));
-                        CMI_STATE(starStateWrite,stage+1u)=floatBitsToUint(elapsed);
-                    }else if(next<3u){
-                        float cap;
-                        vec3 desired=cmiGeodeReturnDesired(pos,waypoint,next==2u,ordinaryCap,cap);
-                        vel=cmiGeodeVelocity(cmiManaPrior,desired,uDt);
-                        spMaxV=max(cap,length(vel));
-                        cmiShaftReturning=true;
-                        CMI_STATE(starStateWrite,stage+1u)=floatBitsToUint(waypoint.x);
-                        CMI_STATE(starStateWrite,stage+2u)=floatBitsToUint(next==1u?waypoint.y:waypoint.z);
-                    }
-                }
-                CMI_STATE(starStateWrite,stage)=token;
-                CMI_STATE(starStateWrite,stage+3u)=next+4u;
-            }
+        if(cmiShaftHandoff){
+            uint stage=CMI_GEODE_STAGE_BASE+cmiOuterMember*4u;
+            uint state=CMI_STATE(starStateWrite,stage+3u);
+            vec3 desired=vel;
+            vel=cmiGatherVelocity(cmiManaPrior,desired,spMaxV,uDt);
+            if(cmiGeodeHandoffDone(vel,desired,spMaxV,uintBitsToFloat(CMI_STATE(starStateWrite,stage+1u))))
+                CMI_STATE(starStateWrite,stage+3u)=state&0x30000000u;
+            spMaxV=max(spMaxV,length(vel));
         }
 #endif
         if(!cmiCarryingGeode&&!cmiShaftReturning&&!cmiShaftHandoff&&!corpse&&uDomePoseStorageEnabled&&cmiOuterMember<131072u

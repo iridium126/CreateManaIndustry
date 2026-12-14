@@ -45,12 +45,13 @@ public final class StormGeodeClient {
     private final int[] captured = new int[SITES], capturedRevisions = new int[SITES];
     private final MemberSeat[] uploaded = new MemberSeat[MEMBERS], wanted = new MemberSeat[MEMBERS];
     private final BitSet uploadedMembers = new BitSet(MEMBERS);
-    private final BitSet returnUploads = new BitSet(MEMBERS), nativeReturns = new BitSet(MEMBERS);
-    private final HashMap<Integer, ShaftReturn> shaftReturns = new HashMap<>();
-    private int returnSequence;
+    private final TreeMap<Integer, Frame> shafts = new TreeMap<>();
+    private boolean shaftsDirty;
+    private int shaftCapacity;
+    private static final int SHAFT_BYTES = 32;
     private final HashMap<Integer, FrameParts> fragments = new HashMap<>();
     private record MemberSeat(int slot, Seat seat, boolean initial) {}
-    private record ShaftReturn(int sequence, Shaft shaft) {}
+
 
     private static final class FrameParts {
         final int revision;
@@ -87,6 +88,13 @@ public final class StormGeodeClient {
             reset();
             identity = frame.identity();
         }
+        if (frame.phase() == SHAFT_OPEN || frame.phase() == SHAFT_CLOSE) {
+            if (frame.phase() == SHAFT_OPEN) shafts.put(frame.id(), frame);
+            else shafts.remove(frame.id());
+            shaftsDirty = true;
+            StormCollisionRuntime.retainShaft(new Shaft(frame.entrance(), frame.shaftRadius()), frame.center().y - 1);
+            return;
+        }
         if (frame.parts() > 1) {
             if (frame.part() == 0) fragments.put(frame.id(), new FrameParts(frame.revision()));
             var parts = fragments.get(frame.id());
@@ -106,20 +114,14 @@ public final class StormGeodeClient {
             if (site.frame.id() != frame.id()) continue;
             if (frame.revision() < site.frame.revision()) return;
             if (frame.phase() == END || frame.phase() == LAUNCH) {
-                if (frame.phase() == END && frame.shaftRadius() > 0 && site.frame.phase() < CARRY) {
-                    var shaft = new Shaft(frame.entrance(), frame.shaftRadius());
-                    if (!site.seats.isEmpty()) StormCollisionRuntime.retainShaft(shaft, site.frame.center().y - site.frame.radius() - 1);
-                    for (var seat : site.seats) beginReturn(seat.member(), shaft);
-                } else {
-                    for (var seat : site.seats) cancelReturn(seat.member());
-                }
+                StormCollisionRuntime.crewReleased();
                 sites[i] = null;
                 slots--;
                 dirty = true;
             } else {
-                for (var seat : frame.seats()) cancelReturn(seat.member());
                 var seats = frame.delta() ? applyDelta(site.seats, frame.seats()) : frame.seats();
                 if (!seats.equals(site.seats)) {
+                    if (seats.size() < site.seats.size()) StormCollisionRuntime.crewReleased();
                     site.seats = seats;
                     dirty = true;
                 }
@@ -128,7 +130,6 @@ public final class StormGeodeClient {
             return;
         }
         if (empty >= 0 && !frame.delta() && frame.phase() <= CARRY) {
-            for (var seat : frame.seats()) cancelReturn(seat.member());
             sites[empty] = new Site(frame);
             slots++;
             dirty = true;
@@ -146,7 +147,6 @@ public final class StormGeodeClient {
     }
 
     void detach(int member) {
-        cancelReturn(member);
         for (var site : sites) {
             if (site == null || site.seats.stream().noneMatch(seat -> seat.member() == member)) continue;
             site.seats = site.seats.stream().filter(seat -> seat.member() != member).toList();
@@ -155,26 +155,11 @@ public final class StormGeodeClient {
         }
     }
 
-    void beginReturn(int member, Shaft shaft) {
-        if (shaft.radius() <= 0 || !AllayStormRuntime.INSTANCE.livingMember(member)) return;
-        if (identity == null) identity = AllayStormRuntime.INSTANCE.identity();
-        if (++returnSequence == 0) ++returnSequence;
-        shaftReturns.put(member, new ShaftReturn(returnSequence, shaft));
-        returnUploads.set(member);
-        nativeReturns.set(member);
-        dirty = true;
-    }
-
-    void cancelReturn(int member) {
-        if (shaftReturns.remove(member) == null) return;
-        returnUploads.set(member);
-        nativeReturns.set(member);
-        dirty = true;
-    }
+    public java.util.Collection<Frame> shafts() { return shafts.values(); }
 
     public boolean active() { return slots > 0; }
 
-    private boolean hasData() { return active() || !shaftReturns.isEmpty(); }
+    private boolean hasData() { return active() || !shafts.isEmpty(); }
 
     static Vec3 bodyCenter(UUID body, float partial) {
         if (!CreateManaIndustry.SABLE_ACTIVE) return null;
@@ -190,11 +175,6 @@ public final class StormGeodeClient {
     }
 
     void captureNative(StormNativeInputs inputs) {
-        for (int member = nativeReturns.nextSetBit(0); member >= 0; member = nativeReturns.nextSetBit(member + 1)) {
-            var returning = shaftReturns.get(member);
-            inputs.shaftReturn(member, returning == null ? null : returning.shaft());
-        }
-        nativeReturns.clear();
         if (slots == 0 && !inputs.hasGeodes()) return;
         var game = Minecraft.getInstance();
         for (int slot = 0; slot < SITES; slot++) {
@@ -239,9 +219,17 @@ public final class StormGeodeClient {
     }
 
     private boolean upload(float partial) {
-        if (buffer == 0) {
+        if (buffer == 0 || shaftCapacity < shafts.size()) {
+            if (buffer != 0) {
+                GpuBufferNames.delete(buffer);
+                GpuObjectNames.deleteTexture(texture);
+                uploadedMembers.clear();
+                Arrays.fill(uploaded, null);
+            }
+            shaftCapacity = Math.max(64, shafts.size()*2);
+            shaftsDirty = true;
             buffer = GL45.glCreateBuffers();
-            GL45.glNamedBufferData(buffer, MEMBER_BYTES + SITE_BYTES, GL15.GL_DYNAMIC_COPY);
+            GL45.glNamedBufferData(buffer, MEMBER_BYTES + SITE_BYTES + shaftCapacity * SHAFT_BYTES, GL15.GL_DYNAMIC_COPY);
             GL45.glClearNamedBufferData(buffer, GL30.GL_R32UI, GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT, (java.nio.IntBuffer) null);
             texture = GL45.glCreateTextures(GL31.GL_TEXTURE_BUFFER);
             GL45.glTextureBuffer(texture, GL30.GL_R32UI, buffer);
@@ -250,6 +238,16 @@ public final class StormGeodeClient {
             clear = BufferUtils.createByteBuffer(StormRingClient.GEODE_REPORT_BYTES);
             counts = BufferUtils.createByteBuffer(READ_BYTES);
             dirty = true;
+        }
+        if (shaftsDirty && !shafts.isEmpty()) {
+            var rows = BufferUtils.createByteBuffer(shafts.size() * SHAFT_BYTES);
+            for (Frame shaft : shafts.values()) {
+                var p = shaft.entrance();
+                rows.putFloat((float)p.x).putFloat((float)p.y).putFloat((float)p.z).putFloat(shaft.shaftRadius());
+                rows.putFloat((float)shaft.center().y).putInt(shaft.id()).putLong(0);
+            }
+            GpuReplayCommands.namedBufferSubData(buffer, MEMBER_BYTES + SITE_BYTES, rows.flip());
+            shaftsDirty = false;
         }
         if (dirty) uploadSeats();
         if (slots == 0) return false;
@@ -282,7 +280,6 @@ public final class StormGeodeClient {
 
     private void uploadSeats() {
         var changed = (BitSet) uploadedMembers.clone();
-        changed.or(returnUploads);
         for (int slot = 0; slot < SITES; slot++) {
             var site = sites[slot];
             if (site == null) continue;
@@ -301,7 +298,7 @@ public final class StormGeodeClient {
         for (int member = changed.nextSetBit(0); member >= 0; member = changed.nextSetBit(member + 1)) {
             var next = wanted[member];
             wanted[member] = null;
-            if (java.util.Objects.equals(next, uploaded[member]) && !returnUploads.get(member)) {
+            if (java.util.Objects.equals(next, uploaded[member])) {
                 changed.clear(member);
                 continue;
             }
@@ -310,14 +307,6 @@ public final class StormGeodeClient {
             int at = member * MEMBER_STRIDE;
             if (next == null) {
                 memberUpload.putInt(at + 12, 0);
-                var returning = shaftReturns.get(member);
-                memberUpload.putInt(at + 24, returning == null ? 0 : returning.sequence());
-                if (returning != null) {
-                    var shaft = returning.shaft();
-                    var mouth = shaft.mouth();
-                    memberUpload.putFloat(at + 32, (float) mouth.x).putFloat(at + 36, (float) mouth.y)
-                            .putFloat(at + 40, (float) mouth.z).putFloat(at + 44, shaft.radius());
-                }
                 continue;
             }
             var seat = next.seat();
@@ -338,7 +327,6 @@ public final class StormGeodeClient {
                 first = next;
             }
         }
-        returnUploads.clear();
         dirty = false;
     }
 
@@ -349,7 +337,7 @@ public final class StormGeodeClient {
     public void bind(int program, boolean report) {
         boolean enabled = buffer != 0 && hasData();
         GpuUniforms.setIntUniform(program, "uStormGeodeEnabled", enabled && active() ? 1 : 0);
-        GpuUniforms.setIntUniform(program, "uStormShaftReturns", enabled && !shaftReturns.isEmpty() ? 1 : 0);
+        GpuUniforms.setIntUniform(program, "uStormShaftCount", enabled ? shafts.size() : 0);
         if (!enabled) return;
         GpuUniforms.setIntUniform(program, "uStormGeodeReport", report && capturing ? 1 : 0);
         GpuBindings.texture(SAMPLER_STORM_GEODE, GL31.GL_TEXTURE_BUFFER, texture);
@@ -411,9 +399,8 @@ public final class StormGeodeClient {
         identity = null;
         Arrays.fill(sites, null);
         fragments.clear();
-        for (int member : shaftReturns.keySet()) returnUploads.set(member);
-        shaftReturns.clear();
-        nativeReturns.clear();
+        shafts.clear();
+        shaftsDirty = true;
         slots = 0;
         dirty = true;
         capturing = false;

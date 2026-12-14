@@ -107,7 +107,7 @@ public class HelixGpuValidation extends DomeGpuValidation {
    gpu.rebuild(new ClientboundStormWavePacket[]{packet,null,null,null});gpu.helixReady(0,true);
   }
   void seed(net.minecraft.world.phys.Vec3 position,int phase){
-   data=bytes(64);particle(data,0,2,(float)position.x,(float)position.z,20);data.putFloat(4,(float)position.y).putFloat(12,1).putFloat(48,9999).putFloat(56,AllayStormWaves.memberSeed(1,0));
+   data=bytes(64);particle(data,0,2,(float)position.x,(float)position.z,20);data.putFloat(4,(float)position.y).putFloat(12,1).putFloat(48,9999).putFloat(56,StormMemberHash.memberSeed(1,0));
    gpu.bind(0,false);int state=GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,28);DomeExitGpuValidation.writeRange(state,0,bytes(8).putInt(0,id).putInt(4,phase));
    DomeExitGpuValidation.writeRange(state,StarfallGpuBuffers.HELIX_BLOCK_WINDOW*4L,bytes(16));
   }
@@ -197,7 +197,7 @@ public class HelixGpuValidation extends DomeGpuValidation {
   int update=compile("update.comp"),n=2;
   try(var fixture=new Fixture(n,n,n);var gpu=new StarfallGpuBuffers()){
    var packet=helix(n,1,2,4,false);var axis=AllayHelix.axis(packet.helix());var data=bytes(n*64);
-   for(int member=0;member<n;member++){particle(data,member,2,0,0,20);var point=new net.minecraft.world.phys.Vec3(packet.centerX(),packet.centerY(),packet.centerZ()).add(axis.scale(member==0?-100:81));data.putFloat(member*64,(float)point.x).putFloat(member*64+4,(float)point.y).putFloat(member*64+8,(float)point.z).putFloat(member*64+12,member+1).putFloat(member*64+48,9999).putFloat(member*64+56,AllayStormWaves.memberSeed(1,member));}
+   for(int member=0;member<n;member++){particle(data,member,2,0,0,20);var point=new net.minecraft.world.phys.Vec3(packet.centerX(),packet.centerY(),packet.centerZ()).add(axis.scale(member==0?-100:81));data.putFloat(member*64,(float)point.x).putFloat(member*64+4,(float)point.y).putFloat(member*64+8,(float)point.z).putFloat(member*64+12,member+1).putFloat(member*64+48,9999).putFloat(member*64+56,StormMemberHash.memberSeed(1,member));}
    put(fixture.pool,data);put(fixture.previous,bytes(16).putInt(0,n));put(fixture.emit,headers());
    int output=buffer(bytes(n*64)),grid=buffer(bytes((ParticleBuffers.GRID_TABLE+n)*4)),damage=buffer(bytes(16)),players=buffer(bytes(16)),correction=buffer(bytes(n*32)),map=buffer(bytes(n*4)),identity=buffer(bytes(4+(n*2+ParticleBuffers.DAMAGE_QUEUE_CAP*2)*4));
    try{
@@ -210,7 +210,7 @@ public class HelixGpuValidation extends DomeGpuValidation {
  }
  static void helixSimulationBanks(){
   int n=65,update=compile("update.comp");try(var q=new Fixture(n,n,n);var gpu=new StarfallGpuBuffers()){
-   var data=bytes(n*64);for(int i=0;i<n;i++){particle(data,i,i<63?2:1,0,0,i==63?10:i==64?-.3f:20);data.putFloat(i*64+4,4).putFloat(i*64+12,i<63?i+1:1).putFloat(i*64+48,9999).putFloat(i*64+56,AllayStormWaves.memberSeed(1,i));}
+   var data=bytes(n*64);for(int i=0;i<n;i++){particle(data,i,i<63?2:1,0,0,i==63?10:i==64?-.3f:20);data.putFloat(i*64+4,4).putFloat(i*64+12,i<63?i+1:1).putFloat(i*64+48,9999).putFloat(i*64+56,StormMemberHash.memberSeed(1,i));}
    put(q.pool,data);var h=headers();h.putFloat(2*320+18*16+12,6);put(q.emit,h);
    int output=buffer(bytes(n*64)),grid=buffer(bytes((ParticleBuffers.GRID_TABLE+n)*4)),damage=buffer(bytes(16+ParticleBuffers.DAMAGE_ENTRY_BYTES)),players=buffer(bytes(16)),correction=buffer(bytes(n*32)),map=buffer(bytes(n*4));
    int identity=buffer(bytes(4+(n*2+ParticleBuffers.DAMAGE_QUEUE_CAP*2)*4).putInt(4+63*4,101).putInt(4+64*4,202));
@@ -265,7 +265,7 @@ public class HelixGpuValidation extends DomeGpuValidation {
   var thread=(com.sun.management.ThreadMXBean)java.lang.management.ManagementFactory.getThreadMXBean();if(thread.isThreadCpuTimeSupported())thread.setThreadCpuTimeEnabled(true);if(thread.isThreadAllocatedMemorySupported())thread.setThreadAllocatedMemoryEnabled(true);long tid=Thread.currentThread().threadId();
   for(int members:new int[]{4096})for(int total:new int[]{members,2000000}){
    try(var q=new Fixture(total,members,members);var gpu=new StarfallGpuBuffers();var shadow=new ModelShadowGpu(total,ParticleBuffers.CARRIER_CAP+members,StarfallGpuValidation::source)){
-    var data=bytes(total*64);for(int i=0;i<total;i++){particle(data,i,i<members?2:0,i<members?(i%17-8)*.18f:20,i<members?((i/17)%17-8)*.18f:20,i<members?20:100);if(i<members){data.putFloat(i*64+4,4).putFloat(i*64+12,i+1).putFloat(i*64+56,AllayStormWaves.memberSeed(1,i));}}
+    var data=bytes(total*64);for(int i=0;i<total;i++){particle(data,i,i<members?2:0,i<members?(i%17-8)*.18f:20,i<members?((i/17)%17-8)*.18f:20,i<members?20:100);if(i<members){data.putFloat(i*64+4,4).putFloat(i*64+12,i+1).putFloat(i*64+56,StormMemberHash.memberSeed(1,i));}}
     q.build(data,total);put(q.previous,bytes(16).putInt(0,total));var h=headers();h.putFloat(18*16+2*320+12,6);put(q.emit,h);
     int output=buffer(bytes(total*64)),grid=buffer(bytes((ParticleBuffers.GRID_TABLE+total)*4)),damage=buffer(bytes(16)),players=buffer(bytes(16)),correction=buffer(bytes(total*32)),map=buffer(bytes(total*4));
     int build=compile("gridbuild.comp"),update=compile("update.comp"),contact=compile("wavecontact.comp");int contactsOut=buffer(bytes(4+16384*24)),stamps=buffer(bytes(members*16));

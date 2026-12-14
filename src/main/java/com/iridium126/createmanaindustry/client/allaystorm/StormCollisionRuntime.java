@@ -83,19 +83,29 @@ public final class StormCollisionRuntime implements AutoCloseable {
         if (current != null && current.shaftDemand.values().removeIf(shaft -> shaft.expires() <= level.getGameTime())) current.bounds = null;
         if(!active&&(current==null||current.featherDemand.isEmpty()&&current.motionDemand.isEmpty()&&current.impactDemand.isEmpty())){if(current!=null&&level.getGameTime()-current.lastActive>20)reset();return;}
         if(current==null)current=new StormCollisionRuntime(level);
+        if (level.getGameTime() % 20 == 0) for (var shaft : StormGeodeClient.INSTANCE.shafts())
+            retainShaft(new com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Shaft(
+                    shaft.entrance(), shaft.shaftRadius()), shaft.center().y - 1);
         current.lastActive=level.getGameTime();current.demand(active,center,radius,attacks);
     }
     private static final class Returning {final ClientboundStormWavePacket packet;final java.util.Set<Integer> members=new java.util.HashSet<>();Returning(ClientboundStormWavePacket p){packet=p;}}
     private final Map<Integer,Returning> returning=new HashMap<>();
-    public static void clearReturns(){if(current!=null){current.returning.clear();current.shaftDemand.clear();current.bounds=null;}}
+    public static void clearReturns(){if(current!=null){current.returning.clear();current.crewUntil=0;current.shaftDemand.clear();current.bounds=null;}}
     static void retainShaft(com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Shaft shaft, double bottom) {
         if (current == null || shaft.radius() <= 0 || bottom > shaft.mouth().y) return;
         // Keep the climb covered after the attacking site/ring retires.
-        long ticks = Math.max(80, (long) Math.ceil((shaft.mouth().y - bottom) * 5));
+        long ticks = 20L * 62;
         var previous = current.shaftDemand.get(shaft);
         current.shaftDemand.put(shaft, new ShaftCoverage(previous == null ? bottom : Math.min(bottom, previous.bottom()),
                 current.level.getGameTime() + ticks));
         if (previous == null || bottom < previous.bottom()) current.bounds = null;
+    }
+    private long crewUntil;
+    static void crewReleased() {
+        if(current!=null)current.crewUntil=current.level.getGameTime()+1240;
+    }
+    static boolean crewReturning(){
+        return current!=null&&current.level.getGameTime()<current.crewUntil;
     }
     public static boolean returning(){return current!=null&&!current.returning.isEmpty();}
     public static void completed(ClientboundStormWavePacket packet,long[] ranks){if(current==null)return;var set=java.util.BitSet.valueOf(ranks);for(int rank=set.nextSetBit(0);rank>=0;rank=set.nextSetBit(rank+1))if(rank>=packet.members().length||!AllayStormRuntime.INSTANCE.livingMember(packet.members()[rank]))set.clear(rank);if(set.isEmpty())return;StarfallGpuBuffers.INSTANCE.trackReturn(packet,set.toLongArray());var record=current.returning.computeIfAbsent(packet.waveId(),k->new Returning(packet));for(int rank=set.nextSetBit(0);rank>=0;rank=set.nextSetBit(rank+1))record.members.add(packet.members()[rank]);current.bounds=null;}

@@ -108,6 +108,25 @@ class StormGeodeRulesTest {
         assertNull(blocked.route(seat));
     }
 
+    @Test void shaftCoverageIncludesTheStarfallEdgeAndDistantDrilling() {
+        var identity = new StormIdentity(ResourceLocation.withDefaultNamespace("overworld"), 7);
+        var well = new StormGeodeAttack.Well(42, new Vec3(16, -31, 0), new Vec3(16, 61, 0), 6);
+        assertTrue(well.visible(Vec3.ZERO, 10, false));
+        assertFalse(well.visible(Vec3.ZERO, 9.99, false));
+        assertTrue(well.visible(new Vec3(200, 0, 0), 10, true));
+        var bytes = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY, ConnectionType.OTHER);
+        try {
+            for (boolean open : List.of(true, false)) {
+                var frame = well.message(identity, open);
+                StormGeodePackets.Frame.CODEC.encode(bytes, frame);
+                assertEquals(frame, StormGeodePackets.Frame.CODEC.decode(bytes));
+                assertTrue(frame.seats().isEmpty());
+            }
+        } finally {
+            bytes.release();
+        }
+    }
+
     @Test void excavationReleaseIncludesTheShaftMouthAndRadius() {
         var identity = new StormIdentity(ResourceLocation.withDefaultNamespace("overworld"), 1);
         var shaft = new StormGeodePackets.Shaft(new Vec3(-12.5, 61, 8.5), 6);

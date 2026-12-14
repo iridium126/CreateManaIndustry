@@ -16,6 +16,7 @@ uint cmiNavigationMode(uint member){uint mode=CMI_STATE(starStateWrite,cmiNaviga
 bool cmiDomePathActive(uint member){
  if(member>=131072u)return false;uint record=cmiNavigationRecord(member),assignment=cmiStarWord(16u+member),phase=CMI_STATE(starStateWrite,member*2u+1u)&255u,mode=cmiNavigationMode(member);
  if(mode==3u)return cmiGeodeIdentity(member)!=0u&&cmiGeodeIdentity(member)==CMI_STATE(starStateWrite,record);
+ if(mode==2u&&(CMI_STATE(starStateWrite,record)&0x80000000u)!=0u)return true;
  if(CMI_STATE(starStateWrite,member*2u)!=CMI_STATE(starStateWrite,record))return false;
  if(mode==2u)return phase==6u&&(cmiStarWord(201456u+member/32u)&(1u<<(member&31u)))==0u&&(assignment==0u||(uint(cmiStarVec(cmiStarBase(cmiStarSlot(assignment))).x+.5)==CMI_STATE(starStateWrite,record)));
  return mode==1u&&assignment!=0u&&cmiDome(cmiStarBase(cmiStarSlot(assignment)))&&cmiStarVec(cmiStarBase(cmiStarSlot(assignment))+20u).y==1.&&phase==1u&&uint(cmiStarVec(cmiStarBase(cmiStarSlot(assignment))).x+.5)==CMI_STATE(starStateWrite,record);
@@ -61,7 +62,7 @@ void cmiSchedulePathMode(uint mode,uint quota,uint gatherSlot){
     CMI_STATE(starStateWrite,task+5u+k)=coordinate;
     CMI_STATE(starStateWrite,cmiNavigationExtra(member)+12u+k)=coordinate;
    }
-   CMI_STATE(starStateWrite,record+1u)=(CMI_STATE(starStateWrite,record+1u)&0xffff8000u)|CMI_DOME_PATH_SEARCHING;
+   CMI_STATE(starStateWrite,record+1u)=(CMI_STATE(starStateWrite,record+1u)&0xffffe000u)|CMI_DOME_PATH_SEARCHING;
    uint a=cmiStarWord(16u+member);
    float clock=mode==1u?cmiDomeElapsed(cmiStarBase(cmiStarSlot(a)),uTimeSec):uTimeSec;
    float age=max(0.,cmiStormElapsed(clock,uintBitsToFloat(CMI_STATE(starStateWrite,record+2u))));
@@ -182,12 +183,14 @@ void cmiDomePathSchedule(){
  if(lane==0u){CMI_STATE(starStateWrite,control+1u)=queuedCount;CMI_STATE(starStateWrite,control+10u)=queuedCount;}
 }
 void cmiDomePathFinish(uint task,uint record,uint status){
+ uint priorFailures=(CMI_STATE(starStateWrite,record+1u)>>13u)&3u;
  CMI_STATE(starStateWrite,record+1u)=(CMI_STATE(starStateWrite,record+1u)&0xffff8000u)|status;
  uint member=(record-CMI_DOME_PATH_BASE)/12u,a=cmiStarWord(16u+member);float time=cmiNavigationMode(member)==1u?cmiDomeElapsed(cmiStarBase(cmiStarSlot(a)),uTimeSec):uTimeSec;
  CMI_STATE(starStateWrite,record+8u)=floatBitsToUint(time);
  CMI_STATE(starStateWrite,task)=0u;
  atomicAdd(CMI_STATE(starStateWrite,CMI_DOME_PATH_CONTROL+2u),0xffffffffu);
  if(status==CMI_DOME_PATH_NO_ROUTE){
+  if(cmiNavigationMode(member)==2u)CMI_STATE(starStateWrite,record+1u)|=min(3u,priorFailures+1u)<<13u;
   CMI_STATE(starStateWrite,record+4u)=CMI_STATE(starStateWrite,task+18u);
   CMI_STATE(starStateWrite,record+5u)=uStormCollisionRevision;
   CMI_STATE(starStateWrite,record+6u)=CMI_STATE(starStateWrite,task+17u);

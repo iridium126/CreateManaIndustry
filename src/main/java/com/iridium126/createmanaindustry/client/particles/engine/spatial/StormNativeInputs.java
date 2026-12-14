@@ -176,12 +176,6 @@ public final class StormNativeInputs {
     private static StormControlJournal.Float4 vector(Vec3 value,float w){
         return new StormControlJournal.Float4((float)value.x,(float)value.y,(float)value.z,w);
     }
-    public void shaftReturn(int member, StormGeodePackets.Shaft shaft) {
-        if (!active) return;
-        add(new StormControlJournal.Command(STORM_CONTROL_SHAFT_RETURN, member, 1, 0, 0,
-                shaft == null ? StormControlJournal.Float4.ZERO : vector(shaft.mouth(), shaft.radius()),
-                StormControlJournal.Float4.ZERO));
-    }
     public boolean hasGeodes(){return geodeCount!=0;}
     public void geode(int slot,StormGeodePackets.Frame frame,List<StormGeodePackets.Seat> seats,int phase,
                       Vec3 center,Vec3 anchor,List<StormGeodePackets.Seat> initialSeats,Quaternionfc rotation,Vec3 velocity,Vec3 angularVelocity){
@@ -246,11 +240,12 @@ public final class StormNativeInputs {
                 StormControlJournal.Command.geodeScope(previous.id(),slot),StormControlJournal.Float4.ZERO,
                 StormControlJournal.Float4.ZERO));
     }
+    private int geodeLimit;
     private void appendGeodes(int population){
         for(var command:geodeStates)add(command);
         for(var command:geodePoses)add(command);
         boolean complete = geodeReleases.size()+geodeSeats.size()+geodeFirstKnots.size()+geodeLastKnots.size()
-                +pending.size()+geodeMotion.size()<=STORM_MAX_CONTROLS;
+                +pending.size()+geodeMotion.size()<=geodeLimit;
         for(var command:geodeMotion){
             if(complete)add(command);
             else add(new StormControlJournal.Command(command.operation(),command.member(),command.span(),command.flags(),
@@ -268,7 +263,7 @@ public final class StormNativeInputs {
         appendGeodeCommands(geodeLastKnots,population);
     }
     private void appendGeodeCommands(ArrayDeque<StormControlJournal.Command> queue,int population){
-        while(!queue.isEmpty()&&pending.size()<STORM_MAX_CONTROLS){
+        while(!queue.isEmpty()&&pending.size()<geodeLimit){
             var command=queue.getFirst();
             var roster=geodes[(int)(command.scope()>>>32)];
             if(roster==null||roster.id()!=(int)command.scope()){
@@ -410,10 +405,17 @@ public final class StormNativeInputs {
         boolean featherImpacts=active&&com.iridium126.createmanaindustry.client.particles.engine.AllayFeatherGpu.INSTANCE.needsPlayers();
         var edits=active?StormCollisionRuntime.terrainEdits():StormTerrainEdits.EMPTY;
         var moving=active?StormCollisionRuntime.movingTerrain():StormMovingTerrain.EMPTY;
-        if(active)appendGeodes(population);
         if (active) {
             var partitions = com.iridium126.createmanaindustry.compat.trickster.partition.PartitionCollision.stormBounds(
                     net.minecraft.client.Minecraft.getInstance().level);
+            var shafts = com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.INSTANCE.shafts();
+            geodeLimit = STORM_MAX_CONTROLS - shafts.size() - partitions.size();
+            appendGeodes(population);
+            // Read-only shaft descriptors precede the partition tail. No per-member commands.
+            for (var shaft : shafts)
+                pending.add(new StormControlJournal.Command(STORM_CONTROL_SHAFT_RETURN, 0, 1, 0, 0,
+                        vector(shaft.entrance(), shaft.shaftRadius()),
+                        new StormControlJournal.Float4((float)shaft.center().y, 0, 0, 0)));
             for (var bounds : partitions) pending.add(new StormControlJournal.Command(STORM_CONTROL_PARTITION, 0, 1, 0, 0,
                     new StormControlJournal.Float4(bounds.minX(), bounds.minY(), bounds.minZ(), 0),
                     new StormControlJournal.Float4((float) bounds.high(0), (float) bounds.high(1), (float) bounds.high(2), 0)));

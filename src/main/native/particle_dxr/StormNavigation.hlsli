@@ -1,3 +1,4 @@
+#include "storm_route_hint.glsl"
 float3 unit(float3 v,float3 fallback) {
     float speed=length(v);
     return speed>.000001f?v*(1.f/speed):fallback;
@@ -100,7 +101,7 @@ void findStormRoute(inout StormCollision terrain,inout StormRoute path,float3 po
     path.count=path.next=0;
     path.revision=terrainRevision;
     path.searched=true;
-    path.noRoute=end==missing&&!unknown;
+    path.noRoute=end==missing&&!unknown?1u:0u;
     if(end==missing)return;
     uint turns[8];
     uint count=0;
@@ -125,65 +126,101 @@ NavigationResult navigateStorm(inout StormCollision terrain,inout StormRoute pat
     if(coastUnknown&&direct==CorridorUnknown){NavigationResult result={desired,false,false,true};return result;}
     if(direct==CorridorFree){
         cancelStormSearch(kind,member);
-        path.count=0;path.blockedSeconds=0.f;path.searched=path.noRoute=false;
+        // A short clear corridor can end at the same wall. Keep a usable detour.
+        if(remaining<=2.f||kind!=CMI_NAV_RETURN||path.next>=path.count)path.count=0;
+        path.blockedSeconds=0.f;path.searched=false;path.noRoute=0u;
+        path.heading.w=0.f;
         { NavigationResult result={desired,false,false,false}; return result; }
     }
     // Moving geode poses must not reset the route-search cooldown.
     if(length(goal-path.goal.xyz)>2.f){
-        path.count=0;path.searched=path.noRoute=false;
+        path.count=0;path.searched=false;path.noRoute=0u;
+        if(kind==CMI_NAV_RETURN){path.retryAt=0;}
     }else if(kind!=CMI_NAV_GEODE&&path.searched&&path.count==0u&&path.revision!=terrainRevision){
         if(asuint(path.goal.w)!=terrain.footprint(path.origin.xyz,path.origin.w)){
-            path.searched=path.noRoute=false;
+            path.searched=false;path.noRoute=0u;
             path.retryAt=0;
         }
         path.revision=terrainRevision;
     }
+    uint hintKey=0u;
+    if(kind==CMI_NAV_RETURN&&direct==CorridorBlocked){
+        hintKey=cmiHintKey(pos,forward,terrain.bodyScale,terrainRevision,uint(tick));
+        if(path.next>=path.count&&path.blockedSeconds<.25f){
+            uint slot=CMI_NAV_HINTS+(hintKey&4095u);
+            uint word;InterlockedOr(attempts[slot],0u,word);
+            if(((word^hintKey)&0xffff8000u)==0u){
+                vec3 delta=cmiHintDelta(word,pos);
+                float span=length(delta);
+                if(span>.4f&&pathSegment(terrain,pos,pos+delta)==CorridorFree){
+                    path.blockedSeconds+=.05f;
+                    float speed=min(cap,sqrt(36.f*(span-.15f)));
+                    NavigationResult result={delta*(speed/span),true,true,false};
+                    return result;
+                }
+            }
+        }
+    }
     if(direct==CorridorBlocked){
+        // Allow productive wall following up to 300 ms before asking for BFS.
+        float delay=cmiSearchDelay(kind==CMI_NAV_RETURN,path.heading.w,remaining);
+        path.heading.w=remaining;
         path.blockedSeconds+=.05f;
-        if(path.next>=path.count&&path.blockedSeconds>=.1f&&tick>=path.retryAt){
+        if(path.next>=path.count&&path.blockedSeconds>=delay&&tick>=path.retryAt){
             path.goal.xyz=goal;
             requestStormSearch(kind,member);
         }
     }else{
         path.blockedSeconds=0.f;
-        path.searched=path.noRoute=false;
+        path.searched=false;path.noRoute=0u;
     }
     bool reached=false;
-    for(uint i=path.count;i>path.next;i--){
+    uint probeEnd=path.count;
+    if(path.next>0u&&path.next<path.count&&((uint(tick)^(member>>5u))&1u)!=0u)probeEnd=path.next+1u;
+    for(uint i=probeEnd;i>path.next;i--){
         float3 target=path.origin.xyz+routeCell(path.waypoints[i-1])*path.origin.w;
         float3 delta=target-pos;
         float distance=length(delta);
-        if(pathSegment(terrain,pos,target)!=CorridorFree)continue;
+        if(pathSegment(terrain,pos,target)!=CorridorFree){
+            if(probeEnd<path.count){probeEnd=path.count;i=probeEnd+1u;}
+            continue;
+        }
         if(distance<=.3f){path.next=i;reached=true;break;}
         path.next=i-1;
+        if(hintKey!=0u){
+            uint word=cmiHintPack(hintKey,pos,target);
+            if(word!=0u){uint old;InterlockedExchange(attempts[CMI_NAV_HINTS+(hintKey&4095u)],word,old);}
+        }
         float speed=min(cap,sqrt(36.f*max(0.f,distance-.15f)));
         { NavigationResult result={delta*(speed/distance),true,true,false}; return result; }
     }
     if(!reached&&path.next<path.count){
-        path.count=0;path.searched=path.noRoute=false;
+        path.count=0;path.searched=false;path.noRoute=0u;
         if(kind!=CMI_NAV_GEODE)path.retryAt=0;
     }
     float speed=length(desired);
     if(speed<.00001f){ NavigationResult result={(float3)(0.f),true,direct==CorridorBlocked,direct==CorridorUnknown}; return result; }
     float3 velocityDir=desired*(1.f/speed);
     float reach=min(2.f,max(.25f,speed*speed/36.f+.1f));
-    // Match the staggered geode avoidance in the OptiX kernel.
-    uint first=kind==CMI_NAV_GEODE&&((uint(tick)^(member>>5u))&1u)!=0u?7u:0u;
+    // Test the previous heading first. A blocked heading always rescans immediately.
+    bool reuse=((uint(tick)^(member>>5u))&1u)!=0u;
     float3 side=unit(cross(velocityDir,abs(velocityDir.y)<.9f?float3(0,1,0):float3(1,0,0)),float3(1,0,0));
     float3 up=unit(cross(side,velocityDir),float3(0,1,0));
     float3 options[]={velocityDir,velocityDir+up,velocityDir-up,velocityDir+side,velocityDir-side,side,side*(-1.f),path.heading.xyz};
     float3 best=0;
     float bestClear=0.f,bestScore=-100.f;
-    for(uint i=first;i<8;i++){
+    for(uint scanIndex=0;scanIndex<8;scanIndex++){
+        uint i=scanIndex==0u?7u:scanIndex-1u;
         float3 candidate=unit(options[i],(float3)(0.f));
         if(length(candidate)<.5f)continue;
         float clear=pathClearance(terrain,pos,candidate,reach);
         if(clear<.25f)continue;
-        float tie=float((member*1664525u+i*1013904223u)&255u)*(.001f/255.f);
-        float score=.65f*clear/reach+.25f*dot(candidate,forward)+.1f*dot(candidate,path.heading.xyz)+tie;
+        if(i==7u&&reuse&&clear>=reach){best=candidate;bestClear=clear;break;}
+        if(i==0u&&clear>=reach){best=candidate;bestClear=clear;break;}
+        float score=cmiDetourScore(member,i,clear,reach,candidate,forward,path.heading.xyz);
         if(score>bestScore+.025f){best=candidate;bestClear=clear;bestScore=score;}
     }
-    if(first==0u)path.heading=float4(best,0.f);
+    path.heading=float4(best,path.heading.w);
     float allowed=min(min(speed,cap),sqrt(36.f*max(0.f,bestClear-.1f)));
     { NavigationResult result={best*allowed,true,direct==CorridorBlocked,direct==CorridorUnknown}; return result; }
 }
@@ -206,17 +243,19 @@ void advanceStormRoutes(uint job:SV_DispatchThreadID) {
     if(member.identity!=tick.identity||member.state!=StormAlive||assignment.identity!=tick.identity
         ||tick.tick<path.retryAt||path.blockedSeconds<.1f||path.next<path.count)return;
     bool geode=assignment.kind==RegionalGeode;
-    bool current=kind==CMI_NAV_RETURN?assignment.phase==DomeReturn&&!geode:
+    bool current=kind==CMI_NAV_RETURN?((assignment.phase==DomeReturn&&!geode)||(member.outerCycle!=0u&&member.outerState==0u))&&member.shaftReturn.w!=1.f:
         kind==CMI_NAV_GEODE?assignment.phase!=DomeHome&&geode:
         assignment.phase==DomeGather&&assignment.kind==RegionalDome;
     if(!current)return;
     StormCollision collision=(StormCollision)0;
     vec3 target=path.goal.xyz;
+    uint previousFailures=kind==CMI_NAV_RETURN?path.noRoute:0u;
     [loop] for(uint spacing=1u;spacing<=(kind==CMI_NAV_RETURN?2u:1u);spacing++){
         findStormRoute(collision,path,member.position.xyz,target,float(spacing));
         if(path.count!=0u)break;
     }
-    path.retryAt=tick.tick+10u;
+    path.noRoute=path.noRoute!=0u?(previousFailures<3u?previousFailures+1u:3u):0u;
+    path.retryAt=tick.tick+cmiRetryTicks(path.noRoute);
     routes[index]=path;
 }
 

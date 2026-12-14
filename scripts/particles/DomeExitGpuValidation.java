@@ -24,7 +24,7 @@ public class DomeExitGpuValidation extends DomeGpuValidation {
             wave=domeAt(id,2,4,10);gpu.rebuild(new ClientboundStormWavePacket[]{wave,null,null,null});warmDome(gpu,update);gpu.commit();
         }
         void seed(Vec3 center,int flags,float time){
-            data=bytes(64);particle(data,0,2,(float)center.x,(float)center.z,20);data.putFloat(4,(float)center.y-.3f).putFloat(56,AllayStormWaves.memberSeed(1,0));
+            data=bytes(64);particle(data,0,2,(float)center.x,(float)center.z,20);data.putFloat(4,(float)center.y-.3f).putFloat(56,StormMemberHash.memberSeed(1,0));
             q.build(data,1);put(q.previous,bytes(16).putInt(0,1));gpu.bind(0,false);int state=GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,28);
             writeRange(state,0,bytes(8).putInt(0,id).putInt(4,flags|0x100));writeRange(state,StarfallGpuBuffers.GATHER_BLOCKED*4L,bytes(4));
             writeRange(state,StarfallGpuBuffers.DOME_JOIN*4L,bytes(32).putInt(0,id).putFloat(24,6));gpu.clock(time);

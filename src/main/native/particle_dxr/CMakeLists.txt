@@ -17,7 +17,7 @@ foreach(KERNEL IN LISTS SHADERS)
         COMMAND "${DXC}" -HV 2021 -Gis -T cs_6_5 -E "${KERNEL}" -I "${STORM_MATH_DIR}"
             -Fo "${BYTECODE}" "${CMAKE_CURRENT_SOURCE_DIR}/StormDxr.hlsl"
         DEPENDS StormDxr.hlsl ${SHADER_INCLUDES} ../particle_common/ResourceLayout.h ../particle_common/StormNavigationQueue.h
-            "${STORM_MATH_DIR}/storm_home.glsl" "${STORM_MATH_DIR}/storm_geode_target.glsl"
+            "${STORM_MATH_DIR}/storm_home.glsl" "${STORM_MATH_DIR}/storm_geode_target.glsl" "${STORM_MATH_DIR}/storm_route_hint.glsl"
             "${STORM_MATH_DIR}/storm_moving_collision.glsl"
             "${STORM_MATH_DIR}/storm_partition.glsl"
         VERBATIM)

@@ -25,6 +25,42 @@ void requestStormRecovery(inout StormStepMember member,uint index,inout vec3 vel
     if(member.recoveryTick!=waitingForTerrain()&&requestStormSearch(CMI_NAV_ESCAPE,index))velocity=beforeSweep;
 }
 
+bool advanceShaft(inout StormStepMember member,inout StormCollision collision,StormTick tick,uint index,bool release) {
+    vec3 position=member.position.xyz,velocity=member.velocity.xyz;
+    if(release){
+        member.shaftReturn.w=0.f;
+        float best=-1.f;
+        for(uint k=0;k<tick.shaftCount;k++){
+            StormControl shaft=controls[tick.controls-tick.partitionCount-tick.shaftCount+k];
+            vec3 mouth=shaft.a.xyz;
+            float space=cmiShaftClearance(position,mouth,shaft.a.w,shaft.b.x);
+            if(space<0.f||space<=best)continue;
+            best=space;
+            vec3 waypoint=cmiShaftWaypoint(position,mouth,shaft.a.w,collision.bodyScale,index);
+            member.shaftReturn=float4(waypoint,1.f);
+            member.shaftGuide.x=0.f;
+        }
+    }
+    if(member.shaftReturn.w!=1.f)return false;
+    if(cmiShaftFinished(position.y,member.shaftReturn.y,member.shaftGuide.x)){
+        member.shaftReturn.w=3.f;
+        member.shaftGuide.x=0.f;
+        return false;
+    }
+    member.shaftGuide.x+=dt;
+    float cap;
+    vec3 desired=cmiGeodeReturnDesired(position,member.shaftReturn.xyz,tick.speed,cap);
+    vec3 motion=cmiGeodeVelocity(velocity,desired,dt);
+    velocity=motion;
+    if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
+    member.previous=member.position;
+    member.terrainState=liveSweep(collision,position,velocity);
+    requestStormRecovery(member,index,velocity,motion);
+    member.position=float4(position,0.f);member.velocity=float4(velocity,0.f);
+    member.spatialSteering=0;
+    return true;
+}
+
 vec3 shaftTurnVelocity(inout StormStepMember member,vec3 prior,vec3 desired,float cap) {
     vec3 motion=gatherVelocity(prior,desired,cap,dt);
     member.shaftGuide.x+=dt;
@@ -57,32 +93,8 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     }
     member.age+=dt;member.hurt=max(0.f,member.hurt-2.f*dt);
     member.hp=min(20.f,member.hp+2.f*dt);
-    bool shaftHandoff=false;
-    if(member.shaftReturn.w>0.f){
-        uint next;
-        uint phase=uint(member.shaftGuide.w);
-        uint seed=index^asuint(member.seed)^asuint(tick.seconds);
-        vec3 target=cmiGeodeReturnTarget(position,member.shaftReturn.xyz,member.shaftReturn.w,
-                collision.bodyScale,seed,member.shaftGuide.xyz,phase,next);
-        if(next==4u)member.shaftReturn=0;
-        else if(next==3u){
-            shaftHandoff=true;
-            if(phase!=3u)member.shaftGuide=float4(0.f,0.f,0.f,3.f);
-        }else{
-            member.shaftGuide=float4(target,float(next));
-            float cap;
-            vec3 desired=cmiGeodeReturnDesired(position,target,next==2u,tick.speed,cap);
-            vec3 motion=cmiGeodeVelocity(velocity,desired,dt);
-            velocity=motion;
-            if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
-            member.previous=member.position;
-            member.terrainState=liveSweep(collision,position,velocity);
-            requestStormRecovery(member,index,velocity,motion);
-            member.position=float4(position,0.f);member.velocity=float4(velocity,0.f);
-            member.spatialSteering=0;
-            return;
-        }
-    }
+    if(member.shaftReturn.w!=0.f&&advanceShaft(member,collision,tick,index,member.shaftReturn.w<0.f))return;
+    bool shaftHandoff=member.shaftReturn.w==3.f;
     if(member.outerCycle&&(member.outerState&outerPublished)==0u){
         if((member.outerState&outerArrived)!=0u){
             publishOuterArrival(member,index);
@@ -90,6 +102,8 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
             vec3 destination=vec3(member.outerTarget);
             vec3 prior=velocity;
             velocity=velocity+((destination-position)*24.f-velocity*6.f+repelPlayers(position,tick.playerCount))*dt;
+            NavigationResult nav=navigateStorm(collision,route,tick.tick,index,position,destination,velocity,tick.speed,CMI_NAV_RETURN,true);
+            if(nav.altered)velocity=gatherVelocity(prior,nav.desired,tick.speed,dt);
             float speed=length(velocity);
             if(speed>tick.speed)velocity=velocity*(tick.speed/speed);
             velocity=correctedVelocity(member,tick,position,velocity,tick.speed,false);
@@ -120,7 +134,9 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     bool assigned=assignment.identity==tick.identity&&assignment.kind!=RegionalGeode;
     if(assigned&&assignment.kind==RegionalRing&&assignment.phase!=DomeHome){
         StormColumn ring=columns[columnSlots+assignment.slot];
-        if(ring.identity!=tick.identity||ring.id!=assignment.id||!ring.state)assignment.phase=DomeHome;
+        if(ring.identity!=tick.identity||ring.id!=assignment.id||!ring.state){
+            assignment.kind=RegionalReturn;assignment.phase=DomeReturn;assignment.progressSeconds=0.f;
+        }
         else{
             float age=domeElapsed(tick,ring.ringAxisStart.w);
             if(age>=0.f){
@@ -142,7 +158,7 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
                 return;
             }
         }
-        assigned=false;
+        if(assignment.kind==RegionalRing)assigned=false;
     }
     if(assigned&&assignment.identity==tick.identity&&assignment.kind==RegionalColumn
         &&assignment.phase==DomeGather){
@@ -164,7 +180,7 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     bool ordinary=true;
     if(assigned&&assignment.identity==tick.identity&&assignment.phase!=DomeHome){
         hasRoute=true;
-        bool column=assignment.kind==RegionalColumn;
+        bool column=assignment.kind==RegionalColumn||assignment.kind==RegionalReturn;
         if(column&&assignment.phase!=DomeReturn){
             if(stepColumn(tick,member,assignment,route,collision,target,reference,partitionSwept)){
                 vec3 motion=member.velocity.xyz;
@@ -187,6 +203,10 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
             if(assignment.phase!=DomeReturn){assignment.phase=DomeReturn;assignment.progressSeconds=0.f;route=(StormRoute)0;}
         }
         if(assignment.phase==DomeReturn){
+            if(assignment.progressSeconds==0.f&&tick.shaftCount&&advanceShaft(member,collision,tick,index,true)){
+                assignment.progressSeconds=dt;
+                return;
+            }
             float age=assignment.progressSeconds;
             if(age>=.5f&&length(position-target)<2.f){
                 assignment.phase=DomeHome;
@@ -473,7 +493,7 @@ void advanceStorm(uint index:SV_DispatchThreadID) {
             return;
         }
         if(!current){
-            assignment.phase=DomeHome;route=(StormRoute)0;
+            assignment.kind=RegionalReturn;assignment.phase=DomeReturn;assignment.progressSeconds=0.f;route=(StormRoute)0;
         }
     }
     vec3 before=member.position.xyz;

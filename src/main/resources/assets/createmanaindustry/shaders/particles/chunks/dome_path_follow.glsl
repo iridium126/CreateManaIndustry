@@ -9,14 +9,18 @@ bool cmiNavigationPathFollow(uint member,vec3 pos,vec3 reference,out vec3 waypoi
  float cellSize=(flags&4096u)==0u?1.:2.;
  vec3 base=vec3(uintBitsToFloat(CMI_STATE(starStateWrite,record+9u)),uintBitsToFloat(CMI_STATE(starStateWrite,record+10u)),uintBitsToFloat(CMI_STATE(starStateWrite,record+11u)));
  vec3 goal=vec3(uintBitsToFloat(CMI_STATE(starStateWrite,extra+12u)),uintBitsToFloat(CMI_STATE(starStateWrite,extra+13u)),uintBitsToFloat(CMI_STATE(starStateWrite,extra+14u)));
- if(cmiStormElapsed(cmiNavigationTime(member),uintBitsToFloat(CMI_STATE(starStateWrite,record+8u)))>1.||any(lessThan(pos,base-vec3(.25)))||any(greaterThan(pos,base+vec3(7.*cellSize+.25)))||(CMI_STATE(starStateWrite,extra)>=2u&&distance(reference,goal)>2.)){CMI_STATE(starStateWrite,record+1u)=flags&0xffff8000u;atomicAdd(CMI_STATE(starStateWrite,CMI_DOME_PATH_CONTROL+25u),1u);return false;}
+ bool returning=CMI_STATE(starStateWrite,extra)==2u;
+ float lifetime=returning&&status==CMI_DOME_PATH_NO_ROUTE?2.1:1.;
+ if(cmiStormElapsed(cmiNavigationTime(member),uintBitsToFloat(CMI_STATE(starStateWrite,record+8u)))>lifetime||any(lessThan(pos,base-vec3(.25)))||any(greaterThan(pos,base+vec3(7.*cellSize+.25)))||(CMI_STATE(starStateWrite,extra)>=2u&&distance(reference,goal)>2.)){CMI_STATE(starStateWrite,record+1u)=flags&0xffff8000u;atomicAdd(CMI_STATE(starStateWrite,CMI_DOME_PATH_CONTROL+25u),1u);return false;}
  if(status!=CMI_DOME_PATH_READY)return false;
  float remaining=distance(pos,reference),reach=min(2.,remaining);
- if(remaining<.00001||cmiDomeCorridor(pos,(reference-pos)/remaining,reach)>=reach){CMI_STATE(starStateWrite,record+1u)=flags&0xffff8000u;return false;}
+ if(remaining<.00001||!returning&&cmiDomeCorridor(pos,(reference-pos)/remaining,reach)>=reach){CMI_STATE(starStateWrite,record+1u)=flags&0xffff8000u;return false;}
  uint count=(flags>>4u)&15u,index=(flags>>8u)&15u;
  // Reconnect from the ACTUAL moving origin; never apply displacement from an obsolete search origin.
  bool connected=false;uint selected=index;
- for(uint step=0u;step<min(count,8u);step++){uint k=count-1u-step;if(k<index)break;uint pair=CMI_STATE(starStateWrite,record+4u+k/2u),cell=(pair>>((k&1u)*16u))&511u;vec3 candidate=base+cmiDomePathCell(cell)*cellSize;int terrain=cmiDomePathSegment(pos,candidate);if(terrain==0){selected=k;waypoint=candidate;connected=true;break;}}
+ bool nearFirst=index>0u&&((uStormFrame^(member>>5u))&1u)!=0u;
+ for(uint step=0u;step<min(count-index,8u);step++){
+  uint k=nearFirst?(step==0u?index:count-step):count-1u-step;uint pair=CMI_STATE(starStateWrite,record+4u+k/2u),cell=(pair>>((k&1u)*16u))&511u;vec3 candidate=base+cmiDomePathCell(cell)*cellSize;int terrain=cmiDomePathSegment(pos,candidate);if(terrain==0){selected=k;waypoint=candidate;connected=true;break;}}
  if(!connected){cmiNavigationPathBlocked=true;CMI_STATE(starStateWrite,record+1u)=flags&0xffff8000u;atomicAdd(CMI_STATE(starStateWrite,CMI_DOME_PATH_CONTROL+25u),1u);return false;}
  if(distance(pos,waypoint)<=.3){selected++;if(selected>=count){CMI_STATE(starStateWrite,record+1u)=flags&0xffff8000u;return false;}uint pair=CMI_STATE(starStateWrite,record+4u+selected/2u),cell=(pair>>((selected&1u)*16u))&511u;waypoint=base+cmiDomePathCell(cell)*cellSize;int terrain=cmiDomePathSegment(pos,waypoint);if(terrain!=0){cmiNavigationPathBlocked=terrain>0;cmiNavigationPathUnknown=terrain<0;CMI_STATE(starStateWrite,record+1u)=flags&0xffff8000u;return false;}}
  CMI_STATE(starStateWrite,record+1u)=(flags&0xfffff0ffu)|(selected<<8u);return true;

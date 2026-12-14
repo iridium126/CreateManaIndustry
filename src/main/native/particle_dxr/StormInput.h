@@ -83,7 +83,7 @@ inline void validateHeader(const StormTick& input,size_t bytes,unsigned capacity
         ||input.playerCount>CMI_RESOURCE_STORM_PLAYER_LIMIT||input.positionSnapshot>1u
         ||input.columnCaptureCount>CMI_RESOURCE_STORM_COLUMN_CAPTURE_LIMIT
         ||input.featherImpacts>1u
-        ||input.terrainEditBytes>CMI_RESOURCE_STORM_TERRAIN_EDIT_MAX_BYTES||input.partitionCount>input.controls
+        ||input.terrainEditBytes>CMI_RESOURCE_STORM_TERRAIN_EDIT_MAX_BYTES||input.partitionCount>input.controls||input.shaftCount>input.controls-input.partitionCount
         ||input.movingBytes>CMI_RESOURCE_STORM_MOVING_PATCH_BYTES||input.movingActive>1u
         ||(!input.movingActive&&input.movingBytes)
         ||(input.positionSnapshot&&!input.playerCount)||(!(input.active&1u)&&(input.playerCount||input.columnCaptureCount))
@@ -115,6 +115,8 @@ inline void validatePayload(const StormTick& input,const unsigned char* commands
                 throw std::runtime_error("Invalid Storm partition");
             continue;
         }
+        if((i>=input.controls-input.partitionCount-input.shaftCount)!=(op.op==CMI_RESOURCE_STORM_CONTROL_SHAFT_RETURN))
+            throw std::runtime_error("Invalid shaft descriptor order");
         if(op.op==CMI_RESOURCE_STORM_CONTROL_LIFECYCLE){
             if(op.member||op.span!=1||op.scope||op.flags>1
                 ||(op.identity==input.identity&&op.flags!=(input.active&1u)))

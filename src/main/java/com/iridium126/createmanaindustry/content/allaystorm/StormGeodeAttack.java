@@ -166,6 +166,11 @@ final class StormGeodeAttack {
         long now = level.getGameTime();
         var identity = StormIdentity.of(level, storm);
         boolean enabled = available();
+        if (!identity.equals(wellIdentity) || !storm.active) {
+            wells.clear();
+            visibleWells.clear();
+            wellIdentity = identity;
+        }
         if (enabled && now % 20 == 0) {
             // Only new geode attacks need the alive-member threshold; flights already in
             // progress keep advancing through the site loop below.
@@ -177,6 +182,7 @@ final class StormGeodeAttack {
                 openSites(center, now, ids);
             }
         }
+        drilling.clear();
         var sites = List.copyOf(active);
         int first = sites.isEmpty() ? 0 : Math.floorMod(siteCursor++, sites.size());
         for (int offset = 0; offset < sites.size(); offset++) {
@@ -188,12 +194,45 @@ final class StormGeodeAttack {
                 site.end(identity, reserved, release, send);
                 active.remove(site);
             }
+            if (storm.active && site.rimReady) {
+                if (!wells.containsKey(site.shaftId))
+                    wells.put(site.shaftId, new Well(site.shaftId, site.shaft, site.approach, (float) site.shaftRadius));
+                if (!site.closed && site.phase == 0 && !site.excavated) drilling.add(site.shaftId);
+            }
         }
+        publishWells(identity, center, storm.count, send);
         for (ServerPlayer player : due) {
             var site = active.stream().filter(candidate -> candidate.phase == CARRY && candidate.orbitReady
                             && candidate.target == null && candidate.body.impact == null)
                     .min(Comparator.comparingDouble(candidate -> candidate.center().distanceToSqr(player.position()))).orElse(null);
             if (site != null) site.target = player.getUUID();
+        }
+    }
+
+    // Keep completed sites for re-entry while this storm is alive. Only changes
+    // to the visible set cross the network, including the pre-crew drilling phase.
+    record Well(int id, Vec3 bottom, Vec3 mouth, float radius) {
+        boolean visible(Vec3 center, double range, boolean drilling) {
+            double dx = mouth.x - center.x, dz = mouth.z - center.z, reach = range + radius;
+            return drilling || dx*dx + dz*dz <= reach*reach;
+        }
+
+        Frame message(StormIdentity identity, boolean open) {
+            return new Frame(identity, id, open ? SHAFT_OPEN : SHAFT_CLOSE, null, bottom, mouth,
+                    bottom, 0, radius, 0, 1, false, List.of());
+        }
+    }
+    private StormIdentity wellIdentity;
+    private final Map<Integer, Well> wells = new LinkedHashMap<>();
+    private final Set<Integer> visibleWells = new LinkedHashSet<>();
+    private final Set<Integer> drilling = new HashSet<>();
+
+    private void publishWells(StormIdentity identity, Vec3 center, int population, Consumer<Frame> send) {
+        double range = AllayStormData.vortexRadius(population);
+        for (Well well : wells.values()) {
+            boolean visible = well.visible(center, range, drilling.contains(well.id));
+            if (visible ? visibleWells.add(well.id) : visibleWells.remove(well.id))
+                send.accept(well.message(identity, visible));
         }
     }
 
@@ -213,6 +252,7 @@ final class StormGeodeAttack {
         }
         if (CreateManaIndustry.SABLE_ACTIVE) StormGeodeSable.unload(level);
         active.clear();
+        wells.clear(); visibleWells.clear(); drilling.clear();
     }
 
     void terrainChanged(BlockPos pos) {
@@ -256,6 +296,7 @@ final class StormGeodeAttack {
     }
 
     void snapshot(StormIdentity identity, Consumer<Frame> send) {
+        for (int id : visibleWells) send.accept(wells.get(id).message(identity, true));
         for (Site site : active) if (site.members != null) send.accept(site.frame(identity, site.phase, site.center(), 0, true));
     }
 
@@ -379,6 +420,7 @@ final class StormGeodeAttack {
 
     private final class Site {
         int id;
+        final int shaftId; // Crew replacements can change id without moving the shaft.
         final BlockPos origin;
         final Vec3 naturalCenter;
         final Long2ByteOpenHashMap shape;
@@ -416,6 +458,7 @@ final class StormGeodeAttack {
 
         Site(int id, BlockPos origin, Vec3 naturalCenter, Long2ByteOpenHashMap shape, int[] baseline, LongSet footprint) {
             this.id = id;
+            this.shaftId = id;
             this.origin = origin;
             this.naturalCenter = naturalCenter;
             this.shape = shape;

@@ -62,6 +62,63 @@ public final class StormGeodeGpuValidation {
         GL43.glDispatchCompute(1,1,1);
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT|GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
     }
+    /** Execute the production release/timeout branch with a stationary, blocked member. */
+    private static void shaftLifecycle(String prelude) {
+        String body = prelude + source("chunks/storm_geode_target.glsl") + """
+            #undef CMI_GEODE_STAGE_BASE
+            #define CMI_GEODE_STAGE_BASE 4u
+            #undef CMI_STATE
+            #define CMI_STATE(bank,i) bank[i]
+            const uint CMI_GEODE_SITE_OFFSET=0u,CMI_GEODE_SITE_WORDS=28u;
+            uint starStateRead[12],starStateWrite[12];
+            uint cmiGeodeSlot(uint m){return 0u;}
+            vec4 cmiGeodeRow(uint at){return vec4(0,30,0,4);}
+            uint cmiGeodeWord(uint at){return floatBitsToUint(-10.);}
+            uint cmiNavigationExtra(uint m){return 8u;}
+            void cmiNavigationCancel(uint m){starStateWrite[8]=0u;}
+            layout(local_size_x=6)in;
+            layout(std430,binding=0)buffer Results{uint flags[];};
+            void main(){
+                uint lane=gl_LocalInvocationID.x;
+                for(int i=0;i<12;i++)starStateRead[i]=0u;
+                if(lane==3u)starStateRead[7]=0x80000000u;
+                if(lane==4u)starStateRead[7]=0x08000000u;
+                bool ok=true;
+                for(int step=0;step<=1201;step++){
+                    for(int i=0;i<12;i++)starStateWrite[i]=starStateRead[i];
+                    starStateWrite[0]=23u;
+                    bool uDomePoseStorageEnabled=true,cmiOuterFlight=lane==1u||lane==2u;
+                    bool cmiWaveReleased=step==0&&(lane==0u||lane==5u),cmiColumnExit=false;
+                    bool waveEngaged=false,cmiShaftReturning=false,cmiShaftHandoff=false;
+                    uint cmiOuterMember=0u,cmiManaRing=0u,cmiOuterCycle=9u,cmiFreeReturn=0u;
+                    int uStormShaftCount=step==0?1:0;
+                    float cmiStormBodyScale=1.,uDt=.05,ordinaryCap=6.,spMaxV=6.;
+                    vec3 cmiManaPrior=vec3(0),vel=vec3(0),target=vec3(100);
+                    vec3 pos=vec3(lane==2u?5.:0.,lane==5u&&step>0?30.:0.,0.);
+            """ + source("chunks/storm_shaft_return.glsl") + """
+                    bool climbing=lane!=2u&&step<(lane==5u?1:1200);
+                    ok=ok&&climbing==cmiShaftReturning&&(!climbing||vel.y>0.);
+                    if(lane==2u)ok=ok&&!cmiShaftHandoff&&cmiFreeReturn!=0u;
+                    if(step==(lane==5u?1:1200)&&lane!=2u){
+                        ok=ok&&cmiShaftHandoff;
+                        starStateWrite[7]&=0x30000000u;
+                    }
+                    for(int i=0;i<12;i++)starStateRead[i]=starStateWrite[i];
+                }
+                flags[lane]=uint(ok);
+            }
+            """;
+        int check=program("shaft lifecycle",shader(GL43.GL_COMPUTE_SHADER,"shaft lifecycle",body));
+        int result=storage(0,words(6));
+        dispatch(check);
+        var output=words(6);
+        GL45.glGetNamedBufferSubData(result,0,output);
+        for(int lane=0;lane<6;lane++)if(output.getInt(lane*4)!=1)throw new AssertionError("Shaft lifecycle lane "+lane);
+        GL15.glDeleteBuffers(result);
+        GL20.glDeleteProgram(check);
+        System.out.println("PASS shaft admission, latched ascent, 1200-step timeout and no re-entry");
+    }
+
     private static void movingTerrain(String prelude) {
         int p=program("moving terrain",shader(GL43.GL_COMPUTE_SHADER,"moving terrain",
                 prelude+source("chunks/storm_collision.glsl")+source("chunks/storm_geode_target.glsl")+"""
@@ -383,6 +440,7 @@ public final class StormGeodeGpuValidation {
         GL.createCapabilities();
         try {
             String prelude="#version 450 core\n"+ParticlePrograms.commonPrelude();
+            shaftLifecycle(prelude);
             movingTerrain(prelude);
             String test="#define CMI_RING_REPORT\nuniform float uTimeSec;\n"
                     +source("chunks/storm_ring.glsl")+source("chunks/storm_geode.glsl")
@@ -408,14 +466,9 @@ public final class StormGeodeGpuValidation {
                     const float dt=.05;
                     vec3 mouth=vec3(0.,4.,0.),position=vec3(1.5,0.,0.),velocity=vec3(7.,0.,0.),waypoint=vec3(0.);
                     float cap;
-                    if(abs(length(cmiGeodeReturnDesired(vec3(0.),vec3(4.,0.,0.),false,6.,cap))-6.)>.001)return false;
-                    if(abs(length(cmiGeodeReturnDesired(vec3(0.),mouth,true,6.,cap))-6.)>.001)return false;
-                    uint phase=0u;
+                    waypoint=cmiShaftWaypoint(position,mouth,2.,1.,42u);
                     for(int i=0;i<80&&position.y<mouth.y;i++){
-                        uint nextPhase;
-                        waypoint=cmiGeodeReturnTarget(position,mouth,2.,1.,uint(i)+42u,waypoint,phase,nextPhase);
-                        phase=nextPhase;
-                        vec3 desired=cmiGeodeReturnDesired(position,waypoint,phase==2u,6.,cap);
+                        vec3 desired=cmiGeodeReturnDesired(position,waypoint,6.,cap);
                         if(length(desired)>6.001)return false;
                         vec3 next=cmiGeodeVelocity(velocity,desired,dt);
                         if(length(next-velocity)>.901)return false;
@@ -478,26 +531,18 @@ public final class StormGeodeGpuValidation {
                         &&!cmiGeodeSweptArrival(vec3(-.9,.2,0.),vec3(.4,.2,0.),vec3(0.),translating,.05)
                         &&!cmiGeodeSweptArrival(vec3(-.9,0.,0.),vec3(.8,0.,0.),vec3(0.),translating,.05);
                     imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+6u),uvec4(capture?1u:0u));
-                    uint next;
-                    vec3 shaft=vec3(12.,30.,8.);
-                    vec3 guide=cmiGeodeReturnTarget(vec3(13.,18.,9.),shaft,4.,1.,195u,vec3(0.),0u,next);
-                    bool returns=next==2u&&guide.y==shaft.y&&length(guide.xz-shaft.xz)<2.95&&guide.xz!=vec2(13.,9.);
-                    vec3 another=cmiGeodeReturnTarget(vec3(13.,18.,9.),shaft,4.,1.,43u,vec3(0.),0u,next);
-                    returns=returns&&next==2u&&another.y==shaft.y&&length(another.xz-shaft.xz)<2.95&&another!=guide;
-                    guide=cmiGeodeReturnTarget(vec3(17.,19.,8.),shaft,4.,2.,44u,guide,2u,next);
-                    returns=returns&&next==1u&&guide.y==19.&&guide.x>12.&&guide.x<15.5;
-                    another=cmiGeodeReturnTarget(vec3(17.,19.5,8.),shaft,4.,2.,45u,guide,1u,next);
-                    returns=returns&&next==1u&&another==guide;
-                    guide=cmiGeodeReturnTarget(vec3(15.,19.,8.),shaft,4.,2.,315u,guide,1u,next);
-                    returns=returns&&next==2u&&guide.y==shaft.y&&length(guide.xz-shaft.xz)<2.60&&guide.xz!=vec2(15.,8.);
-                    another=cmiGeodeReturnTarget(vec3(15.1,25.,8.),shaft,4.,2.,47u,guide,2u,next);
-                    returns=returns&&next==2u&&another==guide;
-                    cmiGeodeReturnTarget(vec3(15.,30.,8.),shaft,4.,2.,48u,guide,2u,next);
-                    returns=returns&&next==3u;
-                    cmiGeodeReturnTarget(vec3(20.,25.,8.),shaft,4.,2.,49u,guide,3u,next);
-                    returns=returns&&next==3u;
-                    cmiGeodeReturnTarget(vec3(20.,31.,8.),shaft,4.,2.,50u,guide,0u,next);
-                    imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+7u),uvec4(returns&&next==4u&&smoothMouthFlight()?1u:0u));
+                    vec3 shaft=vec3(12.,30.,8.),p=vec3(13.,18.,9.);
+                    vec3 guide=cmiShaftWaypoint(p,shaft,4.,1.,195u);
+                    bool returns=guide.y==shaft.y&&distance(guide.xz,p.xz)<=.351
+                        &&guide==cmiShaftWaypoint(p,shaft,4.,1.,195u)
+                        &&cmiShaftClearance(p,shaft,4.,18.)>=0.
+                        &&cmiShaftClearance(vec3(16.,18.,8.),shaft,4.,18.)==0.
+                        &&cmiShaftClearance(vec3(17.,18.,8.),shaft,4.,18.)<0.
+                        &&cmiShaftClearance(vec3(12.,17.,8.),shaft,4.,18.)<0.
+                        &&cmiShaftClearance(shaft,shaft,4.,18.)<0.
+                        &&!cmiShaftFinished(18.,30.,59.95)&&cmiShaftFinished(18.,30.,60.)
+                        &&cmiShaftFinished(30.,30.,.05);
+                    imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+7u),uvec4(returns&&smoothMouthFlight()?1u:0u));
                     vec3 axis;
                     uint phase=0u;
                     uint assignment=cmiRingSample(4u,target,reference,axis,phase);

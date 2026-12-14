@@ -3,7 +3,6 @@ package com.iridium126.createmanaindustry.client.particles.engine;
 import java.util.ArrayList;
 import java.util.List;
 
-import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.infrastructure.config.ClientConfig;
 import com.iridium126.createmanaindustry.infrastructure.config.ModelWingSegments;
 import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
@@ -188,7 +187,7 @@ public final class AllayModelGeometry {
         INDICES = new int[idx.size()];
         for (int i = 0; i < INDICES.length; i++)
             INDICES[i] = idx.get(i);
-        CreateManaIndustry.LOGGER.info(CMILog.PARTICLES
+        org.slf4j.LoggerFactory.getLogger(AllayModelGeometry.class).info(CMILog.PARTICLES
                 + "MODEL geometry baked: wing segments {}, cmd2 {} indices, cmd4 {} indices",
                 wingSegments, BODY_OPAQUE_INDEX_COUNT, INDICES.length - OPAQUE_INDEX_COUNT);
     }

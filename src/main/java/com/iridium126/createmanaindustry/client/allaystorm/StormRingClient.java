@@ -87,11 +87,6 @@ public final class StormRingClient {
                 if (slot != null && slot.id != frame.id()) continue;
                 lastPacketTick[at] = packet.tick();
                 if (slot != null) {
-                    if (frame.shaft() != null) {
-                        StormCollisionRuntime.retainShaft(frame.shaft(), slot.frame.center().y - 3);
-                        for (int member : slot.roster)
-                            if ((assignments[member] & 255) == at + 1) StormGeodeClient.INSTANCE.beginReturn(member, frame.shaft());
-                    }
                     remove(at, slot);
                     nativeInput.accept(frame);
                 }
@@ -105,7 +100,6 @@ public final class StormRingClient {
                 slots[at] = slot;
                 for (int rank = 0; rank < MEMBERS; rank++) {
                     int member = slot.roster[rank];
-                    StormGeodeClient.INSTANCE.cancelReturn(member);
                     assignments[member] = (at + 1) | (rank << 8);
                     dirtyMembers.set(member);
                 }
@@ -141,6 +135,7 @@ public final class StormRingClient {
     }
 
     private void remove(int at, Slot slot) {
+        StormCollisionRuntime.crewReleased();
         for (int member : slot.roster) {
             if ((assignments[member] & 255) != at + 1) continue;
             assignments[member] = 0;

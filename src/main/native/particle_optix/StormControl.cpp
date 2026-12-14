@@ -293,7 +293,7 @@ class StormControlSession {
             ||input.playerCount>CMI_RESOURCE_STORM_PLAYER_LIMIT||input.positionSnapshot>1u
             ||input.columnCaptureCount>CMI_RESOURCE_STORM_COLUMN_CAPTURE_LIMIT
             ||input.featherImpacts>1u
-            ||input.terrainEditBytes>CMI_RESOURCE_STORM_TERRAIN_EDIT_MAX_BYTES||input.partitionCount>input.controls
+            ||input.terrainEditBytes>CMI_RESOURCE_STORM_TERRAIN_EDIT_MAX_BYTES||input.partitionCount>input.controls||input.shaftCount>input.controls-input.partitionCount
             ||input.movingBytes>CMI_RESOURCE_STORM_MOVING_PATCH_BYTES||input.movingActive>1u
             ||(!input.movingActive&&input.movingBytes)
             ||(input.positionSnapshot&&!input.playerCount)||(!(input.active&1u)&&(input.playerCount||input.columnCaptureCount))
@@ -325,6 +325,8 @@ class StormControlSession {
                     throw std::runtime_error("Invalid Storm partition");
                 continue;
             }
+            if((i>=input.controls-input.partitionCount-input.shaftCount)!=(op.op==CMI_RESOURCE_STORM_CONTROL_SHAFT_RETURN))
+                throw std::runtime_error("Invalid shaft descriptor order");
             if(op.op==CMI_RESOURCE_STORM_CONTROL_LIFECYCLE){
                 if(op.member||op.span!=1||op.scope||op.flags>1
                     ||(op.identity==input.identity&&op.flags!=(input.active&1u)))
@@ -372,7 +374,7 @@ class StormControlSession {
                     if(op.flags||op.span!=1||!targetPointValid(op.a)||op.a.w<0.f||op.a.w>128.f)
                         throw std::runtime_error("Invalid Storm shaft return");
                     break;
-            case CMI_RESOURCE_STORM_CONTROL_OUTER_START:
+                case CMI_RESOURCE_STORM_CONTROL_OUTER_START:
                 case CMI_RESOURCE_STORM_CONTROL_OUTER_RELEASE:
                     if(op.flags==0||op.flags>0x7fffffffu||op.span!=1||!targetPointValid(op.a))
                         throw std::runtime_error("Invalid Storm outer flight");
@@ -485,8 +487,8 @@ class StormControlSession {
             checked(cuMemcpyHtoDAsync(deviceControls,slot.controlUpload,size,stream));
             uploaded=true;
         };
-        if(input.partitionCount)upload();
-        unsigned liveControls=input.controls-input.partitionCount;
+        if(input.partitionCount||input.shaftCount)upload();
+        unsigned liveControls=input.controls-input.partitionCount-input.shaftCount;
         auto read=[commands](unsigned index){
             StormControl result;
             std::memcpy(&result,commands+size_t(index)*sizeof(result),sizeof(result));
@@ -496,7 +498,7 @@ class StormControlSession {
             auto op=read(first);
             unsigned end=first+1;
             if(op.identity!=input.identity||op.op==CMI_RESOURCE_STORM_CONTROL_LIFECYCLE){first=end;continue;}
-            bool needDome=regionalCommand(op);
+            bool needDome=regionalCommand(op)||outerCommand(op);
             bool needColumns=columnCommand(op);
             bool needOuter=outerCommand(op);
             bool needGeodes=geodeCommand(op);
@@ -510,7 +512,7 @@ class StormControlSession {
                     if(next.identity!=input.identity||next.op==CMI_RESOURCE_STORM_CONTROL_LIFECYCLE
                         ||!memberOnly(next)||memberMarks[next.member]==controlGroup)break;
                     memberMarks[next.member]=controlGroup;
-                    needDome|=regionalCommand(next);
+                    needDome|=regionalCommand(next)||outerCommand(next);
                     needColumns|=columnCommand(next);
                     needOuter|=outerCommand(next);
                     needGeodes|=geodeCommand(next);

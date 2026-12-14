@@ -15,7 +15,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.minecraft.world.phys.Vec3;
 
 public final class StormGeodePackets {
-    public static final int GATHER = 1, LIFT = 2, CARRY = 3, END = 4, LAUNCH = 5, IMPACT = 6;
+    public static final int GATHER = 1, LIFT = 2, CARRY = 3, END = 4, LAUNCH = 5, IMPACT = 6, SHAFT_OPEN = 7, SHAFT_CLOSE = 8;
     public static final int MAX_SEATS = 32768;
     public static final int MAX_WAYPOINTS = 12;
     public static final int APPROACH = 0, OCCUPIED = 1, CHASE = 2, RELEASED = 3;
@@ -127,10 +127,11 @@ public final class StormGeodePackets {
         boolean delta = in.readBoolean();
         int part = in.readUnsignedByte(), parts = in.readUnsignedByte();
         int size = in.readVarInt();
-        if (!validId(id) || phase < GATHER || phase > IMPACT || size < 0 || size > SEATS_PER_PACKET
+        if (!validId(id) || phase < GATHER || phase > SHAFT_CLOSE || size < 0 || size > SEATS_PER_PACKET
                 || !Float.isFinite(radius) || radius < 0 || radius > 96 || !Float.isFinite(power) || power < 0 || power > 20
                 || !Float.isFinite(shaftRadius) || shaftRadius < 0 || shaftRadius > 128
                 || revision <= 0 || parts < 1 || parts > MAX_SEATS / SEATS_PER_PACKET || part >= parts
+                || phase >= SHAFT_OPEN && (size != 0 || parts != 1 || shaftRadius <= 0 || body != null)
                 || delta && (initial || phase != CARRY))
             throw new DecoderException("Invalid geode frame");
         var members = new BitSet();

@@ -17,7 +17,7 @@ struct StormTick {
     uint64_t terrainBaseRevision, terrainRevision;
     uint terrainEditBytes, movingBytes, movingActive, partitionCount;
     int minStaticSection, maxStaticSection;
-    uint2 staticBoundsPadding;
+    uint shaftCount, staticBoundsPadding;
 };
 struct StormControl {
     uint op, member, span, flags;
@@ -46,7 +46,7 @@ static const uint domeFlows=CMI_RESOURCE_STORM_DOME_FLOWS;
 static const uint domeBitmapWords=domeMembers/32;
 enum StormDomePhase  { DomeUnassigned, DomeGather, DomeReleasePending, DomeAttack, DomeReturn, DomeHome, GeodeDescend,
     GeodeDockOutside, GeodeDockLevel, GeodeDockSeat };
-enum StormRegionalKind  { RegionalDome=1, RegionalHelix=2, RegionalColumn=3, RegionalRing=4, RegionalGeode=5 };
+enum StormRegionalKind  { RegionalDome=1, RegionalHelix=2, RegionalColumn=3, RegionalRing=4, RegionalGeode=5, RegionalReturn=6 };
 static const uint columnSlots=CMI_RESOURCE_STORM_COLUMN_SLOTS;
 static const uint columnMembers=CMI_RESOURCE_STORM_COLUMN_MEMBERS;
 struct StormDome {
@@ -114,7 +114,8 @@ struct StormRoute {
     uint64_t retryAt;
     uint count, next, revision;
     float blockedSeconds;
-    bool searched, noRoute;
+    bool searched;
+    uint noRoute; // Saturating consecutive failure count.
 };
 struct StormDomeHit {
     uint target, reserved[3];

@@ -29,31 +29,28 @@ CMI_GEODE_FN bool cmiGeodeSweptArrival(vec3 before,vec3 after,vec3 seat,vec3 ref
     return dot(gap,gap)<=.16f*.16f&&dot(end,end)<=.65f*.65f;
 }
 
-// 0 starts the return, 1 moves radially inward, 2 follows the sampled mouth point,
-// 3 turns into normal flight, and 4 retires the guide.
-CMI_GEODE_FN vec3 cmiGeodeReturnTarget(vec3 position,vec3 mouth,float radius,float scale,uint seed,vec3 guide,uint phase,
-        CMI_GEODE_OUT(uint) next) {
-    next=4u;
-    if(phase==4u||(phase==0u&&position.y>=mouth.y))return position;
-    if(phase==3u||position.y>=mouth.y){next=3u;return position;}
-    next=2u;
+// Admission is evaluated only on a release edge. A latched waypoint never
+// sends a member outside the cylinder horizontally back through the wall.
+CMI_GEODE_FN float cmiShaftClearance(vec3 position, vec3 mouth, float radius, float bottom) {
+    if (position.y < bottom || position.y >= mouth.y || radius <= 0.f) return -1.f;
     vec3 radial=vec3(position.x-mouth.x,0.f,position.z-mouth.z);
-    float halfWidth=.2475f*scale;
-    float limit=max(.05f,radius-halfWidth),span=length(radial);
-    if(span>limit){
-        next=1u;
-        vec3 inside=mouth+radial*(max(.025f,limit-.25f)/span);
-        return vec3(inside.x,phase==1u?guide.y:position.y,inside.z);
-    }
-    if(phase==2u)return guide;
+    return radius-length(radial);
+}
+
+CMI_GEODE_FN bool cmiShaftFinished(float height,float mouth,float elapsed) {
+    // 1200 fp32 additions of .05 can fall just short of 60.
+    return height>=mouth || elapsed>=60.f-.001f;
+}
+
+CMI_GEODE_FN vec3 cmiShaftWaypoint(vec3 position,vec3 mouth,float radius,float scale,uint seed) {
     seed=(seed^(seed>>16u))*0x7feb352du;
     seed=(seed^(seed>>15u))*0x846ca68bu;
     seed^=seed>>16u;
     float angle=float(seed&65535u)*(6.283185307f/65536.f);
-    // Excavation selects columns by block center. Leave room for the grid and body corners.
-    float mouthRadius=max(0.f,radius-(.5f+halfWidth)*1.414213562f);
-    float distance=sqrt((float(seed>>16u)+.5f)/65536.f)*mouthRadius;
-    return mouth+vec3(cos(angle),0.f,sin(angle))*distance;
+    float safe=max(0.f,radius-(.5f+.2475f*scale)*1.414213562f);
+    vec3 radial=vec3(position.x-mouth.x,0.f,position.z-mouth.z);
+    radial=radial+vec3(cos(angle),0.f,sin(angle))*min(.35f,safe*.25f);
+    return mouth+radial*min(1.f,safe/max(.000001f,length(radial)));
 }
 
 // Ring-staged members blocked by the raised shell pass around its exterior
@@ -113,13 +110,9 @@ CMI_GEODE_FN vec3 cmiGeodeVelocity(vec3 velocity,vec3 desired,float dt) {
     return velocity+change*min(1.f,18.f*dt/max(length(change),.000001f));
 }
 
-CMI_GEODE_FN vec3 cmiGeodeReturnDesired(vec3 position,vec3 waypoint,bool ascending,float maxSpeed,CMI_GEODE_OUT(float) cap) {
+CMI_GEODE_FN vec3 cmiGeodeReturnDesired(vec3 position,vec3 waypoint,float maxSpeed,CMI_GEODE_OUT(float) cap) {
     vec3 offset=waypoint-position;
     float remaining=length(offset);
-    if(!ascending){
-        cap=cmiGeodeBrakingCap(remaining,0.f,maxSpeed);
-        return offset*(min(cap,3.2f*remaining)/max(remaining,.000001f));
-    }
     // Ease into the upward exit tangent and keep speed through the mouth.
     float u=min(1.f,remaining);
     offset.y+=.65f*(1.f-u*u*(3.f-2.f*u));

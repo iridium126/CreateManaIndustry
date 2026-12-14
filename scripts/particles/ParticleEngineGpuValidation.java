@@ -527,14 +527,15 @@ public final class ParticleEngineGpuValidation {
     }
     static ByteBuffer stormTick(long sequence,long tick,long gameTime,long identity,int population,boolean birth)throws Exception{
         String journal="com.iridium126.createmanaindustry.client.particles.engine.spatial.StormControlJournal$";
-        var params=Class.forName(journal+"Parameters").getDeclaredConstructors()[0];params.setAccessible(true);
+        var params=Arrays.stream(Class.forName(journal+"Parameters").getDeclaredConstructors()).filter(c->c.getParameterCount()==15).findFirst().orElseThrow();params.setAccessible(true);
         var p=params.newInstance(identity,population>0,population,19,0f,64f,0f,8f,sequence*.1f,0f,0f,1f,
                 com.iridium126.createmanaindustry.content.allaystorm.StarfallColumnRules.renderSeconds(gameTime,0),6f,false);
         var target=Class.forName(journal+"Target").getDeclaredField("ABSENT");target.setAccessible(true);
         var spawn=Class.forName(journal+"Command").getDeclaredMethod("spawn",int.class,int.class,boolean.class);spawn.setAccessible(true);
         var type=Class.forName(journal+"Tick");var ctor=type.getDeclaredConstructors()[0];ctor.setAccessible(true);
         var input=ctor.newInstance(sequence,tick,gameTime,p,birth?List.of(spawn.invoke(null,0,population,false)):List.of(),
-                null,target.get(null),0L,List.of(),false,null,List.of(),false,null);
+                null,target.get(null),0L,List.of(),false,null,List.of(),false,null,false,
+                com.iridium126.createmanaindustry.client.allaystorm.StormMovingTerrain.Upload.EMPTY);
         var encode=type.getDeclaredMethod("encode",ByteBuffer.class);encode.setAccessible(true);
         var data=bytes(STORM_TICK_HEADER_BYTES+(birth?STORM_CONTROL_BYTES:0));encode.invoke(input,data);data.clear();
         return data;

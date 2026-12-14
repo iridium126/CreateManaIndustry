@@ -370,7 +370,7 @@ void Gpu::dispatchControls(const StormTick& tick, const unsigned char* commands)
         std::memcpy(&row, commands+commandBytes(index), sizeof(row));
         return row;
     };
-    unsigned liveControls=tick.controls-tick.partitionCount;
+    unsigned liveControls=tick.controls-tick.partitionCount-tick.shaftCount;
     for (unsigned first=0; first<liveControls;) {
         auto op=read(first);
         unsigned end=first+1;
@@ -442,7 +442,7 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
         StormControl command;
         std::memcpy(&command,payload+commandBytes(i),sizeof(command));
         if (command.identity != tick.identity) continue;
-        regional |= regionalCommand(command);
+        regional |= regionalCommand(command)||outerCommand(command);
         needsBatch |= outerCommand(command);
     }
     // An outer flight can finish on a later tick with an empty control stream.

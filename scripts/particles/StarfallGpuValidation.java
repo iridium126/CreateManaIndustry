@@ -12,7 +12,7 @@ import com.iridium126.createmanaindustry.content.allaystorm.network.*;
 public class StarfallGpuValidation extends ModelPopulationGpuValidation {
  static ClientboundStormWavePacket packet(int count,int id,int event,float abort){int per=512,columns=Math.max(1,(count+per-1)/per);int[] members=new int[count];for(int i=0;i<count;i++)members[i]=i;
   float[] land=new float[columns*4];for(int i=0;i<columns;i++){land[i*4+1]=.5f;land[i*4+3]=3.5f;}
-  return new ClientboundStormWavePacket(id,37,event,1,1,5,columns,per,0,4,event==3?abort:10,60,0,12,0,4,members,new float[]{0,12,0,0,10.5f,0},land);
+  return new ClientboundStormWavePacket(id,37,event,1,1,5,columns,per,0,4,event==3?abort:10,60,0,12,0,4,members,new float[]{0,12,0,0,10.5f,0},land,StarfallColumnRules.COLUMN_KIND,1,new int[0],0,0,0,0,1,0,0);
  }
  static void stage(StarfallGpuBuffers gpu,ClientboundStormWavePacket p,int program){gpu.rebuild(new ClientboundStormWavePacket[]{p,null,null,null});gpu.prepare(1);gpu.bind(program,true);}
 
@@ -46,7 +46,7 @@ public class StarfallGpuValidation extends ModelPopulationGpuValidation {
   try(var q=new Fixture(20000,20000,20000);var gpu=new StarfallGpuBuffers();var shadow=new ModelShadowGpu(20000,36384,StarfallGpuValidation::source)){
    var data=bytes(20000*64);for(int i=0;i<20000;i++){particle(data,i,2,0,0,20);data.putFloat(i*64+12,i+1);}q.build(data,20000);
    // An upper-size fixture uses five 4096-member columns, preserving the same exact roster format.
-   var original=packet(20000,1,2,0);var snap=new ClientboundStormWavePacket(1,37,2,1,1,5,5,4096,0,4,10,60,0,12,0,4,original.members(),original.path(),new float[]{0,.5f,0,3.5f,0,.5f,0,3.5f,0,.5f,0,3.5f,0,.5f,0,3.5f,0,.5f,0,3.5f});
+   var original=packet(20000,1,2,0);var snap=new ClientboundStormWavePacket(1,37,2,1,1,5,5,4096,0,4,10,60,0,12,0,4,original.members(),original.path(),new float[]{0,.5f,0,3.5f,0,.5f,0,3.5f,0,.5f,0,3.5f,0,.5f,0,3.5f,0,.5f,0,3.5f},StarfallColumnRules.COLUMN_KIND,1,new int[0],0,0,0,0,1,0,0);
    gpu.rebuild(new ClientboundStormWavePacket[]{snap,null,null,null});gpu.prepare(1);gpu.commit();shadow.starfall(gpu.committedBuffer());var allCull=new com.iridium126.createmanaindustry.client.packages.render.PackageDrawCulling();allCull.distance=-1;allCull.safe=-1;shadow.prepare(q.pool,q.emit,q.counter,allCull,0,0,0,.35f,.6f,1,12,new float[16],new float[16],new float[4],q.pop,7);
    check(read(shadow.commands(),(ParticleBuffers.INDIRECT_UINTS+4)*4).getInt(ParticleBuffers.IDX_CNT_CARRIER*4)==20000,"expanded shadow carrier lost swords");
   }
@@ -59,7 +59,7 @@ public class StarfallGpuValidation extends ModelPopulationGpuValidation {
    try{
     terrain.offer(Map.of(new StormCollisionPages.Section(0,5,0),new StormCollisionPages.Page(1,StormCollisionPages.AIR,null)));for(int i=0;i<16&&!terrain.settled();i++)terrain.pump(1048576,1000000000);check(terrain.settled(),"outer collision fixture");
     var h=headers();int hb=2*ParticleBuffers.VEC4_PER_EMITTER*16;h.putFloat(hb+7*16+4,1).putFloat(hb+18*16+4,32).putFloat(hb+18*16+12,6).putFloat(hb+19*16+4,80);put(q.emit,h);
-    var input=bytes(64);particle(input,0,2,50,0,20);input.putFloat(4,80).putFloat(12,1).putFloat(56,AllayStormWaves.memberSeed(1,0));q.build(input,1);put(q.emit,h);put(q.previous,bytes(16).putInt(0,1));
+    var input=bytes(64);particle(input,0,2,50,0,20);input.putFloat(4,80).putFloat(12,1).putFloat(56,StormMemberHash.memberSeed(1,0));q.build(input,1);put(q.emit,h);put(q.previous,bytes(16).putInt(0,1));
     gpu.outer(StormOuterPacket.batch(net.minecraft.world.level.Level.OVERWORLD.location(),1,0,List.of(new StormOuterLoop.Flight(0,123456789,152,80,0))));gpu.prepare(1);
     ui(update,"uCapacity",1);ui(update,"uKillEmit",-1);f(update,"uDt",.05f);bool(update,"uStormCollisionEnabled",true);
     for(int step=0;step<3;step++){
@@ -87,13 +87,13 @@ public class StarfallGpuValidation extends ModelPopulationGpuValidation {
      ByteBuffer data=bytes(n*64),h=headers();int hb=2*ParticleBuffers.VEC4_PER_EMITTER*16;
      h.putFloat(hb+18*16+4,16).putFloat(hb+18*16+12,6);
      for(int axis=0;axis<3;axis++)h.putFloat(hb+19*16+axis*4,center[axis]);
-     for(int i=0;i<n;i++){particle(data,i,2,center[0]+i*4,center[2],20);data.putFloat(i*64+4,center[1]+3).putFloat(i*64+12,i+1).putFloat(i*64+56,AllayStormWaves.memberSeed(1,i));}
+     for(int i=0;i<n;i++){particle(data,i,2,center[0]+i*4,center[2],20);data.putFloat(i*64+4,center[1]+3).putFloat(i*64+12,i+1).putFloat(i*64+56,StormMemberHash.memberSeed(1,i));}
      q.build(data,n);put(q.emit,h);put(q.previous,bytes(16).putInt(0,n));
      for(int members:new int[]{1,32,64})for(int event:new int[]{2,3}){
       var p=packet(members,17,event,12);float[] route=p.path().clone(),land=p.landings().clone();
       for(int i=0;i<route.length;i++)route[i]+=center[i%3];
       for(int c=0;c<p.columns();c++)for(int axis=0;axis<3;axis++)land[c*4+axis]+=center[axis];
-      var snap=new ClientboundStormWavePacket(p.waveId(),p.epoch(),p.event(),p.waveSeed(),p.targetEntityId(),p.swordTier(),p.columns(),p.perColumn(),p.startSec(),p.assembleSec(),p.lockSec(),p.diveUntilSec(),center[0],center[1]+12,center[2],p.crownRadius(),p.members(),route,land);
+      var snap=new ClientboundStormWavePacket(p.waveId(),p.epoch(),p.event(),p.waveSeed(),p.targetEntityId(),p.swordTier(),p.columns(),p.perColumn(),p.startSec(),p.assembleSec(),p.lockSec(),p.diveUntilSec(),center[0],center[1]+12,center[2],p.crownRadius(),p.members(),route,land,StarfallColumnRules.COLUMN_KIND,1,new int[0],0,0,0,0,1,0,0);
       stage(gpu,snap,update);
       for(float time:new float[]{12,-1,0,5,10.5f,15,17,61}){
        f(update,"uTimeSec",time);ByteBuffer[] result=new ByteBuffer[2];
@@ -127,7 +127,7 @@ public class StarfallGpuValidation extends ModelPopulationGpuValidation {
    int output=buffer(bytes(n*64)),grid=buffer(bytes((ParticleBuffers.GRID_TABLE+n)*4)),damage=buffer(bytes(16)),players=buffer(bytes(16)),correction=buffer(bytes(n*32)),map=buffer(bytes(n*4)),out=buffer(bytes(4+16384*24)),stamps=buffer(bytes(n*16)),feedback=compile("wavecontact.comp");
    int[] queries={GL15.glGenQueries(),GL15.glGenQueries(),GL15.glGenQueries()};
    try{
-    var input=bytes(n*64);for(int i=0;i<n;i++){particle(input,i,2,(i%256-128)*.2f,(i/256-128)*.2f,20);input.putFloat(i*64+4,80).putFloat(i*64+12,i+1).putFloat(i*64+56,AllayStormWaves.memberSeed(1,i));}q.build(input,n);put(q.previous,bytes(16).putInt(0,n));
+    var input=bytes(n*64);for(int i=0;i<n;i++){particle(input,i,2,(i%256-128)*.2f,(i/256-128)*.2f,20);input.putFloat(i*64+4,80).putFloat(i*64+12,i+1).putFloat(i*64+56,StormMemberHash.memberSeed(1,i));}q.build(input,n);put(q.previous,bytes(16).putInt(0,n));
     var h=headers();int hb=2*320;h.putFloat(hb+18*16+4,32).putFloat(hb+18*16+12,6).putFloat(hb+19*16+4,80);put(q.emit,h);ui(update,"uCapacity",n);ui(update,"uKillEmit",-1);f(update,"uDt",.05f);ui(feedback,"uLocalWaveMask",31);
     var first=List.of(new StormOuterLoop.Flight(0,1,152,80,0));gpu.outer(StormOuterPacket.batch(net.minecraft.world.level.Level.OVERWORLD.location(),1,0,first));gpu.prepare(1);gpu.commit();gpu.outer(StormOuterPacket.batch(net.minecraft.world.level.Level.OVERWORLD.location(),1,1,first));
     int generation=2;
@@ -153,7 +153,7 @@ public class StarfallGpuValidation extends ModelPopulationGpuValidation {
   var thread=(com.sun.management.ThreadMXBean)java.lang.management.ManagementFactory.getThreadMXBean();if(thread.isThreadCpuTimeSupported())thread.setThreadCpuTimeEnabled(true);if(thread.isThreadAllocatedMemorySupported())thread.setThreadAllocatedMemoryEnabled(true);long tid=Thread.currentThread().threadId();
   for(int total:new int[]{100000,2000000})for(int members:new int[]{256,1024,8192,16384}){
    try(var q=new Fixture(total,members,members);var gpu=new StarfallGpuBuffers();var shadow=new ModelShadowGpu(total,ParticleBuffers.CARRIER_CAP+members,StarfallGpuValidation::source)){
-    var data=bytes(total*64);for(int i=0;i<total;i++){particle(data,i,i<members?2:0,i<members?(i%17-8)*.18f:20,i<members?((i/17)%17-8)*.18f:20,i<members?20:100);if(i<members){data.putFloat(i*64+4,4).putFloat(i*64+12,i+1).putFloat(i*64+56,AllayStormWaves.memberSeed(1,i));}}
+    var data=bytes(total*64);for(int i=0;i<total;i++){particle(data,i,i<members?2:0,i<members?(i%17-8)*.18f:20,i<members?((i/17)%17-8)*.18f:20,i<members?20:100);if(i<members){data.putFloat(i*64+4,4).putFloat(i*64+12,i+1).putFloat(i*64+56,StormMemberHash.memberSeed(1,i));}}
     q.build(data,total);put(q.previous,bytes(16).putInt(0,total));var h=headers();h.putFloat(18*16+2*320+12,6);put(q.emit,h);
     int output=buffer(bytes(total*64)),grid=buffer(bytes((ParticleBuffers.GRID_TABLE+total)*4)),damage=buffer(bytes(16)),players=buffer(bytes(16)),correction=buffer(bytes(total*32)),map=buffer(bytes(total*4));
     int build=compile("gridbuild.comp"),update=compile("update.comp");

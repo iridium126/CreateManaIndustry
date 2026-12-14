@@ -22,7 +22,7 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
   DOME_PATH_TASKS=DOME_PATH_CONTROL+32, DOME_PATH_TASK_WORDS=1048, DOME_PATH_TASK_COUNT=256,
   NAV_EXTRA=DOME_PATH_TASKS+DOME_PATH_TASK_COUNT*DOME_PATH_TASK_WORDS, NAV_EXTRA_WORDS=16, DEPEN_MASK=NAV_EXTRA+ROSTER*NAV_EXTRA_WORDS, DEPEN_CONTROL=DEPEN_MASK+ROSTER/32, DEPEN_JOBS=DEPEN_CONTROL+16, DEPEN_JOB_COUNT=32, OUTER_ARRIVALS=DEPEN_JOBS+DEPEN_JOB_COUNT,
   DOME_JOIN_DELTA_Y=OUTER_ARRIVALS+ROSTER, GEODE_STAGE=DOME_JOIN_DELTA_Y+4*12288,
-  GEODE_STAGE_WORDS=4, STATE_WORDS=GEODE_STAGE+ROSTER*GEODE_STAGE_WORDS;
+  GEODE_STAGE_WORDS=4, ROUTE_HINTS=GEODE_STAGE+ROSTER*GEODE_STAGE_WORDS, STATE_WORDS=ROUTE_HINTS+4096;
  public static final long DOME_PATH_BYTES=8L*(STATE_WORDS-DOME_PATH_BASE)+12;
  private final java.util.BitSet[] outerDirty={new java.util.BitSet(),new java.util.BitSet()};
  private final int[] outerSerial=new int[ROSTER];
@@ -130,7 +130,7 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
   if(domeKeyUploaded==keys.length){words[2]=1;readyVersion++;}
  }
  public boolean navigationReady(){return allocatedStateWords>=STATE_WORDS&&data[0]!=0;}
- public boolean navigationWork(){return hasDome()||StormCollisionRuntime.returning()||StormGeodeClient.INSTANCE.active();}
+ public boolean navigationWork(){return hasOuter()||StormCollisionRuntime.crewReturning()||hasDome()||StormCollisionRuntime.returning()||StormGeodeClient.INSTANCE.active();}
  public boolean hasDome(){for(int slot=0;slot<4;slot++)if(words[HEADER+ROSTER+slot*WAVE_WORDS+20]==Float.floatToRawIntBits(1f)&&previousIds[slot]!=0)return true;return false;}
  public void rebuild(ClientboundStormWavePacket[] waves){
   for(int slot=0;slot<4;slot++){var p=slot<waves.length?waves[slot]:null;referencePackets[slot]=p!=null&&p.helixAttack()&&p.gatherFrames().length>0?p:null;}
@@ -308,7 +308,7 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
   }
   rejectedCandidate=false;
   domeClockValid[write]=Double.isFinite(preciseDomeClock);if(domeClockValid[write])for(int slot=0;slot<4;slot++){int base=HEADER+ROSTER+slot*WAVE_WORDS;double elapsed=preciseDomeClock-Float.intBitsToFloat(words[base+4]);if(elapsed< -52428.8)elapsed+=104857.6;else if(elapsed>52428.8)elapsed-=104857.6;domeElapsed[write][slot]=(float)elapsed;}
-  generations[write]=generation;combatEnabled[write]=hasWaves||StormCollisionRuntime.returning();enabled[write]=combatEnabled[write]||hasOuter();pending=true;
+  generations[write]=generation;combatEnabled[write]=hasWaves||StormCollisionRuntime.returning();enabled[write]=combatEnabled[write]||hasOuter()||navigationBanks[write];pending=true;
   com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT|GL43.GL_SHADER_STORAGE_BARRIER_BIT|GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
  }
  private void copyState(int start,int words){

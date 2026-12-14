@@ -539,14 +539,22 @@ public final class StormDisplayTransferGpuValidation {
                 var shaft = new StormControlJournal.Command(STORM_CONTROL_SHAFT_RETURN, 0, 1, 0, 0,
                         new StormControlJournal.Float4(1, 69, 1, 4), StormControlJournal.Float4.ZERO);
                 var destination = StormControlJournal.Command.outer(0, 2, new StormControlJournal.Float4(35, 69, 1, 0));
+                journal.append(9, grown, List.of(outside, destination, shaft));
+                row = interactionDisplay(api, worker, journal, staged, deadline, 2);
+                sample = row.getInt(STORM_DISPLAY_KEY_OFFSET) == 0 ? 0 : STORM_DISPLAY_RECORD_BYTES;
+                check(row.getFloat(sample) > 7 && row.getFloat(sample+32) > 0,
+                        "An outside release steered back towards the shaft");
+                var inside = new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION, 0, 1, 1, 0,
+                        new StormControlJournal.Float4(2, 65, 1, 0), StormControlJournal.Float4.ZERO);
+                destination = StormControlJournal.Command.outer(0, 3, new StormControlJournal.Float4(35, 69, 1, 0));
                 float climbX = Float.NaN;
                 float lastVx = 0, lastVy = 0, lastVz = 0;
                 boolean exited = false;
                 boolean resumed = false;
                 int turnSteps = 0;
-                // Allow for the 6 blocks/s flight, including radial entry and the turn after exit.
-                for (int tick = 9; tick < 100; tick++) {
-                    journal.append(tick, grown, tick == 9 ? List.of(outside, destination, shaft) : List.of());
+                // Allow for the 6 blocks/s flight, including the turn after exit.
+                for (int tick = 10; tick < 100; tick++) {
+                    journal.append(tick, grown, tick == 10 ? List.of(inside, destination, shaft) : List.of());
                     row = interactionDisplay(api, worker, journal, staged, deadline, 2);
                     sample = row.getInt(STORM_DISPLAY_KEY_OFFSET) == 0 ? 0 : STORM_DISPLAY_RECORD_BYTES;
                     float x = row.getFloat(sample), y = row.getFloat(sample + 4), z = row.getFloat(sample + 8);
@@ -567,12 +575,12 @@ public final class StormDisplayTransferGpuValidation {
                     if (y < 65.01f) continue;
                     if (Float.isNaN(climbX)) {
                         climbX = x;
-                        check(x <= 4.51f && Math.abs(z - 1) < .1f, "Returning member ascended before radial reentry");
+                        check(Math.abs(x-2)<.1f && Math.abs(z - 1) < .1f, "Inside release failed to ascend locally");
                     }
                     check(Math.hypot(x - 1, z - 1) <= 4, "Returning member steered outside the shaft while ascending at tick "
                             + tick + " position " + x + ", " + y + ", " + z + " velocity " + vx + ", " + vy + ", " + vz);
                     if (y >= 69) {
-                        check(Math.hypot(x - climbX, z - 1) > .1, "Returning member kept the reentry XZ instead of steering to a mouth waypoint");
+                        check(Math.hypot(x - climbX, z - 1) < .6, "Unexpected cross-shaft flight");
                         check(vy > 2, "Returning member braked to a hover at the shaft mouth");
                         exited = true;
                         lastVx = vx; lastVy = vy; lastVz = vz;
@@ -584,9 +592,13 @@ public final class StormDisplayTransferGpuValidation {
                 System.out.println((api.dxr() ? "DXR" : "OptiX") + " shaft return respected ordinary speed and turned smoothly");
                 System.out.println((api.dxr() ? "DXR" : "OptiX") + " accepted controls ahead of the population snapshot");
                 System.out.println((api.dxr() ? "DXR" : "OptiX") + " committed motion, scaled partition collision and member restoration passed");
+            } catch (Throwable failure) {
+                failure.printStackTrace();
+                throw failure;
             } finally {
+                long retirement = System.nanoTime() + 10_000_000_000L;
                 while (!api.closeStormControl(worker)) {
-                    check(System.nanoTime() < deadline, "Interaction worker retirement");
+                    check(System.nanoTime() < retirement, "Interaction worker retirement");
                     Thread.sleep(1);
                 }
             }
@@ -652,19 +664,18 @@ public final class StormDisplayTransferGpuValidation {
         check(api.submitStormTick(worker, input, tick.encode(input), 0, false), "Interaction motion submitted");
         journal.sent(tick);
         while (api.pollStormTick(worker, tick.sequence()) == 1) {
-            check(System.nanoTime() < deadline, "Interaction tick timeout");
+            check(System.nanoTime() < deadline, "Interaction tick timeout at " + tick.sequence());
             Thread.sleep(1);
         }
         boolean completed = api.consumeStormTick(worker, tick.sequence()) == 2;
         journal.receive(tick.sequence(), completed);
         if (!completed) {
             String reason = api.stormControlDiagnostics(worker);
-            api.recycleStormDisplay(worker, 0, tick.sequence(), 0);
-            throw new AssertionError(reason);
+            throw new AssertionError("Interaction tick " + tick.sequence() + " failed " + reason);
         }
         long[] meta = new long[2];
         while (api.stagedStormDisplayTime(worker, 0, tick.sequence(), meta) < 0) {
-            check(System.nanoTime() < deadline, "Interaction motion display timeout");
+            check(System.nanoTime() < deadline, "Interaction motion display timeout at " + tick.sequence());
             Thread.sleep(1);
         }
         check(meta[0] == expected, "Unexpected living member count " + meta[0]);
