@@ -4,7 +4,7 @@ def release = new File(nativeRoot, 'prebuilt/windows-x86_64')
 def resourceContract = file('src/main/gpu/particle-resources.json')
 def generated = layout.buildDirectory.dir('generated/particleNativeResources')
 def modules = [
-    optix: [dll: 'CmiParticleOptix.dll', header: 'Version.h', macro: 'CMI_OPTIX_VERSION'],
+    optix: [dll: 'CmiParticleOptix.dll', header: 'ParticleOptixVersion.h', macro: 'CMI_OPTIX_VERSION'],
     dxr: [dll: 'CmiParticleDxr.dll', header: 'StormDxrVersion.h', macro: 'CMI_DXR_VERSION']
 ]
 

@@ -43,6 +43,8 @@ allprojects {
                 dependsOn 'compileParticleGpu'
                 classpath=files(layout.buildDirectory.dir('particle-gpu'))+sourceSets.main.runtimeClasspath+configurations.compileClasspath+kotlin
                 mainClass=entry
+                if(entry=='StormProbeTraceGpuValidation' && project.hasProperty('benchmarkOutput'))
+                    systemProperty 'cmi.benchmark.output',file(project.property('benchmarkOutput')).absolutePath
                 if(entry=='ModelMaterialGpuValidation'){
                     if(project.hasProperty('modelNativeShadowRaster')) args '--shadow-raster'
                     if(project.hasProperty('modelInheritedShadowRaster')) systemProperty 'cmi.shadow.inheritRaster',true

@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 NATIVE = ROOT / "src/main/native"
 MODULES = {
-    "optix": ("CmiParticleOptix.dll", "Version.h", "CMI_OPTIX_VERSION"),
+    "optix": ("CmiParticleOptix.dll", "ParticleOptixVersion.h", "CMI_OPTIX_VERSION"),
     "dxr": ("CmiParticleDxr.dll", "StormDxrVersion.h", "CMI_DXR_VERSION"),
 }
 

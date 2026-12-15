@@ -154,6 +154,7 @@ public final class StormGeodeGpuValidation {
                     }
                     vec3 feet=scenario==4u?vec3(64,0,64):vec3(0,0,-2);
                     if(scenario==0u||scenario==6u)feet=vec3(0);
+                    if(scenario==14u)feet=vec3(0,2,0);
                     CmiMovingResult hit=cmiMovingQuery(feet+cmiMovingFeet(),feet+cmiMovingFeet(),cmiMovingExtent(),0.,1.,false);
                     bool valid=false;
                     if(scenario==0u){
@@ -161,7 +162,7 @@ public final class StormGeodeGpuValidation {
                         uint flags=cmiStormSweepBody(feet,vel,.05);
                         valid=hit.hit&&hit.time>.2&&hit.time<.6&&(flags&CMI_STORM_SWEEP_BLOCKED)!=0u&&feet.x>4.;
                     }
-                    if(scenario==1u)valid=hit.hit&&hit.time>.1&&hit.time<.9&&!cmiMovingBody(feet).hit;
+                    if(scenario==1u||scenario==14u)valid=hit.hit&&hit.time>.1&&hit.time<.9&&!cmiMovingBody(feet).hit;
                     if(scenario==2u)valid=cmiMovingBody(vec3(2.5,0,0)).hit&&!cmiMovingBody(vec3(1.81,0,0)).hit;
                     if(scenario==3u)valid=hit.unknown&&!hit.hit;
                     if(scenario==4u||scenario==5u)valid=!hit.hit&&!hit.unknown;
@@ -211,9 +212,11 @@ public final class StormGeodeGpuValidation {
             }
             collision.bind(p);
             GL41.glProgramUniform1i(p,GL20.glGetUniformLocation(p,"uStormMovingAdvance"),1);
-            for(int scenario=0;scenario<6;scenario++){
+            for(int scenario:new int[]{0,1,2,3,4,5,14}){
                 int[] pose=scenario==0?StormMovingTerrainFixture.scene(STORM_MOVING_POSE_WORDS,-4,0,0,4,0,1)
                         :StormMovingTerrainFixture.scene(STORM_MOVING_POSE_WORDS,0,0,0,0,scenario==1||scenario>=4?(float)Math.PI:0,2);
+                // Roll the same box about Z to exercise the general 15-axis sweep.
+                if(scenario==14){pose[26]=pose[25];pose[25]=0;}
                 int[] geometry=scenario==0?StormMovingTerrainFixture.box(-.5f,-2,-2,.5f,2,2,0)
                         :scenario==3?StormMovingTerrainFixture.box(-1,-1,-3,1,1,-1,1)
                         :StormMovingTerrainFixture.box(2,-1,-.4f,3,1,.4f,0);

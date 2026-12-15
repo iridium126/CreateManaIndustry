@@ -78,10 +78,30 @@ CMI_MOVING_FN bool cmiMovingSlab(vec3 a,vec3 motion,vec3 halfBox,bool overlap,
 CMI_MOVING_FN float cmiMovingAxisRadius(vec3 axis,vec3 extent,vec3 halfBox,vec3 x,vec3 y,vec3 z){
     return dot(cmiMovingAbs(axis),extent)+abs(dot(axis,x))*halfBox.x+abs(dot(axis,y))*halfBox.y+abs(dot(axis,z))*halfBox.z;
 }
+// Upright boxes share Y. Cross products repeat X, Z and their rotated
+// counterparts, leaving just five distinct separating axes.
+CMI_MOVING_FN float cmiMovingYawGap(vec3 delta,vec3 extent,vec3 halfBox,vec3 x,vec3 z,
+        CMI_MOVING_OUT(vec3) normal){
+    float c=abs(x.x),s=abs(x.z);
+    float gap=abs(delta.x)-(extent.x+c*halfBox.x+s*halfBox.z);
+    normal=vec3(delta.x<0.f?-1.f:1.f,0.f,0.f);
+    float d=abs(delta.y)-(extent.y+halfBox.y);
+    if(d>gap){gap=d;normal=vec3(0.f,delta.y<0.f?-1.f:1.f,0.f);}
+    d=abs(delta.z)-(extent.z+s*halfBox.x+c*halfBox.z);
+    if(d>gap){gap=d;normal=vec3(0.f,0.f,delta.z<0.f?-1.f:1.f);}
+    float side=dot(delta,x);
+    d=abs(side)-(halfBox.x+c*extent.x+s*extent.z);
+    if(d>gap){gap=d;normal=x*(side<0.f?-1.f:1.f);}
+    side=dot(delta,z);
+    d=abs(side)-(halfBox.z+s*extent.x+c*extent.z);
+    if(d>gap){gap=d;normal=z*(side<0.f?-1.f:1.f);}
+    return gap;
+}
 CMI_MOVING_FN float cmiMovingGap(vec3 position,vec3 extent,vec3 local,vec3 halfBox,vec3 origin,CMI_MOVING_Q q,
         bool overlap,CMI_MOVING_OUT(vec3) normal){
     vec3 x=cmiMovingRotate(cmiMovingAxis(0),q),y=cmiMovingRotate(cmiMovingAxis(1),q),z=cmiMovingRotate(cmiMovingAxis(2),q);
     vec3 delta=position-origin-cmiMovingRotate(local,q);
+    if(q.x==0.f&&q.z==0.f)return cmiMovingYawGap(delta,extent,halfBox,x,z,normal);
     float gap=-1e20f;normal=vec3(0.f,1.f,0.f);
     for(int i=0;i<15;i++){
         int j=(i-6)/3,k=(i-6)%3;
@@ -104,7 +124,9 @@ CMI_MOVING_FN bool cmiMovingLinear(vec3 start,vec3 end,vec3 extent,vec3 local,ve
     vec3 delta=start-previous-cmiMovingRotate(local,q),motion=(end-start)-(current-previous);
     float exit=1.f,gap=-1e20f;enter=0.f;normal=vec3(0.f,1.f,0.f);
     vec3 insideNormal=normal;
-    for(int i=0;i<15;i++){
+    int axes=q.x==0.f&&q.z==0.f?6:15;
+    for(int i=0;i<axes;i++){
+        if(axes==6&&i==4)continue;
         int j=(i-6)/3,k=(i-6)%3;
         vec3 axis=i<3?cmiMovingAxis(i):i<6?(i==3?x:i==4?y:z):cross(cmiMovingAxis(j),k==0?x:k==1?y:z);
         float norm=length(axis);if(norm<.00001f)continue;
@@ -142,7 +164,7 @@ CMI_MOVING_FN CmiMovingPoint cmiMovingPoint(CMI_MOVING_PARAMETER vec3 start,vec3
     uint worldEnd=CMI_MOVING_WORD(0u),bodies=CMI_MOVING_WORD(1u),visits=0u;
     for(uint node=0u;node<worldEnd;){
         uint at=4u+node;
-        if(!cmiMovingOverlap(lo,hi,cmiMovingRead(CMI_MOVING_ARGUMENT at),cmiMovingRead(CMI_MOVING_ARGUMENT (at+4u)))){
+        if(at!=4u&&!cmiMovingOverlap(lo,hi,cmiMovingRead(CMI_MOVING_ARGUMENT at),cmiMovingRead(CMI_MOVING_ARGUMENT (at+4u)))){
             node=CMI_MOVING_WORD(at+3u);continue;
         }
         node+=8u;
@@ -181,7 +203,7 @@ CMI_MOVING_FN uint cmiMovingStamp(CMI_MOVING_PARAMETER vec3 lo,vec3 hi){
     uint end=CMI_MOVING_WORD(0u),body=CMI_MOVING_WORD(1u),hash=0u;
     for(uint node=0u;node<end;){
         uint at=4u+node,value=CMI_MOVING_WORD(at+7u);
-        if(!cmiMovingOverlap(lo,hi,cmiMovingRead(CMI_MOVING_ARGUMENT at),cmiMovingRead(CMI_MOVING_ARGUMENT at+4u))){node=CMI_MOVING_WORD(at+3u);continue;}
+        if(at!=4u&&!cmiMovingOverlap(lo,hi,cmiMovingRead(CMI_MOVING_ARGUMENT at),cmiMovingRead(CMI_MOVING_ARGUMENT at+4u))){node=CMI_MOVING_WORD(at+3u);continue;}
         node+=8u;
         if(value!=0xffffffffu)hash^=CMI_MOVING_WORD(body+value*20u+17u)*0x9e3779b9u;
     }
@@ -198,7 +220,7 @@ CMI_MOVING_NARROW CmiMovingResult cmiMovingNarrow(CMI_MOVING_PARAMETER vec3 star
     uint worldEnd=CMI_MOVING_WORD(0u),bodies=CMI_MOVING_WORD(1u),visits=0u;
     for(uint node=0u;node<worldEnd;){
         uint at=4u+node,value=CMI_MOVING_WORD(at+7u);
-        if(!cmiMovingOverlap(lo,hi,cmiMovingRead(CMI_MOVING_ARGUMENT at),cmiMovingRead(CMI_MOVING_ARGUMENT at+4u))){node=CMI_MOVING_WORD(at+3u);continue;}
+        if(at!=4u&&!cmiMovingOverlap(lo,hi,cmiMovingRead(CMI_MOVING_ARGUMENT at),cmiMovingRead(CMI_MOVING_ARGUMENT at+4u))){node=CMI_MOVING_WORD(at+3u);continue;}
         node+=8u;
         if(value==0xffffffffu)continue;
         uint body=bodies+value*20u,root=CMI_MOVING_WORD(body+3u),count=CMI_MOVING_WORD(body+7u);
@@ -226,6 +248,8 @@ CMI_MOVING_NARROW CmiMovingResult cmiMovingNarrow(CMI_MOVING_PARAMETER vec3 star
                     +cmiMovingAbs(cmiMovingInverse(vec3(0.f,0.f,extent.z),qa));
         }
         localExtent=localExtent+vec3(.001f+turn*max(length(a),length(b))*.5f);
+        // Neither yaw nor linear translation bends the relative vertical path.
+        if(qa.x==0.f&&qa.z==0.f&&qb.x==0.f&&qb.z==0.f)localExtent.y=extent.y+.001f;
         vec3 localLo=cmiMovingMin(a,b)-localExtent,localHi=cmiMovingMax(a,b)+localExtent;
         for(uint part=0u;part<count;){
             if(++visits>8192u){

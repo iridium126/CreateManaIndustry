@@ -22,7 +22,7 @@ set(CMI_OPTIX_OPTIXIR "${CMAKE_CURRENT_BINARY_DIR}/spatial.optixir")
 set(CMI_OPTIX_STORM_STEP "${CMAKE_CURRENT_BINARY_DIR}/storm_step.fatbin")
 configure_file(ParticleOptix.rc.in "${CMAKE_CURRENT_BINARY_DIR}/ParticleOptix.rc" @ONLY)
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/ParticleOptix.rc" PROPERTIES
- OBJECT_DEPENDS "${CMI_OPTIX_FATBIN};${CMI_OPTIX_OPTIXIR};${CMI_OPTIX_STORM_STEP};${CMAKE_CURRENT_SOURCE_DIR}/Version.h")
+ OBJECT_DEPENDS "${CMI_OPTIX_FATBIN};${CMI_OPTIX_OPTIXIR};${CMI_OPTIX_STORM_STEP};${CMAKE_CURRENT_SOURCE_DIR}/ParticleOptixVersion.h")
 add_library(CmiParticleOptix SHARED OptixSpatial.cpp CudaOpenGlInterop.cpp StormControl.cpp "${CMAKE_CURRENT_BINARY_DIR}/ParticleOptix.rc")
 set_property(SOURCE OptixSpatial.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/TerrainAcceleration.h")
 set_property(TARGET CmiParticleOptix PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

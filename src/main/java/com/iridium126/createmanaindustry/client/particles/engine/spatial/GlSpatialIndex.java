@@ -10,6 +10,10 @@ import com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands;
 
 /** Portable Morton LBVH. The same descriptor and probe directions are used by OptiX. */
 public final class GlSpatialIndex implements AutoCloseable {
+    // Keep the sorted leaf permutation for at most three consecutive motion updates.
+    private static final int REBUILD_INTERVAL=4;
+    private int topologyAge,lastMembers,lastTerrain;
+    private long lastEpoch,lastScene,lastTick;
     private int program;
     private final int capacity,terrainCapacity,n,groups;
     private final int[] keys=new int[2];
@@ -31,6 +35,7 @@ public final class GlSpatialIndex implements AutoCloseable {
     public void query(int input,int output,long nonce,long epoch,long sourceTick,long scene,int probes,int kind,float x,float y,float z){
         query(input,output,nonce,epoch,sourceTick,scene,probes,kind,x,y,z,capacity,terrainCapacity,false);
     }
+    public void invalidateTopology(){topologyAge=0;}
     public void queryRange(int input,int output,long nonce,long epoch,long sourceTick,long scene,int probes,int kind,float x,float y,float z,int members,int terrain){
         if(members<0||members>capacity||terrain<0||terrain>terrainCapacity)throw new IllegalArgumentException("Spatial range exceeds capacity");
         query(input,output,nonce,epoch,sourceTick,scene,probes,kind,x,y,z,members,terrain,true);
@@ -42,11 +47,31 @@ public final class GlSpatialIndex implements AutoCloseable {
         com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1i(program,GpuUniforms.loc(program,"ranged"),ranged?1:0);ui("memberCount",members);ui("terrainCount",terrain);
         ui("capacity",capacity);ui("terrainCapacity",terrainCapacity);ui("probes",probes);ui("kind",kind);ui("nodeBudget",256);
         pair("nonce",nonce);pair("epoch",epoch);pair("sourceTick",sourceTick);pair("scene",scene);com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform3f(program,GpuUniforms.loc(program,"anchor"),x,y,z);
-        phase(0,(2*active+254)/256);phase(1,activeGroups);
-        int a=0,b=1;for(int pass=0;pass<4;pass++){
-            bind(2,keys[a]);bind(3,keys[b]);ui("shift",pass*8);phase(2,activeGroups);phase(3,1);phase(4,activeGroups);int old=a;a=b;b=old;
+        boolean motion=ranged&&kind==0&&members>0;
+        boolean refit=motion&&topologyAge>0&&topologyAge<REBUILD_INTERVAL
+                &&members==lastMembers&&terrain==lastTerrain&&epoch==lastEpoch
+                &&scene==lastScene&&sourceTick==lastTick+1;
+        int age=refit?topologyAge+1:1;
+        invalidateTopology();
+        if(refit){
+            phase(10,1); // Publish and validate the header before any row reports an error.
+            phase(9,activeGroups);
+        }else{
+            phase(0,(2*active+254)/256);
+            phase(1,activeGroups);
+            for(int pass=0;pass<4;pass++){
+                bind(2,keys[pass&1]);bind(3,keys[(pass&1)^1]);
+                ui("shift",pass*8);
+                phase(2,activeGroups);phase(3,1);phase(4,activeGroups);
+            }
+            bind(2,keys[0]);
+            phase(5,activeGroups);
         }
-        bind(2,keys[a]);phase(5,activeGroups);phase(6,activeGroups);phase(7,(members+255)/256);phase(8,1);
+        phase(6,activeGroups);phase(7,(members+255)/256);phase(8,1);
+        if(motion){
+            lastMembers=members;lastTerrain=terrain;lastEpoch=epoch;lastScene=scene;lastTick=sourceTick;
+            topologyAge=age;
+        }
     }
     @Override public void close(){for(int b:keys)GpuBufferNames.delete(b);for(int b:new int[]{nodes,histogram,offsets})GpuBufferNames.delete(b);GpuPrograms.delete(program);}
 }

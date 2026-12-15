@@ -4,7 +4,8 @@
 #include "Spatial.h"
 #include "StormStep.h"
 #include "StormSpatial.h"
-#include "Version.h"
+#include "../particle_common/StormTopology.h"
+#include "ParticleOptixVersion.h"
 #include <optix_function_table_definition.h>
 #include <optix_stubs.h>
 #include <optix_stack_size.h>
@@ -31,10 +32,10 @@ struct Engine {
     CUcontext context{};CUstream stream{};OptixDeviceContext optix{};CUmodule grid{};CUfunction validate{},prepare{},seal{};
     OptixModule module{};OptixProgramGroup groups[3]{};OptixPipeline pipeline{};OptixShaderBindingTable sbt{};
     CUdeviceptr vertices{},indices{},unitGas{},instances{},gas{},scratch{},params{},records{},temporary{},stormHints{},stormTerrainHints{};size_t owned{},gasBytes{},scratchBytes{};
-    OptixTraversableHandle unitHandle{},handle{};unsigned capacity{},terrainCapacity{},probes{};bool built{},referenceRefit{},borrowedStream{};unsigned builtInstances{};SpatialParams* host{};unsigned* receipts{};
+    OptixTraversableHandle unitHandle{},handle{};unsigned capacity{},terrainCapacity{},probes{};bool built{},allowUpdate{},borrowedStream{};unsigned builtInstances{};SpatialParams* host{};unsigned* receipts{};
     void alloc(CUdeviceptr& p,size_t bytes){bytes=std::max<size_t>(bytes,16);reserveBytes(bytes);try{checked(cuMemAlloc(&p,bytes));}catch(...){particleOptixOwnedBytes-=bytes;throw;}owned+=bytes;}
     Engine(unsigned cap,unsigned terrain,unsigned rays,bool reference,CUstream shared=nullptr,CUcontext owner=nullptr):
-        capacity(cap),terrainCapacity(terrain),probes(rays),referenceRefit(reference),borrowedStream(shared!=nullptr){
+        capacity(cap),terrainCapacity(terrain),probes(rays),allowUpdate(reference),borrowedStream(shared!=nullptr){
         try{context=owner?owner:acquireContext();checked(cuCtxSetCurrent(context));if(shared)stream=shared;else checked(cuStreamCreate(&stream,CU_STREAM_NON_BLOCKING));checkOptix(optixInit());OptixDeviceContextOptions opts{};checkOptix(optixDeviceContextCreate(context,&opts,&optix));
         if(!shared){
             auto fatbin=embeddedDevice(101);checked(cuModuleLoadData(&grid,fatbin.data()));checked(cuModuleGetFunction(&validate,grid,"validateSpatial"));checked(cuModuleGetFunction(&prepare,grid,"prepareSpatial"));checked(cuModuleGetFunction(&seal,grid,"sealSpatial"));
@@ -45,7 +46,7 @@ struct Engine {
         unsigned flags=OPTIX_GEOMETRY_FLAG_DISABLE_ANYHIT;OptixBuildInput input{};input.type=OPTIX_BUILD_INPUT_TYPE_TRIANGLES;input.triangleArray.vertexBuffers=&vertices;input.triangleArray.numVertices=8;input.triangleArray.vertexFormat=OPTIX_VERTEX_FORMAT_FLOAT3;input.triangleArray.vertexStrideInBytes=12;input.triangleArray.indexBuffer=indices;input.triangleArray.numIndexTriplets=12;input.triangleArray.indexFormat=OPTIX_INDICES_FORMAT_UNSIGNED_INT3;input.triangleArray.indexStrideInBytes=12;input.triangleArray.flags=&flags;input.triangleArray.numSbtRecords=1;
         OptixAccelBuildOptions options{};options.buildFlags=OPTIX_BUILD_FLAG_PREFER_FAST_TRACE;options.operation=OPTIX_BUILD_OPERATION_BUILD;OptixAccelBufferSizes size{};checkOptix(optixAccelComputeMemoryUsage(optix,&options,&input,1,&size));alloc(unitGas,size.outputSizeInBytes);alloc(temporary,size.tempSizeInBytes);
         checkOptix(optixAccelBuild(optix,stream,&options,&input,1,temporary,size.tempSizeInBytes,unitGas,size.outputSizeInBytes,&unitHandle,nullptr,0));checked(cuStreamSynchronize(stream));cuMemFree(temporary);temporary=0;owned-=std::max<size_t>(16,size.tempSizeInBytes);particleOptixOwnedBytes-=std::max<size_t>(16,size.tempSizeInBytes);
-        alloc(instances,(cap+2*terrain)*sizeof(OptixInstance));input={};input.type=OPTIX_BUILD_INPUT_TYPE_INSTANCES;input.instanceArray.instances=instances;input.instanceArray.numInstances=cap+2*terrain;options.buildFlags=OPTIX_BUILD_FLAG_PREFER_FAST_TRACE|(referenceRefit?OPTIX_BUILD_FLAG_ALLOW_UPDATE:0);checkOptix(optixAccelComputeMemoryUsage(optix,&options,&input,1,&size));gasBytes=size.outputSizeInBytes;scratchBytes=std::max(size.tempSizeInBytes,size.tempUpdateSizeInBytes);alloc(gas,gasBytes);alloc(scratch,scratchBytes);alloc(params,sizeof(SpatialParams));checked(cuMemHostAlloc((void**)&host,sizeof(SpatialParams)*3,0));checked(cuMemHostAlloc((void**)&receipts,sizeof(unsigned)*3,0));
+        alloc(instances,(cap+2*terrain)*sizeof(OptixInstance));input={};input.type=OPTIX_BUILD_INPUT_TYPE_INSTANCES;input.instanceArray.instances=instances;input.instanceArray.numInstances=cap+2*terrain;options.buildFlags=OPTIX_BUILD_FLAG_PREFER_FAST_TRACE|(allowUpdate?OPTIX_BUILD_FLAG_ALLOW_UPDATE:0);checkOptix(optixAccelComputeMemoryUsage(optix,&options,&input,1,&size));gasBytes=size.outputSizeInBytes;scratchBytes=std::max(size.tempSizeInBytes,size.tempUpdateSizeInBytes);alloc(gas,gasBytes);alloc(scratch,scratchBytes);alloc(params,sizeof(SpatialParams));checked(cuMemHostAlloc((void**)&host,sizeof(SpatialParams)*3,0));checked(cuMemHostAlloc((void**)&receipts,sizeof(unsigned)*3,0));
         auto ptx=embeddedDevice(102);OptixModuleCompileOptions mc{};mc.optLevel=OPTIX_COMPILE_OPTIMIZATION_DEFAULT;OptixPipelineCompileOptions pc{};pc.traversableGraphFlags=OPTIX_TRAVERSABLE_GRAPH_FLAG_ALLOW_SINGLE_LEVEL_INSTANCING;pc.numPayloadValues=5;pc.numAttributeValues=2;pc.pipelineLaunchParamsVariableName="params";pc.usesPrimitiveTypeFlags=OPTIX_PRIMITIVE_TYPE_FLAGS_TRIANGLE;char log[8192];size_t length=sizeof(log);
         auto status=optixModuleCreate(optix,&mc,&pc,ptx.data(),ptx.size(),log,&length,&module);if(status!=OPTIX_SUCCESS)throw std::runtime_error(log);
         OptixProgramGroupOptions po{};for(unsigned i=0;i<3;i++){OptixProgramGroupDesc d{};if(i==0){d.kind=OPTIX_PROGRAM_GROUP_KIND_RAYGEN;d.raygen.module=module;d.raygen.entryFunctionName="__raygen__spatial";}else if(i==1){d.kind=OPTIX_PROGRAM_GROUP_KIND_MISS;d.miss.module=module;d.miss.entryFunctionName="__miss__spatial";}else{d.kind=OPTIX_PROGRAM_GROUP_KIND_HITGROUP;d.hitgroup.moduleCH=module;d.hitgroup.entryFunctionNameCH="__closesthit__spatial";}length=sizeof(log);status=optixProgramGroupCreate(optix,&d,1,&po,log,&length,&groups[i]);if(status!=OPTIX_SUCCESS)throw std::runtime_error(log);}
@@ -53,8 +54,8 @@ struct Engine {
         struct alignas(OPTIX_SBT_RECORD_ALIGNMENT) Record {char h[OPTIX_SBT_RECORD_HEADER_SIZE];};Record rs[3]{};for(unsigned i=0;i<3;i++)checkOptix(optixSbtRecordPackHeader(groups[i],&rs[i]));alloc(records,sizeof(rs));checked(cuMemcpyHtoD(records,rs,sizeof(rs)));sbt.raygenRecord=records;sbt.missRecordBase=records+sizeof(Record);sbt.missRecordStrideInBytes=sizeof(Record);sbt.missRecordCount=1;sbt.hitgroupRecordBase=records+2*sizeof(Record);sbt.hitgroupRecordStrideInBytes=sizeof(Record);sbt.hitgroupRecordCount=1;
         }catch(...){release();throw;}
     }
-    void buildIas(SpatialParams& p,unsigned count){
-        OptixBuildInput input{};input.type=OPTIX_BUILD_INPUT_TYPE_INSTANCES;input.instanceArray.instances=instances;input.instanceArray.numInstances=std::max(1u,count);OptixAccelBuildOptions options{};options.buildFlags=OPTIX_BUILD_FLAG_PREFER_FAST_TRACE|(referenceRefit?OPTIX_BUILD_FLAG_ALLOW_UPDATE:0);options.operation=referenceRefit&&built&&builtInstances==input.instanceArray.numInstances?OPTIX_BUILD_OPERATION_UPDATE:OPTIX_BUILD_OPERATION_BUILD;
+    void buildIas(SpatialParams& p,unsigned count,bool reuse=true){
+        OptixBuildInput input{};input.type=OPTIX_BUILD_INPUT_TYPE_INSTANCES;input.instanceArray.instances=instances;input.instanceArray.numInstances=std::max(1u,count);OptixAccelBuildOptions options{};options.buildFlags=OPTIX_BUILD_FLAG_PREFER_FAST_TRACE|(allowUpdate?OPTIX_BUILD_FLAG_ALLOW_UPDATE:0);options.operation=reuse&&allowUpdate&&built&&builtInstances==input.instanceArray.numInstances?OPTIX_BUILD_OPERATION_UPDATE:OPTIX_BUILD_OPERATION_BUILD;
         checkOptix(optixAccelBuild(optix,stream,&options,&input,1,scratch,scratchBytes,gas,gasBytes,&handle,nullptr,0));
         built=true;builtInstances=input.instanceArray.numInstances;p.traversable=handle;
     }
@@ -73,7 +74,7 @@ struct Engine {
         auto& p=host[slot];p={};p.input=(unsigned*)ticket.input;p.output=(unsigned*)ticket.output;p.instances=(OptixInstance*)instances;p.unit=unitHandle;p.capacity=capacity;p.nonce=nonce;p.epoch=epoch;p.generation=generation;p.horizon=.1f;p.scene=scene;p.terrainCapacity=terrainCapacity;p.probes=probes;p.kind=kind;p.members=members;p.terrainCount=terrain;
         CUDA_EXTERNAL_SEMAPHORE_WAIT_PARAMS wait{};wait.params.fence.value=ticket.value;if(marks)checked(cuEventRecord(marks[0],stream));checked(cuWaitExternalSemaphoresAsync(&ticket.inputReady,&wait,1,stream));if(marks)checked(cuEventRecord(marks[1],stream));
         unsigned terrainInstances=terrain,dynamicInstances=kind==0?members:0;
-        bool staticRender=kind!=0&&snapshot&&!referenceRefit;
+        bool staticRender=kind!=0&&snapshot&&!allowUpdate;
         bool reuseStatic=staticRender&&staticIas&&staticScene==scene&&staticRevision==snapshot->revision;
         if(snapshot){
             if(snapshot->scene!=scene||snapshot->rows.size()!=terrain)throw std::runtime_error("Terrain snapshot ownership mismatch");
@@ -154,8 +155,11 @@ struct Session {
 }
 struct StormSpatial {
     Engine pipeline;
+    StormTopology topology;
+    uint64_t terrainScene{},terrainRevision{};
+    bool hasTerrain{};
     StormSpatial(unsigned capacity,unsigned probes,CUcontext context,CUstream stream):
-        pipeline(capacity,CMI_RESOURCE_STORM_SPATIAL_TERRAIN_LIMIT,probes,false,stream,context){}
+        pipeline(capacity,CMI_RESOURCE_STORM_SPATIAL_TERRAIN_LIMIT,probes,true,stream,context){}
 };
 StormSpatial* createStormSpatial(unsigned capacity,unsigned probes,CUcontext context,CUstream stream){
     return new StormSpatial(capacity,probes,context,stream);
@@ -182,7 +186,15 @@ CUdeviceptr queryStormSpatial(StormSpatial& spatial,unsigned slot,CUfunction pre
     void* args[]={&p};
     checked(cuLaunchKernel(prepare,(p.members+255)/256,1,1,256,1,1,0,engine.stream,args,nullptr));
     if(timing)checked(cuEventRecord(timing[0],engine.stream));
-    engine.buildIas(p,p.members+staticInstances);
+    if(spatial.hasTerrain!=(terrain!=nullptr) || (terrain &&
+            (spatial.terrainScene!=terrain->scene || spatial.terrainRevision!=terrain->revision))){
+        spatial.topology={};
+        spatial.hasTerrain=terrain!=nullptr;
+        spatial.terrainScene=terrain?terrain->scene:0;
+        spatial.terrainRevision=terrain?terrain->revision:0;
+    }
+    bool reuse=spatial.topology.advance(tick.identity,tick.tick,p.members);
+    engine.buildIas(p,p.members+staticInstances,reuse);
     if(timing)checked(cuEventRecord(timing[1],engine.stream));
     engine.trace(p);
     if(timing)checked(cuEventRecord(timing[2],engine.stream));

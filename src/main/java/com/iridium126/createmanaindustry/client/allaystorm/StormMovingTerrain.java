@@ -31,6 +31,37 @@ public final class StormMovingTerrain {
 
     record Body(AABB swept, Pose previous, Pose current, float angle, int stamp, int start, int words) {}
 
+    static AABB sweptBounds(AABB local, Pose last, Pose current, float angle) {
+        double radius = Math.sqrt(square(Math.max(Math.abs(local.minX), Math.abs(local.maxX)))
+                + square(Math.max(Math.abs(local.minY), Math.abs(local.maxY)))
+                + square(Math.max(Math.abs(local.minZ), Math.abs(local.maxZ))));
+        // Linear translation cancels in the endpoint chord. For a rotating point
+        // the interpolation error is bounded by max |p''(t)| / 8 on [0,1].
+        // Include a little slack for the shader's normalized small-angle lerp.
+        double padding = radius * angle * angle * .126 + .004;
+        var q = last.rotation();
+        var end = current.rotation();
+        boolean yaw = q.x() == 0 && q.z() == 0 && end.x() == 0 && end.z() == 0;
+        return worldBounds(local, last).minmax(worldBounds(local, current))
+                .inflate(padding, yaw ? .004 : padding, padding);
+    }
+
+    private static double square(double value) { return value * value; }
+
+    // Transform the centre once and project the three half-axes onto world XYZ.
+    private static AABB worldBounds(AABB b, Pose p) {
+        var r = new org.joml.Matrix3d().rotation(new org.joml.Quaterniond(p.rotation()).normalize());
+        double x = (b.minX + b.maxX) * .5, y = (b.minY + b.maxY) * .5, z = (b.minZ + b.maxZ) * .5;
+        double hx = b.getXsize() * .5, hy = b.getYsize() * .5, hz = b.getZsize() * .5;
+        double cx = p.x + r.m00*x + r.m10*y + r.m20*z;
+        double cy = p.y + r.m01*x + r.m11*y + r.m21*z;
+        double cz = p.z + r.m02*x + r.m12*y + r.m22*z;
+        double dx = Math.abs(r.m00)*hx + Math.abs(r.m10)*hy + Math.abs(r.m20)*hz;
+        double dy = Math.abs(r.m01)*hx + Math.abs(r.m11)*hy + Math.abs(r.m21)*hz;
+        double dz = Math.abs(r.m02)*hx + Math.abs(r.m12)*hy + Math.abs(r.m22)*hz;
+        return new AABB(cx-dx, cy-dy, cz-dz, cx+dx, cy+dy, cz+dz);
+    }
+
     public record Snapshot(int[] poses, int[] geometry) {
         public boolean active() { return poses.length != 0; }
 

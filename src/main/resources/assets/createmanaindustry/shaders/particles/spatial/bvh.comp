@@ -58,18 +58,30 @@ bool trace(uint own,vec3 origin,vec3 direction,float reach,bool visibility,bool 
  return hit;
 }
 #pragma cmi_include chunks/occlusion_bound.glsl
+void storeLeaf(uint leaf,InputRow row,bool terrain,bool valid){
+  vec3 center=row.position.xyz+(terrain?vec3(0):row.velocity.xyz*.05),extent=terrain?row.velocity.xyz:vec3(row.position.w)+abs(row.velocity.xyz)*.05;
+  nodes.rows[leaf].lo=valid?vec4(center-extent,uintBitsToFloat(terrain?row.identity.w&3u:1u)):vec4(vec3(3.4e38),0);
+  nodes.rows[leaf].hi=valid?vec4(center+extent,0):vec4(vec3(-3.4e38),0);
+}
 void main(){
  uint i=gl_GlobalInvocationID.x,lane=gl_LocalInvocationID.x,n=total();
- if(phase==0u){
-  if(i<2u*n-1u)nodes.rows[i].links=uvec4(INVALID,INVALID,INVALID,0);
+ if(phase==0u||phase==10u){
+  if(phase==0u&&i<2u*n-1u)nodes.rows[i].links=uvec4(INVALID,INVALID,INVALID,0);
   if(i==0u){for(uint k=0u;k<32u;k++)outputData.header[k]=inputData.header[k];outputData.header[0]=0x4131314fu;outputData.header[11]=descriptorValid()?0u:1u;outputData.header[18]=0u;}return;
  }
- if(phase==1u){
-  if(i>=n)return;uint sourceRow=ranged?(memberCount+terrainCount==0u?0u:i<memberCount?i:capacity+i-memberCount):i;InputRow row=inputData.rows[sourceRow];bool terrain=sourceRow>=capacity,present=(!ranged||i<memberCount+terrainCount)&&(terrain?sourceRow-capacity<inputData.header[28]:(row.identity.w&1u)!=0u);
+ if(phase==1u||phase==9u){
+  if(i>=n)return;
+  // Refit retains only the permutation and links. Revalidate even previously absent rows.
+  uint sourceRow=phase==9u?keysIn.rows[i].y:ranged?(memberCount+terrainCount==0u?0u:i<memberCount?i:capacity+i-memberCount):i;InputRow row=inputData.rows[sourceRow];bool terrain=sourceRow>=capacity,present=(!ranged||i<memberCount+terrainCount)&&(terrain?sourceRow-capacity<inputData.header[28]:(row.identity.w&1u)!=0u);
   bool valid=present&&finite3(row.position.xyz)&&finite3(row.velocity.xyz)&&finite3(row.preferred.xyz)&&!isnan(row.velocity.w)&&!isinf(row.velocity.w)&&all(lessThanEqual(abs(row.position.xyz),vec3(31000000)));
   valid=valid&&(terrain?all(greaterThan(row.velocity.xyz,vec3(0)))&&all(lessThanEqual(row.velocity.xyz,vec3(16)))&&(row.identity.w&3u)!=0u:
    row.identity.x==sourceRow&&row.position.w>=.34&&row.position.w<=1.&&row.velocity.w>=0.&&row.velocity.w<=(kind==1u?8192.:128.)&&all(lessThanEqual(abs(row.velocity.xyz),vec3(128)))&&all(lessThanEqual(abs(row.preferred.xyz),vec3(kind==1u?8192.:128.))));
   if(present&&!valid)atomicOr(outputData.header[11],2u);
+  if(phase==9u){
+   if(i<n-1u)nodes.rows[i].links.w=0u;
+   storeLeaf(n-1u+i,row,terrain,valid);
+   return;
+  }
   uvec3 p=uvec3(clamp((row.position.xyz-anchor+vec3(512.))*(1023./1024.),vec3(0),vec3(1023)));
   keysIn.rows[i]=uvec2(valid?spread(p.x)|(spread(p.y)<<1u)|(spread(p.z)<<2u):INVALID,sourceRow);return;
  }
@@ -93,9 +105,7 @@ void main(){
  }
  if(phase==5u){
   if(i>=n)return;uint rowIndex=keysIn.rows[i].y;InputRow row=inputData.rows[rowIndex];bool terrain=rowIndex>=capacity;uint leaf=n-1u+i;
-  bool valid=keysIn.rows[i].x!=INVALID;vec3 center=row.position.xyz+(terrain?vec3(0):row.velocity.xyz*.05),extent=terrain?row.velocity.xyz:vec3(row.position.w)+abs(row.velocity.xyz)*.05;
-  nodes.rows[leaf].lo=valid?vec4(center-extent,uintBitsToFloat(terrain?row.identity.w&3u:1u)):vec4(vec3(3.4e38),0);
-  nodes.rows[leaf].hi=valid?vec4(center+extent,0):vec4(vec3(-3.4e38),0);
+  bool valid=keysIn.rows[i].x!=INVALID;storeLeaf(leaf,row,terrain,valid);
   if(i==n-1u)return;
   int at=int(i),direction=commonPrefix(at,at+1)>=commonPrefix(at,at-1)?1:-1,minimum=commonPrefix(at,at-direction),maximum=2;
   while(commonPrefix(at,at+maximum*direction)>minimum)maximum*=2;

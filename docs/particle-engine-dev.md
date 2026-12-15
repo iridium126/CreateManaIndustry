@@ -22,6 +22,10 @@ OpenGL、OptiX 和 DXR 共用 `chunks/storm_probe.glsl`。每个需要避让的�
 
 可用 `scripts/particles/gpu.init.gradle` 的 `runParticleSuite -PparticleSuite=StormProbeGpuValidation` 检查六步累计方向、最近距离和 GL 索引耗时。三端对照先用 `scripts/particles/validation.init.gradle` 执行 `validateStormDisplayTransferGpu -PstormProbeTrace -PbenchmarkOutput=build/benchmarks/storm-probes`，再加 `-PstormDxr` 生成 DXR 轨迹。最后用前一个 GPU 脚本运行 `StormProbeTraceGpuValidation`，从 OptiX 的首步位置和速度开始回放。测试覆盖 256 名成员、48 步空旷场景，按成员和 tick 比较位置，不依赖 GPU 输出顺序。上述脚本使用 `--no-configuration-cache`。
 
+三个后端的风暴运动索引每四步完整构建一次，中间三步复用拓扑并按当前成员状态更新包围盒。成员数量、身份、静态地形变化或 tick 不连续会提前重建。GL 复用已排序的叶序和父子链接，仍检查每行有效性并重置内部节点的归并计数。OptiX 更新 IAS，DXR 原地更新 TLAS。可见性查询不使用这个周期。用 `validateStormDisplayTransferGpu -PstormMovingOnly` 及其 `-PstormDxr` 变体测量原生构建和遍历，按完整周期取均值，避免只统计更新步。
+
+动态地形的世界包围盒使用两个端点姿态的并集，按旋转半径与弧度平方的乘积保守扩张。纯绕 Y 轴旋转时竖向只保留浮点余量。三端共用 `storm_moving_collision.glsl`，直立箱体检查五个独立分离轴，倾斜箱体保留通用十五轴判定。用 `StormGeodeGpuValidation` 验证平移、旋转扫掠和未知区域，用 `StormMovingTerrainTest` 检查中间姿态的覆盖范围。
+
 GL 使用 GPU Morton 排序、Karras LBVH 和有界栈遍历，输出最近距离和方向。每射线最多 256 节点，预算耗尽返回未知，不转全池枚举。
 
 OptiX／DXR 原生所有者维持持久成员状态和地形碰撞索引；控制、反馈与显示输出分别交接。不同后端使用同一玩法／身份契约，不应从一个后端的探针时间推断另一后端或完整帧的成本。

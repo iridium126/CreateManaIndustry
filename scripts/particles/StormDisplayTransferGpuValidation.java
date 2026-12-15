@@ -768,7 +768,7 @@ public final class StormDisplayTransferGpuValidation {
         System.out.println("Moving terrain native sweep, pose-only update and removal passed");
     }
 
-    private static double submitMovingTick(StormControlNative api,long worker,StormControlJournal journal,ByteBuffer batch,
+    private static double[] submitMovingTick(StormControlNative api,long worker,StormControlJournal journal,ByteBuffer batch,
                                            long deadline,boolean timed) throws Exception {
         var tick=journal.sendable();
         var input=BufferUtils.createByteBuffer(tick.bytes());
@@ -782,7 +782,7 @@ public final class StormDisplayTransferGpuValidation {
         double[] timing=timed?api.stormTickTiming(worker,tick.sequence()):null;
         check(api.consumeStormTick(worker,tick.sequence())==2,"Moving terrain tick consumption");
         journal.receive(tick.sequence(),true);
-        return timing==null?0:java.util.Arrays.stream(timing,0,7).sum();
+        return timing;
     }
 
     private static void traceProbes(StormControlNative api,String device) throws Exception {
@@ -833,7 +833,7 @@ public final class StormDisplayTransferGpuValidation {
                 journal.append(1,p,List.of(StormControlJournal.Command.lifecycle(true),StormControlJournal.Command.spawn(0,population,false)),movingTerrainPages());
                 submitMovingTick(api,worker,journal,null,deadline,false);
                 for(int scenario=0;scenario<3;scenario++){
-                    double[] times=new double[15];
+                    double[] times=new double[32], builds=new double[32], traces=new double[32];
                     int uploadBytes=0;
                     for(int i=0;i<=times.length;i++){
                         float x=scenario==1?128:0;
@@ -843,12 +843,19 @@ public final class StormDisplayTransferGpuValidation {
                         if(i!=0)uploadBytes+=upload.bytes();
                         journal.appendWorldSample(journal.nextLogicalTick(),p,List.of(),null,StormControlJournal.Target.ABSENT,
                                 0,List.of(),false,null,List.of(),false,null,scene.active(),upload);
-                        double time=submitMovingTick(api,worker,journal,null,deadline,true);
-                        if(i!=0)times[i-1]=time;
+                        var timing=submitMovingTick(api,worker,journal,null,deadline,true);
+                        if(i!=0){
+                            times[i-1]=java.util.Arrays.stream(timing,0,7).sum();
+                            builds[i-1]=timing[2];
+                            traces[i-1]=timing[3];
+                        }
                         prior=scene;
                     }
                     java.util.Arrays.sort(times);
                     System.out.println("Moving terrain native 65536 probes="+probes+" scenario="+scenario+" p50Ms="+times[times.length/2]+" maxMs="+times[times.length-1]
+                            +" buildMeanMs="+java.util.Arrays.stream(builds).average().orElseThrow()
+                            +" traceMeanMs="+java.util.Arrays.stream(traces).average().orElseThrow()
+                            +" meanMs="+java.util.Arrays.stream(times).average().orElseThrow()
                             +" poseUploadBytes="+uploadBytes);
                 }
             }finally{
@@ -900,7 +907,7 @@ public final class StormDisplayTransferGpuValidation {
                     var p=new StormControlJournal.Parameters(1,true,population,19,0,64,0,16,0,0,0,1,1+i*.05f,6,false);
                     journal.appendWorldSample(journal.nextLogicalTick(),p,commands,null,StormControlJournal.Target.ABSENT,
                             0,List.of(),false,null,List.of(),false,null,true,scene.changesFrom(prior));
-                    double ms=submitMovingTick(api,worker,journal,batch,deadline,true);
+                    double ms=java.util.Arrays.stream(submitMovingTick(api,worker,journal,batch,deadline,true),0,7).sum();
                     int seated=0;
                     for(int word=0;word<population/32;word++)
                         seated+=Integer.bitCount(batch.getInt(STORM_GEODE_SEATED_OFFSET+word*4));

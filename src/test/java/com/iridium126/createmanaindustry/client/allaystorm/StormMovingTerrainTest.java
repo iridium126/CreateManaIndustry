@@ -14,6 +14,29 @@ import org.joml.Quaternionf;
 import org.junit.jupiter.api.Test;
 
 class StormMovingTerrainTest {
+    @Test void sweptBoundsContainAllIntermediateCorners() {
+        var local = new AABB(-4, -3, 2, 40, 7, 8);
+        var start = new Pose(0, 0, 0, new Quaternionf());
+        for (float angle : new float[]{0, .0005f, .15f, 1.57f, 3.14159f}) {
+            for (boolean yaw : new boolean[]{true, false}) {
+                var rotation = yaw ? new Quaternionf().rotationY(angle)
+                        : new Quaternionf().rotationAxis(angle, 2f/3, -1f/3, 2f/3);
+                var end = new Pose(3, -1, 7, rotation);
+                var swept = sweptBounds(local, start, end, angle);
+                if (yaw) assertEquals(11.008, swept.getYsize(), 1e-6);
+                for (int step = 0; step <= 64; step++) {
+                    float t = step / 64f;
+                    var q = new Quaternionf().slerp(rotation, t);
+                    for (int i = 0; i < 8; i++) {
+                        var v = q.transform(new org.joml.Vector3f((i&1)==0 ? -4 : 40,
+                                (i&2)==0 ? -3 : 7, (i&4)==0 ? 2 : 8));
+                        assertTrue(swept.contains(v.x + 3*t, v.y - t, v.z + 7*t));
+                    }
+                }
+            }
+        }
+    }
+
     @Test void mergedSectionsCoverExactlyTheOccupiedCells() {
         var occupancy = new BitSet();
         for (int cell = 0; cell < 4096; cell++)

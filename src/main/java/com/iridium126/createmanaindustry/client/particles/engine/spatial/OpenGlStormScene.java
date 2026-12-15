@@ -69,6 +69,7 @@ public final class OpenGlStormScene implements AutoCloseable {
         // Never restore motion or consume native hints across that resource boundary.
         if(!java.util.Objects.equals(next,identity)||resourceEpoch!=nextResourceEpoch){identity=next;resourceEpoch=nextResourceEpoch;scene=EPOCHS.getAndIncrement();for(int b:states)GpuReplayCommands.clearNamedBufferData(b,GL30.GL_R32UI,GL30.GL_RED_INTEGER,GL11.GL_UNSIGNED_INT,(IntBuffer)null);AllayAnimationGpu.barrier();}
         terrain.refresh();
+        if(terrainRevision!=terrain.revision())glIndex.invalidateTopology();
         hintsMembers=memberRange();
         hintsNonce=++nonce;packet(input,tick-1,hintsNonce,time-.05f);var center=AllayStormRuntime.INSTANCE.center();
         glIndex.queryRange(input,output,hintsNonce,epoch,tick-1,scene,probes,0,

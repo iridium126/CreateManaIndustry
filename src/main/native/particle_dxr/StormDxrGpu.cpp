@@ -278,15 +278,22 @@ void Gpu::initializeBuffers(std::array<DisplayTransfer, slots>& displays) {
 }
 
 void Gpu::buildAcceleration(Buffer& target, D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS input) {
-    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
-    device->GetRaytracingAccelerationStructurePrebuildInfo(&input, &info);
-    if (!info.ResultDataMaxSizeInBytes || !info.ScratchDataSizeInBytes)
-        throw std::runtime_error("DXR Storm acceleration size unavailable");
-    allocate(accelerationScratch, info.ScratchDataSizeInBytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    allocate(target, info.ResultDataMaxSizeInBytes, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+    const bool update = (input.Flags & D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE) != 0;
+    // Full builds reserve both scratch sizes. Neither buffer shrinks, so an
+    // in-place update never needs another size query or a replacement target.
+    if (!update) {
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
+        device->GetRaytracingAccelerationStructurePrebuildInfo(&input, &info);
+        if (!info.ResultDataMaxSizeInBytes || !info.ScratchDataSizeInBytes)
+            throw std::runtime_error("DXR Storm acceleration size unavailable");
+        allocate(accelerationScratch, std::max(info.ScratchDataSizeInBytes,info.UpdateScratchDataSizeInBytes), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        allocate(target, info.ResultDataMaxSizeInBytes, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+    }
     D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build{};
     build.Inputs = input;
     build.DestAccelerationStructureData = target.address();
+    if (update)
+        build.SourceAccelerationStructureData = target.address();
     build.ScratchAccelerationStructureData = accelerationScratch.address();
     compute.list->BuildRaytracingAccelerationStructure(&build, 0, nullptr);
     barrier();
@@ -433,6 +440,7 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
             derivedGeometry = terrain.geometryRows();
             boxes = &derivedGeometry;
         }
+        topology = {};
         geometryCount = unsigned(boxes->size());
         selectedGeometry = std::move(geometry);
     }
@@ -531,7 +539,10 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
         transition(storage[14],srvState);
         D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS input{};
         input.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
-        input.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
+        input.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD |
+                      D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE;
+        if (topology.advance(tick.identity,tick.tick,tick.population))
+            input.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
         input.NumDescs = count;
         input.InstanceDescs = storage[14].address();
         buildAcceleration(tlas,input);

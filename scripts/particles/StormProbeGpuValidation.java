@@ -24,6 +24,23 @@ public final class StormProbeGpuValidation {
             double worst=Arrays.stream(difference).map(Math::abs).max().orElseThrow();
             ParticleEngineGpuValidation.check(worst<1e-5,"Staggered cycle drift="+worst);
             System.out.println("Six-tick maximum component difference="+worst);
+
+            // Move leaves through their original Morton cells and exercise invalid -> live.
+            data.putInt(76,1);
+            for(int tick=13;tick<22;tick++){
+                data.putLong(24,tick).putLong(32,tick+1);
+                for(int i=0;i<members;i++){
+                    int at=128+64*i;
+                    for(int k=at;k<at+12;k+=4)
+                        data.putFloat(k,data.getFloat(k)+.1f*data.getFloat(k+16));
+                }
+                data.putInt(160,tick==16?-1:0);
+                GL45.glNamedBufferSubData(input,0,data);
+                index.queryRange(input,output,1,91,tick,91,1,0,0,0,0,members,terrain);
+                var result=ParticleEngineGpuValidation.read(output,data.capacity());
+                if(tick==16)ParticleEngineGpuValidation.check(result.getInt(44)==2,"Malformed refit row");
+                else ParticleEngineGpuValidation.checkGeometry(data,result,members,terrain,1,"Moving GL tick="+tick);
+            }
         } finally {GL15.glDeleteBuffers(input);GL15.glDeleteBuffers(output);}
     }
 
@@ -39,8 +56,11 @@ public final class StormProbeGpuValidation {
         try(var index=new GlSpatialIndex(n,0,source)){
             double[] times=new double[60];
             for(int i=-20;i<times.length;i++){
+                int tick=i+27;
+                data.putLong(24,tick).putLong(32,tick+1);
+                GL45.glNamedBufferSubData(input,0,data.slice(0,128));
                 GL15.glBeginQuery(GL33.GL_TIME_ELAPSED,timer);
-                index.queryRange(input,output,1,91,7,91,probes,0,0,0,0,n,0);
+                index.queryRange(input,output,1,91,tick,91,probes,0,0,0,0,n,0);
                 GL15.glEndQuery(GL33.GL_TIME_ELAPSED);
                 double ms=GL33.glGetQueryObjectui64(timer,GL15.GL_QUERY_RESULT)/1e6;
                 if(i>=0)times[i]=ms;
@@ -48,7 +68,7 @@ public final class StormProbeGpuValidation {
             Arrays.sort(times);
             var result=ParticleEngineGpuValidation.read(output,192);
             ParticleEngineGpuValidation.check(result.getInt(44)==0&&result.getInt(72)==1&&result.getFloat(128)<0,"Benchmark missed obstacle");
-            System.out.println("GL members="+n+" probes="+probes+" P50="+times[29]+" P95="+times[56]);
+            System.out.println("GL members="+n+" probes="+probes+" P50="+times[29]+" P95="+times[56]+" meanMs="+Arrays.stream(times).average().orElseThrow());
         } finally {GL15.glDeleteQueries(timer);GL15.glDeleteBuffers(input);GL15.glDeleteBuffers(output);}
     }
 

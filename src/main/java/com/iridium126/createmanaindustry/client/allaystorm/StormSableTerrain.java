@@ -143,14 +143,11 @@ final class StormSableTerrain implements StormMovingTerrain.Source {
         var q = last.rotation();
         if (q.x()*end.x+q.y()*end.y+q.z()*end.z+q.w()*end.w < 0) end.set(-end.x, -end.y, -end.z, -end.w);
         current = new Pose(current.x(), current.y(), current.z(), end);
-        // Arc length bounds every intermediate point's deviation from its starting rotation.
+        // The quaternion sign above selects the shorter arc.
         double chord = Math.sqrt(square(q.x() - end.x) + square(q.y() - end.y)
                 + square(q.z() - end.z) + square(q.w() - end.w));
         float angle = (float) (4 * Math.asin(Math.min(1, chord * .5)));
-        double radius = Math.sqrt(square(Math.max(Math.abs(local.minX), Math.abs(local.maxX)))
-                + square(Math.max(Math.abs(local.minY), Math.abs(local.maxY)))
-                + square(Math.max(Math.abs(local.minZ), Math.abs(local.maxZ))));
-        AABB swept = worldBounds(local, last).minmax(worldBounds(local, current)).inflate(angle * radius * .5 + .004);
+        AABB swept = StormMovingTerrain.sweptBounds(local, last, current, angle);
         if (!swept.intersects(demand)) return;
         // Sources beyond the pose table are handled by a bounded unknown region below.
         if (old == null || old.sub != sub) { old = new Source(sub, anchor); sources.put(id, old); dirty = true; }
@@ -341,19 +338,6 @@ final class StormSableTerrain implements StormMovingTerrain.Source {
         double x = key.x() * 16. - source.anchor.getX(), y = key.y() * 16. - source.anchor.getY();
         double z = key.z() * 16. - source.anchor.getZ();
         return new AABB(x, y, z, x + 16, y + 16, z + 16);
-    }
-
-    private static AABB worldBounds(AABB b, Pose p) {
-        var v = new Vector3d();
-        var q = new org.joml.Quaterniond(p.rotation());
-        double x0 = Double.POSITIVE_INFINITY, y0 = x0, z0 = x0, x1 = -x0, y1 = x1, z1 = x1;
-        for (int i = 0; i < 8; i++) {
-            q.transform(v.set((i & 1) == 0 ? b.minX : b.maxX, (i & 2) == 0 ? b.minY : b.maxY,
-                    (i & 4) == 0 ? b.minZ : b.maxZ)).add(p.x(), p.y(), p.z());
-            x0 = Math.min(x0, v.x); y0 = Math.min(y0, v.y); z0 = Math.min(z0, v.z);
-            x1 = Math.max(x1, v.x); y1 = Math.max(y1, v.y); z1 = Math.max(z1, v.z);
-        }
-        return new AABB(x0, y0, z0, x1, y1, z1);
     }
 
     private static double square(double v) { return v * v; }

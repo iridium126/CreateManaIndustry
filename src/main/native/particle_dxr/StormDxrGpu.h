@@ -1,6 +1,7 @@
 #pragma once
 #include "StormDxrAdapter.h"
 #include "../particle_common/StormTerrain.h"
+#include "../particle_common/StormTopology.h"
 #include <array>
 #include <atomic>
 #include <memory>
@@ -88,6 +89,7 @@ class Gpu {
     std::vector<Buffer> retiredBuffers;
     std::shared_ptr<const std::vector<SpatialParticle>> selectedGeometry;
     bool domeInstalled{}, regional{}, outerFeedback{}, sharedDisplay;
+    StormTopology topology;
     uint32_t geometryCount{};
     StormTerrainCache terrain;
     std::vector<uint32_t> commandMarks;
