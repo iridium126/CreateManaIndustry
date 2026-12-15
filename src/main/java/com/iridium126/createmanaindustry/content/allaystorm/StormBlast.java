@@ -23,6 +23,7 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.protocol.game.ClientboundExplodePacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -280,8 +281,18 @@ public final class StormBlast {
         return entities;
     }
 
+    /** Condition for the hidden geode-impact advancement: fatal blast while above half health. */
+    static boolean isHighHealthGeodeKill(float healthBefore, float maxHealth, boolean wasAlive, boolean aliveAfter) {
+        return wasAlive && !aliveAfter && healthBefore > maxHealth * 0.5f;
+    }
+
     static void affectEntities(ServerLevel level, Explosion context, Vec3 point, float power,
                                List<Entity> entities) {
+        affectEntities(level, context, point, power, entities, null);
+    }
+
+    static void affectEntities(ServerLevel level, Explosion context, Vec3 point, float power,
+                               List<Entity> entities, Consumer<ServerPlayer> geodeHighHealthKill) {
         float diameter = 2 * power;
         var damage = Explosion.getDefaultDamageSource(level, null);
         for (var entity : entities) {
@@ -293,7 +304,18 @@ public final class StormBlast {
             double length = direction.length();
             if (length == 0) continue;
             double exposure = (1 - distance) * Explosion.getSeenPercent(point, entity);
-            entity.hurt(damage, (float) ((exposure * exposure + exposure) / 2 * 7 * diameter + 1));
+            float amount = (float) ((exposure * exposure + exposure) / 2 * 7 * diameter + 1);
+            if (geodeHighHealthKill != null && entity instanceof ServerPlayer player) {
+                float healthBefore = player.getHealth();
+                float maxHealth = player.getMaxHealth();
+                boolean wasAlive = player.isAlive();
+                entity.hurt(damage, amount);
+                if (isHighHealthGeodeKill(healthBefore, maxHealth, wasAlive, player.isAlive())) {
+                    geodeHighHealthKill.accept(player);
+                }
+            } else {
+                entity.hurt(damage, amount);
+            }
             double knockback = (1 - distance) * Explosion.getSeenPercent(point, entity);
             if (entity instanceof LivingEntity living)
                 knockback *= 1 - living.getAttributeValue(Attributes.EXPLOSION_KNOCKBACK_RESISTANCE);

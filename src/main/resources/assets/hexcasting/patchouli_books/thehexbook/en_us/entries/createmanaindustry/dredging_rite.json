@@ -1,0 +1,18 @@
+{
+  "name": "hexcasting.entry.createmanaindustry.dredging_rite",
+  "category": "hexcasting:greatwork",
+  "icon": "minecraft:amethyst_cluster",
+  "sortnum": 7,
+  "advancement": "createmanaindustry:manaindustry/story_unlock",
+  "entry_color": "54398a",
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "text": "hexcasting.page.createmanaindustry.dredging_rite.1"
+    },
+    {
+      "type": "patchouli:text",
+      "text": "hexcasting.page.createmanaindustry.dredging_rite.2"
+    }
+  ]
+}

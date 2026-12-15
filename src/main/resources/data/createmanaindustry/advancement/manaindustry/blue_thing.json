@@ -1,0 +1,41 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "createmanaindustry:optional_mod",
+      "modid": "hexcasting"
+    }
+  ],
+  "parent": "createmanaindustry:manaindustry/root",
+  "display": {
+    "icon": {
+      "count": 1,
+      "id": "hexcasting:quenched_allay"
+    },
+    "title": {
+      "translate": "advancement.createmanaindustry.manaindustry.blue_thing"
+    },
+    "description": {
+      "translate": "advancement.createmanaindustry.manaindustry.blue_thing.desc"
+    },
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "has_quenched_allay": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "hexcasting:quenched_allay"
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "has_quenched_allay"
+    ]
+  ]
+}

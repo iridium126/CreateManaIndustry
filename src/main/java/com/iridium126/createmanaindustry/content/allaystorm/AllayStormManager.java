@@ -17,6 +17,7 @@ import com.iridium126.createmanaindustry.CMIBlocks;
 import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.content.burner.AllayBurnerBlockItem;
 import com.iridium126.createmanaindustry.content.burner.BurnerCaptures;
+import com.iridium126.createmanaindustry.infrastructure.advancement.CMIAdvancementTriggers;
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormCenterPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormDamagePacket;
@@ -40,6 +41,7 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.entity.projectile.ProjectileUtil;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.level.LightLayer;
@@ -187,6 +189,7 @@ public final class AllayStormManager {
         final ServerLevel level;
         long orderCounter;
         int scanCounter = SCAN_INTERVAL_TICKS; // force a scan on the first tick
+        boolean nearlyDispersedAwarded;
         // Continuous chased center (NaN = seed from data.anchor on first use);
         // chaseVX/VZ is the current velocity, broadcast for the client stream.
         double chaseX = Double.NaN;
@@ -336,6 +339,7 @@ public final class AllayStormManager {
             return;
         }
         var stormCenter = new Vec3(rt.chaseX, ServerConfig.stormChaseY, rt.chaseZ);
+        if (level.getGameTime() % 10 == 0) checkStormSpyglass(level, stormCenter);
         rt.geodes.resumeFlights(data, stormCenter,
                 rt.waveReserved, () -> nextAttackId(rt), frame -> broadcastGeode(level, frame));
         rt.outer.configure(data.count,data.finalCount,data.aliveCount(),data.growthPerSecond);
@@ -433,6 +437,17 @@ public final class AllayStormManager {
         if(!data.active||track==null||!track.active||!track.authority||!StormIdentity.of(level,data).equals(packet.identity())
                 ||packet.tick()<now-20||packet.tick()>now)return;
         rt.rings.ready(packet.tick(),packet.phase(),packet.ids());
+    }
+
+    private static void checkStormSpyglass(ServerLevel level, Vec3 center) {
+        for (var player : level.players()) {
+            if (!player.isUsingItem() || !player.getUseItem().is(Items.SPYGLASS)) continue;
+            Vec3 toCenter = center.subtract(player.getEyePosition());
+            if (toCenter.lengthSqr() < 4.0) continue;
+            if (player.getViewVector(1.0f).dot(toCenter.normalize()) >= 0.98) {
+                CMIAdvancementTriggers.STORM_SPYGLASS.get().trigger(player);
+            }
+        }
     }
 
     private static void broadcastGeode(ServerLevel level, StormGeodePackets.Frame frame) {
@@ -697,6 +712,10 @@ public final class AllayStormManager {
         int from = data.count;
         data.count = Math.min(max, data.count + n);
         level.setData(CMIAttachments.STORM_DATA.get(), data);
+        if (from < com.iridium126.createmanaindustry.content.allaystorm.rift.RiftRules.OPEN_COUNT
+                && data.count >= com.iridium126.createmanaindustry.content.allaystorm.rift.RiftRules.OPEN_COUNT) {
+            CMIAdvancementTriggers.awardAll(level, CMIAdvancementTriggers.STORM_OTHER_SKY);
+        }
         // New indices spawn on the growth ring client-side, not at their analytic
         // home; the return estimate has to start from where they actually are.
         long now = level.getGameTime();
@@ -982,6 +1001,7 @@ public final class AllayStormManager {
         level.playSound(null, hit.x, hit.y, hit.z, result.died() ? SoundEvents.ALLAY_DEATH : SoundEvents.ALLAY_HURT,
                 SoundSource.NEUTRAL, 1, 1);
         level.playSound(null, player.getX(), player.getY(), player.getZ(), result.attackSound(), SoundSource.PLAYERS, 1, 1);
+        if (result.died()) CMIAdvancementTriggers.STORM_MEMBER_KILLED.get().trigger(player);
         if (result.kbX() != 0 || result.kbZ() != 0)
             player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket(player));
         publishMemberDamage(level, rt, packet.identity(), packet.memberIdx(), result.damage(),
@@ -1201,6 +1221,8 @@ public final class AllayStormManager {
         boolean died = data.dead.get(member.index());
         publishMemberDamage(level, runtime(level), member.storm(), member.index(), dealt, 0, 0, light,
                 died, attacker == null ? -1 : attacker.getId(), false, false, 0, position);
+        if (died && attacker instanceof ServerPlayer killer)
+            CMIAdvancementTriggers.STORM_MEMBER_KILLED.get().trigger(killer);
         if (died && reactions) proxy.finishDeathReactions();
     }
 
@@ -1461,6 +1483,12 @@ public final class AllayStormManager {
         if (!data.paused.get(member)) data.originalAllays.remove(member);
         com.iridium126.createmanaindustry.content.allaystorm.lod.StormLodServer.death(level,member);
         releaseInteractionMember(level, rt, member);
+        if (!rt.nearlyDispersedAwarded && data.active && data.finalCount > 0
+                && data.count == data.finalCount
+                && (long) data.aliveCount() * 10L <= data.finalCount) {
+            rt.nearlyDispersedAwarded = true;
+            CMIAdvancementTriggers.awardAll(level, CMIAdvancementTriggers.STORM_NEARLY_DISPERSED);
+        }
     }
     private static void releaseInteractionMember(ServerLevel level, Runtime rt, int member) {
         rt.returns.dead(member);
@@ -1785,6 +1813,10 @@ public final class AllayStormManager {
                     level.getGameTime(), level.random.nextInt(1 << 24));
             copyInto(fresh, data);
             level.setData(CMIAttachments.STORM_DATA.get(), data);
+            runtime(level).nearlyDispersedAwarded = false;
+            CMIAdvancementTriggers.awardAll(level, CMIAdvancementTriggers.STORM_SUMMONED);
+            if (data.count >= com.iridium126.createmanaindustry.content.allaystorm.rift.RiftRules.OPEN_COUNT)
+                CMIAdvancementTriggers.awardAll(level, CMIAdvancementTriggers.STORM_OTHER_SKY);
             // already-active clients restart against the new seed immediately;
             // newly-in-range players activate through the scan below
             broadcast(level, data, false);
@@ -1834,10 +1866,14 @@ public final class AllayStormManager {
         level.setData(CMIAttachments.STORM_DATA.get(), ritual.data());
         rt.ritual = ritual.launch();
         rt.growthAcc = 0;
+        rt.nearlyDispersedAwarded = false;
         for (var member : ritual.members()) {
             rt.spellMembers.put(member.member().index(), member);
             syncTraits(level, member);
         }
+        CMIAdvancementTriggers.awardAll(level, CMIAdvancementTriggers.STORM_SUMMONED);
+        if (ritual.data().count >= com.iridium126.createmanaindustry.content.allaystorm.rift.RiftRules.OPEN_COUNT)
+            CMIAdvancementTriggers.awardAll(level, CMIAdvancementTriggers.STORM_OTHER_SKY);
         resetCenter(level, ritual.data());
     }
 
@@ -1858,7 +1894,10 @@ public final class AllayStormManager {
 
     private static void disperse(ServerLevel level, Runtime rt, AllayStormData data) {
         long now = level.getGameTime();
-        if (rt.disperseAt == Long.MIN_VALUE) rt.disperseAt = now + 24;
+        if (rt.disperseAt == Long.MIN_VALUE) {
+            rt.disperseAt = now + 24;
+            CMIAdvancementTriggers.awardAll(level, CMIAdvancementTriggers.STORM_DISPERSED);
+        }
         boolean waiting = false;
         for (int i = data.dead.nextClearBit(0); i < data.count; i = data.dead.nextClearBit(i + 1)) {
             var sample = rt.interactions.get(null, i, now);
@@ -1910,6 +1949,7 @@ public final class AllayStormManager {
         rt.geodes.stopStorm(identity, rt.waveReserved, frame -> broadcastGeode(level, frame));
         rt.interactions.reset(null);
         rt.ritual = null;
+        rt.nearlyDispersedAwarded = false;
         rt.disperseAt = Long.MIN_VALUE;
         rt.dispersalPositions.clear();
         rt.spellMembers.clear();

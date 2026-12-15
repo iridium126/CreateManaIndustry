@@ -1,0 +1,28 @@
+{
+  "display": {
+    "icon": {
+      "count": 1,
+      "id": "createmanaindustry:kinetic_atomizer"
+    },
+    "title": {
+      "translate": "advancement.createmanaindustry.manaindustry.root"
+    },
+    "description": {
+      "translate": "advancement.createmanaindustry.manaindustry.root.desc"
+    },
+    "show_toast": false,
+    "announce_to_chat": false,
+    "hidden": false,
+    "background": "minecraft:textures/block/amethyst_block.png"
+  },
+  "criteria": {
+    "0": {
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "requirements": [
+    [
+      "0"
+    ]
+  ]
+}

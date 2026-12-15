@@ -1,0 +1,30 @@
+{
+  "parent": "createmanaindustry:manaindustry/dredging_rite",
+  "display": {
+    "icon": {
+      "count": 1,
+      "id": "minecraft:diamond_sword"
+    },
+    "title": {
+      "translate": "advancement.createmanaindustry.manaindustry.blue_is_not_its_color"
+    },
+    "description": {
+      "translate": "advancement.createmanaindustry.manaindustry.blue_is_not_its_color.desc"
+    },
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false,
+    "frame": "challenge"
+  },
+  "criteria": {
+    "killed": {
+      "trigger": "createmanaindustry:storm_member_killed",
+      "conditions": {}
+    }
+  },
+  "requirements": [
+    [
+      "killed"
+    ]
+  ]
+}

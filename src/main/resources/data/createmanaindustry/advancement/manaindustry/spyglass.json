@@ -1,0 +1,29 @@
+{
+  "parent": "createmanaindustry:manaindustry/dredging_rite",
+  "display": {
+    "icon": {
+      "count": 1,
+      "id": "minecraft:spyglass"
+    },
+    "title": {
+      "translate": "advancement.createmanaindustry.manaindustry.spyglass"
+    },
+    "description": {
+      "translate": "advancement.createmanaindustry.manaindustry.spyglass.desc"
+    },
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": true
+  },
+  "criteria": {
+    "observed": {
+      "trigger": "createmanaindustry:storm_spyglass",
+      "conditions": {}
+    }
+  },
+  "requirements": [
+    [
+      "observed"
+    ]
+  ]
+}

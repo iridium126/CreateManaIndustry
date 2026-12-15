@@ -1,0 +1,30 @@
+{
+  "parent": "createmanaindustry:manaindustry/root",
+  "display": {
+    "icon": {
+      "count": 1,
+      "id": "minecraft:amethyst_cluster"
+    },
+    "title": {
+      "translate": "advancement.createmanaindustry.manaindustry.return_to_owner"
+    },
+    "description": {
+      "translate": "advancement.createmanaindustry.manaindustry.return_to_owner.desc"
+    },
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false,
+    "frame": "goal"
+  },
+  "criteria": {
+    "cast": {
+      "trigger": "createmanaindustry:return_mind_cast",
+      "conditions": {}
+    }
+  },
+  "requirements": [
+    [
+      "cast"
+    ]
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "parent": "createmanaindustry:manaindustry/nearly_dispersed",
+  "display": {
+    "icon": {
+      "count": 1,
+      "id": "minecraft:heart_of_the_sea"
+    },
+    "title": {
+      "translate": "advancement.createmanaindustry.manaindustry.dispersed"
+    },
+    "description": {
+      "translate": "advancement.createmanaindustry.manaindustry.dispersed.desc"
+    },
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false,
+    "frame": "challenge"
+  },
+  "criteria": {
+    "dispersed": {
+      "trigger": "createmanaindustry:storm_dispersed",
+      "conditions": {}
+    }
+  },
+  "requirements": [
+    [
+      "dispersed"
+    ]
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "parent": "createmanaindustry:manaindustry/small_backflow",
+  "display": {
+    "icon": {
+      "count": 1,
+      "id": "minecraft:music_disc_11"
+    },
+    "title": {
+      "translate": "advancement.createmanaindustry.manaindustry.dredging_rite"
+    },
+    "description": {
+      "translate": "advancement.createmanaindustry.manaindustry.dredging_rite.desc"
+    },
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": true,
+    "frame": "goal"
+  },
+  "criteria": {
+    "summoned": {
+      "trigger": "createmanaindustry:storm_summoned",
+      "conditions": {}
+    }
+  },
+  "requirements": [
+    [
+      "summoned"
+    ]
+  ]
+}

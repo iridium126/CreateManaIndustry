@@ -1,0 +1,29 @@
+{
+  "parent": "createmanaindustry:manaindustry/return_to_owner",
+  "display": {
+    "icon": {
+      "count": 1,
+      "id": "minecraft:allay_spawn_egg"
+    },
+    "title": {
+      "translate": "advancement.createmanaindustry.manaindustry.small_backflow"
+    },
+    "description": {
+      "translate": "advancement.createmanaindustry.manaindustry.small_backflow.desc"
+    },
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "cast": {
+      "trigger": "createmanaindustry:small_backflow",
+      "conditions": {}
+    }
+  },
+  "requirements": [
+    [
+      "cast"
+    ]
+  ]
+}

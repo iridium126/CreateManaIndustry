@@ -1,0 +1,35 @@
+{
+  "parent": "createmanaindustry:manaindustry/root",
+  "display": {
+    "icon": {
+      "count": 1,
+      "id": "createmanaindustry:allay_burner"
+    },
+    "title": {
+      "translate": "advancement.createmanaindustry.manaindustry.magic_furnace"
+    },
+    "description": {
+      "translate": "advancement.createmanaindustry.manaindustry.magic_furnace.desc"
+    },
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "has_allay_burner": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "createmanaindustry:allay_burner"
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "has_allay_burner"
+    ]
+  ]
+}

@@ -4,6 +4,7 @@ import java.util.List;
 
 import com.iridium126.createmanaindustry.compat.hexcasting.network.ClientboundMindReturnedPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.AllayStormManager;
+import com.iridium126.createmanaindustry.infrastructure.advancement.CMIAdvancementTriggers;
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
 import com.iridium126.createmanaindustry.mixin.hexcasting.AllayAiInvoker;
 
@@ -29,6 +30,7 @@ import at.petrak.hexcasting.common.recipe.BrainsweepRecipe;
 import at.petrak.hexcasting.common.recipe.HexRecipeStuffRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
@@ -85,15 +87,12 @@ public final class OpReturnMind implements SpellAction {
      */
     @Override
     public OperationResult operate(CastingEnvironment env, CastingImage image, SpellContinuation continuation) {
-        boolean counted = ServerConfig.stormSpellSummon;
-        int count = counted ? count(image) + 1 : 0;
-        if (counted && count >= ServerConfig.stormSpellThreshold) {
-            summonStorm(env, image);
+        int count = count(image) + 1;
+        ReturnMindCastTracker.recordAttempt(env, count);
+        if (ServerConfig.stormSpellSummon && count >= ServerConfig.stormSpellThreshold) {
+            summonStorm(env, image, count);
         }
         OperationResult result = SpellAction.super.operate(env, image, continuation);
-        if (!counted) {
-            return result;
-        }
         return new OperationResult(
                 result.getNewImage().withComponent(CMIHexImageComponents.RETURN_MIND_COUNT.get(), count),
                 result.getSideEffects(), result.getNewContinuation(), result.getSound());
@@ -101,8 +100,24 @@ public final class OpReturnMind implements SpellAction {
 
     @Override
     public Result execute(List<? extends Iota> args, CastingEnvironment env) {
+        return createResult(args, env, 1);
+    }
+
+    @Override
+    public Result executeWithImage(List<? extends Iota> args, CastingEnvironment env, CastingImage image) {
+        // Route through execute() so StormHexSpellScopeMixin's scope wrapper still
+        // surrounds argument resolution and validation for normal VM casts.
+        Result result = execute(args, env);
+        if (result.getEffect() instanceof RestoreSpell spell) {
+            return new Result(new RestoreSpell(spell.target(), count(image) + 1),
+                    result.getCost(), result.getParticles(), result.getOpCount());
+        }
+        return result;
+    }
+
+    private Result createResult(List<? extends Iota> args, CastingEnvironment env, int batchCount) {
         Target target = resolve(args, env);
-        return new Result(new RestoreSpell(target), target.cost(),
+        return new Result(new RestoreSpell(target, batchCount), target.cost(),
                 List.of(ParticleSpray.cloud(target.allay().position(), 1.0, 20),
                         ParticleSpray.burst(Vec3.atCenterOf(target.pos()), 0.3, 100)),
                 1L);
@@ -114,7 +129,7 @@ public final class OpReturnMind implements SpellAction {
      * (no ritual) leaves the normal deferred path to run, which keeps this run
      * identical to the ones below the threshold.
      */
-    private static void summonStorm(CastingEnvironment env, CastingImage image) {
+    private static void summonStorm(CastingEnvironment env, CastingImage image, int count) {
         Target target = resolve(args(image), env);
         if (env.extractMedia(target.cost(), true) > 0) {
             throw new MishapNotEnoughMedia(target.cost());
@@ -123,9 +138,20 @@ public final class OpReturnMind implements SpellAction {
         if (!AllayStormManager.summonRitual(env.getWorld(), BlockPos.containing(origin), origin)) {
             return;
         }
+        if (env.getCastingEntity() instanceof ServerPlayer player) {
+            CMIAdvancementTriggers.markReturnMindSummoned(player);
+        }
         env.extractMedia(target.cost(), false);
-        restore(env, target);
+        boolean restored = restore(env, target);
+        if (restored && env.getCastingEntity() instanceof ServerPlayer player) {
+            recordSuccess(env, player, count);
+        }
         throw new MishapMediaOverflow();
+    }
+
+    private static void recordSuccess(CastingEnvironment env, ServerPlayer player, int batchCount) {
+        ReturnMindCastTracker.recordSuccess(env, player, batchCount);
+        CMIAdvancementTriggers.recordReturnMindSuccess(player, batchCount);
     }
 
     private static List<Iota> args(CastingImage image) {
@@ -194,21 +220,21 @@ public final class OpReturnMind implements SpellAction {
         return null;
     }
 
-    private static void restore(CastingEnvironment env, Target target) {
+    private static boolean restore(CastingEnvironment env, Target target) {
         ServerLevel level = env.getWorld();
         BlockState current = level.getBlockState(target.pos());
         if (current.getBlock() != target.recipe().result().getBlock()) {
-            return;
+            return false;
         }
         List<BlockState> inputs = target.recipe().blockIn().getDisplayed();
         if (inputs.isEmpty()) {
-            return;
+            return false;
         }
         level.setBlockAndUpdate(target.pos(), BrainsweepRecipe.copyProperties(current, inputs.get(0)));
 
         Allay allay = target.allay();
         if (!allay.isAlive()) {
-            return;
+            return false;
         }
         allay.getPersistentData().remove(ClientboundMindReturnedPacket.BRAINSWEPT_TAG);
         // Hexcasting only ships a setter for the client copy of that flag; without
@@ -219,15 +245,18 @@ public final class OpReturnMind implements SpellAction {
                 SoundEvents.ALLAY_AMBIENT_WITHOUT_ITEM, SoundSource.AMBIENT, 0.8f, 1.0f);
         level.playSound(null, allay.getX(), allay.getY(), allay.getZ(),
                 SoundEvents.PLAYER_LEVELUP, SoundSource.AMBIENT, 0.5f, 0.8f);
+        return true;
     }
 
     private record Target(Allay allay, BlockPos pos, Vec3 vec, BrainsweepRecipe recipe, long cost) {}
 
     /** Deferred effect: the world is only touched once the media cost has been confirmed. */
-    private record RestoreSpell(Target target) implements RenderedSpell {
+    private record RestoreSpell(Target target, int batchCount) implements RenderedSpell {
         @Override
         public void cast(CastingEnvironment env) {
-            restore(env, target);
+            if (restore(env, target) && env.getCastingEntity() instanceof ServerPlayer player) {
+                recordSuccess(env, player, batchCount);
+            }
         }
     }
 }

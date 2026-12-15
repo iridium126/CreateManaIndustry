@@ -1,0 +1,30 @@
+{
+  "parent": "createmanaindustry:manaindustry/dredging_rite",
+  "display": {
+    "icon": {
+      "count": 1,
+      "id": "minecraft:ender_eye"
+    },
+    "title": {
+      "translate": "advancement.createmanaindustry.manaindustry.the_other_sky"
+    },
+    "description": {
+      "translate": "advancement.createmanaindustry.manaindustry.the_other_sky.desc"
+    },
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": true,
+    "frame": "goal"
+  },
+  "criteria": {
+    "count": {
+      "trigger": "createmanaindustry:storm_other_sky",
+      "conditions": {}
+    }
+  },
+  "requirements": [
+    [
+      "count"
+    ]
+  ]
+}

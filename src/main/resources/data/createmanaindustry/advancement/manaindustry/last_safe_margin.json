@@ -1,0 +1,29 @@
+{
+  "parent": "createmanaindustry:manaindustry/small_backflow",
+  "display": {
+    "icon": {
+      "count": 1,
+      "id": "minecraft:clock"
+    },
+    "title": {
+      "translate": "advancement.createmanaindustry.manaindustry.last_safe_margin"
+    },
+    "description": {
+      "translate": "advancement.createmanaindustry.manaindustry.last_safe_margin.desc"
+    },
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": true
+  },
+  "criteria": {
+    "cast": {
+      "trigger": "createmanaindustry:last_safe_margin",
+      "conditions": {}
+    }
+  },
+  "requirements": [
+    [
+      "cast"
+    ]
+  ]
+}

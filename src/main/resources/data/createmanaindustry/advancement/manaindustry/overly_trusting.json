@@ -1,0 +1,30 @@
+{
+  "parent": "createmanaindustry:manaindustry/return_to_owner",
+  "display": {
+    "icon": {
+      "count": 1,
+      "id": "minecraft:amethyst_shard"
+    },
+    "title": {
+      "translate": "advancement.createmanaindustry.manaindustry.overly_trusting"
+    },
+    "description": {
+      "translate": "advancement.createmanaindustry.manaindustry.overly_trusting.desc"
+    },
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": true,
+    "frame": "challenge"
+  },
+  "criteria": {
+    "cast": {
+      "trigger": "createmanaindustry:overly_trusting",
+      "conditions": {}
+    }
+  },
+  "requirements": [
+    [
+      "cast"
+    ]
+  ]
+}

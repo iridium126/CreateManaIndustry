@@ -1,6 +1,7 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import com.iridium126.createmanaindustry.infrastructure.advancement.CMIAdvancementTriggers;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -71,7 +72,8 @@ final class StormBlastImpact {
         if (bodyWork.done()) body.finishBody().run();
         else StormBlast.enqueue(level, new BodyJob(bodyWork, body.finishBody()));
 
-        StormBlast.affectEntities(level, context, point, power, entities);
+        StormBlast.affectEntities(level, context, point, power, entities,
+                player -> CMIAdvancementTriggers.STORM_GEODE_KILL.get().trigger(player));
         body.announce().run();
 
         BlastCommit commit = null;

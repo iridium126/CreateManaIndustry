@@ -1,0 +1,30 @@
+{
+  "parent": "createmanaindustry:manaindustry/the_other_sky",
+  "display": {
+    "icon": {
+      "count": 1,
+      "id": "minecraft:amethyst_block"
+    },
+    "title": {
+      "translate": "advancement.createmanaindustry.manaindustry.geode_impact"
+    },
+    "description": {
+      "translate": "advancement.createmanaindustry.manaindustry.geode_impact.desc"
+    },
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": true,
+    "frame": "challenge"
+  },
+  "criteria": {
+    "killed": {
+      "trigger": "createmanaindustry:storm_geode_kill",
+      "conditions": {}
+    }
+  },
+  "requirements": [
+    [
+      "killed"
+    ]
+  ]
+}

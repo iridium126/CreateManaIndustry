@@ -1,0 +1,43 @@
+{
+  "neoforge:conditions": [
+    {
+      "type": "createmanaindustry:optional_mod",
+      "modid": "hexcasting"
+    }
+  ],
+  "criteria": {
+    "has_quenched_allay": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "hexcasting:quenched_allay"
+          }
+        ]
+      }
+    },
+    "has_allay_burner": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "createmanaindustry:allay_burner"
+          }
+        ]
+      }
+    },
+    "enlightened": {
+      "trigger": "createmanaindustry:enlightened",
+      "conditions": {}
+    }
+  },
+  "requirements": [
+    [
+      "has_quenched_allay",
+      "has_allay_burner"
+    ],
+    [
+      "enlightened"
+    ]
+  ]
+}

@@ -114,6 +114,7 @@ public class CreateManaIndustry {
         CMIRecipeTypes.register(modEventBus);
         CMIComponents.register(modEventBus);
         CMIAttachments.register(modEventBus);
+        com.iridium126.createmanaindustry.infrastructure.advancement.CMIAdvancementTriggers.register(modEventBus);
         CMIBlocks.register();
         CMIFluids.register();
         CMIBlockEntityTypes.register();

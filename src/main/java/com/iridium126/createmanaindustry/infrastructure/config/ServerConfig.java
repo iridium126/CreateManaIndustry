@@ -291,7 +291,7 @@ public final class ServerConfig {
                 .define("stormSpellSummon", true);
         STORM_SPELL_THRESHOLD = BUILDER
                 .comment("Successful Returning the Mind runs inside ONE cast (one pattern evaluation batch) before the spell attempts the summoning ritual. Every later success in that cast retries the ritual; an already-active storm leaves the run as a plain restore.")
-                .defineInRange("stormSpellThreshold", 64, 1, 4096);
+                .defineInRange("stormSpellThreshold", 64, 16, 4096);
         STORM_GROWTH_PER_SECOND = BUILDER
                 .comment("Members the storm generates per second while below stormMaxCount (growth runs on the server tick regardless of whether any player is in range). New members spawn on a ring just outside the visible envelope and fly to their storm positions. 0 disables growth (storms spawn at their initial count and never grow).")
                 .defineInRange("stormGrowthPerSecond", 20.0, 0.0, 2048.0);

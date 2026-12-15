@@ -1,0 +1,22 @@
+{
+  "name": "hexcasting.action.createmanaindustry:return_mind",
+  "category": "hexcasting:patterns/great_spells",
+  "icon": "hexcasting:quenched_allay",
+  "sortnum": 8,
+  "advancement": "hexcasting:root",
+  "read_by_default": true,
+  "pages": [
+    {
+      "type": "hexcasting:pattern",
+      "op_id": "createmanaindustry:return_mind",
+      "anchor": "createmanaindustry:return_mind",
+      "input": "entity, vector",
+      "output": "",
+      "text": "hexcasting.page.createmanaindustry.return_mind.1"
+    },
+    {
+      "type": "patchouli:text",
+      "text": "hexcasting.page.createmanaindustry.return_mind.2"
+    }
+  ]
+}

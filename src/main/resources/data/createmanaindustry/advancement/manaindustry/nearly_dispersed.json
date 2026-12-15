@@ -1,0 +1,30 @@
+{
+  "parent": "createmanaindustry:manaindustry/the_other_sky",
+  "display": {
+    "icon": {
+      "count": 1,
+      "id": "minecraft:feather"
+    },
+    "title": {
+      "translate": "advancement.createmanaindustry.manaindustry.nearly_dispersed"
+    },
+    "description": {
+      "translate": "advancement.createmanaindustry.manaindustry.nearly_dispersed.desc"
+    },
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": true,
+    "frame": "challenge"
+  },
+  "criteria": {
+    "culled": {
+      "trigger": "createmanaindustry:storm_nearly_dispersed",
+      "conditions": {}
+    }
+  },
+  "requirements": [
+    [
+      "culled"
+    ]
+  ]
+}
