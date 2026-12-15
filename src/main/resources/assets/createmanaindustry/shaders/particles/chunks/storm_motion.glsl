@@ -356,12 +356,14 @@
                         if(gather||chase)cmiGeodeReport(geodeMember);
                     }else if(approaching){
                         cmiNavigationIdentity(geodeMember,seatId,3u);
+                        bool directSeat=false;
                         if(chase){
-                            float gap=distance(pos,cmiCarryingSeat);
-                            if(next==0u&&cmiStormVoxel&&gap<=14.){
+                            vec3 delta=pos-cmiCarryingSeat;
+                            if(next<3u&&cmiStormVoxel&&dot(delta,delta)<=64.){
                                 int direct=cmiDomePathSegment(pos,cmiCarryingSeat);
-                                if(direct==1)next=1u;
-                                else if(direct==0&&gap<=1.)next=3u;
+                                directSeat=direct==0;
+                                if(directSeat)next=3u;
+                                else if(direct==1&&next==0u)next=1u;
                             }
                             if(next>=1u&&next<=2u){
                                 vec4 center=cmiGeodeRow(at);
@@ -379,9 +381,11 @@
                             cmiGeodeChaseCapture=!entering;
                         }
                         float cap;
-                        vec3 desired=cmiGeodeDesired(pos,target,reference,entering,cap);
-                        if(cmiStormVoxel)desired=cmiNavigationSteer(geodeMember,pos,target,desired,cap,chase);
-                        vel=cmiGeodeVelocity(cmiManaPrior,desired,uDt);
+                        vec3 desired;
+                        if(chase)desired=cmiGeodePursuit(pos,target,reference,entering,cap);
+                        else desired=cmiGeodeDesired(pos,target,reference,entering,cap);
+                        if(cmiStormVoxel)desired=cmiNavigationSteer(geodeMember,pos,target,desired,cap,chase,directSeat);
+                        vel=chase?cmiGeodePursuitVelocity(cmiManaPrior,desired,uDt):cmiGeodeVelocity(cmiManaPrior,desired,uDt);
                         spMaxV=max(cap,length(vel));
                     }else if(CMI_STATE(starStateWrite,geodeExtra)==3u){
                         cmiNavigationCancel(geodeMember);

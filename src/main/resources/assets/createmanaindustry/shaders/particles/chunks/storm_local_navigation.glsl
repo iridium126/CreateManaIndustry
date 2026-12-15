@@ -41,10 +41,10 @@ vec3 cmiNavigationAvoid(uint member,vec3 pos,vec3 desired,float cap){
  atomicAdd(CMI_STATE(starStateWrite,CMI_DOME_PATH_CONTROL+24u),1u);
  return best*min(min(speed,cap),sqrt(36.*max(0.,bestClear-.1)));
 }
-vec3 cmiNavigationSteer(uint member,vec3 pos,vec3 reference,vec3 desired,float cap,bool coastUnknown){
+vec3 cmiNavigationSteer(uint member,vec3 pos,vec3 reference,vec3 desired,float cap,bool coastUnknown,bool clearSegment){
  cmiNavigationApplied=false;cmiNavigationHint=false;cmiNavigationCurrentMember=member;cmiNavigationReference=reference;
  uint extra=cmiNavigationExtra(member);for(uint k=0u;k<3u;k++)CMI_STATE(starStateWrite,extra+8u+k)=floatBitsToUint(reference[k]);
- vec3 delta=reference-pos;float remaining=length(delta),reach=min(2.,remaining),clear=remaining<.00001?reach:cmiDomeCorridor(pos,delta/max(remaining,.000001),reach);
+ vec3 delta=reference-pos;float remaining=length(delta),reach=min(2.,remaining),clear=clearSegment||remaining<.00001?reach:cmiDomeCorridor(pos,delta/max(remaining,.000001),reach);
  cmiNavigationKnownBlocked=clear<reach&&!cmiDomeProbeUnknown;cmiNavigationCoverageUnknown=clear<reach&&cmiDomeProbeUnknown;
  if(clear>=reach||coastUnknown&&cmiNavigationCoverageUnknown){
   if(CMI_STATE(starStateWrite,extra)==2u){
@@ -81,6 +81,9 @@ vec3 cmiNavigationSteer(uint member,vec3 pos,vec3 reference,vec3 desired,float c
   return direction/max(span,.000001)*min(cap,sqrt(36.*max(0.,span-.15)));
  }
  return cmiNavigationAvoid(member,pos,desired,cap);
+}
+vec3 cmiNavigationSteer(uint member,vec3 pos,vec3 reference,vec3 desired,float cap,bool coastUnknown){
+ return cmiNavigationSteer(member,pos,reference,desired,cap,coastUnknown,false);
 }
 vec3 cmiNavigationSteer(uint member,vec3 pos,vec3 reference,vec3 desired,float cap){return cmiNavigationSteer(member,pos,reference,desired,cap,false);}
 void cmiNavigationReturnAudit(uint member,vec3 pos,bool clipped,bool valid,float dt){

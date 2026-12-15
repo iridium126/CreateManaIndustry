@@ -65,13 +65,13 @@ public final class StormGeodeClient {
     private static final class Site {
         Frame frame;
         List<Seat> seats;
-        Frame initialFrame;
+        final java.util.Set<Seat> initialSeats;
         int sentRevision;
         BitSet sentArrivals;
         Site(Frame frame) {
             this.frame = frame;
             seats = frame.seats();
-            if (frame.initial()) initialFrame = frame;
+            initialSeats = frame.initialOccupants();
         }
     }
 
@@ -187,7 +187,7 @@ public final class StormGeodeClient {
             var pose = sampleBody(frame, game, 1);
             inputs.geode(slot, frame, site.seats, pose == null ? 0 : frame.phase(),
                     pose == null ? frame.center() : pose.center, pose == null ? frame.center() : pose.anchor,
-                    site.initialFrame == null ? List.of() : site.initialFrame.seats(),
+                    site.initialSeats,
                     pose == null ? new Quaternionf() : pose.rotation,
                     pose == null ? Vec3.ZERO : pose.velocity,
                     pose == null ? Vec3.ZERO : pose.angularVelocity);
@@ -283,14 +283,9 @@ public final class StormGeodeClient {
         for (int slot = 0; slot < SITES; slot++) {
             var site = sites[slot];
             if (site == null) continue;
-            var initial = new BitSet(MEMBERS);
-            if (site.initialFrame != null)
-                for (var seat : site.initialFrame.seats()) if (seat.state() == OCCUPIED) initial.set(seat.member());
             for (var seat : site.seats) {
                 int member = seat.member();
-                var prior = uploaded[member];
-                boolean seed = seat.state() == OCCUPIED && initial.get(member)
-                        && (prior == null || prior.slot() == slot && prior.seat().generation() == seat.generation());
+                boolean seed = site.initialSeats.contains(seat);
                 wanted[member] = new MemberSeat(slot, seat, seed);
                 changed.set(member);
             }

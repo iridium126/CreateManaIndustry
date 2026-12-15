@@ -178,7 +178,7 @@ public final class StormNativeInputs {
     }
     public boolean hasGeodes(){return geodeCount!=0;}
     public void geode(int slot,StormGeodePackets.Frame frame,List<StormGeodePackets.Seat> seats,int phase,
-                      Vec3 center,Vec3 anchor,List<StormGeodePackets.Seat> initialSeats,Quaternionfc rotation,Vec3 velocity,Vec3 angularVelocity){
+                      Vec3 center,Vec3 anchor,java.util.Set<StormGeodePackets.Seat> initialSeats,Quaternionfc rotation,Vec3 velocity,Vec3 angularVelocity){
         if(!active)return;
         long scope=StormControlJournal.Command.geodeScope(frame.id(),slot);
         geodeStates.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_STATE,0,1,phase==0?STORM_GEODE_PAUSED:phase,scope,
@@ -210,13 +210,11 @@ public final class StormNativeInputs {
         geodeSeats.removeIf(command->command.scope()==scope&&changed.get(command.member()));
         geodeFirstKnots.removeIf(command->command.scope()==scope&&changed.get(command.member()));
         geodeLastKnots.removeIf(command->command.scope()==scope&&changed.get(command.member()));
-        var bootstrap = new java.util.BitSet();
-        if (previous == null || previous.id() != frame.id())
-            for (var seat : initialSeats) if (seat.state() == StormGeodePackets.OCCUPIED) bootstrap.set(seat.member());
+        boolean bootstrap = previous == null || previous.id() != frame.id();
         for(var seat:seats){
             var old=previousSeats.get(seat.member());
             if(seat.equals(old))continue;
-            int flags=seat.sector()|(seat.state()<<4)|(bootstrap.get(seat.member())?64:0);
+            int flags=seat.sector()|(seat.state()<<4)|(bootstrap && initialSeats.contains(seat) ? 64 : 0);
             geodeSeats.addLast(new StormControlJournal.Command(STORM_CONTROL_GEODE_SEAT,seat.member(),1,flags,scope,
                     vector(seat.local(),seat.lane()),new StormControlJournal.Float4(seat.generation(),seat.route().size(),0,0)));
             for(int start=0;start<seat.route().size();start+=8){

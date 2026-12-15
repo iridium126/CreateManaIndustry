@@ -105,6 +105,24 @@ CMI_GEODE_FN vec3 cmiGeodeDesired(vec3 position,vec3 target,vec3 reference,bool 
     return reference+delta*(speed/max(remaining,.000001f));
 }
 
+// Close in the moving seat's frame. Reserve acceleration for lateral
+// corrections and brake before reaching the swept capture window.
+CMI_GEODE_FN vec3 cmiGeodePursuit(vec3 position,vec3 target,vec3 reference,bool entering,
+        CMI_GEODE_OUT(float) cap) {
+    vec3 delta=target-position;
+    float remaining=length(delta);
+    float passThrough=entering?2.f:0.f;
+    float approach=min(20.f,sqrt(passThrough*passThrough+60.f*max(0.f,remaining-.02f)));
+    cap=approach+length(reference);
+    float speed=min(approach,max(6.f*remaining,passThrough));
+    return reference+delta*(speed/max(remaining,.000001f));
+}
+
+CMI_GEODE_FN vec3 cmiGeodePursuitVelocity(vec3 velocity,vec3 desired,float dt) {
+    vec3 change=desired-velocity;
+    return velocity+change*min(1.f,36.f*dt/max(length(change),.000001f));
+}
+
 CMI_GEODE_FN vec3 cmiGeodeVelocity(vec3 velocity,vec3 desired,float dt) {
     vec3 change=desired-velocity;
     return velocity+change*min(1.f,18.f*dt/max(length(change),.000001f));

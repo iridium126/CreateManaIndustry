@@ -104,6 +104,30 @@ public final class StormGeodeSable {
         }
     }
 
+    // Sable loads persistent tickets even if attacks were disabled between saves.
+    static void cancelDisabledFlights(ServerLevel level) {
+        var container = SubLevelContainer.getContainer(level);
+        if (container == null || container.getAllTickets().isEmpty()) return;
+        // Removal mutates the ticket map. Only visit our own tickets, including
+        // ones whose user data was lost, and leave other mods' tickets alone.
+        var tickets = container.getAllTickets();
+        for (UUID id : List.copyOf(tickets.keySet())) {
+            if (tickets.get(id).tickets().stream().noneMatch(ticket -> ticket.type() == Tickets.TYPE)) continue;
+            if (!(container.getSubLevel(id) instanceof ServerSubLevel sub) || sub.isRemoved()) continue;
+            var root = sub.getUserDataTag();
+            if (root != null && root.contains(KEY)) {
+                var tag = root.getCompound(KEY);
+                tag.remove(StormGeodeFlight.KEY);
+                tag.remove("FlightUntil");
+            }
+            container.removeForceLoadTicket(sub, Tickets.TYPE, Unit.INSTANCE);
+        }
+    }
+
+    static void stop(net.minecraft.server.MinecraftServer server) {
+        BY_LEVEL.keySet().removeIf(level -> level.getServer() == server);
+    }
+
     static void unload(ServerLevel level) {
         BY_LEVEL.remove(level);
     }
@@ -112,7 +136,10 @@ public final class StormGeodeSable {
         var bodies = BY_LEVEL.get(level);
         if (bodies != null) bodies.remove(sub.getUniqueId());
         if (reason == SubLevelRemovalReason.REMOVED && sub.getUserDataTag() != null
-                && sub.getUserDataTag().contains(KEY)) StormGeodeData.get(level.getServer()).remove(sub.getUniqueId());
+                && sub.getUserDataTag().contains(KEY)) {
+            SubLevelContainer.getContainer(level).removeForceLoadTicket(sub, Tickets.TYPE, Unit.INSTANCE);
+            StormGeodeData.get(level.getServer()).remove(sub.getUniqueId());
+        }
     }
 
     public static void observeContacts(ServerSubLevel sub, double x, double y, double z) {
@@ -231,7 +258,7 @@ public final class StormGeodeSable {
         }
         void forget() {
             var bodies = BY_LEVEL.get(level);
-            if (bodies != null) bodies.remove(id());
+            if (bodies != null) bodies.remove(id(), this);
         }
         void remove() {
             retain(false);

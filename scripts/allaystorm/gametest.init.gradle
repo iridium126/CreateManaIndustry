@@ -17,6 +17,7 @@ gradle.projectsEvaluated {
         def mode = unverified.isPresent() ? 'unverified' : legacy ? 'legacy' : disabled ? 'disabled' : 'runtime'
         def runDir = p.file("build/gametest/allaystorm-sable-${mode}")
         p.neoForge.runs.gameTestServer.gameDirectory.set(runDir)
+        p.tasks.named('copyTricksterToRunMods').configure { into(new File(runDir, 'mods')) }
         def dependency = legacy
                 ? p.configurations.detachedConfiguration(p.dependencies.create(
                         "dev.ryanhcode.sable:sable-neoforge-${p.minecraft_version}:2.0.5"))

@@ -43,6 +43,15 @@ public final class StormGeodePackets {
                     revision, initial, false, 0, 1, seats);
         }
 
+        // Slot order and generations can change across world loads. Only the
+        // occupied assignments from this snapshot may seed a fresh simulation.
+        public java.util.Set<Seat> initialOccupants() {
+            if (!initial || seats.isEmpty()) return java.util.Set.of();
+            var occupied = new java.util.HashSet<Seat>();
+            for (var seat : seats) if (seat.state() == OCCUPIED) occupied.add(seat);
+            return occupied;
+        }
+
         public Frame withSeats(boolean delta, int part, int parts, List<Seat> seats) {
             return new Frame(identity, id, phase, body, center, entrance, naturalAnchor, radius, shaftRadius,
                     power, revision, initial, delta, part, parts, seats);

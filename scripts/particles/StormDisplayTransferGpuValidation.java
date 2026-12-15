@@ -873,7 +873,8 @@ public final class StormDisplayTransferGpuValidation {
             long deadline=System.nanoTime()+180_000_000_000L;
             var journal=new StormControlJournal();
             var batch=BufferUtils.createByteBuffer(STORM_DOME_BATCH_BYTES);
-            int peak=0;
+            int peak=0,firstHalf=-1,first90=-1,last=0;
+            long pursuitSteps=0;
             try{
                 var initial=new StormControlJournal.Parameters(1,true,population,19,0,64,0,16,0,0,0,1,1,6,false);
                 journal.append(1,initial,List.of(StormControlJournal.Command.lifecycle(true),
@@ -913,13 +914,17 @@ public final class StormDisplayTransferGpuValidation {
                         seated+=Integer.bitCount(batch.getInt(STORM_GEODE_SEATED_OFFSET+word*4));
                     check(seated<=limit,"An unassigned storm member reported a seat");
                     peak=Math.max(peak,limit-seated);
+                    pursuitSteps+=limit-seated;
+                    if(firstHalf<0&&seated*2>=limit)firstHalf=i+1;
+                    if(first90<0&&seated*10>=limit*9)first90=i+1;
+                    last=seated;
                     if(i>=12)times[i-12]=ms;
                     prior=scene;
                 }
                 java.util.Arrays.sort(times);
                 check(peak==limit,"Pressure test did not exercise the assigned pursuit population");
-                System.out.printf(java.util.Locale.ROOT,"%s geode candidates=%d sites=%d pursuitPeak=%d p95Ms=%.3f p99Ms=%.3f%n",
-                        api.dxr()?"DXR":"OptiX",population,sites,peak,times[94],times[98]);
+                System.out.printf(java.util.Locale.ROOT,"%s geode candidates=%d sites=%d pursuitPeak=%d halfTick=%d readyTick=%d seated=%d pursuitSteps=%d meanMs=%.3f p95Ms=%.3f p99Ms=%.3f%n",
+                        api.dxr()?"DXR":"OptiX",population,sites,peak,firstHalf,first90,last,pursuitSteps,java.util.Arrays.stream(times).average().orElseThrow(),times[94],times[98]);
             }finally{
                 while(!api.closeStormControl(worker)){
                     check(System.nanoTime()<deadline,"Geode benchmark worker retirement");Thread.sleep(1);

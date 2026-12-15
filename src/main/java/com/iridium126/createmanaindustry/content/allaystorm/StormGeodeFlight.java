@@ -1,0 +1,79 @@
+package com.iridium126.createmanaindustry.content.allaystorm;
+
+import static com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.*;
+
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.phys.Vec3;
+
+/** Durable controller state. Sable owns the rigid pose and velocities. */
+record StormGeodeFlight(int phase, long started, Vec3 shaft, Vec3 mouth, double shaftRadius, double radius,
+                         StormGeodeMotion.Orbit orbit, List<StormGeodeAttack.CarrySeat> seats, int[] crew) {
+    static final String KEY = "Airborne";
+
+    CompoundTag save(long epoch) {
+        var tag = new CompoundTag();
+        tag.putLong("Epoch", epoch);
+        tag.putInt("Phase", phase);
+        tag.putLong("Started", started);
+        tag.putDouble("X", shaft.x);
+        tag.putDouble("Y", shaft.y);
+        tag.putDouble("Z", shaft.z);
+        tag.putDouble("Mouth", mouth.y);
+        tag.putDouble("ShaftRadius", shaftRadius);
+        tag.putDouble("Radius", radius);
+        if (orbit != null) {
+            tag.putDouble("OrbitRadius", orbit.radius());
+            tag.putDouble("Inclination", orbit.inclination());
+            tag.putDouble("Node", orbit.node());
+            tag.putDouble("Angle", orbit.phase());
+            tag.putDouble("Sign", orbit.sign());
+        }
+        // Surface seats are centres of exterior air blocks, in stable lane order.
+        long[] cells = new long[seats.size()];
+        for (int i = 0; i < cells.length; i++) cells[i] = BlockPos.containing(seats.get(i).local()).asLong();
+        tag.putLongArray("Cells", cells);
+        tag.putIntArray("Crew", crew);
+        return tag;
+    }
+
+    static StormGeodeFlight load(CompoundTag tag, long epoch) {
+        int phase = tag.getInt("Phase");
+        if (!tag.contains("Epoch") || epoch != tag.getLong("Epoch") || phase != LIFT && phase != CARRY) return null;
+        long[] cells = tag.getLongArray("Cells");
+        int[] crew = tag.getIntArray("Crew");
+        if (cells.length == 0 || cells.length > MAX_SEATS || cells.length != crew.length) return null;
+        var shaft = new Vec3(tag.getDouble("X"), tag.getDouble("Y"), tag.getDouble("Z"));
+        var mouth = new Vec3(shaft.x, tag.getDouble("Mouth"), shaft.z);
+        double radius = tag.getDouble("Radius"), shaftRadius = tag.getDouble("ShaftRadius");
+        if (!Double.isFinite(shaft.lengthSqr() + mouth.lengthSqr() + radius + shaftRadius)
+                || radius <= 0 || shaftRadius <= 0 || shaftRadius > 128) return null;
+        StormGeodeMotion.Orbit orbit = null;
+        if (phase == CARRY) {
+            orbit = new StormGeodeMotion.Orbit(tag.getDouble("OrbitRadius"), tag.getDouble("Inclination"),
+                    tag.getDouble("Node"), tag.getDouble("Angle"), tag.getDouble("Sign"));
+            if (!(orbit.radius() > 0) || Math.abs(orbit.sign()) != 1
+                    || !Double.isFinite(orbit.offset(0).lengthSqr())) return null;
+        }
+        var seats = new ArrayList<StormGeodeAttack.CarrySeat>(cells.length);
+        for (long cell : cells) seats.add(StormGeodeAttack.seatAt(cell));
+        return new StormGeodeFlight(phase, tag.getLong("Started"), shaft, mouth, shaftRadius, radius, orbit, seats, crew);
+    }
+
+    // Only settled seats survive a restart. Live pursuits need fresh observer reports.
+    BitSet reserve(int population, BitSet dead, BitSet reserved) {
+        var occupied = new BitSet();
+        for (int i = 0; i < crew.length; i++) {
+            int member = crew[i];
+            if (member < 0 || member >= population || dead.get(member) || reserved.get(member)) crew[i] = -1;
+            else {
+                reserved.set(member);
+                occupied.set(i);
+            }
+        }
+        return occupied;
+    }
+}

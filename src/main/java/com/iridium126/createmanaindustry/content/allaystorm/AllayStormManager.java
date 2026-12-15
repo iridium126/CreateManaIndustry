@@ -335,6 +335,9 @@ public final class AllayStormManager {
             disperse(level, rt, data);
             return;
         }
+        var stormCenter = new Vec3(rt.chaseX, ServerConfig.stormChaseY, rt.chaseZ);
+        rt.geodes.resumeFlights(data, stormCenter,
+                rt.waveReserved, () -> nextAttackId(rt), frame -> broadcastGeode(level, frame));
         rt.outer.configure(data.count,data.finalCount,data.aliveCount(),data.growthPerSecond);
         var batch=rt.outer.tick(member->member<data.count&&!data.dead.get(member),rt.waveReserved,(float)rt.chaseX,ServerConfig.stormChaseY,(float)rt.chaseZ,AllayStormData.vortexRadius(data.count));
         if(!batch.isEmpty())broadcastOuter(level,rt,com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket.batch(level.dimension().location(),StormIdentity.of(level,data).epoch(),0,batch));
@@ -374,7 +377,6 @@ public final class AllayStormManager {
         });
         tickWaves(level,rt,data,eligible);
         long now=level.getGameTime();
-        var stormCenter=new Vec3(rt.chaseX,ServerConfig.stormChaseY,rt.chaseZ);
         var nearby=StormNearbyRoster.lazy(data,stormCenter.add(rt.chaseVX*.2,0,rt.chaseVZ*.2),now+4,rt.waveReserved,rt.returns,now);
         var columnCandidates=withinRange(targetable,StormAttackKind.COLUMNS,rt,data);
         var ringCandidates=withinRange(targetable,StormAttackKind.RING,rt,data);
@@ -1905,6 +1907,7 @@ public final class AllayStormManager {
             level.setData(CMIAttachments.STORM_DATA.get(), data);
         }
         Runtime rt = runtime(level);
+        rt.geodes.stopStorm(identity, rt.waveReserved, frame -> broadcastGeode(level, frame));
         rt.interactions.reset(null);
         rt.ritual = null;
         rt.disperseAt = Long.MIN_VALUE;

@@ -22,6 +22,43 @@ import net.neoforged.neoforge.network.connection.ConnectionType;
 import org.junit.jupiter.api.Test;
 
 class StormGeodeRulesTest {
+    @Test void initialSnapshotSeedsOnlyTheSameOccupiedAssignment() {
+        var occupied = new StormGeodePackets.Seat(7, Vec3.ZERO, 0, 3, 1, StormGeodePackets.OCCUPIED, List.of());
+        var chase = new StormGeodePackets.Seat(9, Vec3.ZERO, 0, 4, 1, StormGeodePackets.CHASE, List.of());
+        var snapshot = new StormGeodePackets.Frame(new StormIdentity(ResourceLocation.withDefaultNamespace("overworld"), 2),
+                8, StormGeodePackets.CARRY, UUID.randomUUID(), Vec3.ZERO, Vec3.ZERO, Vec3.ZERO,
+                4, 5, 0, 1, true, List.of(occupied, chase));
+        var initial = snapshot.initialOccupants();
+        assertEquals(Set.of(occupied), initial);
+        assertFalse(initial.contains(new StormGeodePackets.Seat(7, Vec3.ZERO, 0, 3, 2, StormGeodePackets.OCCUPIED, List.of())));
+        assertFalse(initial.contains(new StormGeodePackets.Seat(7, Vec3.ZERO, 0, 4, 1, StormGeodePackets.OCCUPIED, List.of())));
+    }
+
+    @Test void airborneSlotsSurviveSerializationWithoutRevivingDeadOrReservedMembers() {
+        var lanes = new ArrayList<StormGeodeAttack.CarrySeat>();
+        for (int x = -3; x < 3; x++) lanes.add(StormGeodeAttack.seatAt(BlockPos.asLong(x, -2, 1)));
+        var orbit = new StormGeodeMotion.Orbit(52, .15, 1, 2, -1);
+        for (var phase : List.of(StormGeodePackets.LIFT, StormGeodePackets.CARRY)) {
+            var flight = new StormGeodeFlight(phase, 40, Vec3.ZERO, new Vec3(0, 75, 0), 6, 8,
+                    phase == StormGeodePackets.CARRY ? orbit : null, lanes, new int[]{9, 2, 3, 9, 100, -1});
+            var saved = flight.save(11);
+            assertNull(StormGeodeFlight.load(saved, 12));
+            var restored = StormGeodeFlight.load(saved.copy(), 11);
+            assertEquals(lanes, restored.seats());
+            assertEquals(flight.orbit(), restored.orbit());
+            assertEquals(40, restored.started());
+            var reserved = new BitSet();
+            reserved.set(3);
+            var dead = new BitSet();
+            dead.set(2);
+            assertEquals(BitSet.valueOf(new long[]{1}), restored.reserve(100, dead, reserved));
+            assertArrayEquals(new int[]{9, -1, -1, -1, -1, -1}, restored.crew());
+            assertEquals(2, reserved.cardinality());
+            saved.remove("Cells");
+            assertNull(StormGeodeFlight.load(saved, 11));
+        }
+    }
+
     @Test void ninetyPercentOfReachableSeatsMustBeReadyRoundedUp() {
         assertTrue(StormGeodeAttack.crewReady(0, 0));
         assertFalse(StormGeodeAttack.crewReady(8, 10));

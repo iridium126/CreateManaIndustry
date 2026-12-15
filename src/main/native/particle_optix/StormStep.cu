@@ -792,10 +792,12 @@ __device__ __noinline__ void advanceGeodeCrew(unsigned index,const StormTick& ti
     float carry=0.f,yaw=0.f;
     auto& route=view.routes[index];
     if(!attached){
-        if(chase&&seat.phase<GeodeDockOutside&&length(position-seatPoint)<=14.f){
+        bool clearSeat=false;
+        if(chase&&seat.phase!=GeodeDockSeat&&dot(position-seatPoint,position-seatPoint)<=64.f){
             int direct=pathSegment(collision,position,seatPoint);
-            if(direct==CorridorBlocked)seat.phase=GeodeDockOutside;
-            else if(direct==CorridorFree&&length(position-seatPoint)<=1.f)seat.phase=GeodeDockSeat;
+            clearSeat=direct==CorridorFree;
+            if(clearSeat)seat.phase=GeodeDockSeat;
+            else if(direct==CorridorBlocked&&seat.phase<GeodeDockOutside)seat.phase=GeodeDockOutside;
         }
         if(chase&&(seat.phase==GeodeDockOutside||seat.phase==GeodeDockLevel)){
             vec3 waypoint(0.f,0.f,0.f);
@@ -812,9 +814,11 @@ __device__ __noinline__ void advanceGeodeCrew(unsigned index,const StormTick& ti
             }
         }
         float cap;
-        vec3 desired=cmiGeodeDesired(position,target,reference,entering,cap);
-        desired=navigateStorm(collision,route,view.pathSearches,tick.tick,index,position,target,desired,cap,CMI_NAV_GEODE,chase).desired;
-        velocity=cmiGeodeVelocity(velocity,desired,dt);
+        vec3 desired(0.f);
+        if(chase)desired=cmiGeodePursuit(position,target,reference,entering,cap);
+        else desired=cmiGeodeDesired(position,target,reference,entering,cap);
+        desired=navigateStorm(collision,route,view.pathSearches,tick.tick,index,position,target,desired,cap,CMI_NAV_GEODE,chase,clearSeat).desired;
+        velocity=chase?cmiGeodePursuitVelocity(velocity,desired,dt):cmiGeodeVelocity(velocity,desired,dt);
         vec3 motion=velocity;
         if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
         member.terrainState=liveSweep(collision,view.featherCells,position,velocity);

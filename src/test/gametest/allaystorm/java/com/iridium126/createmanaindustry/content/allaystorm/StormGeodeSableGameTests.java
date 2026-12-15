@@ -252,6 +252,8 @@ public final class StormGeodeSableGameTests {
             }
             geodes.tick(storm, center.add(0, 16, 0), List.of(player), java.util.Set.of(), reserved, (member, point, margin) -> {},
                     rings, ids::incrementAndGet, frame -> {
+                        // Shaft visibility has its own lifecycle, independent of the projectile.
+                        if (frame.phase() == StormGeodePackets.SHAFT_OPEN || frame.phase() == StormGeodePackets.SHAFT_CLOSE) return;
                         frames.add(frame);
                         if (frame.phase() == StormGeodePackets.LAUNCH)
                             launchedBody.set(StormGeodeSable.find(level, frame.body()));
@@ -639,8 +641,93 @@ public final class StormGeodeSableGameTests {
         });
     }
 
+    @GameTest(template = "storm_combat_test", batch = "storm_geode_resume", timeoutTicks = 260)
+    public static void airborneGeodeRestoresItsCrew(GameTestHelper helper) {
+        if (!CreateManaIndustry.SABLE_ACTIVE) { helper.succeed(); return; }
+        var level = helper.getLevel();
+        var origin = new BlockPos(888, 224, 888);
+        var chunk = new ChunkPos(origin);
+        boolean forced = level.setChunkForced(chunk.x, chunk.z, true);
+        level.getChunk(chunk.x, chunk.z);
+        level.setBlock(origin, Blocks.SMOOTH_BASALT.defaultBlockState(), 3);
+        level.setBlock(origin.east(), Blocks.CALCITE.defaultBlockState(), 3);
+        level.setBlock(origin.south(), Blocks.AMETHYST_BLOCK.defaultBlockState(), 3);
+        var storm = AllayStormData.create(origin, 1024, level.getGameTime(), 9);
+        var center = Vec3.atCenterOf(origin).add(0, 16, 0);
+        var slots = new BitSet();
+        var ids = new AtomicInteger(1);
+        var rings = new StormRings();
+        var first = new StormGeodeAttack(level);
+        helper.assertTrue(first.admit(candidate(origin, LongSet.of()), 1, level.getGameTime()), "Site not admitted");
+        helper.succeedWhen(new Runnable() {
+            StormGeodeAttack attack = first;
+            StormGeodeSable.Body loaded;
+            long resumed;
+
+            public void run() {
+                var frames = new ArrayList<StormGeodePackets.Frame>();
+                attack.tick(storm, center, List.of(), java.util.Set.of(), slots, (m, p, r) -> {}, rings,
+                        ids::incrementAndGet, frames::add);
+                if (loaded == null) {
+                    var carry = frames.stream().filter(f -> f.phase() == StormGeodePackets.CARRY && f.id() == 1)
+                            .findFirst().orElse(null);
+                    helper.assertTrue(carry != null, "Waiting for lift");
+                    var body = StormGeodeSable.find(level, carry.body());
+                    var original = (BitSet) slots.clone();
+                    attack.unload();
+                    helper.assertTrue(body.control == null && !body.armed && SableFixture.ticketed(level, body.id()),
+                            "Unload must retain the flight ticket but detach the old controller");
+                    loaded = SableFixture.reload(helper, level, body);
+                    slots.clear();
+                    attack = new StormGeodeAttack(level);
+                    frames.clear();
+                    attack.resumeFlights(storm, center, slots, ids::incrementAndGet, frames::add);
+                    var restored = frames.stream().filter(f -> loaded.id().equals(f.body())).findFirst().orElseThrow();
+                    helper.assertTrue(restored.initial() && restored.phase() == StormGeodePackets.CARRY
+                            && !original.isEmpty() && original.equals(slots) && carry.seats().equals(restored.seats()),
+                            "Reload lost the occupied members or assigned a fresh pursuit");
+                    frames.clear();
+                    attack.resumeFlights(storm, center, slots, ids::incrementAndGet, frames::add);
+                    helper.assertTrue(frames.isEmpty() && SableFixture.ticketed(level, loaded.id()),
+                            "Restoring twice duplicated the crew or lost the flight ticket");
+                    resumed = level.getGameTime();
+                }
+                helper.assertTrue(level.getGameTime() - resumed >= 20, "Waiting for resumed physics");
+                helper.assertTrue(loaded.control != null && loaded.armed && loaded.position().y > origin.getY(),
+                        "The reloaded carrier lost its controller or fell");
+                var saved = loaded.data().copy();
+                attack.stopStorm(StormIdentity.of(level, storm), slots, frames::add);
+                helper.assertTrue(loaded.control == null && !loaded.armed && slots.isEmpty()
+                        && !loaded.data().contains(StormGeodeFlight.KEY) && !SableFixture.ticketed(level, loaded.id()),
+                        "Storm stop leaked a controller, crew, saved flight or ticket");
+                attack.unload();
+                loaded.persist(saved.copy());
+                loaded.retain(true);
+                var replacement = AllayStormData.create(origin, 1024, level.getGameTime(), 10);
+                var next = new StormGeodeAttack(level);
+                next.resumeFlights(replacement, center, slots, ids::incrementAndGet, frames::add);
+                helper.assertTrue(slots.isEmpty() && !loaded.data().contains(StormGeodeFlight.KEY)
+                        && !SableFixture.ticketed(level, loaded.id()), "New storm inherited the old flight");
+                next.unload();
+                loaded.persist(saved);
+                loaded.retain(true);
+                StormGeodeSable.cancelDisabledFlights(level);
+                helper.assertTrue(!loaded.data().contains(StormGeodeFlight.KEY)
+                        && !SableFixture.ticketed(level, loaded.id()) && loaded.data().contains("Shape"),
+                        "Disabling attacks left an orphan flight or discarded the shell");
+                loaded.remove();
+                if (forced) level.setChunkForced(chunk.x, chunk.z, false);
+            }
+        });
+    }
+
     // The GameTest registry loads the outer class even when Sable is absent.
     private static final class SableFixture {
+        static boolean ticketed(ServerLevel level, UUID id) {
+            var ticket = SubLevelContainer.getContainer(level).getAllTickets().get(id);
+            return ticket != null && ticket.tickets().size() == 1;
+        }
+
         static void setObstacleFrozen(ServerLevel level, UUID id, boolean frozen) {
             var sub = (ServerSubLevel) SubLevelContainer.getContainer(level).getSubLevel(id);
             if (frozen) RiftSableFreeze.lock(sub);

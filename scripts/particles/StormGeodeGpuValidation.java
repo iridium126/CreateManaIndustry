@@ -146,7 +146,7 @@ public final class StormGeodeGpuValidation {
                         float offset=float((i>>10u)&3u)*.08;
                         vec3 pos=vec3(-3.,0.,-.5+offset),target=vec3(5.,0.,offset);
                         float cap;
-                        vec3 motion=cmiGeodeDesired(pos,target,vec3(.4,0,0),false,cap);
+                        vec3 motion=cmiGeodePursuit(pos,target,vec3(.4,0,0),false,cap);
                         CmiMovingResult corridor=cmiMovingCorridor(pos,pos+normalize(motion)*5.);
                         uint flags=cmiStormSweepBody(pos,motion,.05);
                         result[i]=1u|((corridor.hit?1u:0u)<<1u)|(flags<<2u);
@@ -456,10 +456,10 @@ public final class StormGeodeGpuValidation {
                     for(int step=0;step<120;step++){
                         if(cmiGeodeCanAttach(position,velocity,seat,reference))return true;
                         float cap;
-                        vec3 desired=cmiGeodeDesired(position,seat,reference,false,cap);
+                        vec3 desired=cmiGeodePursuit(position,seat,reference,false,cap);
                         float speed=length(desired);
                         if(speed>worldCap)desired*=worldCap/speed;
-                        velocity=cmiGeodeVelocity(velocity,desired,dt);
+                        velocity=cmiGeodePursuitVelocity(velocity,desired,dt);
                         position+=velocity*dt;
                         seat+=reference*dt;
                     }

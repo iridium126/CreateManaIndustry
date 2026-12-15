@@ -47,6 +47,7 @@
     "allaystorm.sable.BuddingAmethystGrowthMixin",
     "allaystorm.sable.GeodeFeatureMixin",
     "allaystorm.sable.RiftPlotSnapshotMixin",
+    "allaystorm.sable.RapierLibraryMixin",
     "allaystorm.sable.StormGeodeContactMixin",
     "allaystorm.sable.StormGeodeRemovalMixin",
     "allaystorm.sable.RiftPhysicsFreezeMixin",
