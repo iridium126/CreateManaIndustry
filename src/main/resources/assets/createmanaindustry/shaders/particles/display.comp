@@ -51,11 +51,13 @@ layout(std140,binding=CMI_DISPLAY_PARAMETERS_BINDING) uniform CmiDisplayParamete
 #define carrierLimit cmiDisplayLayout.w
 #define alpha cmiDisplayClock.x
 #define hexPartialTick cmiDisplayClock.y
+#define skipPoolHistory (cmiDisplayClock.z>.5)
 #define currentCameraDelta cmiCurrentCameraDelta.xyz
 #define previousCameraDelta cmiPreviousCameraDelta.xyz
 #else
 uniform uint capacity,historyBase,metaSlot,carrierLimit;
 uniform float alpha,hexPartialTick;
+uniform bool skipPoolHistory;
 uniform vec3 currentCameraDelta,previousCameraDelta;
 #endif
 uniform vec3 uHistoryDelta,uEffectHistoryDelta,uEffectsToPool;
@@ -88,14 +90,17 @@ void main(){
  if(type==1u&&cmiNativeHexStyle(emitters.rows[hb+17u].y)){
   // Vanilla SingleQuadParticle lerps position only. The Hex clock can span
   // different ticks than the world simulation's compaction history.
-  p0.xyz=p2.xyz+(p0.xyz-p2.xyz)*hexPartialTick;
+  if(!skipPoolHistory)p0.xyz=p2.xyz+(p0.xyz-p2.xyz)*hexPartialTick;
   fields=0u;
  }
  bool relative=(fields&CMI_DISPLAY_CAMERA_RELATIVE)!=0u,model=(fields&CMI_DISPLAY_MODEL)!=0u;
- bool effectSpace=(model&&emitters.rows[hb+18u].x>.5)||type==CMI_FEATHER_TYPE||type==CMI_GOLD_TYPE;
- bool nativeMember=uStormPlaybackStamp!=0u&&model&&emitters.rows[hb+18u].x>.5;
+ bool storm=model&&emitters.rows[hb+18u].x>.5;
+ bool effectSpace=storm||cmiEffectType(type);
+ bool nativeMember=uStormPlaybackStamp!=0u&&storm;
+ // Keep the independent Storm history. Package interpolation owns its own poses.
+ if(skipPoolHistory&&!effectSpace)fields=0u;
  if(relative)p0.xyz+=currentCameraDelta;
- uint member=model&&emitters.rows[hb+18u].x>.5?cmiStarMember(p0.w):131072u;
+ uint member=storm?cmiStarMember(p0.w):131072u;
  uint navigation=CMI_NAV_EXTRA_BASE+member*16u;
  bool corrected=member<131072u&&uDomePoseStorageEnabled&&!uNativeStormDisplayState&&navigation+15u<uint(currentStormDisplay.words.length())
      &&CMI_STATE(currentStormDisplay,navigation+15u)==(uStormFrame|0x80000000u);

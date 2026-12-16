@@ -22,6 +22,7 @@ final class StormBatchReadbacks implements AutoCloseable {
         final GpuReadbackBuffer storage=new GpuReadbackBuffer(BYTES);
         long fence,tick,epoch;
         StormIdentity identity;
+        ParticleSpace space;
         net.minecraft.client.player.LocalPlayer target;
         boolean published;
     }
@@ -36,6 +37,7 @@ final class StormBatchReadbacks implements AutoCloseable {
             GpuReplayCommands.copyNamedBufferSubData(source,batch.storage.id(),0,0,BYTES);
             batch.fence=GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE,0);
             if(batch.fence==0)throw new IllegalStateException("Storm attack batch fence unavailable");
+            batch.space=ParticleSpace.stagedEffects();
             batch.tick=tick;batch.epoch=epoch;batch.identity=identity;batch.target=target;batch.published=false;
             pending.addLast(batch);return batch;
         }catch(RuntimeException|LinkageError failure){batch.storage.close();throw failure;}
@@ -59,7 +61,7 @@ final class StormBatchReadbacks implements AutoCloseable {
                     int count=Math.min(CAPACITY,Math.max(0,data.getInt(0)));
                     if(count!=0)batch.storage.readCompleted(4,count*STRIDE*Float.BYTES,data);
                     boolean targetCurrent=batch.target!=null&&batch.target==net.minecraft.client.Minecraft.getInstance().player;
-                    StormFeedback.INSTANCE.acceptWaveSnapshot(batch.tick,targetCurrent,ParticleReadbacks.entries(data,0,CAPACITY,STRIDE));
+                    StormFeedback.INSTANCE.acceptWaveSnapshot(batch.space,batch.tick,targetCurrent,ParticleReadbacks.entries(data,0,CAPACITY,STRIDE));
                 }
             }finally{
                 batch.identity=null;batch.target=null;

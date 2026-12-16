@@ -116,8 +116,11 @@ struct StormCollision {
     }
     StormBody staticBody(float3 feet){
         float scale=bodyScale>0.f?bodyScale:1.f;
-        int3 lo=voxelBlock(feet+float3(-.17499f,.00001f,-.17499f)*scale);
-        int3 hi=voxelBlock(feet+float3(.17499f,.59999f,.17499f)*scale);
+        // Keep the contact inset below one cell even when feet is hundreds of blocks away.
+        precise float3 offset=frac(feet);
+        int3 base=voxelBlock(feet);
+        int3 lo=base+voxelBlock(offset+float3(-.17499f,.00001f,-.17499f)*scale);
+        int3 hi=base+voxelBlock(offset+float3(.17499f,.59999f,.17499f)*scale);
         int3 key=voxelSection(lo);
         bool single=sameSection(key,voxelSection(hi));
         int pageSlot=single?lookup(key):-4;

@@ -81,8 +81,8 @@ void main() {
     float life = clamp(p3.x / max(p3.y, 1e-5), 0.0, 1.0);
     uint eid = floatBitsToUint(p3.w);
     uint hb = eid * VEC4_PER_EMITTER;
-    bool relativeCentre=abs(emitters.u[hb+17u].y-8.0)<.25;
-    if(uMode==1 && length(relativeCentre?p0.xyz:p0.xyz-uCamPos)>=uFadeDist+24.0){gl_Position=vec4(0,0,2,1);return;}
+    vec3 center=cmiCameraRelative(uint(emitters.u[hb].x))?p0.xyz:p0.xyz-uCamPos;
+    if(uMode==1 && length(center)>=uFadeDist+24.0){gl_Position=vec4(0,0,2,1);return;}
     if(abs(emitters.u[hb+17u].y-9.0)<.25){cmiDrawFateRibbon(p1,false,quadCorner(gl_VertexID));return;}
 
     float sizeStart = emitters.u[hb + 5u].z;
@@ -105,8 +105,7 @@ void main() {
     if(abs(colorMode-5.0)<.25){
         vec2 corner=quadCorner(gl_VertexID)-.5;
         float angle=p1.w;vec2 roll=vec2(cos(angle)*corner.x-sin(angle)*corner.y,sin(angle)*corner.x+cos(angle)*corner.y);
-        vec3 position=p0.xyz+uCamRight*(roll.x*size)+uCamUp*(roll.y*size);
-        vec3 relative=abs(emitters.u[hb+17u].y-8.0)<.25?position:position-uCamPos;
+        vec3 relative=center+uCamRight*(roll.x*size)+uCamUp*(roll.y*size);
         gl_Position=ProjMat*ModelViewMat*vec4(relative,1.0);
         vUv=corner+.5;vDist=length(relative);vHex=1.0;vColor=p2.rgb;
         vAlpha=clamp(abs(p2.w)*emitters.u[hb+6u].w,0.0,1.0);return;
@@ -191,7 +190,7 @@ void main() {
     }
     vec2 rollv = vec2(cos(roll) * cornerUn.x - sin(roll) * cornerUn.y,
                       sin(roll) * cornerUn.x + cos(roll) * cornerUn.y);
-    vec3 relativePos = (p0.xyz - uCamPos) + uCamRight * (rollv.x * size) + uCamUp * (rollv.y * size);
+    vec3 relativePos = center + uCamRight * (rollv.x * size) + uCamUp * (rollv.y * size);
 
     vec4 clip = ProjMat * ModelViewMat * vec4(relativePos, 1.0);
     gl_Position = clip;

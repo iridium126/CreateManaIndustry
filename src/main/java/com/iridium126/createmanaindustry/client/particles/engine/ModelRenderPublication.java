@@ -54,7 +54,9 @@ public final class ModelRenderPublication implements AutoCloseable {
     public ModelRenderPublication(java.util.function.Function<String,String> sources){
         this.sources=sources;poses=new ModelPosePublication(sources);
     }
-    public record Frame(long id,int pool,int commands,int counter,int permutation,float alpha,float timeSec) {}
+    public record Frame(long id,int pool,int commands,int counter,int permutation,float alpha,float timeSec,
+                        ParticleSpace origin,ParticleSpace effectsOrigin) {}
+    private Frame frame;
 
     private static int buffer(long bytes){int b=GL45.glCreateBuffers();GL45.glNamedBufferData(b,Math.max(16,bytes),GL15.GL_DYNAMIC_COPY);if(GL45.glGetNamedBufferParameteri64(b,GL15.GL_BUFFER_SIZE)<bytes){GpuBufferNames.delete(b);throw new IllegalStateException("Display allocation failed");}return b;}
     private static void bind(int at,int buffer){GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,at,buffer);}
@@ -151,14 +153,17 @@ public final class ModelRenderPublication implements AutoCloseable {
         int animation=poses.begin(gpu);
         gpu.setDisplayResources(s.pool,s.commands,s.add,s.opaque,s.permutation,s.alpha);
         gpu.displayFrozenInputs(frozenEmitters,animation,poses.stamp());
-        var pos=ParticleSpace.current().local(camera.getPosition());
+        frame=new Frame(++publicationId,s.pool,s.commands,s.counter,s.permutation,s.alpha,timeSec,
+                ParticleSpace.current(),ParticleSpace.effects());
+        ParticleSpace.select(frame);
+        var pos=frame.origin().local(camera.getPosition());
         view.get(viewValues);
         mainPreparation = () -> prepareMainLists(gpu, shaders, current, s, keygenOrder, alternateOrder,
                 pos, animation);
         if (!AllayStormRuntime.INSTANCE.active()
                 && !com.iridium126.createmanaindustry.client.allaystorm.lod.StormLodClient.active()) prepareMain(null, projection);
         gpu.beginBindings();
-        return new Frame(++publicationId,s.pool,s.commands,s.counter,s.permutation,s.alpha,timeSec);
+        return frame;
     }
 
     public void prepareMain(com.iridium126.createmanaindustry.client.render.scene.WorldFrameInputs.Depth depth,
@@ -190,7 +195,7 @@ public final class ModelRenderPublication implements AutoCloseable {
         GL41.glProgramUniform2i(keygen,GpuUniforms.loc(keygen,"cmiDepthExtent"),opaqueDepth.width(),opaqueDepth.height());
         GpuUniforms.setMat4Uniform(keygen,"cmiCullProjection",cullProjection);
         var storm = AllayStormRuntime.INSTANCE;
-        var center = ParticleSpace.current().local(storm.center()).subtract(camera);
+        var center = ParticleSpace.display().local(storm.center()).subtract(camera);
         GpuUniforms.uniform4f(keygen,GpuUniforms.loc(keygen,"cmiStormCullBounds"),(float)center.x,(float)center.y,
                 (float)center.z,storm.active()?(float)(storm.radius()*1.2+16):0);
 
@@ -247,7 +252,12 @@ public final class ModelRenderPublication implements AutoCloseable {
                 commands,instances,s.time,s.alpha,"display.pose.shadow");
     }
     public void breakHistory(){identityEpoch=-1;}
-    public void endFrame(){mainPreparation=null;if(selected!=null){selected.fence=GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE,0);selected=null;}}
+    public void endFrame(){
+        ParticleSpace.release(frame);
+        frame=null;
+        mainPreparation=null;
+        if(selected!=null){selected.fence=GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE,0);selected=null;}
+    }
     /** Draw counts come from the frozen publication, independently of simulation cadence. */
     public void captureCounts(){
         for(var slot:profiles)if(slot.fence!=0){

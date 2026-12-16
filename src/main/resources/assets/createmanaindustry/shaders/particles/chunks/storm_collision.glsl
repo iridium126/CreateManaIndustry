@@ -112,8 +112,10 @@ bool cmiStormAirSweep(vec3 start,vec3 end){
     cmiMovingMax(start,end)+vec3(.175,.6,.175));
 }
 CmiStormBody cmiStormStaticBody(vec3 feet){
- ivec3 lo=ivec3(floor(feet+vec3(-.17499,.00001,-.17499)*cmiStormBodyScale)),
-       hi=ivec3(floor(feet+vec3(.17499,.59999,.17499)*cmiStormBodyScale));
+ // Apply the contact inset within the cell, before float rounding can erase it.
+ vec3 base=floor(feet),offset=feet-base;
+ ivec3 lo=ivec3(base)+ivec3(floor(offset+vec3(-.17499,.00001,-.17499)*cmiStormBodyScale)),
+       hi=ivec3(base)+ivec3(floor(offset+vec3(.17499,.59999,.17499)*cmiStormBodyScale));
  bool same=all(equal(lo>>4,hi>>4));int sharedPage=same?cmiStormPage(lo>>4):-4;
  if(same&&sharedPage<0&&(sharedPage==-1||cmiStormEditPage(lo>>4)<0))return CmiStormBody(sharedPage==-3,sharedPage!=-1);
  bool occupied=false,complete=true;

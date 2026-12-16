@@ -395,7 +395,7 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
   Arrays.fill(domeLocalLocks,Float.NaN);
  }
  public void bindRenderClock(int program,float offset){
-  ParticleSpace.current().bindDelta(program,"uPoolToStormPose",ParticleSpace.effects());
+  ParticleSpace.display().bindDelta(program,"uPoolToStormPose",ParticleSpace.displayEffects());
   bindDomeClock(program,read);
   if(domeClockValid[read]){float[] elapsed=domeElapsed[read].clone();for(int i=0;i<elapsed.length;i++)elapsed[i]+=offset;GL41.glProgramUniform4fv(program,com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.loc(program,"uDomeElapsed"),elapsed);}
  }

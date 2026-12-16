@@ -134,8 +134,13 @@ struct StormCollision {
         return false;
     }
     __device__ StormBody staticBody(vec3 feet){
-        auto lo=block(feet+vec3(-.17499f,.00001f,-.17499f)*bodyScale);
-        auto hi=block(feet+vec3(.17499f,.59999f,.17499f)*bodyScale);
+        // Apply the contact inset in cell coordinates, as in GL and DXR.
+        auto base=block(feet);
+        auto offset=feet-vec3(base.x,base.y,base.z);
+        auto lo=block(offset+vec3(-.17499f,.00001f,-.17499f)*bodyScale);
+        auto hi=block(offset+vec3(.17499f,.59999f,.17499f)*bodyScale);
+        lo.x+=base.x;lo.y+=base.y;lo.z+=base.z;
+        hi.x+=base.x;hi.y+=base.y;hi.z+=base.z;
         auto key=section(lo);
         bool single=same(key,section(hi));
         int shared=single?lookup(key):-4;

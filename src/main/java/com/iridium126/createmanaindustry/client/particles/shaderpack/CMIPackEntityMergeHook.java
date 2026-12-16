@@ -256,7 +256,7 @@ public final class CMIPackEntityMergeHook {
                 SHADOW_TIMING.begin(timingEnabled,detailed,com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.renderFrameToken(),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().generation());
                 boolean shadowSucceeded=false;
                 try{var scene=com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE;SHADOW_PREPARE.poll();SHADOW_DRAW.poll();SHADOW_PREPARE.begin(timingEnabled,detailed,scene.renderFrameToken(),scene.publication().generation());boolean prepared=false;
-                    try{MODEL_SHADOW.starfall(com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE.committedBuffer(),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.displayTimeSec()-com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE.timeSec());var p=ParticleSpace.current().local(camera.getPosition());MODEL_SHADOW.prepare(gpu.particleDrawBufferId(),gpu.particleDrawEmitterBufferId(),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().counter(),SHADOW_CULLING,
+                    try{MODEL_SHADOW.starfall(com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE.committedBuffer(),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.displayTimeSec()-com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE.timeSec());var p=ParticleSpace.display().local(camera.getPosition());MODEL_SHADOW.prepare(gpu.particleDrawBufferId(),gpu.particleDrawEmitterBufferId(),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().counter(),SHADOW_CULLING,
                         (float)p.x,(float)p.y,(float)p.z,EntityType.ALLAY.getWidth(),EntityType.ALLAY.getHeight(),(float)net.minecraft.world.entity.Entity.getViewScale(),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.displayTimeSec(),null,null,null,gpu.populationBufferId(com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().generation()),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().generation());
                     scene.prepareParticleShadowPoses(MODEL_SHADOW.commands(),MODEL_SHADOW.instances());
                     prepared=true;}finally{SHADOW_PREPARE.end(prepared);}
@@ -301,7 +301,7 @@ public final class CMIPackEntityMergeHook {
         uploadIrisMatrices(progId, projection, modelView);
         uploadNeutralEntityUniforms(progId);
         var camPos = camera.getPosition();
-        var localCamera = ParticleSpace.current().local(camPos);
+        var localCamera = ParticleSpace.display().local(camPos);
             setFloat3(progId, "cmi_CameraPos", (float) localCamera.x, (float) localCamera.y, (float) localCamera.z);
         setFloat(progId, "cmi_FadeDist", (float) ClientConfig.particleFadeDistance);
         // the shared simulation clock — without it the wave-claim window test
@@ -522,7 +522,7 @@ public final class CMIPackEntityMergeHook {
         setInt(progId,"cmi_LodPass",0);
         setInt(progId,"cmi_ShadowPass",0);
         var camPos = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
-        var localCamera = ParticleSpace.current().local(camPos);
+        var localCamera = ParticleSpace.display().local(camPos);
             setFloat3(progId, "cmi_CameraPos", (float) localCamera.x, (float) localCamera.y, (float) localCamera.z);
         setFloat(progId, "cmi_FadeDist", (float) ClientConfig.particleFadeDistance);
         setFloat(progId, "uTimeSec", com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.displayTimeSec());

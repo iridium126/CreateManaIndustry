@@ -63,6 +63,11 @@ public final class ParticleTypes {
                 +"#define CMI_DISPLAY_MODEL "+MODEL_BIT+"u\n#define CMI_DISPLAY_FEATHER "+FEATHER_BIT+"u\n");
         for(var field:InterpolationField.values())code.append("#define CMI_DISPLAY_").append(field.name())
                 .append(' ').append(field.bit).append("u\n");
+        code.append("bool cmiCameraRelative(uint type){return false");
+        for(var type:TYPES.values())if(type.coordinates()==Coordinates.CAMERA_RELATIVE)
+            code.append("||type==").append(type.id()).append("u");
+        code.append(";}\nbool cmiEffectType(uint type){return type==").append(AllayFeatherLayout.TYPE)
+                .append("u||type==").append(AllayGoldSpecs.TYPE).append("u;}\n");
         code.append("uint cmiDisplayFields(uint type){switch(type){\n");
         for(var type:TYPES.values()){
             int mask=0;for(var field:type.interpolation())mask|=field.bit;

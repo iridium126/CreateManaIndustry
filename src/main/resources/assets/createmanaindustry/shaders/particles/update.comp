@@ -263,11 +263,18 @@ void main() {
     if(stormA.x<=.5)return;
 #endif
     if (eid == uKillEmit) {if(uModelPass>=2u)cmiModelRetire(animationSlot);return;}
-    uint particleType=uint(emitters.u[hb].x);
-    bool effectSpace=stormA.x>.5||particleType==CMI_FEATHER_TYPE||particleType==CMI_GOLD_TYPE;
-    if(effectSpace) p0.xyz += uEffectDelta;
-    else if(any(notEqual(uPoolDelta,vec3(0.))) &&
-            (cmiDisplayFields(particleType)&CMI_DISPLAY_CAMERA_RELATIVE)==0u) p0.xyz += uPoolDelta;
+#if defined(CMI_UPDATE_DOMAIN) && CMI_UPDATE_DOMAIN == 3
+    if(any(notEqual(uEffectDelta,vec3(0.)))) p0.xyz+=uEffectDelta;
+#elif defined(CMI_UPDATE_DOMAIN) && CMI_UPDATE_DOMAIN == 2
+    if(any(notEqual(uPoolDelta,vec3(0.)))) p0.xyz+=uPoolDelta;
+#else
+    // Uniform branch: stable ticks need no space classification.
+    if(any(notEqual(uPoolDelta,vec3(0.))) || any(notEqual(uEffectDelta,vec3(0.)))){
+        uint particleType=uint(emitters.u[hb].x);
+        if(stormA.x>.5 || cmiEffectType(particleType)) p0.xyz+=uEffectDelta;
+        else if(!cmiCameraRelative(particleType)) p0.xyz+=uPoolDelta;
+    }
+#endif
     cmiStormVoxel=stormA.x>.5&&uStormCollisionEnabled;
     vec4 matMotion = emitters.u[hb + 7u]; // x matId, y collide mode, z flutter
     // identity map write (see the buffer declaration). Header-flag gate

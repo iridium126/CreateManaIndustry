@@ -22,15 +22,15 @@ void main() {
     PackageVertexPose pose;
     if(((floatBitsToUint(texelFetch(cmi_PackagePool,p+2).w)>>24u)&8u)!=0u) {
         int a=2*(textureSize(cmi_PackageAttachment)/11)+9*i;
-        pose=packageFramedVertexPose(cmi_Position,cmi_ShadeNormal,cmi_Instance,cmi_PartialTick,
+        pose=packageFramedVertexPose(cmi_Position,cmi_ShadeNormal,cmi_Instance,cmi_PartialTick,cmi_CameraPos,
             texelFetch(cmi_PackagePool,p),texelFetch(cmi_PackagePool,p+1),texelFetch(cmi_PackagePool,p+2),texelFetch(cmi_PackagePool,p+3),
             texelFetch(cmi_PackageAttachment,2*i),texelFetch(cmi_PackageAttachment,2*i+1),
             texelFetch(cmi_PackageAttachment,a),texelFetch(cmi_PackageAttachment,a+1),texelFetch(cmi_PackageAttachment,a+2),
             texelFetch(cmi_PackageAttachment,a+6),texelFetch(cmi_PackageAttachment,a+7),texelFetch(cmi_PackageAttachment,a+8));
-    }else pose=packageVertexPose(cmi_Position,cmi_ShadeNormal,cmi_Instance,cmi_PartialTick,
+    }else pose=packageVertexPose(cmi_Position,cmi_ShadeNormal,cmi_Instance,cmi_PartialTick,cmi_CameraPos,
         texelFetch(cmi_PackagePool,p),texelFetch(cmi_PackagePool,p+1),texelFetch(cmi_PackagePool,p+2),
         texelFetch(cmi_PackagePool,p+3),texelFetch(cmi_PackageAttachment,2*i),texelFetch(cmi_PackageAttachment,2*i+1));
-    cmi_VertexLevel=vec4(pose.position-cmi_CameraPos,1);
+    cmi_VertexLevel=vec4(pose.position,1);
     cmi_NormalLevel=pose.rotation*cmi_FaceNormal;
     cmi_Tangent=vec4(pose.tangentRotation*cmi_MeshTangent.xyz,cmi_MeshTangent.w);
     if((pose.flags&8u)!=0u){

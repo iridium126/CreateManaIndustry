@@ -158,7 +158,7 @@ public final class PackageShaderHook {
     }
     private static void draw(PackagePoolGpu pool,PackagePoolGpu.DrawPass pass,
             PackageShaderCompiler.Program program,Camera camera,boolean ground,boolean chain,int[] chainVisibility) {
-        var mc=Minecraft.getInstance();var captured=CapturedRenderingState.INSTANCE;var position=ParticleSpace.current().local(camera.getPosition());
+        var mc=Minecraft.getInstance();var captured=CapturedRenderingState.INSTANCE;var position=ParticleSpace.display().local(camera.getPosition());
         int entity=captured.getCurrentRenderedEntity(),blockEntity=captured.getCurrentRenderedBlockEntity(),item=captured.getCurrentRenderedItem();
         float alpha=captured.getCurrentAlphaTest();boolean tessellation=ImmediateState.usingTessellation;
         int atlas=RenderSystem.getShaderTexture(0),light=RenderSystem.getShaderTexture(2);

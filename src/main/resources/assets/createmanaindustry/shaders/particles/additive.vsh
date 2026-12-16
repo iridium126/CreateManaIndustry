@@ -84,7 +84,7 @@ void main() {
     bool nativeHex=cmiNativeHexStyle(spawnStyle);
     float hexAge=floor(p3.x*20.+.0001);
     if(nativeHex)life=clamp(hexAge/max(1.,round(p3.y*20.)),0.,1.);
-    if(abs(emitters.u[hb+17u].y-9.0)<.25){cmiDrawFateRibbon(p1,true,quadCorner(gl_VertexID));return;}
+    if(abs(spawnStyle-9.0)<.25){cmiDrawFateRibbon(p1,true,quadCorner(gl_VertexID));return;}
 
     // size over lifetime (analytic curve, eased)
     float sizeStart = emitters.u[hb + 5u].z;
@@ -171,7 +171,7 @@ void main() {
     // (geometry is camera-relative). Apply the quad offset in camera space
     // so distant world coordinates cannot quantize the corners of a small sprite.
     bool sharedFate = abs(spawnStyle - 8.0) < .25;
-    vec3 relativeCenter = sharedFate ? p0.xyz : p0.xyz - uCamPos;
+    vec3 relativeCenter = cmiCameraRelative(type) ? p0.xyz : p0.xyz - uCamPos;
     vec3 right = uCamRight, up = uCamUp;
     // External Partition membrane particles encode the face axis in the otherwise unused velocity.
     if (sharedFate && p1.x >= 1.0) {

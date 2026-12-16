@@ -215,7 +215,7 @@ public final class StormFeedback {
     private final java.util.Map<AllayStormRuntime.ContactAuthority,Integer> flowRevisions=new java.util.HashMap<>();
     private long completionTick=Long.MIN_VALUE;
     public record NativeHit(int target,float x,float y,float z,float time) {}
-    public void acceptNativeRegional(long tick,int id,long[] readyWords,long[] completed,int blocked,int unknown,
+    public void acceptNativeRegional(ParticleSpace origin,long tick,int id,long[] readyWords,long[] completed,int blocked,int unknown,
             com.iridium126.createmanaindustry.content.allaystorm.DomeGatherState flows,int reference,float referenceSeconds,
             NativeHit hit){
         var mc=Minecraft.getInstance();
@@ -223,7 +223,7 @@ public final class StormFeedback {
         var owner=runtime.contactAuthority(id);
         var attack=runtime.wavePacket(id);
         if(mc.level==null||owner==null||attack==null||attack.column())return;
-        nativeContact(owner,tick,hit);
+        nativeContact(origin,owner,tick,hit);
         var effective=runtime.nativeEffectiveRoster(id);
         var ready=java.util.BitSet.valueOf(readyWords);
         ready.and(effective);
@@ -248,16 +248,16 @@ public final class StormFeedback {
                 mc.level.dimension().location(),owner.epoch(),owner.id(),enough?ready.toLongArray():new long[0],
                 enough?effective.toLongArray():new long[0],flows,reference,referenceSeconds,tick,attack.dome()?completed:new long[0]));
     }
-    public void acceptNativeColumn(long tick,int id,int token,long completed,long installed,Vec3 sound,NativeHit hit){
+    public void acceptNativeColumn(ParticleSpace origin,long tick,int id,int token,long completed,long installed,Vec3 sound,NativeHit hit){
         var runtime=AllayStormRuntime.INSTANCE;
         var owner=runtime.contactAuthority(id);
         var attack=runtime.columnPacket(id);
         if(Minecraft.getInstance().level==null||owner==null||attack==null)return;
         runtime.nativeColumnSimulated(id);
-        if(sound!=null)runtime.columnTouchSound(id,(float)sound.x,(float)sound.y,(float)sound.z);
+        if(sound!=null)runtime.columnTouchSound(origin,id,(float)sound.x,(float)sound.y,(float)sound.z);
         for(long remaining=installed;remaining!=0;remaining&=remaining-1)
             ColumnSnapshotClient.INSTANCE.installed(id,Long.numberOfTrailingZeros(remaining),token);
-        nativeContact(owner,tick,hit);
+        nativeContact(origin,owner,tick,hit);
         if(completed!=0&&runtime.feedbackState().authority())nativeCompletions(owner,new long[]{completed});
     }
     private void nativeCompletions(AllayStormRuntime.ContactAuthority owner,long[] ranks){
@@ -266,22 +266,21 @@ public final class StormFeedback {
         if(level!=null)PacketDistributor.sendToServer(new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(
                 level.dimension().location(),owner.epoch(),owner.id(),ranks));
     }
-    private void nativeContact(AllayStormRuntime.ContactAuthority owner,long tick,NativeHit hit){
+    private void nativeContact(ParticleSpace origin,AllayStormRuntime.ContactAuthority owner,long tick,NativeHit hit){
         var mc=Minecraft.getInstance();
         if(hit==null||mc.player==null||mc.player.getId()!=hit.target()||mc.level==null
                 ||!mc.player.isAlive()||mc.player.isSpectator()
                 ||!AllayStormRuntime.INSTANCE.acceptsContactNow(owner.id(),hit.time())||!acceptSample(owner,tick))return;
-        sendContact(owner.id(),owner.epoch(),tick,hit.time(),hit.x(),hit.y(),hit.z());
+        sendContact(origin,owner.id(),owner.epoch(),tick,hit.time(),hit.x(),hit.y(),hit.z());
     }
 
     // Both backends reduce contact positions in the active Storm's simulation space.
-    private static void sendContact(int id,long epoch,long tick,float time,float x,float y,float z) {
-        var origin=ParticleSpace.storm();
+    private static void sendContact(ParticleSpace origin,int id,long epoch,long tick,float time,float x,float y,float z) {
         PacketDistributor.sendToServer(new ServerboundStormWaveContactPacket(
                 Minecraft.getInstance().level.dimension().location(),id,epoch,tick,time,
                 origin.x()+(double)x,origin.y()+(double)y,origin.z()+(double)z));
     }
-    public void acceptWaveSnapshot(long tick,boolean targetCurrent,float[] entries) {
+    public void acceptWaveSnapshot(ParticleSpace origin,long tick,boolean targetCurrent,float[] entries) {
         retireWaves();
         if (entries == null)
             return;
@@ -316,9 +315,9 @@ public final class StormFeedback {
             }
             if(member== -3){StormCollisionRuntime.arrived(id,Math.round(entries[o+2]));continue;}
             if(member== -2){if(w!=null){int word=Math.round(entries[o+2]),bits=Math.round(entries[o+3])|(Math.round(entries[o+4])<<16);if(word>=0&&word<384){var plan=AllayStormRuntime.INSTANCE.wavePacket(id);var sink=plan!=null&&plan.dome()&&!plan.locked()?domeExits:completions;var mask=sink.computeIfAbsent(id,k->new java.util.BitSet());for(int bit=0;bit<32;bit++)if((bits&(1<<bit))!=0)mask.set(word*32+bit);}}continue;}
-            if(member<0){if(w!=null)AllayStormRuntime.INSTANCE.columnTouchSound(id,entries[o+2],entries[o+3],entries[o+4]);continue;}
+            if(member<0){if(w!=null)AllayStormRuntime.INSTANCE.columnTouchSound(origin,id,entries[o+2],entries[o+3],entries[o+4]);continue;}
             if(!targetCurrent||w==null||!AllayStormRuntime.INSTANCE.acceptsContactNow(id,entries[o+5])||!acceptSample(w,tick))continue;
-            sendContact(id,w.epoch(),tick,entries[o+5],entries[o+2],entries[o+3],entries[o+4]);
+            sendContact(origin,id,w.epoch(),tick,entries[o+5],entries[o+2],entries[o+3],entries[o+4]);
         }
         var mc=Minecraft.getInstance();
         if(mc.level!=null&&AllayStormRuntime.INSTANCE.feedbackState().authority()){

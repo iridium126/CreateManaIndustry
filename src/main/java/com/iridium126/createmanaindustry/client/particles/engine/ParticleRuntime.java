@@ -879,9 +879,10 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                 ParticleDiagnostics.INSTANCE.beginUpdate(pass==0?ParticleDiagnostics.UpdateStage.RECOVERY:pass==1?ParticleDiagnostics.UpdateStage.GENERIC:ParticleDiagnostics.UpdateStage.MODEL,updateFrame,updateGeneration);boolean firstDone=false;
                 try{
                 com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(updateProgram);
-                ParticleSpace.current().bindDelta(updateProgram,"uPoolDelta",ParticleSpace.staged());
-                ParticleSpace.effects().bindDelta(updateProgram,"uEffectDelta",ParticleSpace.stagedEffects());
-                ParticleSpace.stagedEffects().bindDelta(updateProgram,"uDeathOffset",ParticleSpace.staged());
+                // Recovery writes no particle positions. Only Storm deaths cross into the main pool.
+                if(pass==1 || pass==2) ParticleSpace.bindPoolDelta(updateProgram,"uPoolDelta");
+                if(pass==1 || pass==3) ParticleSpace.bindEffectDelta(updateProgram,"uEffectDelta");
+                if(pass==3) ParticleSpace.stagedEffects().bindDelta(updateProgram,"uDeathOffset",ParticleSpace.staged());
                 if(pass==0)ParticleRuntime.this.gpu.bindUpdateCapacity(updateProgram);
                 if(pass==1)gpu.bindOrdinaryRead(updateProgram,false,committedGeneration);
                 ParticleRuntime.this.gpu.bindIdentities(updateProgram);
@@ -986,7 +987,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         }
         private void dispatchEmits(boolean ritual) {
             int program = programs.emit();
-            ParticleSpace.current().bindDelta(program,"uPoolDelta",ParticleSpace.staged());
+            ParticleSpace.bindPoolDelta(program,"uPoolDelta");
             ParticleSpace.effects().bindDelta(program,"uTrackedStormDelta",ParticleSpace.staged());
             ParticleSpace.staged().bindDelta(program,"uClassicToEffects",ParticleSpace.stagedEffects());
             GpuBindings.program(program);
@@ -1080,10 +1081,10 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                 setUIntUniform(be, "uEmitterOffset", (int) (Integer.toUnsignedLong(ParticleRuntime.this.frameSeed * 16777619)
                         % ParticleRuntime.this.blockEmitters.dispatchSize()));
                 var space = ParticleSpace.staged();
-            org.lwjgl.opengl.GL41.glProgramUniform3i(be, GpuUniforms.loc(be,"uBlockOrigin"),space.x(),space.y(),space.z());
-            space.bindDelta(be,"uClassicToEffects",ParticleSpace.stagedEffects());
-            Vec3 blockCamera = space.local(camera.getPosition());
-                setFloatUniform(be, "uCamPos", (float) blockCamera.x, (float) blockCamera.y, (float) blockCamera.z);
+                org.lwjgl.opengl.GL41.glProgramUniform3i(be, GpuUniforms.loc(be,"uBlockOrigin"),space.x(),space.y(),space.z());
+                space.bindDelta(be,"uClassicToEffects",ParticleSpace.stagedEffects());
+                Vec3 blockCamera = camera.getPosition();
+                setFloatUniform(be, "uCamPos", space.localX(blockCamera.x), space.localY(blockCamera.y), space.localZ(blockCamera.z));
                 float range = (float) renderDistanceBlocks();
                 setFloatUniform(be, "uRangeSquared", range * range);
                 GL20.glUniform4fv(loc(be, "uFrustum"), ParticleRuntime.this.frustumPlanes);
@@ -1132,8 +1133,8 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
             if(!gpu.allayAnimation().tickPending())return;
             int animate=programs.allayAnimate();com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(animate);gpu.bindModelMembers(animate);
             gpu.bindPopulationRead(animate,true,committedGeneration+1);
-                ParticleSpace.current().bindDelta(animate,"uAnimationOriginDelta",ParticleSpace.staged());
-                ParticleSpace.effects().bindDelta(animate,"uAnimationEffectDelta",ParticleSpace.stagedEffects());
+                ParticleSpace.bindPoolDelta(animate,"uAnimationOriginDelta");
+                ParticleSpace.bindEffectDelta(animate,"uAnimationEffectDelta");
                 ParticleSpace.stagedEffects().bindDelta(animate,"uPlayersToPool",ParticleSpace.staged());
             gpu.bindParticleWrite(0);gpu.bindCounter(3,slot);gpu.bindEmitters(5);gpu.bindPlayers();
             if(collisionBake.ready()){collisionBake.bind(0);gpu.bindBakeMeta();setIntUniform(animate,"uCollisionOn",1);}else setIntUniform(animate,"uCollisionOn",0);

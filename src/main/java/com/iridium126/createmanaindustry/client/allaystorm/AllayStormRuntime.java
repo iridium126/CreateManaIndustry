@@ -821,13 +821,12 @@ public final class AllayStormRuntime {
     }
 
     /** GPU-confirmed touchdown feedback, merged by column ID and capped per game tick. */
-    public void columnTouchSound(int id,float x,float y,float z){
+    public void columnTouchSound(ParticleSpace origin,int id,float x,float y,float z){
         var w=findWaveById(id);var mc=Minecraft.getInstance();
         if(w==null||!w.packet.column()||w.packet.abort()||w.lockSound||mc.level==null)return;
         w.lockSound=true;
         if(columnSoundTick!=gameTimeNow){columnSoundTick=gameTimeNow;columnSounds=0;}
         if(columnSounds>=2)return;columnSounds++;
-        var origin=ParticleSpace.storm();
         mc.level.playLocalSound(origin.x()+(double)x,origin.y()+(double)y,origin.z()+(double)z,net.minecraft.sounds.SoundEvents.AMETHYST_BLOCK_CHIME,net.minecraft.sounds.SoundSource.HOSTILE,.35f,.9f+(w.packet.waveSeed()&7)*.03f,false);
     }
 

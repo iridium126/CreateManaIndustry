@@ -25,10 +25,10 @@ void main() {
     PackageVertexPose pose;
     if(((floatBitsToUint(pool[p+2u].w)>>24u)&8u)!=0u) {
         uint a=2u*uint(attachment.length()/11)+9u*i;
-        pose=packageFramedVertexPose(aPosition,aNormal,aInstance,partialTick,
+        pose=packageFramedVertexPose(aPosition,aNormal,aInstance,partialTick,uCamPos,
             pool[p],pool[p+1u],pool[p+2u],pool[p+3u],attachment[2u*i],attachment[2u*i+1u],
             attachment[a],attachment[a+1u],attachment[a+2u],attachment[a+6u],attachment[a+7u],attachment[a+8u]);
-    }else pose=packageVertexPose(aPosition,aNormal,aInstance,partialTick,
+    }else pose=packageVertexPose(aPosition,aNormal,aInstance,partialTick,uCamPos,
             pool[p],pool[p+1u],pool[p+2u],pool[p+3u],attachment[2u*i],attachment[2u*i+1u]);
     uint packedLight=pose.packedLight,flags=pose.flags;
     if(uSampledLighting!=0)packedLight=sampledLight[i];
@@ -49,5 +49,5 @@ void main() {
     ivec2 light=ivec2(int((packedLight>>4u)&15u),int((packedLight>>20u)&15u));
     vColor=aColor*vec4(texelFetch(uLightmap,light,0).rgb*shade,1);
     vUv=aUv;
-    gl_Position=ProjMat*ModelViewMat*vec4(pose.position-uCamPos,1);
+    gl_Position=ProjMat*ModelViewMat*vec4(pose.position,1);
 }

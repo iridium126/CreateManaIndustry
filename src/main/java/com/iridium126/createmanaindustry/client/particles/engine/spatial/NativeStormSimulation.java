@@ -43,7 +43,7 @@ public final class NativeStormSimulation {
         if(batch.identity()!=inputs.generation()||storm.identity()==null)return;
         var ref=batch.reference();
         var hit=batch.contact();
-        StormFeedback.INSTANCE.acceptNativeRegional(batch.tick(),batch.id(),batch.ready(),batch.completed(),
+        StormFeedback.INSTANCE.acceptNativeRegional(batch.space(),batch.tick(),batch.id(),batch.ready(),batch.completed(),
                 batch.blocked(),batch.unknown(),batch.flows(),ref==null?0:ref.version(),ref==null?0:ref.seconds(),
                 hit==null?null:new StormFeedback.NativeHit(hit.target(),hit.x(),hit.y(),hit.z(),hit.time()));
     }
@@ -51,7 +51,7 @@ public final class NativeStormSimulation {
         if(batch.identity()!=inputs.generation()||storm.identity()==null)return;
         var sound=batch.sound();
         var hit=batch.contact();
-        StormFeedback.INSTANCE.acceptNativeColumn(batch.tick(),batch.id(),batch.token(),batch.completed(),batch.installed(),
+        StormFeedback.INSTANCE.acceptNativeColumn(batch.space(),batch.tick(),batch.id(),batch.token(),batch.completed(),batch.installed(),
                 sound==null?null:new net.minecraft.world.phys.Vec3(sound.x(),sound.y(),sound.z()),
                 hit==null?null:new StormFeedback.NativeHit(hit.target(),hit.x(),hit.y(),hit.z(),hit.time()));
     }

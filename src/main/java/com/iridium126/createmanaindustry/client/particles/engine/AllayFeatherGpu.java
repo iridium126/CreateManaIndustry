@@ -310,7 +310,7 @@ public final class AllayFeatherGpu implements AutoCloseable {
         int p=ParticlePrograms.INSTANCE.featherRender();com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(p);
         com.iridium126.createmanaindustry.client.xessfg.XessFgRuntime.gpuParticleMotion(p, ParticleBuffers.INSTANCE);
         GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,1,ParticleBuffers.INSTANCE.particleDrawBufferId());GpuBindings.bindRange(GL43.GL_SHADER_STORAGE_BUFFER,20,drawBuffer(),drawOffset(),BYTES);
-        setMat4Uniform(p,"ModelViewMat",view);setMat4Uniform(p,"ProjMat",projection);var pos=ParticleSpace.current().local(camera.getPosition());setFloatUniform(p,"uCamPos",(float)pos.x,(float)pos.y,(float)pos.z);camera(p,camera);
+        setMat4Uniform(p,"ModelViewMat",view);setMat4Uniform(p,"ProjMat",projection);var pos=ParticleSpace.display().local(camera.getPosition());setFloatUniform(p,"uCamPos",(float)pos.x,(float)pos.y,(float)pos.z);camera(p,camera);
         ParticleAtlas.ALLAY.bind(1);setIntUniform(p,"uSprite",1);setIntUniform(p,"uMode",1);setFloatUniform(p,"uFadeDist",ClientConfig.particleFadeDistance);
         com.mojang.blaze3d.systems.RenderSystem.enableDepthTest();com.mojang.blaze3d.systems.RenderSystem.depthMask(true);com.mojang.blaze3d.systems.RenderSystem.disableBlend();GL11.glDisable(GL11.GL_CULL_FACE);
         ParticleBuffers.INSTANCE.bindVao();GpuBindings.bind(GL40.GL_DRAW_INDIRECT_BUFFER,drawBuffer());GpuBindings.prepareStorage();GL40.glDrawArraysIndirect(GL11.GL_TRIANGLES,drawOffset()+11L*4);GL11.glEnable(GL11.GL_CULL_FACE);

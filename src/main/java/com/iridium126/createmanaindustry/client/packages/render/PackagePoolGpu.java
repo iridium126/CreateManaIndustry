@@ -599,7 +599,7 @@ public final class PackagePoolGpu implements AutoCloseable {
             if(light==null || candidateCounts[committed]==0)return;
             com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
             use(7,candidateCounts[committed]);
-            var space=ParticleSpace.current();
+            var space=ParticleSpace.display();
             GL41.glProgramUniform3i(programs[7],locations[7][5],space.x(),space.y(),space.z());
             try(MemoryStack stack=MemoryStack.stackPush()) {
                 GpuBindings.bindBases(GL43.GL_SHADER_STORAGE_BUFFER,0,stack.ints(pool,admission[committed]));

@@ -115,9 +115,9 @@ bool sphereVisible(vec3 rel, float r) {
     return true;
 }
 
-uint depthKey(vec3 position,bool relative) {
+uint depthKey(vec3 relativePosition) {
     // view-space depth: negative z is in front of the camera
-    vec4 vs = uView * vec4(relative?position:position-uCamPos, 1.0);
+    vec4 vs = uView * vec4(relativePosition, 1.0);
     float depth = clamp(-vs.z, BAND_NEAR, uMaxDepth);
     float t = log2(depth / BAND_NEAR) / uDepthLogRange;
     uint band = min(DEPTH_BANDS - 1u, uint(t * float(DEPTH_BANDS)));
@@ -185,14 +185,15 @@ void main() {
 #if defined(CMI_KEYGEN_DOMAIN) && CMI_KEYGEN_DOMAIN == 2
     const bool isFeather=false;
 #else
-    bool isFeather=uint(emitters.u[hb].x)==CMI_FEATHER_TYPE;
+    uint particleType=uint(emitters.u[hb].x);
+    bool isFeather=particleType==CMI_FEATHER_TYPE;
 #endif
 #if !defined(CMI_KEYGEN_DOMAIN) || CMI_KEYGEN_DOMAIN == 1
     if(uFeatherEnabled){
         if(isFeather){
             if(p0.w<0.){uint at=uint(atomicAdd(CMI_FEATHER_WORD(2),1));if(at<CMI_FEATHER_MAX)CMI_FEATHER_WORD(CMI_FEATHER_GROUND+at)=int(g);}
             atomicAdd(CMI_FEATHER_WORD(0),1);
-        }else if(uint(emitters.u[hb].x)==CMI_GOLD_TYPE)atomicAdd(CMI_FEATHER_WORD(1),1);
+        }else if(particleType==CMI_GOLD_TYPE)atomicAdd(CMI_FEATHER_WORD(1),1);
     }
 #endif
     // translucent census BEFORE the cull test: every live ALPHA/MODEL particle
@@ -209,20 +210,24 @@ void main() {
     float radius = matId >= 1.5 && matId < 2.5 ? keySize * 1.5 : keySize;
     if(isFeather)radius+=.02;
 
-    float centreDistance=length(p0.xyz-uCamPos);
+#if defined(CMI_KEYGEN_DOMAIN) && CMI_KEYGEN_DOMAIN == 2
+    vec3 relativePosition=p0.xyz-uCamPos;
+#else
+    vec3 relativePosition=cmiCameraRelative(particleType)?p0.xyz:p0.xyz-uCamPos;
+#endif
+    float centreDistance=length(relativePosition);
 #if !defined(CMI_KEYGEN_DOMAIN) || defined(CMI_DISPLAY_LOD_COVERAGE)
     if(uLodCapture!=0 && storm && p3.y>0.0 && centreDistance<uOpaqueCutoff){
         uint member=(uint(p0.w+.5)&MEMBER_IDX_MASK)-1u;
         if(member<131072u)atomicOr(lodNear.members[member>>5u],1u<<(member&31u));
     }
 #endif
-    bool sharedFate = (abs(emitters.u[hb + 17u].y - 8.0) < .25 || abs(emitters.u[hb + 17u].y - 9.0) < .25);
-    if (!sphereVisible(sharedFate ? p0.xyz : p0.xyz - uCamPos, radius))
+    if (!sphereVisible(relativePosition, radius))
         return;
 #if defined(CMI_DISPLAY_LOD_COVERAGE)
     // The existing model/sword envelope accounts for wing and pose excursions.
     if (storm && matId >= 1.5 && matId < 2.5 && cmiDepthCull) {
-        vec3 inView = (uView * vec4(p0.xyz - uCamPos, 1.0)).xyz;
+        vec3 inView = (uView * vec4(relativePosition, 1.0)).xyz;
         float envelope = 8.0 * keySize + 1.0;
         if (cmiStormGroupHidden && all(lessThanEqual(abs(inView - (uView * vec4(cmiStormCullBounds.xyz,1.0)).xyz)
                 + envelope, vec3(cmiStormCullBounds.w)))) return;
@@ -259,7 +264,7 @@ void main() {
         // cursor only compacts the initial array; the scatter decides final
         // placement from the key's type bit. cmd5 gets its exact count.
         uint slot = atomicAdd(counter.sortItems, 1u);
-        sortOut.kv[slot] = uvec2((1u << SORT_KEY_TYPE_SHIFT) | depthKey(p0.xyz,sharedFate),
+        sortOut.kv[slot] = uvec2((1u << SORT_KEY_TYPE_SHIFT) | depthKey(relativePosition),
                                  (g << 2) | 1u);
         atomicAdd(indirect.cmd[IDX_CNT_ALPHA], 1u);
     } else {
@@ -268,7 +273,7 @@ void main() {
         // this same partition (only their element ranges differ), so both
         // count fields receive N_model; textured.vsh also reads IDX_CNT_MODELOP
         // as its partition start offset.
-        uint dkey = depthKey(p0.xyz,sharedFate);
+        uint dkey = depthKey(relativePosition);
         uint slot = atomicAdd(counter.sortItems, 1u);
         sortOut.kv[slot] = uvec2(dkey | (animationSlot<<9u), (g << 2) | 0u);
         atomicAdd(indirect.cmd[IDX_CNT_GHOST], 1u);

@@ -129,7 +129,7 @@ public final class PackageRuntime {
             if(packageParticles==null || packageParticles.admissionCount()==0)return;
             if(frame==null||frame.packageGeneration()<0||frame.pool()!=packageParticles.committedPoolBuffer())return;
             if(hookPackagesDrawn || dev.engine_room.flywheel.lib.util.ShadersModHelper.isShaderPackInUse())return;
-            Vec3 position=ParticleSpace.current().local(camera.getPosition());
+            Vec3 position=ParticleSpace.display().local(camera.getPosition());
             RenderSystem.enableDepthTest();RenderSystem.depthMask(true);RenderSystem.disableBlend();
             RenderSystem.enableCull();
             GL13.glActiveTexture(GL13.GL_TEXTURE1);

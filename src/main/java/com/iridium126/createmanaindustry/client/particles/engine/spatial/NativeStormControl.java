@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.particles.engine.spatial;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import com.iridium126.createmanaindustry.content.allaystorm.DomeGatherState;
 import com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate;
 import com.iridium126.createmanaindustry.content.allaystorm.StarfallColumnSnapshot;
@@ -26,9 +28,9 @@ final class NativeStormControl {
     private static final AtomicLong EPOCHS=new AtomicLong();
     record Hit(int target,float x,float y,float z,float time) {}
     record HelixReference(int version,float seconds) {}
-    record RegionalFeedback(long tick,long identity,int id,long[] ready,long[] completed,
+    record RegionalFeedback(ParticleSpace space,long tick,long identity,int id,long[] ready,long[] completed,
                             int blocked,int unknown,DomeGatherState flows,HelixReference reference,Hit contact) {}
-    record ColumnFeedback(long tick,long identity,int id,int token,long completed,long installed,Hit contact,
+    record ColumnFeedback(ParticleSpace space,long tick,long identity,int id,int token,long completed,long installed,Hit contact,
                           StormControlJournal.Float4 sound) {}
     record OuterFeedback(long identity,int[] rows) {}
     record PositionFeedback(long identity,long tick,com.iridium126.createmanaindustry.content.allaystorm.network.StormPositionFrame frame,float[] rows) {}
@@ -196,7 +198,7 @@ final class NativeStormControl {
             int referenceOffset=STORM_HELIX_REFERENCE_OFFSET+slot*STORM_HELIX_REFERENCE_BYTES;
             var reference=domeResult.getInt(referenceOffset+4)==0?null:
                     new HelixReference(domeResult.getInt(referenceOffset),domeResult.getFloat(referenceOffset+8));
-            result.add(new RegionalFeedback(tick.gameTime(),tick.parameters().identity(),id,ready,completed,
+            result.add(new RegionalFeedback(tick.space(),tick.gameTime(),tick.parameters().identity(),id,ready,completed,
                     domeResult.getInt(STORM_DOME_BLOCKED_OFFSET+slot*Integer.BYTES),
                     domeResult.getInt(STORM_DOME_UNKNOWN_OFFSET+slot*Integer.BYTES),
                     new DomeGatherState(pauses),reference,hit(contact)));
@@ -211,7 +213,7 @@ final class NativeStormControl {
             var sound=domeResult.getFloat(offset+76)==0?null:new StormControlJournal.Float4(
                     domeResult.getFloat(offset+64),domeResult.getFloat(offset+68),domeResult.getFloat(offset+72),1);
             if(completed!=0||installed!=0||hit!=null||sound!=null)
-                columns.add(new ColumnFeedback(tick.gameTime(),tick.parameters().identity(),id,domeResult.getInt(offset+4),
+                columns.add(new ColumnFeedback(tick.space(),tick.gameTime(),tick.parameters().identity(),id,domeResult.getInt(offset+4),
                         completed,installed,hit,sound));
         }
         int outerCount=Math.min(STORM_OUTER_BATCH_LIMIT,domeResult.getInt(STORM_OUTER_BATCH_OFFSET));

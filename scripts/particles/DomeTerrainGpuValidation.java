@@ -23,7 +23,7 @@ public final class DomeTerrainGpuValidation extends DomeGpuValidation {
   }return result;
  }
  static ClientboundStormWavePacket normalized(ClientboundStormWavePacket packet){
-  float start=packet.startSec(),centerX=packet.centerX(),centerY=packet.centerY(),centerZ=packet.centerZ();float[] path=packet.path().clone();for(int index=0;index<path.length;index+=3){path[index]-=centerX;path[index+1]-=centerY;path[index+2]-=centerZ;}
+  float start=packet.startSec();double centerX=packet.centerX(),centerY=packet.centerY(),centerZ=packet.centerZ();float[] path=packet.path().clone();for(int index=0;index<path.length;index+=3){path[index]-=centerX;path[index+1]-=centerY;path[index+2]-=centerZ;}
   return new ClientboundStormWavePacket(packet.waveId(),packet.epoch(),0,packet.waveSeed(),packet.targetEntityId(),packet.swordTier(),1,12288,0,packet.assembleSec()-start,packet.lockSec()-start,packet.diveUntilSec()-start,packet.crownX()-centerX,packet.crownY()-centerY,packet.crownZ()-centerZ,32,packet.members(),path,packet.landings(),1,1,packet.groupEnds(),0,0,0,packet.orientation(),packet.direction(),0,0);
  }
  static BitSet bitset(ByteBuffer words){long[] values=new long[words.capacity()/8];for(int index=0;index<values.length;index++)values[index]=words.getLong(index*8);return BitSet.valueOf(values);}

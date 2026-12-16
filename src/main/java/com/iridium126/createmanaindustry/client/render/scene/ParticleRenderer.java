@@ -183,7 +183,7 @@ public final class ParticleRenderer {
 
             setMat4Uniform(prog, "ModelViewMat", view);
             setMat4Uniform(prog, "ProjMat", projectionMatrix);
-            Vec3 pos = ParticleSpace.current().local(camera.getPosition());
+            Vec3 pos = ParticleSpace.display().local(camera.getPosition());
             setFloatUniform(prog, "uCamPos", (float) pos.x, (float) pos.y, (float) pos.z);
             setFloatUniform(prog, "uFadeDist", (float) ClientConfig.particleFadeDistance);
             setFloatUniform(prog, "uTimeSec", ClientGpuScene.INSTANCE.displayTimeSec());
@@ -294,7 +294,7 @@ public final class ParticleRenderer {
             setMat4Uniform(prog, "ModelViewMat", view);
             setMat4Uniform(prog, "ProjMat", projectionMatrix);
 
-            Vec3 pos = ParticleSpace.current().local(camera.getPosition());
+            Vec3 pos = ParticleSpace.display().local(camera.getPosition());
             Vector3f up = camera.getUpVector();
             Vector3f left = camera.getLeftVector();
             setFloatUniform(prog, "uCamPos", (float) pos.x, (float) pos.y, (float) pos.z);

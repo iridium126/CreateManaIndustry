@@ -57,6 +57,27 @@ class ParticleSpaceTest {
         assertSame(ParticleSpace.current(), ParticleSpace.effects());
     }
 
+    @Test void teleportDoesNotReinterpretAnAlreadyPublishedFrame() {
+        ParticleSpace.beginStorm(new Vec3(10_000, 70, -10_000));
+        ParticleSpace.begin(new Vec3(256, 0, 0), true);
+        ParticleSpace.commit();
+        assertFalse(ParticleSpace.discontinuousHistory());
+        var frame = new ModelRenderPublication.Frame(1, 0, 0, 0, 0, .5f, 0,
+                ParticleSpace.current(), ParticleSpace.effects());
+        ParticleSpace.select(frame);
+        ParticleSpace.begin(new Vec3(-29_999_984, 0, 0), false);
+        ParticleSpace.commit();
+        assertTrue(ParticleSpace.discontinuousHistory());
+        assertSame(frame.origin(), ParticleSpace.display());
+        assertSame(frame.effectsOrigin(), ParticleSpace.displayEffects());
+        ParticleSpace.release(frame);
+        assertSame(ParticleSpace.current(), ParticleSpace.display());
+        assertSame(ParticleSpace.effects(), ParticleSpace.displayEffects());
+        ParticleSpace.begin(new Vec3(-29_999_984, 0, 0), false);
+        ParticleSpace.commit();
+        assertFalse(ParticleSpace.discontinuousHistory());
+    }
+
     @Test void swapAndAbortKeepHistoryInItsOwnSpace() {
         var start = new Vec3(-29_999_872, 256, 29_999_872);
         ParticleSpace.begin(start,false);

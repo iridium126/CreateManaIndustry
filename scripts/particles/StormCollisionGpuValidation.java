@@ -147,17 +147,20 @@ public class StormCollisionGpuValidation extends ModelPopulationGpuValidation {
     CmiStormBody a=cmiStormBody(vec3(.5,.1,.5)),b=cmiStormBody(vec3(1.5,.1,.5));
     uint state=(a.complete?1u:0u)|(a.occupied?2u:0u)|(b.occupied?4u:0u);
     result.values=uvec4(cmiStormTerrainFootprint(vec3(4),1.),
-        cmiStormTerrainFootprint(vec3(164,4,4),1.),state,0);
+        cmiStormTerrainFootprint(vec3(164,4,4),1.),state,
+        cmiStormStaticBody(vec3(257.17499,.1,.5)).occupied?1u:0u);
    }
    """);
   int output=buffer(bytes(16)),texture=GL45.glCreateTextures(GL31.GL_TEXTURE_BUFFER),editBuffer=0;
   var local=new Section(0,0,0);var remote=new Section(10,0,0);
   int[] before=new int[128],after=new int[128];before[0]=1;after[0]=2;
   try(var gpu=new StormCollisionGpu()){
-   gpu.offer(Map.of(local,page(1,before),remote,new Page(1,AIR,null)));
+   gpu.offer(Map.of(local,page(1,before),remote,new Page(1,AIR,null),new Section(16,0,0),page(1,before)));
    publishTerrain(gpu);
    gpu.bind(p);bind(10,output);bool(p,"uStormTerrainEdited",false);dispatch(p,1);
    var initial=read(output,16);int oldHash=initial.getInt(0),remoteHash=initial.getInt(4);
+   // 257.17499f is 257.17498779296875. Subtracting the inset directly rounds up to 257.
+   check(initial.getInt(12)==1,"The lower body edge still overlaps block 256");
    check(initial.getInt(8)==3,"Initial mixed page must be known and block only the first body");
 
    int[] packed=StormTerrainEdits.pack(1,Map.of(local,before)).words();

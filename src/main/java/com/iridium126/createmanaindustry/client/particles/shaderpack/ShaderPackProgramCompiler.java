@@ -911,7 +911,7 @@ public final class ShaderPackProgramCompiler {
                         int base=int(indices[rank&1])*4;vec3 vertex,normal;vec2 uv;
                         cmi_FgSlot = uint(base / 4);
                         vec4 featherPosition=texelFetch(cmi_Pool,base),featherAge=texelFetch(cmi_Pool,base+3);
-                        cmiFeatherPoint(featherPosition,texelFetch(cmi_Pool,base+1),texelFetch(cmi_Pool,base+2),featherAge,cmi_FeatherRight,cmi_FeatherUp,featherPoint,vertex,normal,uv);
+                        cmiFeatherPoint(vec4(0.,0.,0.,featherPosition.w),texelFetch(cmi_Pool,base+1),texelFetch(cmi_Pool,base+2),featherAge,cmi_FeatherRight,cmi_FeatherUp,featherPoint,vertex,normal,uv);
                 """);
         if(sway)sb.append("""
                         if(cmi_FeatherSwayEnabled&&featherPosition.w<0.&&(floatBitsToUint(featherAge.z)&(1u<<18))!=0u){
@@ -920,14 +920,15 @@ public final class ShaderPackProgramCompiler {
                             if(cmi_FeatherPass==1&&face.y!=0.){gl_Position=vec4(0.,0.,2.,1.);return;}
                             int f=int(face.x);
                             vec3 origin=vec3(cmiFeatherSupportBlock(featherPosition.xyz));
-                            vec3 point=vertex-origin;
+                            vec3 point=(featherPosition.xyz-origin)+vertex;
                             vec3 a=texelFetch(cmi_Emitters,f+1).xyz;
                             vec3 b=texelFetch(cmi_Emitters,f+2).xyz;
                             vec3 c=texelFetch(cmi_Emitters,f+3).xyz;
                             if(leafTriangle<0)leafTriangle=cmiFeatherDiagonal(point.xz,a.xz,b.xz,c.xz)>=0.?0:1;
                             int second=2,third=3;
                             if(leafTriangle==1){b=c;c=texelFetch(cmi_Emitters,f+4).xyz;second=3;third=4;}
-                            vertex=origin+cmiFeatherAttach(point,a,b,c,texelFetch(cmi_Emitters,f+5).xyz,
+                            featherPosition.xyz=origin;
+                            vertex=cmiFeatherAttach(point,a,b,c,texelFetch(cmi_Emitters,f+5).xyz,
                                 texelFetch(cmi_Emitters,f+second+4).xyz,texelFetch(cmi_Emitters,f+third+4).xyz,
                                 texelFetch(cmi_Emitters,f).yzw,normal);
                 """);
@@ -940,7 +941,7 @@ public final class ShaderPackProgramCompiler {
                         }
                 """);
         sb.append("""
-                        cmi_VertexLevel=vec4(vertex-cmi_CameraPos,1);cmi_NormalLevel=normal;
+                        cmi_VertexLevel=vec4((featherPosition.xyz-cmi_CameraPos)+vertex,1);cmi_NormalLevel=normal;
                         cmi_TexCoord0v=vec4(uv,0,1);cmi_LightCoordv=vec4(240,240,0,1);cmi_Tint=vec4(1);
                 """);
         if(withEntityColor)sb.append("entityColor=vec4(0);\n");

@@ -37,6 +37,21 @@ public record ParticleSpace(int x, int y, int z) {
         com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.setFloatUniform(
                 program, uniform, x-destination.x, y-destination.y, z-destination.z);
     }
+    // Only the render scope that selected a publication may release it.
+    private static ModelRenderPublication.Frame displayFrame;
+    static void select(ModelRenderPublication.Frame frame) { displayFrame=frame; }
+    static void release(ModelRenderPublication.Frame frame) { if(displayFrame==frame) displayFrame=null; }
+    public static ParticleSpace display() { return displayFrame==null ? current : displayFrame.origin(); }
+    public static ParticleSpace displayEffects() { return displayFrame==null ? effects : displayFrame.effectsOrigin(); }
+
+    // Reuse the common zero displacement. No allocation on stationary ticks.
+    private static ParticleSpace poolDelta=ZERO, effectDelta=ZERO;
+    private ParticleSpace deltaTo(ParticleSpace to) {
+        return this==to || equals(to) ? ZERO : new ParticleSpace(x-to.x, y-to.y, z-to.z);
+    }
+    static void bindPoolDelta(int program,String name) { poolDelta.bindDelta(program,name,ZERO); }
+    static void bindEffectDelta(int program,String name) { effectDelta.bindDelta(program,name,ZERO); }
+
     public static ParticleSpace current() { return current; }
     public static ParticleSpace staged() { return staged; }
     public static ParticleSpace storm() { return storm; }
@@ -44,6 +59,8 @@ public record ParticleSpace(int x, int y, int z) {
     static void begin(Vec3 camera, boolean active) {
         staged = current.follow(camera);
         stagedEffects = active ? storm : staged;
+        poolDelta = current.deltaTo(staged);
+        effectDelta = effects==current && stagedEffects==staged ? poolDelta : effects.deltaTo(stagedEffects);
     }
     static void commit() {
         previous = current;
@@ -51,10 +68,17 @@ public record ParticleSpace(int x, int y, int z) {
         previousEffects = effects;
         effects = stagedEffects;
     }
-    static void abort() { staged = current; stagedEffects = effects; }
+    static void abort() { staged = current; stagedEffects = effects; poolDelta = effectDelta = ZERO; }
     static void reset() {
+        poolDelta = effectDelta = ZERO;
+        displayFrame = null;
         previous = current = staged = ZERO;
         previousEffects = effects = stagedEffects = ZERO;
+    }
+    // Four grid steps exceed a normal grid crossing on every axis.
+    static boolean discontinuousHistory() {
+        return Math.abs(current.x-previous.x)>=4*GRID || Math.abs(current.y-previous.y)>=4*GRID
+                || Math.abs(current.z-previous.z)>=4*GRID;
     }
     static ParticleSpace previous() { return previous; }
 }
