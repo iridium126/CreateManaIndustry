@@ -1,14 +1,17 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
-import java.util.BitSet;
-
-import it.unimi.dsi.fastutil.ints.Int2FloatOpenHashMap;
+import com.iridium126.createmanaindustry.content.allaystorm.rift.RiftRules;
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
+import com.mojang.logging.LogUtils;
+import it.unimi.dsi.fastutil.ints.Int2FloatOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.neoforged.neoforge.attachment.IAttachmentHolder;
 import net.neoforged.neoforge.attachment.IAttachmentSerializer;
+
+import java.util.BitSet;
 
 /**
  * Server-authoritative Allay Storm state, attached to each {@code ServerLevel}
@@ -111,10 +114,16 @@ public final class AllayStormData {
     public int finalCount;
     /** Frozen growth rate (members/s); 0 = this storm never grows. */
     public double growthPerSecond;
-    /** Raw creation gameTime — the age clock of the post-growth phase terms. */
+    /** Creation gameTime; part of the persistent storm identity, not reset by phase recovery. */
     public long createdAtGameTime;
-    /** -1 unopened, 0 mature legacy state, otherwise first-open server tick. */
-    public long riftOpenedAt=-1;
+    /** Only set when recovering the phase law; otherwise the phase starts at creation. */
+    long phaseStartOverride = -1;
+    /** -1 while unopened; otherwise the first-open server tick. */
+    public long riftOpenedAt = -1;
+
+    public long phaseStartGameTime() {
+        return phaseStartOverride >= 0 ? phaseStartOverride : createdAtGameTime;
+    }
 
     /** Dead members; alive population = count - cardinality. */
     public final BitSet dead = new BitSet();
@@ -162,8 +171,8 @@ public final class AllayStormData {
         d.count = Math.max(1, Math.min(MAX_COUNT, count));
         d.stormSeed = seed & SEED_MASK;
         d.createdAtGameTime = createdAtGameTime;
-        if(d.count>=com.iridium126.createmanaindustry.content.allaystorm.rift.RiftRules.OPEN_COUNT)d.riftOpenedAt=createdAtGameTime;
-        d.growthPerSecond = Math.clamp(ServerConfig.stormGrowthPerSecond, 0.0, ServerConfig.MAX_STORM_GROWTH_PER_SECOND);
+        if (d.count >= RiftRules.OPEN_COUNT) d.riftOpenedAt = createdAtGameTime;
+        d.growthPerSecond = boundedGrowthRate(ServerConfig.stormGrowthPerSecond);
         d.finalCount = (int) Math.min(MAX_COUNT, Math.max(d.count, ServerConfig.stormMaxCount));
         d.creationRadius = vortexRadius(d.count);
         // a zero rate means the storm never grows: the growth window is
@@ -220,11 +229,12 @@ public final class AllayStormData {
         return (seed & 1) == 0 ? mag : -mag;
     }
 
-    /**
-     * NBT serializer: dead set as a varint index list (sparse — a boss fight
-     * kills thousands of 131k, never the whole bitmap), HP as parallel
-     * index/float-bits int arrays.
-     */
+    private static double boundedGrowthRate(double rate) {
+        return Double.isFinite(rate)
+                ? Math.clamp(rate, 0.0, ServerConfig.MAX_STORM_GROWTH_PER_SECOND) : 0.0;
+    }
+
+    /** NBT serializer: sparse unavailable indices and parallel index/float-bits arrays for HP. */
     public static final class Serializer implements IAttachmentSerializer<CompoundTag, AllayStormData> {
         @Override
         public AllayStormData read(IAttachmentHolder holder, CompoundTag tag, HolderLookup.Provider provider) {
@@ -233,34 +243,24 @@ public final class AllayStormData {
 
         public AllayStormData readAt(CompoundTag tag, long loadTime) {
             AllayStormData d = new AllayStormData();
-            d.active = tag.getBoolean("Active");
-            d.anchor = BlockPos.of(tag.getLong("Anchor"));
-            d.count = Math.max(0, Math.min(MAX_COUNT, tag.getInt("Count")));
-            d.stormSeed = tag.getInt("Seed") & SEED_MASK;
-            d.growthPerSecond = tag.getDouble("GrowthRate");
-            d.finalCount = Math.max(d.count, Math.min(MAX_COUNT, tag.getInt("FinalCount")));
-            d.createdAtGameTime = tag.getLong("CreatedAt");
-            d.riftOpenedAt=tag.contains("RiftOpenedAt")?tag.getLong("RiftOpenedAt"):(d.count>=16384?0:-1);
-            float savedRadius = tag.getFloat("CreationRadius");
-            boolean validLaw = tag.contains("CreationRadius") && tag.contains("GrowthRate")
-                    && tag.contains("FinalCount") && tag.contains("CreatedAt")
-                    && Float.isFinite((float)d.growthPerSecond) && d.growthPerSecond >= 0
-                    && d.growthPerSecond <= ServerConfig.MAX_STORM_GROWTH_PER_SECOND
-                    && d.createdAtGameTime >= 0 && d.createdAtGameTime <= loadTime
-                    && tag.getInt("FinalCount") >= d.count && tag.getInt("FinalCount") <= MAX_COUNT
-                    && Float.isFinite(savedRadius) && savedRadius >= 2 && savedRadius <= vortexRadius(d.count);
-            if (validLaw) {
-                d.creationRadius = savedRadius;
-                d.finalRadius = d.growthPerSecond > 0 ? vortexRadius(d.finalCount) : savedRadius;
-            } else {
-                // Missing/corrupt laws cannot be reconstructed. Freeze at the
-                // saved population and establish a new finite phase origin.
-                d.growthPerSecond = 0.0;
-                d.finalCount = d.count;
-                d.creationRadius = vortexRadius(d.count);
-                d.finalRadius = d.creationRadius;
-                d.createdAtGameTime = loadTime;
+            if (!tag.getBoolean("Active")) return d;
+            if (!tag.contains("Anchor", Tag.TAG_LONG) || !tag.contains("Count", Tag.TAG_INT)
+                    || !tag.contains("Seed", Tag.TAG_INT) || !tag.contains("CreatedAt", Tag.TAG_LONG)
+                    || tag.getLong("CreatedAt") < 0 || tag.getInt("Count") <= 0
+                    || tag.getInt("Count") > MAX_COUNT || (tag.getInt("Seed") & ~SEED_MASK) != 0) {
+                LogUtils.getLogger().warn("Ignoring active Allay Storm with an invalid saved definition");
+                return d;
             }
+            d.active = true;
+            d.anchor = BlockPos.of(tag.getLong("Anchor"));
+            d.count = tag.getInt("Count");
+            d.stormSeed = tag.getInt("Seed");
+            d.createdAtGameTime = tag.getLong("CreatedAt");
+            if (d.count >= RiftRules.OPEN_COUNT && tag.contains("RiftOpenedAt", Tag.TAG_LONG)) {
+                long openedAt = tag.getLong("RiftOpenedAt");
+                if (openedAt >= 0 && openedAt <= loadTime) d.riftOpenedAt = openedAt;
+            }
+            readPhaseLaw(d, tag, loadTime);
             int[] deadIdx = tag.getIntArray("Dead");
             for (int i : deadIdx)
                 if (i >= 0 && i < d.count)
@@ -273,28 +273,65 @@ public final class AllayStormData {
             int[] hpIdx = tag.getIntArray("HpIdx");
             int[] hpBits = tag.getIntArray("HpBits");
             int n = Math.min(hpIdx.length, hpBits.length);
-            for (int i = 0; i < n; i++)
-                if (hpIdx[i] >= 0 && hpIdx[i] < d.count && !d.dead.get(hpIdx[i]))
-                    d.hp.put(hpIdx[i], Float.intBitsToFloat(hpBits[i]));
-            for (var entry : tag.getList("SpellState", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
+            for (int i = 0; i < n; i++) {
+                int member = hpIdx[i];
+                float health = Float.intBitsToFloat(hpBits[i]);
+                if (member >= 0 && member < d.count && !d.dead.get(member)
+                        && Float.isFinite(health) && health > 0) d.hp.put(member, health);
+            }
+            for (var entry : tag.getList("SpellState", Tag.TAG_COMPOUND)) {
                 var row = (CompoundTag) entry;
+                if (!row.contains("Member", Tag.TAG_INT) || !row.contains("Entity", Tag.TAG_COMPOUND)) continue;
                 int i = row.getInt("Member");
                 if (i >= 0 && i < d.count && !d.dead.get(i)) d.spellState.put(i, row.getCompound("Entity"));
             }
-            for (var entry : tag.getList("OriginalAllays", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
+            for (var entry : tag.getList("OriginalAllays", Tag.TAG_COMPOUND)) {
                 var row = (CompoundTag) entry;
+                if (!row.contains("Member", Tag.TAG_INT)) continue;
                 int i = row.getInt("Member");
                 if (i >= 0 && i < d.count && row.hasUUID("UUID")) d.originalAllays.put(i, row.getUUID("UUID"));
             }
             return d;
         }
 
+        private static void readPhaseLaw(AllayStormData d, CompoundTag tag, long loadTime) {
+            boolean hasRate = tag.contains("GrowthRate", Tag.TAG_DOUBLE);
+            double rate = tag.getDouble("GrowthRate");
+            boolean validRate = hasRate && Float.isFinite((float) rate) && rate >= 0;
+            int ceiling = tag.getInt("FinalCount");
+            boolean validCeiling = tag.contains("FinalCount", Tag.TAG_INT)
+                    && ceiling >= d.count && ceiling <= MAX_COUNT;
+            d.growthPerSecond = validRate && validCeiling ? boundedGrowthRate(rate) : 0.0;
+            d.finalCount = validRate && validCeiling ? ceiling : d.count;
+
+            boolean hasPhaseStart = tag.contains("PhaseStartedAt");
+            long start = hasPhaseStart ? tag.getLong("PhaseStartedAt") : d.createdAtGameTime;
+            float radius = tag.getFloat("CreationRadius");
+            float currentRadius = vortexRadius(d.count);
+            if (validRate && validCeiling && d.growthPerSecond == rate
+                    && (!hasPhaseStart || tag.contains("PhaseStartedAt", Tag.TAG_LONG))
+                    && start >= 0 && start <= loadTime
+                    && tag.contains("CreationRadius", Tag.TAG_FLOAT)
+                    && Float.isFinite(radius) && radius >= 2 && radius <= currentRadius
+                    && (rate > 0 || radius == currentRadius)) {
+                d.creationRadius = radius;
+                if (hasPhaseStart) d.phaseStartOverride = start;
+            } else {
+                // Restart the calculable phase, not the storm. Member UUIDs and saved
+                // geode flights refer to the original creation tick and seed.
+                d.phaseStartOverride = Math.max(0, loadTime);
+                d.creationRadius = currentRadius;
+                LogUtils.getLogger().warn("Rebased Allay Storm phase at game tick {} (generation {}, seed {})",
+                        d.phaseStartOverride, d.createdAtGameTime, d.stormSeed);
+            }
+            d.finalRadius = d.growthPerSecond > 0 ? vortexRadius(d.finalCount) : d.creationRadius;
+        }
+
         @Override
         public CompoundTag write(AllayStormData d, HolderLookup.Provider provider) {
-            if (!d.active && d.dead.isEmpty() && d.hp.isEmpty())
-                return null; // nothing worth persisting
+            if (!d.active) return null;
             CompoundTag tag = new CompoundTag();
-            tag.putBoolean("Active", d.active);
+            tag.putBoolean("Active", true);
             tag.putLong("Anchor", d.anchor.asLong());
             tag.putInt("Count", d.count);
             tag.putInt("Seed", d.stormSeed);
@@ -302,14 +339,9 @@ public final class AllayStormData {
             tag.putInt("FinalCount", d.finalCount);
             tag.putDouble("GrowthRate", d.growthPerSecond);
             tag.putLong("CreatedAt", d.createdAtGameTime);
-            tag.putLong("RiftOpenedAt",d.riftOpenedAt);
-            if (!d.dead.isEmpty()) {
-                int[] idx = new int[d.dead.cardinality()];
-                int o = 0;
-                for (int i = d.dead.nextSetBit(0); i >= 0 && o < idx.length; i = d.dead.nextSetBit(i + 1))
-                    idx[o++] = i;
-                tag.putIntArray("Dead", idx);
-            }
+            if (d.phaseStartOverride >= 0) tag.putLong("PhaseStartedAt", d.phaseStartOverride);
+            tag.putLong("RiftOpenedAt", d.riftOpenedAt);
+            if (!d.dead.isEmpty()) tag.putIntArray("Dead", d.dead.stream().toArray());
             if (!d.paused.isEmpty()) tag.putIntArray("Paused", d.paused.stream().toArray());
             if (!d.hp.isEmpty()) {
                 int[] hpIdx = new int[d.hp.size()];

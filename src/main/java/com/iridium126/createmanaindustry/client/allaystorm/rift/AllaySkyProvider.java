@@ -82,7 +82,7 @@ public final class AllaySkyProvider {
         if(frame==null||shape==null)return cloudFrame=StormCloudFrame.EMPTY;
         double slope=shape.cloudConeSlope(frame.radius(),frame.y(),snapshot.planeY());
         double stop=snapshot.state()==StormRiftSnapshot.REMOVE?40-(time-removedAt):40;
-        float strength=StormCloudFrame.strength(frame.count(),time-snapshot.definition().createdAt(),stop);
+        float strength=StormCloudFrame.strength(frame.count(),time-snapshot.definition().phaseStartedAt(),stop);
         return cloudFrame=new StormCloudFrame(frame.x(),frame.y(),frame.z(),frame.radius(),slope,snapshot.planeY(),strength,
                 slope>0?"native density only; long-half-axis opening; max=2; history=stock":"invalid Julia reference; native density unchanged");
     }
@@ -99,7 +99,7 @@ public final class AllaySkyProvider {
     public static Vector4f rift(Vec3 camera, float partial) {
         var snapshot = rift();
         if (snapshot == null || snapshot.state() != StormRiftSnapshot.OPEN) return new Vector4f(0,0,0,-1);
-        float age = snapshot.openedAt() == 0 ? 2 : (float)Math.max(0, (world.getGameTime() - snapshot.openedAt() + partial) / 20.0);
+        float age = (float) Math.max(0, (world.getGameTime() - snapshot.openedAt() + partial) / 20.0);
         var frame=com.iridium126.createmanaindustry.client.allaystorm.visual.StormCenterView.timeline().sample(world.getGameTime(),partial);
         double x=frame==null?snapshot.x():frame.x(),z=frame==null?snapshot.z():frame.z();
         return new Vector4f((float)(x-camera.x), (float)(snapshot.planeY()-camera.y), (float)(z-camera.z), age);

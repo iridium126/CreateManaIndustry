@@ -26,6 +26,7 @@ class StormLifecyclePacketTest {
                 ClientboundStormStatePacket.STREAM_CODEC.encode(b, p);
                 var q = ClientboundStormStatePacket.STREAM_CODEC.decode(b);
                 assertEquals(p.generation(), q.generation());
+                assertEquals(p.phaseStartedAt(), q.phaseStartedAt());
                 assertEquals(p.identity(), q.identity()); assertEquals(p.action(), q.action());
                 assertArrayEquals(p.deadBitmap(), q.deadBitmap()); assertFalse(b.isReadable());
             } finally { b.release(); }

@@ -39,7 +39,7 @@ import java.util.function.Consumer;
  * <p>
  * Wire format: anchor as {@code BlockPos} VAR_LONG, count varint (the
  * GENERATED population), seed varint, the FROZEN GROWTH LAW (creation radius,
- * final radius, growth rate — floats — and the creation gameTime long; the
+ * final radius, growth rate — floats — and the phase-start gameTime long; the
  * vortex phase integrals are closed-form functions of these four constants,
  * identical on every client), dead bitmap length-prefixed raw bytes (worst
  * case 16 KB once per activation). The storm RADIUS and ANGULAR VELOCITY ride
@@ -50,12 +50,12 @@ import java.util.function.Consumer;
 public record ClientboundStormStatePacket(
         int action, boolean authority, double correctionHz,
         BlockPos anchor, int count, int stormSeed,
-        float creationRadius, float finalRadius, float growthPerSecond, long createdAt,
+        float creationRadius, float finalRadius, float growthPerSecond, long phaseStartedAt,
         byte[] deadBitmap, ResourceLocation dimension, long epoch, long generation) implements CustomPacketPayload {
 
     public ClientboundStormStatePacket withGeneration(long value) {
         return new ClientboundStormStatePacket(action, authority, correctionHz, anchor, count, stormSeed,
-                creationRadius, finalRadius, growthPerSecond, createdAt, deadBitmap, dimension, epoch, value);
+                creationRadius, finalRadius, growthPerSecond, phaseStartedAt, deadBitmap, dimension, epoch, value);
     }
 
     public StormIdentity identity() { return new StormIdentity(dimension, epoch); }
@@ -81,18 +81,18 @@ public record ClientboundStormStatePacket(
 
     public static final ClientboundStormStatePacket ACTIVATE(StormIdentity identity, BlockPos anchor, int count,
             int stormSeed, boolean authority, double hz, byte[] deadBitmap,
-            float creationRadius, float finalRadius, float growthPerSecond, long createdAt) {
+            float creationRadius, float finalRadius, float growthPerSecond, long phaseStartedAt) {
         return new ClientboundStormStatePacket(ACTION_ACTIVATE, authority, hz,
                 anchor, count, stormSeed,
-                creationRadius, finalRadius, growthPerSecond, createdAt, deadBitmap, identity.dimension(), identity.epoch(), 0);
+                creationRadius, finalRadius, growthPerSecond, phaseStartedAt, deadBitmap, identity.dimension(), identity.epoch(), 0);
     }
 
     public static final ClientboundStormStatePacket UPDATE(StormIdentity identity, BlockPos anchor, int count,
             int stormSeed, boolean authority, double hz,
-            float creationRadius, float finalRadius, float growthPerSecond, long createdAt) {
+            float creationRadius, float finalRadius, float growthPerSecond, long phaseStartedAt) {
         return new ClientboundStormStatePacket(ACTION_UPDATE, authority, hz,
                 anchor, count, stormSeed,
-                creationRadius, finalRadius, growthPerSecond, createdAt, null, identity.dimension(), identity.epoch(), 0);
+                creationRadius, finalRadius, growthPerSecond, phaseStartedAt, null, identity.dimension(), identity.epoch(), 0);
     }
 
     public static final ClientboundStormStatePacket DEACTIVATE(StormIdentity identity) {
@@ -124,7 +124,7 @@ public record ClientboundStormStatePacket(
             buffer.writeFloat(p.creationRadius);
             buffer.writeFloat(p.finalRadius);
             buffer.writeFloat(p.growthPerSecond);
-            buffer.writeLong(p.createdAt);
+            buffer.writeLong(p.phaseStartedAt);
         }
         if (p.action == ACTION_ACTIVATE) {
             byte[] bm = p.deadBitmap == null ? new byte[0] : p.deadBitmap;
@@ -146,7 +146,7 @@ public record ClientboundStormStatePacket(
         float creationRadius = 0;
         float finalRadius = 0;
         float growthPerSecond = 0;
-        long createdAt = 0;
+        long phaseStartedAt = 0;
         if (action == ACTION_ACTIVATE || action == ACTION_UPDATE) {
             anchor = BlockPos.STREAM_CODEC.decode(buffer);
             count = ByteBufCodecs.VAR_INT.decode(buffer);
@@ -154,7 +154,7 @@ public record ClientboundStormStatePacket(
             creationRadius = buffer.readFloat();
             finalRadius = buffer.readFloat();
             growthPerSecond = buffer.readFloat();
-            createdAt = buffer.readLong();
+            phaseStartedAt = buffer.readLong();
         }
         byte[] dead = null;
         if (action == ACTION_ACTIVATE) {
@@ -166,7 +166,7 @@ public record ClientboundStormStatePacket(
         }
         return new ClientboundStormStatePacket(action, authority, hz,
                 anchor, count, seed,
-                creationRadius, finalRadius, growthPerSecond, createdAt, dead, dimension, epoch, generation);
+                creationRadius, finalRadius, growthPerSecond, phaseStartedAt, dead, dimension, epoch, generation);
     }
 
     @Override

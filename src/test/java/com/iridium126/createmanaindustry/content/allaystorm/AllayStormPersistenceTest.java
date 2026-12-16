@@ -1,9 +1,21 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
+import com.iridium126.createmanaindustry.content.allaystorm.rift.RiftRules;
+import com.iridium126.createmanaindustry.content.allaystorm.rift.StormVisualDefinition;
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.util.UUID;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class AllayStormPersistenceTest {
@@ -14,6 +26,20 @@ class AllayStormPersistenceTest {
             var restored=serializer.readAt(serializer.write(d,null),2000);
             assertEquals(d.riftOpenedAt,restored.riftOpenedAt);
         }
+    }
+    @Test void openingClockIsPreservedOnlyForAValidOpening() {
+        var atZero = AllayStormData.create(BlockPos.ZERO, RiftRules.OPEN_COUNT, 0, 42);
+        assertEquals(0, serializer.readAt(serializer.write(atZero, null), 100).riftOpenedAt);
+        var data = AllayStormData.create(BlockPos.ZERO, RiftRules.OPEN_COUNT, 55, 42);
+        var tag = serializer.write(data, null);
+        assertEquals(55, serializer.readAt(tag, 100).riftOpenedAt);
+        tag.putLong("RiftOpenedAt", 101);
+        assertEquals(-1, serializer.readAt(tag, 100).riftOpenedAt);
+        tag.remove("RiftOpenedAt");
+        assertEquals(-1, serializer.readAt(tag, 100).riftOpenedAt);
+        tag.putLong("RiftOpenedAt", 55);
+        tag.putInt("Count", RiftRules.OPEN_COUNT - 1);
+        assertEquals(-1, serializer.readAt(tag, 100).riftOpenedAt);
     }
     @Test void matureAndNoGrowthPhasesAdvanceInsideEachTick(){
         for(float growth:new float[]{0,20}){
@@ -36,7 +62,7 @@ class AllayStormPersistenceTest {
     }
     private AllayStormPhases phase(AllayStormData d, long now) {
         return AllayStormPhases.evaluate(d.creationRadius, d.finalRadius, (float)d.growthPerSecond,
-                d.createdAtGameTime, now, d.count, d.stormSeed);
+                d.phaseStartGameTime(), now, d.count, d.stormSeed);
     }
     @Test void growingStormRoundTripsFrozenLawAndLives() {
         var d = storm(16384,20); var restored = serializer.readAt(serializer.write(d,null), 20000);
@@ -67,22 +93,124 @@ class AllayStormPersistenceTest {
                     + AllayStormData.RADIUS_DENSITY_SLOPE * radius, generated / radius, 1e-4);
         }
     }
-    @Test void invalidOrMissingLawRebasesWithoutLosingLives() {
-        for (int mode=0;mode<6;mode++) {
-            CompoundTag tag=serializer.write(storm(16384,20),null);
-            switch(mode) {
-                case 0 -> tag.remove("CreationRadius");
-                case 1 -> tag.putFloat("CreationRadius",Float.NaN);
-                case 2 -> tag.putDouble("GrowthRate",Double.POSITIVE_INFINITY);
-                case 3 -> tag.putLong("CreatedAt",Long.MAX_VALUE);
-                case 4 -> tag.putDouble("GrowthRate",1e300);
-                case 5 -> tag.putDouble("GrowthRate",ServerConfig.MAX_STORM_GROWTH_PER_SECOND+1);
+    @Test void invalidPhaseKeepsGrowthAndOriginalMemberIdentityAcrossSaves() throws IOException {
+        var d = storm(512, 20);
+        d.dead.set(4);
+        d.paused.set(4);
+        var original = UUID.randomUUID();
+        d.originalAllays.put(4, original);
+        var spell = new CompoundTag();
+        spell.putString("Test", "retained");
+        d.spellState.put(3, spell);
+
+        var tag = serializer.write(d, null);
+        tag.putFloat("CreationRadius", 3.0f); // exceeds the current radius
+        var recovered = serializer.readAt(tag, 20000);
+        assertEquals(d.createdAtGameTime, recovered.createdAtGameTime);
+        assertEquals(20000, recovered.phaseStartGameTime());
+        assertEquals(20, recovered.growthPerSecond);
+        assertEquals(d.finalCount, recovered.finalCount);
+        assertEquals(AllayStormData.vortexRadius(d.count), recovered.creationRadius);
+        assertEquals(d.dead, recovered.dead);
+        assertEquals(d.paused, recovered.paused);
+        assertEquals(d.hp, recovered.hp);
+        assertEquals(original, recovered.originalAllays.get(4));
+        assertEquals(spell, recovered.spellState.get(3));
+        assertEquals(0, phase(recovered, 20000).rotation());
+
+        var bytes = new ByteArrayOutputStream();
+        NbtIo.writeCompressed(serializer.write(recovered, null), bytes);
+        var diskTag = NbtIo.readCompressed(new ByteArrayInputStream(bytes.toByteArray()), NbtAccounter.unlimitedHeap());
+        var reloaded = serializer.readAt(diskTag, 22000);
+        var dimension = ResourceLocation.withDefaultNamespace("overworld");
+        var id = new StormIdentity(dimension, StormAttackMembers.epoch(d.createdAtGameTime, d.stormSeed));
+        var restoredId = new StormIdentity(dimension,
+                StormAttackMembers.epoch(reloaded.createdAtGameTime, reloaded.stormSeed));
+        var member = new StormInteractionSamples.Member(id, 4);
+        assertEquals(member, StormInteractionSamples.Member.decode(restoredId, member.uuid()));
+        assertEquals(recovered.phaseStartGameTime(), reloaded.phaseStartGameTime());
+        assertEquals(reloaded.phaseStartGameTime(), StormVisualDefinition.of(reloaded).phaseStartedAt());
+        assertEquals(phase(recovered, 22000), phase(reloaded, 22000));
+    }
+
+    @Test void excessiveFiniteRateIsCappedWithoutChangingTheCeiling() {
+        var d = storm(8192, 20);
+        var tag = serializer.write(d, null);
+        tag.putDouble("GrowthRate", ServerConfig.MAX_STORM_GROWTH_PER_SECOND + 48);
+        var recovered = serializer.readAt(tag, 20000);
+        assertEquals(ServerConfig.MAX_STORM_GROWTH_PER_SECOND, recovered.growthPerSecond);
+        assertEquals(d.finalCount, recovered.finalCount);
+        assertEquals(d.createdAtGameTime, recovered.createdAtGameTime);
+        assertEquals(20000, recovered.phaseStartGameTime());
+        assertEquals(d.count, recovered.count);
+    }
+
+    @Test void invalidGrowthFreezesWithoutChangingIdentityOrLives() {
+        for (int mode = 0; mode < 4; mode++) {
+            CompoundTag tag = serializer.write(storm(16384, 20), null);
+            switch (mode) {
+                case 0 -> tag.putDouble("GrowthRate", Double.POSITIVE_INFINITY);
+                case 1 -> tag.putDouble("GrowthRate", 1e300);
+                case 2 -> tag.putString("GrowthRate", "20");
+                case 3 -> tag.putString("FinalCount", "65536");
             }
-            var restored=serializer.readAt(tag,20000);
-            assertEquals(0,restored.growthPerSecond); assertEquals(16384,restored.finalCount);
-            assertEquals(20000,restored.createdAtGameTime); assertTrue(restored.dead.get(2)); assertEquals(7.5f,restored.hpOf(3));
-            var phases=phase(restored,20000); assertEquals(0,phases.rotation()); assertEquals(0,phases.conveyor());
-            assertTrue(Float.isFinite(phase(restored,21000).rotation()));
+            var recovered = serializer.readAt(tag, 20000);
+            assertEquals(0, recovered.growthPerSecond);
+            assertEquals(16384, recovered.finalCount);
+            assertEquals(100, recovered.createdAtGameTime);
+            assertEquals(20000, recovered.phaseStartGameTime());
+            assertTrue(recovered.dead.get(2));
+            assertEquals(7.5f, recovered.hpOf(3));
+            assertEquals(0, phase(recovered, 20000).rotation());
+            assertTrue(Float.isFinite(phase(recovered, 21000).rotation()));
         }
+    }
+
+    @Test void rollingBackTheClockRebasesPhaseButDoesNotReplaceTheStorm() {
+        var d = storm(16384, 20);
+        var recovered = serializer.readAt(serializer.write(d, null), 50);
+        assertEquals(100, recovered.createdAtGameTime);
+        assertEquals(50, recovered.phaseStartGameTime());
+        assertEquals(20, recovered.growthPerSecond);
+        assertEquals(d.finalCount, recovered.finalCount);
+        var reloaded = serializer.readAt(serializer.write(recovered, null), 60);
+        assertEquals(50, reloaded.phaseStartGameTime());
+    }
+
+    @Test void malformedDefinitionDoesNotInventAnActiveStorm() {
+        var tag = serializer.write(storm(4096, 20), null);
+        tag.putString("CreatedAt", "100");
+        var recovered = serializer.readAt(tag, 20000);
+        assertFalse(recovered.active);
+        assertNull(serializer.write(recovered, null));
+    }
+
+    @Test void malformedMemberRecordsCannotChangeMemberZeroOrPoisonHealth() {
+        var tag = serializer.write(storm(4096, 20), null);
+        tag.putIntArray("HpIdx", new int[]{2, 3, 4, 5, 6, 7, 4096});
+        tag.putIntArray("HpBits", new int[]{Float.floatToIntBits(10), Float.floatToIntBits(7.5f),
+                Float.floatToIntBits(Float.NaN), Float.floatToIntBits(Float.POSITIVE_INFINITY),
+                Float.floatToIntBits(-1), Float.floatToIntBits(25), Float.floatToIntBits(10)});
+        var spell = new CompoundTag();
+        spell.put("Entity", new CompoundTag());
+        var invalidEntity = new CompoundTag();
+        invalidEntity.putInt("Member", 1);
+        invalidEntity.putString("Entity", "not a compound");
+        var spells = new ListTag();
+        spells.add(spell);
+        spells.add(invalidEntity);
+        tag.put("SpellState", spells);
+        var original = new CompoundTag();
+        original.putUUID("UUID", UUID.randomUUID()); // Member is absent, not member 0
+        var originals = new ListTag();
+        originals.add(original);
+        tag.put("OriginalAllays", originals);
+
+        var recovered = serializer.readAt(tag, 20000);
+        assertTrue(recovered.spellState.isEmpty());
+        assertTrue(recovered.originalAllays.isEmpty());
+        assertEquals(2, recovered.hp.size());
+        assertEquals(7.5f, recovered.hpOf(3));
+        assertEquals(25f, recovered.hpOf(7));
     }
 }

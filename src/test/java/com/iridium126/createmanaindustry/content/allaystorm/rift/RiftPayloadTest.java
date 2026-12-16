@@ -29,12 +29,6 @@ class RiftPayloadTest {
             RiftArrivalPacket.STREAM_CODEC.encode(b,packet);assertEquals(packet,RiftArrivalPacket.STREAM_CODEC.decode(b));assertFalse(b.isReadable());
         } finally { b.release(); }
     }
-    @Test void missingLegacyOpeningTimeRestoresMatureStormDirectlyToStableOpen() {
-        var serializer=new AllayStormData.Serializer();var data=new AllayStormData();data.active=true;data.count=16384;data.finalCount=16384;data.riftOpenedAt=55;
-        var tag=serializer.write(data,null);assertEquals(55,serializer.readAt(tag,100).riftOpenedAt);
-        tag.remove("RiftOpenedAt");assertEquals(0,serializer.readAt(tag,100).riftOpenedAt);
-        tag.putInt("Count",16383);assertEquals(-1,serializer.readAt(tag,100).riftOpenedAt);
-    }
     @Test void unsolicitedReadyCannotUnfreezeOrStartAnyTransport() {
         UUID id=UUID.randomUUID();assertFalse(StormRiftTransfers.frozen(id));
         StormRiftTransfers.ready(null,id);

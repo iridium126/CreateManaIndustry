@@ -66,7 +66,7 @@ public final class AllayStormRuntime {
         if (this.stormActive) {
             this.stormRadius = AllayStormData.vortexRadius(generated);
             var phases = com.iridium126.createmanaindustry.content.allaystorm.AllayStormPhases.evaluate(
-                    stormCreationRadius, stormFinalRadius, stormGrowthPerSecond, stormCreatedAtGameTime,
+                    stormCreationRadius, stormFinalRadius, stormGrowthPerSecond, stormPhaseStartGameTime,
                     gameTimeNow, renderPartial, generated, stormSeed);
             stormRotPhase = phases.rotation();
             stormConvPhase = phases.conveyor();
@@ -205,7 +205,7 @@ public final class AllayStormRuntime {
     private float stormCreationRadius;
     private float stormFinalRadius;
     private float stormGrowthPerSecond;
-    private long stormCreatedAtGameTime;
+    private long stormPhaseStartGameTime;
     /** Raw current gameTime (the post-growth phase terms' age clock). */
     private long gameTimeNow;
     /** Shared rotation phase (radians) — refreshed every {@link #tickClock}. */
@@ -318,12 +318,12 @@ public final class AllayStormRuntime {
             StormFeedback.INSTANCE.resetPositionClock();
         }
         applyStormState(p.action(), p.authority(), p.correctionHz(), Vec3.atLowerCornerOf(p.anchor()),
-                p.count(), p.stormSeed(), p.creationRadius(), p.finalRadius(), p.growthPerSecond(), p.createdAt(), p.deadBitmap());
+                p.count(), p.stormSeed(), p.creationRadius(), p.finalRadius(), p.growthPerSecond(), p.phaseStartedAt(), p.deadBitmap());
     }
 
     private void applyStormState(int action, boolean authority, double correctionHz,
             Vec3 anchor, int count, int seed,
-            float creationRadius, float finalRadius, float growthPerSecond, long createdAt,
+            float creationRadius, float finalRadius, float growthPerSecond, long phaseStartedAt,
             byte[] deadBitmap) {
         switch (action) {
             case ClientboundStormStatePacket.ACTION_ACTIVATE -> {
@@ -362,7 +362,7 @@ public final class AllayStormRuntime {
                 this.stormCreationRadius = creationRadius;
                 this.stormFinalRadius = finalRadius;
                 this.stormGrowthPerSecond = growthPerSecond;
-                this.stormCreatedAtGameTime = createdAt;
+                this.stormPhaseStartGameTime = phaseStartedAt;
                 this.stormRadius = AllayStormData.vortexRadius(count);
                 this.stormCount = count;
                 if(count>=16384)com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.preloadKeys();
@@ -384,7 +384,7 @@ public final class AllayStormRuntime {
                 this.stormCreationRadius = creationRadius;
                 this.stormFinalRadius = finalRadius;
                 this.stormGrowthPerSecond = growthPerSecond;
-                this.stormCreatedAtGameTime = createdAt;
+                this.stormPhaseStartGameTime = phaseStartedAt;
                 // the radius derives from the current generated count; the
                 // per-frame refresh keeps tracking the interpolated count
                 this.stormRadius = AllayStormData.vortexRadius(this.stormCount);
@@ -756,7 +756,7 @@ public final class AllayStormRuntime {
     }
     private void applyWave(com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormWavePacket p,
                            com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnPacket column){
-        if(!stormActive||p.epoch()!=com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers.epoch(stormCreatedAtGameTime,stormSeed))return;
+        if (!stormActive || stormIdentity == null || p.epoch() != stormIdentity.epoch()) return;
         var update = waveLifecycle.apply(p, timeSec);
         for (int slot = 0; slot < MAX_WAVES; slot++)
             if (waveLifecycle.packet(slot) == null && waveSlots[slot] != null && waveSlots[slot].alive) {

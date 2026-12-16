@@ -83,7 +83,7 @@ public final class StormLodGpu implements AutoCloseable {
         int program=ParticlePrograms.INSTANCE.lodCompute();com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(program);
         GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,0,records[candidate]);GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,1,order[candidate]);
         GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,2,commands[candidate]);GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,3,dead);GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,4,covered);
-        var def=StormLodClient.definition;var phase=AllayStormPhases.evaluate(def.creationRadius(),def.finalRadius(),def.growthPerSecond(),def.createdAt(),displayTick,partial,sample.count(),def.seed());
+        var def=StormLodClient.definition;var phase=AllayStormPhases.evaluate(def.creationRadius(),def.finalRadius(),def.growthPerSecond(),def.phaseStartedAt(),displayTick,partial,sample.count(),def.seed());
         setUIntUniform(program,"uCount",Math.clamp((int)sample.count(),0,CAPACITY));setFloatUniform(program,"uSeed",def.seed());
         setFloatUniform(program,"uRadius",(float)sample.radius());setFloatUniform(program,"uOmega",phase.omega());setFloatUniform(program,"uRotation",phase.rotation());
         setFloatUniform(program,"uCirculation",phase.conveyor());setFloatUniform(program,"uCirculationRate",phase.conveyorRate());

@@ -60,7 +60,7 @@ final class StormNearbyRoster {
         penalty = returns == null ? null : new double[data.count];
         var radius = AllayStormData.vortexRadius(data.count);
         var phase = AllayStormPhases.evaluate(data.creationRadius, data.finalRadius, (float) data.growthPerSecond,
-                data.createdAtGameTime, tick, data.count, data.stormSeed);
+                data.phaseStartGameTime(), tick, data.count, data.stormSeed);
         var cells = new HashMap<BlockPos, IntArrayList>();
         for (int member = data.dead.nextClearBit(0); member < data.count; member = data.dead.nextClearBit(member + 1)) {
             var point = home(StormMemberHash.memberSeed(data.stormSeed, member), radius, phase, center);
@@ -130,7 +130,7 @@ final class StormNearbyRoster {
 
     static Vec3 home(AllayStormData data, int member, long tick, Vec3 center) {
         var phase = AllayStormPhases.evaluate(data.creationRadius, data.finalRadius, (float) data.growthPerSecond,
-                data.createdAtGameTime, tick, data.count, data.stormSeed);
+                data.phaseStartGameTime(), tick, data.count, data.stormSeed);
         return home(StormMemberHash.memberSeed(data.stormSeed, member), AllayStormData.vortexRadius(data.count),
                 phase, center);
     }

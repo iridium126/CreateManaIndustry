@@ -972,7 +972,7 @@ public final class AllayStormManager {
                 StormIdentity.of(level, data), data.anchor, data.count, data.stormSeed,
                 t.authority, rt.correctionHz(), data.dead.toByteArray(),
                 data.creationRadius, data.finalRadius, (float) data.growthPerSecond,
-                data.createdAtGameTime).withGeneration(rt.authorityGeneration));
+                data.phaseStartGameTime()).withGeneration(rt.authorityGeneration));
         var outerFlights=new java.util.ArrayList<>(rt.outer.flights());
         for (var status : rt.memberTraits.values()) PacketDistributor.sendToPlayer(player, status);
         for (var restore : rt.recentRestores.values()) PacketDistributor.sendToPlayer(player, restore);
@@ -1056,7 +1056,7 @@ public final class AllayStormManager {
                             StormIdentity.of(rt.level, data), data.anchor, data.count, data.stormSeed,
                             should, rt.correctionHz(),
                             data.creationRadius, data.finalRadius, (float) data.growthPerSecond,
-                            data.createdAtGameTime).withGeneration(rt.authorityGeneration));
+                            data.phaseStartGameTime()).withGeneration(rt.authorityGeneration));
                     if (should && previousSource != null && !previousSource.equals(earliest)) {
                         for (var frame : rt.relay.recover(StormIdentity.of(rt.level, data), previousGeneration,
                                 rt.authorityGeneration, player.getEyePosition(), rt.waveReserved, data.dead,
@@ -2134,13 +2134,13 @@ public final class AllayStormManager {
                         StormIdentity.of(level, data), data.anchor, data.count, data.stormSeed,
                         t.authority, rt.correctionHz(),
                         data.creationRadius, data.finalRadius, (float) data.growthPerSecond,
-                        data.createdAtGameTime).withGeneration(rt.authorityGeneration));
+                        data.phaseStartGameTime()).withGeneration(rt.authorityGeneration));
             } else {
                 PacketDistributor.sendToPlayer(player, ClientboundStormStatePacket.ACTIVATE(
                         StormIdentity.of(level, data), data.anchor, data.count, data.stormSeed,
                         t.authority, rt.correctionHz(), data.dead.toByteArray(),
                         data.creationRadius, data.finalRadius, (float) data.growthPerSecond,
-                        data.createdAtGameTime).withGeneration(rt.authorityGeneration));
+                        data.phaseStartGameTime()).withGeneration(rt.authorityGeneration));
             }
         }
     }
@@ -2155,6 +2155,7 @@ public final class AllayStormManager {
         dst.finalCount = src.finalCount;
         dst.growthPerSecond = src.growthPerSecond;
         dst.createdAtGameTime = src.createdAtGameTime;
+        dst.phaseStartOverride = src.phaseStartOverride;
         dst.riftOpenedAt=src.riftOpenedAt;
         dst.dead.clear();
         dst.paused.clear();
