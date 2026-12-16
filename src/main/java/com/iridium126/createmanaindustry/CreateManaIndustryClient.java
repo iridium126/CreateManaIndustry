@@ -109,6 +109,8 @@ public class CreateManaIndustryClient {
                 com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.INSTANCE::accept);
         com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket.installClientHandler(com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE::completeAttack);
         ClientboundStormWavePacket.installClientHandler(AllayStormClientHandler::onWave);
+        com.iridium126.createmanaindustry.content.allaystorm.network.StormWaveUpdate.install(
+                com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE::applyWaveUpdate);
         com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnSnapshotRequest.installClientHandler(com.iridium126.createmanaindustry.client.allaystorm.ColumnSnapshotClient.INSTANCE::request);
         com.iridium126.createmanaindustry.content.allaystorm.network.StormColumnSnapshotPacket.installClientHandler(com.iridium126.createmanaindustry.client.allaystorm.ColumnSnapshotClient.INSTANCE::receive);
         com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnPacket.installClientHandler(

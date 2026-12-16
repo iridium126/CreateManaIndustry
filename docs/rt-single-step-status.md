@@ -1,6 +1,10 @@
 # 风暴模拟后端与发布边界
 
-后端选择、设备配置和构建入口见[安装](particle-engine-install.md)。代码入口为 `SpatialQueryRuntime`、`StormGpuDevices` 和 `NativeStormSimulation`。当前 Windows OptiX／DXR 模块版本均为 20.0.0.5，共享布局常量源为 `src/main/gpu/particle-resources.json`（ABI 20）。模块版本、布局 ABI 和网络协议不是同一个版本号。
+后端选择、设备配置和构建入口见[安装](particle-engine-install.md)。代码入口为 `SpatialQueryRuntime`、`StormGpuDevices` 和 `NativeStormSimulation`。当前 Windows OptiX／DXR 模块版本均为 21.0.0.0，共享布局常量源为 `src/main/gpu/particle-resources.json`（ABI 21）。网络协议独立维护。
+
+ABI 21 的 tick 头为 288 字节，增加采样时间、查询区域数、精确成员数、各槽预算及位置流代次。查询数据排在玩家数组之后、地形编辑之前。每个区域占两个 float4，每个精确成员占一个 float4。原生反馈区按需复制，交互结果起点为 82736，最多 16 个计数和 512 条 32 字节记录。输入、读回和 Java 打包必须一起更新。
+
+位置筛选的设备端队列占 32896 字节，历史每个容量槽占 40 字节。两者均不传回 Java。仅有位置反馈时复制 8208 字节。区域攻击或外循环状态仍在跟踪时会另行复制相应前缀。实际网络字节数由独立的网络编码器决定。
 
 | 路径 | 模拟所有者与消费 |
 | --- | --- |

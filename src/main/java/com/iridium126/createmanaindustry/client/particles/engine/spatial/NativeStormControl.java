@@ -31,7 +31,7 @@ final class NativeStormControl {
     record ColumnFeedback(long tick,long identity,int id,int token,long completed,long installed,Hit contact,
                           StormControlJournal.Float4 sound) {}
     record OuterFeedback(long identity,int[] rows) {}
-    record PositionFeedback(long identity,long tick,float[] rows) {}
+    record PositionFeedback(long identity,long tick,com.iridium126.createmanaindustry.content.allaystorm.network.StormPositionFrame frame,float[] rows) {}
     record FeatherFeedback(long identity,float[] rows) {}
     record GeodeFeedback(long identity,int[] ids,int[] revisions,int[] seated) {}
     record SnapshotFeedback(long identity,long tick,float seconds,ClientboundStormColumnSnapshotRequest request,float[] values) {}
@@ -228,7 +228,10 @@ final class NativeStormControl {
                 float[] rows=new float[count*STORM_POSITION_ROW_BYTES/Float.BYTES];
                 for(int i=0;i<rows.length;i++)
                     rows[i]=domeResult.getFloat(STORM_POSITION_BATCH_OFFSET+16+i*Float.BYTES);
-                positions=new PositionFeedback(tick.parameters().identity(),tick.gameTime(),rows);
+                var parameters = tick.parameters();
+                var frame = new com.iridium126.createmanaindustry.content.allaystorm.network.StormPositionFrame(
+                        parameters.positionGeneration(), parameters.x(), parameters.y(), parameters.z());
+                positions=new PositionFeedback(parameters.identity(),tick.gameTime(),frame,rows);
             }
         }
         var snapshots=new ArrayList<SnapshotFeedback>(tick.columnCaptures().size());
@@ -383,6 +386,8 @@ final class NativeStormControl {
                     batch.regional().forEach(feedback);
                     batch.columns().forEach(columnFeedback);
                     if(batch.outer()!=null)outerFeedback.accept(batch.outer());
+                    if(batch!=Batches.EMPTY && tick.parameters().identity()==identity && tick.parameters().query()!=null)
+                        tick.parameters().query().publish(domeResult,tick.gameTime());
                     if(batch.positions()!=null)positionFeedback.accept(batch.positions());
                     if(feather!=null)featherFeedback.accept(feather);
                     if(batch.geodes()!=null)geodeFeedback.accept(batch.geodes());

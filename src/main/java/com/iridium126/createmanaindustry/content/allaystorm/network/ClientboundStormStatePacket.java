@@ -51,7 +51,12 @@ public record ClientboundStormStatePacket(
         int action, boolean authority, double correctionHz,
         BlockPos anchor, int count, int stormSeed,
         float creationRadius, float finalRadius, float growthPerSecond, long createdAt,
-        byte[] deadBitmap, ResourceLocation dimension, long epoch) implements CustomPacketPayload {
+        byte[] deadBitmap, ResourceLocation dimension, long epoch, long generation) implements CustomPacketPayload {
+
+    public ClientboundStormStatePacket withGeneration(long value) {
+        return new ClientboundStormStatePacket(action, authority, correctionHz, anchor, count, stormSeed,
+                creationRadius, finalRadius, growthPerSecond, createdAt, deadBitmap, dimension, epoch, value);
+    }
 
     public StormIdentity identity() { return new StormIdentity(dimension, epoch); }
 
@@ -79,7 +84,7 @@ public record ClientboundStormStatePacket(
             float creationRadius, float finalRadius, float growthPerSecond, long createdAt) {
         return new ClientboundStormStatePacket(ACTION_ACTIVATE, authority, hz,
                 anchor, count, stormSeed,
-                creationRadius, finalRadius, growthPerSecond, createdAt, deadBitmap, identity.dimension(), identity.epoch());
+                creationRadius, finalRadius, growthPerSecond, createdAt, deadBitmap, identity.dimension(), identity.epoch(), 0);
     }
 
     public static final ClientboundStormStatePacket UPDATE(StormIdentity identity, BlockPos anchor, int count,
@@ -87,17 +92,17 @@ public record ClientboundStormStatePacket(
             float creationRadius, float finalRadius, float growthPerSecond, long createdAt) {
         return new ClientboundStormStatePacket(ACTION_UPDATE, authority, hz,
                 anchor, count, stormSeed,
-                creationRadius, finalRadius, growthPerSecond, createdAt, null, identity.dimension(), identity.epoch());
+                creationRadius, finalRadius, growthPerSecond, createdAt, null, identity.dimension(), identity.epoch(), 0);
     }
 
     public static final ClientboundStormStatePacket DEACTIVATE(StormIdentity identity) {
         return new ClientboundStormStatePacket(ACTION_DEACTIVATE, false, 0, BlockPos.ZERO, 0, 0,
-                0, 0, 0, 0, null, identity.dimension(), identity.epoch());
+                0, 0, 0, 0, null, identity.dimension(), identity.epoch(), 0);
     }
 
     public static final ClientboundStormStatePacket STOP(StormIdentity identity) {
         return new ClientboundStormStatePacket(ACTION_STOP, false, 0, BlockPos.ZERO, 0, 0,
-                0, 0, 0, 0, null, identity.dimension(), identity.epoch());
+                0, 0, 0, 0, null, identity.dimension(), identity.epoch(), 0);
     }
 
     public static final CustomPacketPayload.Type<ClientboundStormStatePacket> TYPE =
@@ -109,6 +114,7 @@ public record ClientboundStormStatePacket(
     private static void encode(RegistryFriendlyByteBuf buffer, ClientboundStormStatePacket p) {
         ResourceLocation.STREAM_CODEC.encode(buffer, p.dimension);
         buffer.writeLong(p.epoch);
+        buffer.writeVarLong(p.generation);
         buffer.writeByte((p.action & 3) | (p.authority ? 4 : 0));
         ByteBufCodecs.VAR_INT.encode(buffer, (int) Math.round(p.correctionHz * 10));
         if (p.action == ACTION_ACTIVATE || p.action == ACTION_UPDATE) {
@@ -129,7 +135,7 @@ public record ClientboundStormStatePacket(
 
     private static ClientboundStormStatePacket decode(RegistryFriendlyByteBuf buffer) {
         ResourceLocation dimension = ResourceLocation.STREAM_CODEC.decode(buffer);
-        long epoch = buffer.readLong();
+        long epoch = buffer.readLong(), generation = buffer.readVarLong();
         int flags = buffer.readByte() & 0xFF;
         int action = flags & 3;
         boolean authority = (flags & 4) != 0;
@@ -160,7 +166,7 @@ public record ClientboundStormStatePacket(
         }
         return new ClientboundStormStatePacket(action, authority, hz,
                 anchor, count, seed,
-                creationRadius, finalRadius, growthPerSecond, createdAt, dead, dimension, epoch);
+                creationRadius, finalRadius, growthPerSecond, createdAt, dead, dimension, epoch, generation);
     }
 
     @Override

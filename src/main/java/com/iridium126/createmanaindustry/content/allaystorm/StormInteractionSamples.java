@@ -50,7 +50,7 @@ final class StormInteractionSamples {
         }
     }
 
-    private record Entry(Sample sample, long tick) {}
+    private record Entry(Sample sample, long tick, long sequence) {}
     private record Demand(UUID user, AABB bounds, int member, int priority) {}
     private record Batch(List<AABB> regions, List<Integer> members) {
         Batch() { this(new ArrayList<>(), new ArrayList<>()); }
@@ -63,15 +63,33 @@ final class StormInteractionSamples {
             return regions.add(demand.bounds);
         }
     }
-    private record Pending(Request request, long issuedAt, long motionRevision) {}
+    private record Pending(Request request, long issuedAt, long motionRevision, AABB warm) {}
 
     private static final class Source {
+        long lastWarm = Long.MIN_VALUE;
+        long lastWarmResponse = Long.MIN_VALUE;
+        Vec3 warmCenter;
+        boolean sparse, crowded, narrow;
+
+        AABB warmBounds(AABB requested, long now) {
+            var center = requested.getCenter();
+            boolean stationary = warmCenter != null && center.distanceToSqr(warmCenter) < 1;
+            boolean fresh = lastWarmResponse != Long.MIN_VALUE && now - lastWarmResponse <= MAX_AGE;
+            if (stationary && fresh && sparse && now - lastWarm < 4) return null;
+            if (stationary && fresh && crowded && !narrow) return new AABB(center, center).inflate(8);
+            return requested;
+        }
+
         final Int2ObjectOpenHashMap<Entry> members = new Int2ObjectOpenHashMap<>();
         final Long2ObjectOpenHashMap<Int2ObjectOpenHashMap<Entry>> cells = new Long2ObjectOpenHashMap<>();
         final Long2ObjectOpenHashMap<Pending> pending = new Long2ObjectOpenHashMap<>();
 
         void put(Sample sample, long tick) {
-            var entry = new Entry(sample, tick);
+            put(sample, tick, 0);
+        }
+
+        void put(Sample sample, long tick, long requestSequence) {
+            var entry = new Entry(sample, tick, requestSequence);
             var old = members.put(sample.member(), entry);
             if (old != null) unlink(old);
             cells.computeIfAbsent(cell(sample.position()), ignored -> new Int2ObjectOpenHashMap<>())
@@ -104,7 +122,7 @@ final class StormInteractionSamples {
 
     private StormIdentity identity;
     private UUID authority;
-    private long sequence, motionRevision;
+    private long sequence, motionRevision, authorityCutoff;
     private long lastBatch = Long.MIN_VALUE;
     private final BitSet consuming = new BitSet();
     private final Map<UUID, Source> sources = new HashMap<>();
@@ -131,6 +149,7 @@ final class StormInteractionSamples {
     void authority(UUID next) {
         if (authority != null && !authority.equals(next) && sources.containsKey(authority))
             sources.put(authority, new Source());
+        if (!java.util.Objects.equals(authority, next)) authorityCutoff = sequence;
         authority = next;
     }
 
@@ -146,6 +165,13 @@ final class StormInteractionSamples {
     private UUID source(UUID requested) {
         if (requested != null && sources.containsKey(requested)) return requested;
         return authority != null && sources.containsKey(authority) ? authority : null;
+    }
+
+    // Only the latest moving player region matters at dispatch. Exact and projectile demands stay independent.
+    void warmPlayer(UUID user, AABB bounds) {
+        if (!finite(bounds)) return;
+        demands.removeIf(d -> d.priority == WARM && user.equals(d.user));
+        demand(user, bounds, WARM);
     }
 
     void demand(UUID user, AABB bounds, int priority) {
@@ -179,21 +205,39 @@ final class StormInteractionSamples {
         sources.values().forEach(s -> s.expire(now));
         var groups = new java.util.LinkedHashMap<UUID, Batch>();
         int count = 0;
-        var ordered = demands.stream().sorted(Comparator.comparingInt(Demand::priority)).toList();
+        var warm = new HashMap<UUID, AABB>();
+        var ordered = demands.stream().sorted(Comparator.comparingInt(Demand::priority)
+                .thenComparingLong(d -> d.priority == WARM && sources.containsKey(d.user)
+                        ? sources.get(d.user).lastWarm : Long.MIN_VALUE)).toList();
         for (var demand : ordered) {
             if (count >= StormInteractionPackets.MAX_REGIONS) break;
-            UUID id = source(demand.user);
-            if (id == null) continue;
+            UUID id = demand.priority == WARM ? demand.user : source(demand.user);
+            if (id == null || !sources.containsKey(id)) continue;
             demands.remove(demand);
-            if (groups.computeIfAbsent(id, ignored -> new Batch()).add(demand)) count++;
+            if (demand.priority == WARM) {
+                var src = sources.get(id);
+                var bounds = src.warmBounds(demand.bounds, now);
+                if (bounds == null || warm.containsKey(id)) continue;
+                var batch = groups.computeIfAbsent(id, ignored -> new Batch());
+                if (!batch.add(new Demand(id, bounds, -1, WARM))) continue;
+                warm.put(id, bounds);
+                src.lastWarm = now;
+                src.warmCenter = bounds.getCenter();
+                src.narrow = bounds != demand.bounds;
+                count++;
+            } else if (groups.computeIfAbsent(id, ignored -> new Batch()).add(demand)) count++;
         }
         demands.removeIf(demand -> demand.priority == WARM || demand.priority == PROJECTILE);
         if (count == 0) return;
         int perRegion = StormInteractionPackets.MAX_RECORDS / count;
         for (var group : groups.entrySet()) {
             var batch = group.getValue();
-            var request = new Request(identity, ++sequence, perRegion, List.copyOf(batch.regions), List.copyOf(batch.members));
-            sources.get(group.getKey()).pending.put(request.sequence(), new Pending(request, now, motionRevision));
+            var area = warm.get(group.getKey());
+            boolean warmOnly = area != null && batch.regions.size() == 1 && batch.members.isEmpty();
+            int budget = warmOnly ? Math.min(128, perRegion) : perRegion;
+            var request = new Request(identity, ++sequence, budget, List.copyOf(batch.regions), List.copyOf(batch.members));
+            sources.get(group.getKey()).pending.put(request.sequence(), new Pending(request, now, motionRevision,
+                    warmOnly ? area : null));
             send.accept(group.getKey(), request);
         }
     }
@@ -215,7 +259,13 @@ final class StormInteractionSamples {
                         && pending.request.regions().stream().noneMatch(box -> box.contains(sample.position()))) continue;
             if (memberRevisions.get(sample.member()) > revision || !seen.add(sample.member())) continue;
             var existing = source.members.get(sample.member());
-            if (existing == null || existing.tick <= response.tick()) source.put(sample, response.tick());
+            if (existing == null || existing.tick <= response.tick()) source.put(sample, response.tick(), response.sequence());
+        }
+        // Only a complete, wide, standalone warm response can justify reducing the cadence.
+        if (pending.warm != null && pending.issuedAt == source.lastWarm && !source.narrow) {
+            source.lastWarmResponse = response.tick();
+            source.sparse = complete == 1 && seen.size() <= 8;
+            source.crowded = complete == 0;
         }
         if (complete == 0) return;
         for (var it = source.members.values().iterator(); it.hasNext();) {
@@ -230,6 +280,31 @@ final class StormInteractionSamples {
                 }
             }
         }
+    }
+
+    record VisualSeed(long tick, List<Sample> samples) {}
+
+    /** Only reuse validated responses to requests issued during this authority tenure.
+     * Server motion overrides have sequence zero and cannot masquerade as captured frames. */
+    VisualSeed visualSeed(StormIdentity expected, UUID sender, Vec3 eye, long now) {
+        if (sender == null || !sender.equals(authority) || !expected.equals(identity)) return null;
+        var source = sources.get(sender);
+        if (source == null) return null;
+        long newest = Long.MIN_VALUE;
+        var samples = new ArrayList<Sample>();
+        for (var entry : source.members.values()) {
+            if (entry.sequence <= authorityCutoff || entry.tick < newest || entry.tick > now
+                    || now - entry.tick > MAX_AGE || eye.distanceToSqr(entry.sample.position()) > 32 * 32) continue;
+            if (entry.tick > newest) {
+                samples.clear();
+                newest = entry.tick;
+            }
+            samples.add(entry.sample);
+        }
+        if (samples.isEmpty()) return null;
+        samples.sort(Comparator.comparingDouble((Sample row) -> eye.distanceToSqr(row.position()))
+                .thenComparingInt(Sample::member));
+        return new VisualSeed(newest, samples);
     }
 
     Sample get(UUID user, int index, long now) {

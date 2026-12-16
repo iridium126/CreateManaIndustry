@@ -14,11 +14,11 @@ public record StormAttackGatheredPacket(ResourceLocation dimension,long epoch,in
  public StormAttackGatheredPacket(ResourceLocation dimension,long epoch,int id,long[] ready,long[] eligible){this(dimension,epoch,id,ready,eligible,DomeGatherState.EMPTY);}
  public static final Type<StormAttackGatheredPacket> TYPE=new Type<>(ResourceLocation.fromNamespaceAndPath("createmanaindustry","storm_attack_gathered"));
  public static final StreamCodec<RegistryFriendlyByteBuf,StormAttackGatheredPacket> STREAM_CODEC=StreamCodec.of(
-     (b,p)->{b.writeResourceLocation(p.dimension);b.writeLong(p.epoch);b.writeVarInt(p.id);b.writeLongArray(p.ready);
-       b.writeLongArray(p.eligible);p.flows.write(b);b.writeVarInt(p.referenceVersion);b.writeFloat(p.sampleSec);
-       b.writeVarLong(p.sampleTick);b.writeLongArray(p.completed);},
-     b->new StormAttackGatheredPacket(b.readResourceLocation(),b.readLong(),b.readVarInt(),b.readLongArray(new long[0],192),
-       b.readLongArray(new long[0],192),DomeGatherState.read(b),b.readVarInt(),b.readFloat(),b.readVarLong(),b.readLongArray(new long[0],192)));
+     (b,p)->{b.writeResourceLocation(p.dimension);b.writeLong(p.epoch);b.writeVarInt(p.id);StormRanks.write(b,p.ready);
+       StormRanks.write(b,p.eligible);p.flows.write(b);b.writeVarInt(p.referenceVersion);b.writeFloat(p.sampleSec);
+       b.writeVarLong(p.sampleTick);StormRanks.write(b,p.completed);},
+     b->new StormAttackGatheredPacket(b.readResourceLocation(),b.readLong(),b.readVarInt(),StormRanks.read(b),
+       StormRanks.read(b),DomeGatherState.read(b),b.readVarInt(),b.readFloat(),b.readVarLong(),StormRanks.read(b)));
  public Type<? extends CustomPacketPayload> type(){return TYPE;}
  public static void handle(StormAttackGatheredPacket p,IPayloadContext ctx){ctx.enqueueWork(()->com.iridium126.createmanaindustry.content.allaystorm.AllayStormManager.gatheredAttack(p,ctx));}
 }

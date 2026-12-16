@@ -116,7 +116,7 @@ public final class StarfallColumns {
     public boolean complete(int id,BitSet ranks,BitSet reserved,StormMemberReturns.Release finished){var a=columns.get(id);if(a==null||ranks.length()>64)return false;var landing=new Vec3(a.packet.x(),a.packet.y(),a.packet.z());for(int rank=ranks.nextSetBit(0);rank>=0;rank=ranks.nextSetBit(rank+1))if(!a.completed.get(rank)){a.completed.set(rank);reserved.clear(a.packet.members()[rank]);finished.accept(a.packet.members()[rank],landing,4);}return true;}
     public void deadMember(int member,BitSet reserved,Consumer<com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket> send){
         for(var a:columns.values())for(int rank=0;rank<64;rank++)if(a.packet.members()[rank]==member&&!a.completed.get(rank)){
-            a.completed.set(rank);reserved.clear(member);send.accept(new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(a.packet.dimension(),a.packet.epoch(),a.packet.id(),a.completed.toLongArray()));return;
+            a.completed.set(rank);reserved.clear(member);send.accept(new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(a.packet.dimension(),a.packet.epoch(),a.packet.id(),new long[]{1L << rank}));return;
         }
     }
     private static double ground(ServerLevel level,double x,double z){

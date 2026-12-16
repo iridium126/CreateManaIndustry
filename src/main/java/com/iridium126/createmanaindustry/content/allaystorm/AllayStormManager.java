@@ -1,5 +1,6 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
+import com.iridium126.createmanaindustry.content.allaystorm.network.StormWaveUpdate;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormRingReadyPacket;
 
 import java.util.BitSet;
@@ -21,7 +22,6 @@ import com.iridium126.createmanaindustry.infrastructure.advancement.CMIAdvanceme
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormCenterPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormDamagePacket;
-import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormPositionsPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormStatePacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormWavePacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormHitPacket;
@@ -53,6 +53,7 @@ import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
+import com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 /**
@@ -188,6 +189,11 @@ public final class AllayStormManager {
     private static final class Runtime {
         final ServerLevel level;
         long orderCounter;
+        long authorityGeneration;
+        UUID positionSource;
+        boolean relayEnabled;
+
+        double correctionHz() { return relayEnabled ? ServerConfig.stormCorrectionHz : 0; }
         int scanCounter = SCAN_INTERVAL_TICKS; // force a scan on the first tick
         boolean nearlyDispersedAwarded;
         // Continuous chased center (NaN = seed from data.anchor on first use);
@@ -201,6 +207,8 @@ public final class AllayStormManager {
         /** Fractional member accumulator of the growth clock (rate/20 per tick). */
         double growthAcc;
         final Map<UUID, Track> tracks = new HashMap<>();
+        final StormPositionRelay relay = new StormPositionRelay();
+        final Map<CompletionKey, BitSet> pendingCompletions = new java.util.LinkedHashMap<>();
         final StormInteractionSamples interactions = new StormInteractionSamples();
         StormInteractionPackets.Ritual ritual;
         long disperseAt = Long.MIN_VALUE;
@@ -241,6 +249,8 @@ public final class AllayStormManager {
         long gpuReadyUntil = Long.MIN_VALUE;
         long order;
         final StormMelee.Attempts melee = new StormMelee.Attempts();
+        final StormGeodeDelivery geodeDelivery = new StormGeodeDelivery();
+        final StormPositionRelay.Observer observer = new StormPositionRelay.Observer();
         final StormStreamClock positions = new StormStreamClock();
     }
 
@@ -252,7 +262,12 @@ public final class AllayStormManager {
     @SubscribeEvent
     public static void onLevelTick(LevelTickEvent.Post event) {
         if (!(event.getLevel() instanceof ServerLevel level)) return;
-        if (level.hasData(CMIAttachments.STORM_DATA.get())) tick(level);
+        if (level.hasData(CMIAttachments.STORM_DATA.get())) {
+            var rt = runtime(level);
+            flushCompletions(level, rt);
+            tick(level);
+            flushGeodes(level, rt);
+        }
         if (level.getGameTime() % 20 == 0) StormMaterialization.get(level).tick(level);
     }
 
@@ -310,6 +325,7 @@ public final class AllayStormManager {
         AllayStormData data = level.getData(CMIAttachments.STORM_DATA.get());
         Runtime rt = runtime(level);
         if (!data.active) {
+            rt.relay.clear();
             rt.interactions.reset(null);
             rt.spellMembers.clear();
             rt.memberTraits.clear();
@@ -374,7 +390,7 @@ public final class AllayStormManager {
         if (!rt.recentRestores.isEmpty()) rt.recentRestores.values().removeIf(command -> interactionTick - command.tick() > 40);
         tickSpellMembers(level, rt, data);
         for (var player : columnPlayers) if (gpuClients.contains(player.getUUID()) && player.isAlive() && !player.isSpectator())
-            rt.interactions.demand(player.getUUID(), new AABB(player.position(), player.position()).inflate(32), StormInteractionSamples.WARM);
+            rt.interactions.warmPlayer(player.getUUID(), new AABB(player.position(), player.position()).inflate(32));
         rt.interactions.dispatch(level.getGameTime(), (id, request) -> {
             var player = level.getServer().getPlayerList().getPlayer(id);
             if (player != null && player.serverLevel() == level) PacketDistributor.sendToPlayer(player, request);
@@ -451,9 +467,35 @@ public final class AllayStormManager {
     }
 
     private static void broadcastGeode(ServerLevel level, StormGeodePackets.Frame frame) {
-        frame.send(part -> {
-            for (var player : level.players()) PacketDistributor.sendToPlayer(player, part);
-        });
+        var rt = runtime(level);
+        boolean effect = frame.phase() == StormGeodePackets.LAUNCH || frame.phase() == StormGeodePackets.IMPACT;
+        for (var player : level.players()) {
+            var track = rt.tracks.get(player.getUUID());
+            if (track != null && track.active) {
+                var delivery = track.geodeDelivery;
+                var update = frame;
+                if (frame.delta() && delivery.backlogged(frame.id())) {
+                    var full = rt.geodes.currentRoster(frame.identity(), frame.id());
+                    if (full != null) update = full;
+                }
+                delivery.offer(update, part -> PacketDistributor.sendToPlayer(player, part));
+            } else if (effect && player.distanceToSqr(frame.center()) <= 224 * 224) {
+                PacketDistributor.sendToPlayer(player, frame);
+            }
+        }
+    }
+
+    private static void flushGeodes(ServerLevel level, Runtime rt) {
+        var data = level.getData(CMIAttachments.STORM_DATA.get());
+        var identity = StormIdentity.of(level, data);
+        for (var entry : rt.tracks.entrySet()) {
+            var delivery = entry.getValue().geodeDelivery;
+            if (!delivery.pending()) continue;
+            var player = level.getServer().getPlayerList().getPlayer(entry.getKey());
+            if (!data.active || !entry.getValue().active || player == null || player.serverLevel() != level)
+                delivery.clear();
+            else delivery.drain(identity, part -> PacketDistributor.sendToPlayer(player, part));
+        }
     }
 
     public static void geodeReady(StormGeodePackets.Ready packet, IPayloadContext context) {
@@ -563,7 +605,7 @@ public final class AllayStormManager {
         int id=++rt.waveIdCounter;if(id>=1<<24)rt.waveIdCounter=id=1;return id;
     }
     private static ClientboundStormWavePacket wavePacket(Wave w,int event,boolean roster,int targetId){
-        return new ClientboundStormWavePacket(w.id,w.epoch,event,w.seed,targetId,w.tier,w.columns,w.perColumn,w.start,w.assemble,w.lock,w.end,w.crownX,w.crownY,w.crownZ,w.radius,roster?w.members:new int[0],w.route.clone(),w.landings.clone(),w.kind,w.currentPhase,w.groupEnds.clone(),w.centerX,w.centerY,w.centerZ,w.orientation,w.direction,w.centerSec,w.fallbackReason,w.helix,w.completed.toLongArray(),w.gatherFlows,w.lockedReference!=null&&w.currentPhase>=3?new HelixGatherFrame[]{HelixGatherFrame.frozen(w.referenceVersion,w.referenceSample,w.lockedReference)}:w.helixFrames.toArray(HelixGatherFrame[]::new));
+        return new ClientboundStormWavePacket(w.id,w.epoch,event,w.seed,targetId,w.tier,w.columns,w.perColumn,w.start,w.assemble,w.lock,w.end,w.crownX,w.crownY,w.crownZ,w.radius,roster?w.members:new int[0],w.route.clone(),w.landings.clone(),w.kind,w.currentPhase,w.groupEnds.clone(),w.centerX,w.centerY,w.centerZ,w.orientation,w.direction,w.centerSec,w.fallbackReason,w.helix,roster?w.completed.toLongArray():new long[0],w.gatherFlows,w.lockedReference!=null&&w.currentPhase>=3?new HelixGatherFrame[]{HelixGatherFrame.frozen(w.referenceVersion,w.referenceSample,w.lockedReference)}:w.helixFrames.toArray(HelixGatherFrame[]::new));
     }
 
 
@@ -595,18 +637,26 @@ public final class AllayStormManager {
             if(w.gathered){
                 var reference=w.lockedReference;Vec3 center=reference.center(),axis=reference.axis();
                 w.centerX=(float)center.x;w.centerY=(float)center.y;w.centerZ=(float)center.z;w.centerSec=w.start+w.referenceSample;
-                w.helix=AllayHelix.linearFlight(w.helixRoster,center,axis,Math.max(-32,target.getBoundingBox().getCenter().subtract(center).dot(axis))+12,now);
+                double exit = Math.max(-32,target.getBoundingBox().getCenter().subtract(center).dot(axis))+12;
+                if (!(exit <= 928)) { w.abortReason = 8; return false; }
+                w.helix=AllayHelix.linearFlight(w.helixRoster,center,axis,exit,now);
                 w.assemble=now;w.lock=now;w.locked=true;w.currentPhase=4;w.end=AllayHelix.deadline(w.helix);
-                broadcastWave(level,rt,wavePacket(w,StormAttack.EVENT_LOCK,false,target.getId()));
+                broadcastWave(level, rt, new StormWaveUpdate(w.id, w.epoch, w.seed, target.getId(), w.locked,
+                        w.assemble, DomeGatherState.EMPTY, new StormWaveUpdate.Aim(center, axis, exit,
+                        w.centerSec, HelixGatherFrame.frozen(w.referenceVersion,w.referenceSample,w.lockedReference))));
             }else if(tick-w.lastAimTick>=5){
                 w.lastAimTick=tick;
                 HelixGatherFrame frame=w.helixFrames.getLast().next(target.getBoundingBox().getCenter(),new Vec3(rt.chaseVX,0,rt.chaseVZ),new Vec3(rt.chaseX+w.offsetX,ServerConfig.stormChaseY-8,rt.chaseZ+w.offsetZ));
                 w.helixFrames.add(frame);while(w.helixFrames.size()>9)w.helixFrames.removeFirst();
                 var reference=frame.sample(frame.seconds());Vec3 center=reference.center(),axis=reference.axis();
                 w.centerX=(float)center.x;w.centerY=(float)center.y;w.centerZ=(float)center.z;w.centerSec=now;
-                w.helix=AllayHelix.linearFlight(w.helixRoster,center,axis,Math.max(-32,target.getBoundingBox().getCenter().subtract(center).dot(axis))+12,w.assemble);
+                double exit = Math.max(-32,target.getBoundingBox().getCenter().subtract(center).dot(axis))+12;
+                if (!(exit <= 928)) { w.abortReason = 8; return false; }
+                w.helix=AllayHelix.linearFlight(w.helixRoster,center,axis,exit,w.assemble);
                 w.end=AllayHelix.deadline(w.helix);
-                broadcastWave(level,rt,wavePacket(w,StormAttack.EVENT_UPDATE,false,target.getId()));
+                broadcastWave(level, rt, new StormWaveUpdate(w.id, w.epoch, w.seed, target.getId(), w.locked,
+                        w.assemble, DomeGatherState.EMPTY, new StormWaveUpdate.Aim(center, axis, exit,
+                        w.centerSec, frame)));
             }
         }
         w.currentPhase=w.locked?4:1;return true;
@@ -643,7 +693,7 @@ public final class AllayStormManager {
             if(DomeGatherRules.elapsedTicks(clock,w.start)>DomeGatherRules.durationTicks(w.start,w.assemble)+DOME_RECEIPT_GRACE&&!w.gathered){w.abortReason=7;return false;}
             if(!w.gathered)return true;
             w.assemble=now;w.lock=now;w.locked=true;w.currentPhase=4;w.end=now+60.25f;
-            broadcastWave(level,rt,wavePacket(w,StormAttack.EVENT_LOCK,false,target==null?-1:target.getId()));
+            broadcastWave(level,rt,new StormWaveUpdate(w.id,w.epoch,w.seed,target==null?-1:target.getId(),true,w.assemble,w.gatherFlows,null));
         }
         return true;
     }
@@ -676,7 +726,7 @@ public final class AllayStormManager {
     public static boolean fullObserver(ServerLevel level,java.util.UUID id){var t=runtime(level).tracks.get(id);return t!=null&&t.active;}
 
     /** Broadcasts a wave event to every active-track player (all must render the same attack). */
-    private static void broadcastWave(ServerLevel level, Runtime rt, ClientboundStormWavePacket packet) {
+    private static void broadcastWave(ServerLevel level, Runtime rt, net.minecraft.network.protocol.common.custom.CustomPacketPayload packet) {
         for (var entry : rt.tracks.entrySet()) {
             if (!entry.getValue().active)
                 continue;
@@ -759,20 +809,24 @@ public final class AllayStormManager {
         }
         if (++rt.centerTimer >= CENTER_INTERVAL_TICKS || rt.publishedCenter == null || !rt.publishedCenter.identity().equals(StormIdentity.of(level, data))) {
             rt.centerTimer = 0;
-            sendCenter(level, rt, true);
+            sendCenter(level, rt, null);
         }
     }
 
     /** Broadcasts the continuous center + chase velocity + growth state to every active client. */
-    private static void sendCenter(ServerLevel level, Runtime rt, boolean sample) {
+    private static void sendCenter(ServerLevel level, Runtime rt, ServerPlayer joining) {
         AllayStormData data = rt.level.getData(CMIAttachments.STORM_DATA.get());
-        if (sample || rt.publishedCenter == null || !rt.publishedCenter.identity().equals(StormIdentity.of(level, data)))
+        if (joining == null || rt.publishedCenter == null || !rt.publishedCenter.identity().equals(StormIdentity.of(level, data)))
             rt.publishedCenter = new ClientboundStormCenterPacket(
                 level.dimension().location(), StormIdentity.of(level, data).epoch(),
                 rt.chaseX, ServerConfig.stormChaseY, rt.chaseZ,
                 (float) rt.chaseVX, (float) rt.chaseVZ, data.count,
                 rt.level.getGameTime());
         ClientboundStormCenterPacket packet = rt.publishedCenter;
+        if (joining != null) {
+            PacketDistributor.sendToPlayer(joining, packet);
+            return;
+        }
         com.iridium126.createmanaindustry.content.allaystorm.rift.StormRiftServer.centerSample(level,packet);
         com.iridium126.createmanaindustry.content.allaystorm.lod.StormLodServer.center(level,packet);
         for (var entry : rt.tracks.entrySet()) {
@@ -851,7 +905,7 @@ public final class AllayStormManager {
             if (player == null || player.serverLevel() != level) {
                 Track t = entry.getValue();
                 if (t.active) {
-                    t.active = false;t.melee.release();
+                    t.active = false;t.melee.release();t.geodeDelivery.clear();
                     t.authority = false;
                 }
                 rt.draw.forget(entry.getKey());
@@ -866,6 +920,7 @@ public final class AllayStormManager {
         double ax = data.anchor.getX() + 0.5;
         double ay = data.anchor.getY();
         double az = data.anchor.getZ() + 0.5;
+        long firstJoiningOrder = rt.orderCounter;
         double activateSq = ACTIVATE_RANGE * ACTIVATE_RANGE;
         double deactivateSq = (ACTIVATE_RANGE + HYSTERESIS) * (ACTIVATE_RANGE + HYSTERESIS);
         for (ServerPlayer player : level.players()) {
@@ -880,6 +935,14 @@ public final class AllayStormManager {
             }
         }
         recomputeAuthority(rt, data);
+        // Send only after election so even the second observer receives the current generation.
+        if (rt.relayEnabled && firstJoiningOrder != rt.orderCounter) {
+            for (var player : level.players()) {
+                var track = rt.tracks.get(player.getUUID());
+                if (track != null && track.active && !track.authority && track.order >= firstJoiningOrder)
+                    sendPositions(rt, data, player, track, true);
+            }
+        }
     }
 
     private static double regionalActivationDistance(Runtime rt, ServerPlayer player) {
@@ -907,30 +970,33 @@ public final class AllayStormManager {
             PacketDistributor.sendToPlayer(player, rt.ritual);
         PacketDistributor.sendToPlayer(player, ClientboundStormStatePacket.ACTIVATE(
                 StormIdentity.of(level, data), data.anchor, data.count, data.stormSeed,
-                t.authority, ServerConfig.stormCorrectionHz, data.dead.toByteArray(),
+                t.authority, rt.correctionHz(), data.dead.toByteArray(),
                 data.creationRadius, data.finalRadius, (float) data.growthPerSecond,
-                data.createdAtGameTime));
+                data.createdAtGameTime).withGeneration(rt.authorityGeneration));
         var outerFlights=new java.util.ArrayList<>(rt.outer.flights());
         for (var status : rt.memberTraits.values()) PacketDistributor.sendToPlayer(player, status);
         for (var restore : rt.recentRestores.values()) PacketDistributor.sendToPlayer(player, restore);
         for(int offset=0;offset<outerFlights.size();offset+=1024)PacketDistributor.sendToPlayer(player,com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket.batch(level.dimension().location(),StormIdentity.of(level,data).epoch(),0,outerFlights.subList(offset,Math.min(offset+1024,outerFlights.size()))));
-        for(var packet:rt.columns.snapshots()){rt.columnSnapshots.observe(packet.id(),player.getUUID());PacketDistributor.sendToPlayer(player,packet.resuming());PacketDistributor.sendToPlayer(player,new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(packet.dimension(),packet.epoch(),packet.id(),rt.columns.completed(packet.id())));}
+        for(var packet:rt.columns.snapshots()){rt.columnSnapshots.observe(packet.id(),player.getUUID());PacketDistributor.sendToPlayer(player,packet.resuming());PacketDistributor.sendToPlayer(player,new StormAttackCompletedPacket(packet.dimension(),packet.epoch(),packet.id(),rt.columns.completed(packet.id())));}
         var rings=rt.rings.snapshot(StormIdentity.of(level,data),level.getGameTime());
         if(rings!=null)PacketDistributor.sendToPlayer(player,rings);
-        rt.geodes.snapshot(StormIdentity.of(level,data),frame -> frame.send(part -> PacketDistributor.sendToPlayer(player,part)));
+        t.geodeDelivery.clear();
+        rt.geodes.snapshot(StormIdentity.of(level,data),
+                frame -> t.geodeDelivery.offer(frame, part -> PacketDistributor.sendToPlayer(player,part)));
         // seed the joining client's center stream immediately — without this
         // its interpolation would sit at the (block-quantized) ACTIVATE anchor
         // for up to one interval while the typhoon drifts on
         // Reuse the canonical sample: joining after grow() must not publish another count at the same tick.
-        sendCenter(level, rt, false);
-        for(Wave w:rt.waves){ServerPlayer target=level.getServer().getPlayerList().getPlayer(w.target);if(target!=null||w.kind==StormAttack.DOME||StormAttack.isMajor(w.kind)&&w.locked){PacketDistributor.sendToPlayer(player,wavePacket(w,StormAttack.EVENT_START,true,target==null?-1:target.getId()));PacketDistributor.sendToPlayer(player,new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(level.dimension().location(),w.epoch,w.id,w.completed.toLongArray()));}}
+        sendCenter(level, rt, player);
+        t.observer.reset();
+        for(Wave w:rt.waves){ServerPlayer target=level.getServer().getPlayerList().getPlayer(w.target);if(target!=null||w.kind==StormAttack.DOME||StormAttack.isMajor(w.kind)&&w.locked){PacketDistributor.sendToPlayer(player,wavePacket(w,StormAttack.EVENT_START,true,target==null?-1:target.getId()));}}
     }
 
     private static void deactivate(ServerLevel level, Runtime rt, AllayStormData data, ServerPlayer player) {
         Track t = rt.tracks.get(player.getUUID());
         if (t == null || !t.active)
             return;
-        t.active = false;t.melee.release();
+        t.active = false;t.melee.release();t.geodeDelivery.clear();
         t.authority = false;
         rt.interactions.remove(player.getUUID());
         PacketDistributor.sendToPlayer(player, ClientboundStormStatePacket.DEACTIVATE(StormIdentity.of(level, data)));
@@ -941,7 +1007,7 @@ public final class AllayStormManager {
             Track t = entry.getValue();
             if (!t.active)
                 continue;
-            t.active = false;t.melee.release();
+            t.active = false;t.melee.release();t.geodeDelivery.clear();
             t.authority = false;
             ServerPlayer player = rt.level.getServer().getPlayerList().getPlayer(entry.getKey());
             if (player != null && player.serverLevel() == rt.level)
@@ -954,13 +1020,24 @@ public final class AllayStormManager {
     private static void recomputeAuthority(Runtime rt, AllayStormData data) {
         UUID earliest = null;
         long best = Long.MAX_VALUE;
-        rt.interactions.authority(earliest);
+        int observers = 0;
         for (var entry : rt.tracks.entrySet()) {
             Track t = entry.getValue();
+            if (t.active) observers++;
             if (t.active && t.order < best) {
                 best = t.order;
                 earliest = entry.getKey();
             }
+        }
+        var previousSource = rt.positionSource;
+        long previousGeneration = rt.authorityGeneration;
+        rt.interactions.authority(earliest);
+        boolean changed = !java.util.Objects.equals(earliest, rt.positionSource)
+                || rt.relayEnabled != (observers > 1);
+        if (changed) {
+            rt.positionSource = earliest;
+            rt.relayEnabled = observers > 1;
+            rt.authorityGeneration++;
         }
         for (var entry : rt.tracks.entrySet()) {
             Track t = entry.getValue();
@@ -969,17 +1046,26 @@ public final class AllayStormManager {
                 continue;
             }
             boolean should = entry.getKey().equals(earliest);
-            if (t.authority != should) {
+            if (changed || t.authority != should) {
+                t.positions.reset();
+                t.observer.reset();
                 t.authority = should;
                 ServerPlayer player = rt.level.getServer().getPlayerList().getPlayer(entry.getKey());
-                if (player != null && player.serverLevel() == rt.level)
+                if (player != null && player.serverLevel() == rt.level) {
                     PacketDistributor.sendToPlayer(player, ClientboundStormStatePacket.UPDATE(
                             StormIdentity.of(rt.level, data), data.anchor, data.count, data.stormSeed,
-                            should, ServerConfig.stormCorrectionHz,
+                            should, rt.correctionHz(),
                             data.creationRadius, data.finalRadius, (float) data.growthPerSecond,
-                            data.createdAtGameTime));
+                            data.createdAtGameTime).withGeneration(rt.authorityGeneration));
+                    if (should && previousSource != null && !previousSource.equals(earliest)) {
+                        for (var frame : rt.relay.recover(StormIdentity.of(rt.level, data), previousGeneration,
+                                rt.authorityGeneration, player.getEyePosition(), rt.waveReserved, data.dead,
+                                rt.level.getGameTime())) PacketDistributor.sendToPlayer(player, frame);
+                    }
+                }
             }
         }
+        if (changed) rt.relay.clear();
     }
 
     // ---- packet handling ------------------------------------------------------
@@ -1024,6 +1110,7 @@ public final class AllayStormManager {
     private static void publishMemberDamage(ServerLevel level, Runtime rt, StormIdentity identity, int member,
             float damage, float kbX, float kbZ, float light, boolean died, int attackerId,
             boolean crit, boolean magic, int hearts, Vec3 hit) {
+        rt.relay.invalidate(member);
         var packet = new ClientboundStormDamagePacket(member, damage, kbX, kbZ, light, died, attackerId,
                 crit, magic, hearts, hit.x, hit.y, hit.z, identity.dimension(), identity.epoch());
         for (var player : level.players()) {
@@ -1385,6 +1472,7 @@ public final class AllayStormManager {
     }
 
     private static void broadcastInteractionMotion(ServerLevel level, Runtime rt, StormInteractionPackets.Motion command) {
+        rt.relay.invalidate(command.sample().member());
         for (var player : level.players()) {
             var track = rt.tracks.get(player.getUUID());
             if (track != null && track.active) PacketDistributor.sendToPlayer(player, command);
@@ -1471,9 +1559,31 @@ public final class AllayStormManager {
         }
     }
 
-    private static void broadcastCompletion(ServerLevel level,Runtime rt,com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket packet){
-        for(var entry:rt.tracks.entrySet())if(entry.getValue().active){var observer=level.getServer().getPlayerList().getPlayer(entry.getKey());if(observer!=null&&observer.serverLevel()==level)PacketDistributor.sendToPlayer(observer,packet);}
+    private record CompletionKey(long epoch, int id) {}
+
+    private static void queueCompletion(Runtime rt, StormAttackCompletedPacket packet) {
+        if (packet.ranks().length == 0) return;
+        rt.pendingCompletions.computeIfAbsent(new CompletionKey(packet.epoch(), packet.id()), k -> new BitSet())
+                .or(BitSet.valueOf(packet.ranks()));
     }
+
+    // Drain before the next attack tick can retire the wave or reassign its members.
+    private static void flushCompletions(ServerLevel level, Runtime rt) {
+        if (rt.pendingCompletions.isEmpty()) return;
+        var data = level.getData(CMIAttachments.STORM_DATA.get());
+        long epoch = StormIdentity.of(level, data).epoch();
+        for (var batch : rt.pendingCompletions.entrySet()) {
+            if (!data.active || batch.getKey().epoch() != epoch) continue;
+            var packet = new StormAttackCompletedPacket(level.dimension().location(), epoch,
+                    batch.getKey().id(), batch.getValue().toLongArray());
+            for (var entry : rt.tracks.entrySet()) if (entry.getValue().active) {
+                var observer = level.getServer().getPlayerList().getPlayer(entry.getKey());
+                if (observer != null && observer.serverLevel() == level) PacketDistributor.sendToPlayer(observer, packet);
+            }
+        }
+        rt.pendingCompletions.clear();
+    }
+
     private static void retireDeadMember(ServerLevel level,Runtime rt,int member){
         rt.spellMembers.remove(member);
         rt.memberTraits.remove(member);
@@ -1495,9 +1605,11 @@ public final class AllayStormManager {
         var flight=rt.outer.dead(member,rt.waveReserved);
         if(flight!=null)broadcastOuter(level,rt,com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket.batch(level.dimension().location(),StormIdentity.of(level,level.getData(CMIAttachments.STORM_DATA.get())).epoch(),1,java.util.List.of(flight)));
         for(var w:rt.waves)if(StormAttack.isMajor(w.kind)&&w.membership.get(member))for(int rank=0;rank<w.members.length;rank++)if(w.members[rank]==member&&!w.completed.get(rank)){
-            w.completed.set(rank);w.membership.clear(member);rt.waveReserved.clear(member);broadcastCompletion(level,rt,new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(level.dimension().location(),w.epoch,w.id,w.completed.toLongArray()));break;
+            w.completed.set(rank);w.membership.clear(member);rt.waveReserved.clear(member);var added = new BitSet();
+            added.set(rank);
+            queueCompletion(rt,new StormAttackCompletedPacket(level.dimension().location(),w.epoch,w.id,added.toLongArray()));break;
         }
-        rt.columns.deadMember(member,rt.waveReserved,packet->broadcastCompletion(level,rt,packet));
+        rt.columns.deadMember(member,rt.waveReserved,packet->queueCompletion(rt,packet));
         rt.rings.dead(member,rt.waveReserved);
         rt.geodes.dead(member,rt.waveReserved);
     }
@@ -1516,6 +1628,9 @@ public final class AllayStormManager {
         Track t = rt.tracks.get(player.getUUID());
         if (t == null || !t.active || !t.authority)
             return; // only the authority feeds the stream
+        long now = level.getGameTime();
+        if (!rt.relayEnabled || !packet.frame().valid(rt.authorityGeneration, rt.chaseX, ServerConfig.stormChaseY, rt.chaseZ)
+                || packet.gameTime() < now - 40 || packet.gameTime() > now + 5) return;
         // coarse sanity per entry. Stride-8 layout: (memberIdx, pad,
         // relPos.xyz, vel.xyz) — the positions are offsets 2..4 (the old
         // check started at the always-zero pad slot and never looked at z),
@@ -1539,16 +1654,38 @@ public final class AllayStormManager {
                     || !(Math.abs(e[i + 7]) <= RELAY_VEL_BOUND))
                 return;
         }
-        if (!t.positions.accept(packet.identity(), StormIdentity.of(level, data), level.dimension().location(), packet.gameTime())) return;
-        ClientboundStormPositionsPacket relay = new ClientboundStormPositionsPacket(packet.dimension(), packet.epoch(), packet.gameTime(), e);
+        if (!t.positions.acceptSnapshot(packet.identity(), StormIdentity.of(level, data), level.dimension().location(), packet.gameTime())) return;
+        rt.relay.publish(packet);
         for (var entry : rt.tracks.entrySet()) {
             Track tr = entry.getValue();
             if (!tr.active || entry.getKey().equals(player.getUUID()))
                 continue;
             ServerPlayer p = rt.level.getServer().getPlayerList().getPlayer(entry.getKey());
             if (p != null && p.serverLevel() == rt.level)
-                PacketDistributor.sendToPlayer(p, relay);
+                sendPositions(rt, data, p, tr, false);
         }
+    }
+
+    private static void sendPositions(Runtime rt, AllayStormData data, ServerPlayer player, Track track, boolean joining) {
+        var id = StormIdentity.of(rt.level, data);
+        long now = rt.level.getGameTime();
+        var eye = player.getEyePosition();
+        if (joining) {
+            var frames = rt.relay.recover(id, rt.authorityGeneration, rt.authorityGeneration,
+                    eye, rt.waveReserved, data.dead, now);
+            if (!frames.isEmpty()) {
+                for (var frame : frames) PacketDistributor.sendToPlayer(player, frame);
+                return;
+            }
+        }
+        var packet = rt.relay.select(track.observer, eye, rt.waveReserved, data.dead, id, rt.authorityGeneration, now, joining);
+        if (joining && packet == null) {
+            var seed = rt.interactions.visualSeed(id, rt.positionSource, eye, now);
+            var origin = new com.iridium126.createmanaindustry.content.allaystorm.network.StormPositionFrame(
+                    rt.authorityGeneration, new Vec3(rt.chaseX, ServerConfig.stormChaseY, rt.chaseZ));
+            packet = rt.relay.seed(seed, id, origin, data.dead);
+        }
+        if (packet != null) PacketDistributor.sendToPlayer(player, packet);
     }
 
     // ---- dive-wave contact reports ---------------------------------------------
@@ -1685,10 +1822,10 @@ public final class AllayStormManager {
             releaseGatherRank(rt,w,rank);
             offerOrReturn(rt,data,tick,w.members[rank],exitPoint,exitMargin);
         }
-        if(!exits.isEmpty())broadcastCompletion(level,rt,new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(
+        if(!exits.isEmpty())queueCompletion(rt,new StormAttackCompletedPacket(
                 level.dimension().location(),w.epoch,w.id,exits.toLongArray()));
         if(flows.revision()!=w.gatherFlows.revision()){
-            w.gatherFlows=flows;broadcastWave(level,rt,wavePacket(w,StormAttack.EVENT_UPDATE,false,-1));
+            w.gatherFlows=flows;broadcastWave(level,rt,new StormWaveUpdate(w.id,w.epoch,w.seed,-1,false,w.assemble,w.gatherFlows,null));
         }
         if(elapsed<0||ready.isEmpty())return;
         var expected=new BitSet(w.members.length);
@@ -1715,16 +1852,23 @@ public final class AllayStormManager {
         if(!data.active||track==null||!track.active||!track.authority||!StormIdentity.of(level,data).equals(new StormIdentity(packet.dimension(),packet.epoch())))return;
         var ranks=BitSet.valueOf(packet.ranks());long[] accepted=null;
         for(var w:rt.waves)if(w.id==packet.id()&&w.epoch==packet.epoch()&&StormAttack.isMajor(w.kind)&&(w.locked||w.kind==StormAttack.DOME)){if(ranks.length()>w.members.length)return;
+            ranks.andNot(w.completed);
+            if (ranks.isEmpty()) return;
             var point=waveReturnPoint(level,w,true);var margin=waveReturnMargin(w,true);long nowTick=level.getGameTime();
             for(int rank=ranks.nextSetBit(0);rank>=0;rank=ranks.nextSetBit(rank+1))if(!w.completed.get(rank)){
                 w.completed.set(rank);w.membership.clear(w.members[rank]);rt.waveReserved.clear(w.members[rank]);
                 if(w.locked)offerOrReturn(rt,data,nowTick,w.members[rank],point,margin);
                 else markReturn(rt,data,nowTick,w.members[rank],point,margin);
             }
-            accepted=w.completed.toLongArray();break;
+            accepted=ranks.toLongArray();break;
         }
-        if(accepted==null&&rt.columns.complete(packet.id(),ranks,rt.waveReserved,(member,point,margin)->offerOrReturn(rt,data,level.getGameTime(),member,point,margin)))accepted=rt.columns.completed(packet.id());
-        if(accepted!=null)broadcastCompletion(level,rt,new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(
+        if (accepted == null && ranks.length() <= 64) {
+            ranks.andNot(BitSet.valueOf(rt.columns.completed(packet.id())));
+            if (!ranks.isEmpty() && rt.columns.complete(packet.id(), ranks, rt.waveReserved,
+                    (member,point,margin) -> offerOrReturn(rt,data,level.getGameTime(),member,point,margin)))
+                accepted = ranks.toLongArray();
+        }
+        if(accepted!=null)queueCompletion(rt,new StormAttackCompletedPacket(
                 packet.dimension(),packet.epoch(),packet.id(),accepted));
     }
 
@@ -1947,6 +2091,7 @@ public final class AllayStormManager {
         }
         Runtime rt = runtime(level);
         rt.geodes.stopStorm(identity, rt.waveReserved, frame -> broadcastGeode(level, frame));
+        rt.relay.clear();
         rt.interactions.reset(null);
         rt.ritual = null;
         rt.nearlyDispersedAwarded = false;
@@ -1967,7 +2112,7 @@ public final class AllayStormManager {
             Track t = entry.getValue();
             if (!t.active)
                 continue;
-            t.active = false;t.melee.release();
+            t.active = false;t.melee.release();t.geodeDelivery.clear();
             t.authority = false;
             ServerPlayer player = rt.level.getServer().getPlayerList().getPlayer(entry.getKey());
             if (player != null && player.serverLevel() == rt.level)
@@ -1987,15 +2132,15 @@ public final class AllayStormManager {
             if (updateOnly) {
                 PacketDistributor.sendToPlayer(player, ClientboundStormStatePacket.UPDATE(
                         StormIdentity.of(level, data), data.anchor, data.count, data.stormSeed,
-                        t.authority, ServerConfig.stormCorrectionHz,
+                        t.authority, rt.correctionHz(),
                         data.creationRadius, data.finalRadius, (float) data.growthPerSecond,
-                        data.createdAtGameTime));
+                        data.createdAtGameTime).withGeneration(rt.authorityGeneration));
             } else {
                 PacketDistributor.sendToPlayer(player, ClientboundStormStatePacket.ACTIVATE(
                         StormIdentity.of(level, data), data.anchor, data.count, data.stormSeed,
-                        t.authority, ServerConfig.stormCorrectionHz, data.dead.toByteArray(),
+                        t.authority, rt.correctionHz(), data.dead.toByteArray(),
                         data.creationRadius, data.finalRadius, (float) data.growthPerSecond,
-                        data.createdAtGameTime));
+                        data.createdAtGameTime).withGeneration(rt.authorityGeneration));
             }
         }
     }

@@ -64,6 +64,30 @@ public final class StormNativeInputs {
     private record MotionReceipt(long sequence,
             com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Motion motion) {}
     private final java.util.ArrayDeque<MotionReceipt> interactionMotions = new java.util.ArrayDeque<>();
+    private final java.util.ArrayDeque<PendingQuery> queries = new java.util.ArrayDeque<>();
+    private record PendingQuery(com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Request request,
+                                long received) {}
+
+    boolean request(com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Request request) {
+        var level = net.minecraft.client.Minecraft.getInstance().level;
+        if (!active || !failure.isEmpty() || level == null) return false;
+        if (queries.size() == 4) queries.removeFirst();
+        queries.addLast(new PendingQuery(request, level.getGameTime()));
+        return true;
+    }
+
+    private StormNativeQuery nextQuery(long tick) {
+        while (!queries.isEmpty()) {
+            var work = queries.removeFirst();
+            if (tick - work.received() > 6 || !work.request().storm().equals(
+                    com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE.identity())) continue;
+            long revision = interactionMotions.isEmpty() ? committedMotionRevision
+                    : interactionMotions.getLast().motion().revision();
+            return new StormNativeQuery(work.request(), revision);
+        }
+        return null;
+    }
+
     private long committedMotionRevision;
 
     long committedMotionRevision() { return committedMotionRevision; }
@@ -111,6 +135,7 @@ public final class StormNativeInputs {
         projectedSequence=0;
         recoveryDamage.clear();
         interactionMotions.clear();
+        queries.clear();
         committedMotionRevision = 0;
         lastPositionSnapshot=Long.MIN_VALUE;
         needsDome=false;
@@ -382,7 +407,8 @@ public final class StormNativeInputs {
         var level=net.minecraft.client.Minecraft.getInstance().level;
         var p=active?new StormControlJournal.Parameters(generation,true,population,seed,(float)center.x,(float)center.y,
                 (float)center.z,Math.max(2,radius),rotation,conveyor,conveyorRate,omega,seconds,speed,needsDome&&DomeTemplate.keysReady(),
-                StormCollisionRuntime.minStaticSection(level),StormCollisionRuntime.maxStaticSection(level)):
+                StormCollisionRuntime.minStaticSection(level),StormCollisionRuntime.maxStaticSection(level),
+                com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE.positionGeneration(),nextQuery(gameTime)):
                 StormControlJournal.Parameters.inactive(generation,seconds);
         var contact=StormControlJournal.Target.ABSENT;
         if(active&&target!=null&&targetId>0&&aim!=null){

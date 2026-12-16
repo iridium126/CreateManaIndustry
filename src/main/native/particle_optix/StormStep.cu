@@ -1,11 +1,14 @@
 #include <cuda_runtime.h>
 #include "StormStep.h"
+#define CMI_SAMPLE_FN __device__ inline
+#define CMI_SAMPLE_COUNTS const unsigned* counts
 #include "storm_probe.glsl"
 #include "Spatial.h"
 #include "StormTerrain.h"
 
 namespace {
 using uint=unsigned int;
+#include "StormSampling.h"
 #include "StormVector.cuh"
 __device__ float length(vec3 v) { return sqrtf(v.x*v.x+v.y*v.y+v.z*v.z); }
 __device__ float fract(float v) { return v-floorf(v); }
@@ -205,13 +208,21 @@ __device__ vec3 correctedVelocity(StormStepMember& member,StormTick tick,vec3 po
     auto correction=member.correctionVelocityStrength;
     float age=columnLocalClock(tick.seconds,member.correctionPositionTime.w);
     bool hit=correction.w>2.5f;
-    float window=hit?.25f:1.5f;
-    if(correction.w<=.5f||age<0.f||age>window||(column&&!hit))return velocity;
-    vec3 reference(correction);
-    vec3 desired=vec3(member.correctionPositionTime)+reference*age;
-    float gain=hit?24.f:8.f*(.25f+.75f*clamp(age/window,0.f,1.f));
-    velocity=velocity+(desired-position)*fminf(gain*dt,.5f);
-    velocity=velocity+(reference-velocity)*fminf(2.5f*dt,.35f);
+    if(correction.w<=.5f||age<0.f||age>(hit?.25f:.8f)||(column&&!hit))return velocity;
+    vec3 reference=vec3(correction);
+    // Keep hit impulses independent of visual history. A stale target must lose influence.
+    float trust=hit?1.f:correction.w*clamp((.8f-age)/.6f,0.f,1.f);
+    if(!hit){
+        if((member.terrainState&StormEmbedded)!=0u)return velocity;
+        if((member.terrainState&StormTerrainClipped)!=0u)trust*=.2f;
+        else if((member.terrainState&StormCoverageUnknown)!=0u)trust*=.5f;
+    }
+    vec3 error=vec3(member.correctionPositionTime)+reference*fminf(age,.4f)-position;
+    float distanceError=length(error);
+    float gain=hit?24.f:12.f*clamp((distanceError-.05f)/.7f,0.f,1.f);
+    if(!hit)gain*=fminf(1.f,2.f/fmaxf(distanceError,.001f));
+    velocity=velocity+error*(trust*fminf(gain*dt,.5f));
+    velocity=velocity+(reference-velocity)*(trust*fminf(2.5f*dt,.35f));
     float speed=length(velocity);
     return speed>cap?velocity*(cap/speed):velocity;
 }
@@ -616,6 +627,10 @@ extern "C" __global__ void applyStormControlBatch(StormStepMember* members,Storm
 
 extern "C" __global__ void prepareStormDome(StormDomeView view,StormTick tick) {
     unsigned slot=blockIdx.x,lane=threadIdx.x;
+    if(tick.queryBudget && slot==0 && lane<CMI_RESOURCE_STORM_INTERACTION_SLOTS)
+        view.batch->queryCounts[lane]=0;
+    if(tick.positionSnapshot && slot==0 && lane<CMI_POS_COUNTERS)
+        reinterpret_cast<unsigned*>(view.batch+1)[lane]=0;
     if(slot==0&&lane==0){
         view.batch->outer.count=0;
         if(tick.positionSnapshot)view.batch->positions.count=0;
@@ -1137,7 +1152,7 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
     velocity=proposed;
     float speed=length(velocity);
     if(speed>cap)velocity=velocity*(cap/speed);
-    velocity=correctedVelocity(member,tick,position,velocity,cap,false);
+    velocity=correctedVelocity(member,tick,position,velocity,cap,!ordinary||shaftHandoff);
     if(shaftHandoff)velocity=shaftTurnVelocity(member,prior,velocity,cap);
     bool interactionTeleport=(member.terrainState&StormInteractionTeleport)!=0u;
     if(member.terrainState&StormInteractionMotion)velocity=vec3(member.velocity);
@@ -1237,19 +1252,85 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
     member.spatialSteering=queryDirection.row(queryMotion?cap:0.f);
 }
 
+struct StormSampleHistory {
+    uint64_t identity;
+    unsigned generation,time;
+    float x,y,z,vx,vy,vz;
+};
+static_assert(sizeof(StormSampleHistory)==CMI_POS_HISTORY_BYTES);
+__device__ StormSampleHistory* sampleHistory(unsigned* scratch) {
+    return reinterpret_cast<StormSampleHistory*>(scratch+CMI_POS_WORDS);
+}
+
 extern "C" __global__ void publishStormPositions(const StormStepMember* members,StormTick tick,
-        const float4* players,StormDomeBatch* batches){
+        const float4* players,StormDomeBatch* batches,unsigned rotation){
     unsigned index=blockIdx.x*blockDim.x+threadIdx.x;
     if(index>=tick.population)return;
     const auto& member=members[index];
     if(member.identity!=tick.identity||member.state!=StormAlive)return;
-    vec3 position(member.position);
-    if(!nearPlayer(position,players,tick.playerCount,false))return;
+    if(tick.queryBudget){
+        unsigned slot=tick.queryRegions+tick.queryMembers;
+        auto query=players+tick.playerCount;
+        for(unsigned i=0;i<tick.queryMembers;++i){
+            if(unsigned(query[tick.queryRegions*2+i].x)==index){
+                slot=tick.queryRegions+i;
+                break;
+            }
+        }
+        auto pos=member.position;
+        for(unsigned i=0;i<tick.queryRegions+tick.queryMembers;++i){
+            if(i<tick.queryRegions){
+                if(slot!=tick.queryRegions+tick.queryMembers)continue;
+                auto lo=query[2*i],hi=query[2*i+1];
+                if(!(pos.x>=lo.x&&pos.y>=lo.y&&pos.z>=lo.z&&pos.x<hi.x&&pos.y<hi.y&&pos.z<hi.z))continue;
+            }else if(i!=slot)continue;
+            unsigned row=atomicAdd(&batches->queryCounts[i],1u);
+            if(row>=tick.queryBudget)continue;
+            auto v=member.velocity;
+            batches->queryRows[i*tick.queryBudget+row]={index,pos.x,pos.y,pos.z,v.x,v.y,v.z,0.f};
+            break;
+        }
+    }
+    if(!tick.positionSnapshot)return;
+    auto scratch=reinterpret_cast<unsigned*>(batches+1);
+    for(unsigned i=0;i<tick.playerCount;++i){
+        vec3 delta=vec3(member.position)-vec3(players[i]);
+        if(!(dot(delta,delta)<=16.f))continue;
+        if(tick.positionGeneration && member.hurt<=0.f){
+            const auto& last=sampleHistory(scratch)[index];
+            unsigned age=tick.sampleTime-last.time;
+            if(last.identity==tick.identity && last.generation==tick.positionGeneration && age<CMI_POS_REFRESH){
+                vec3 speed(last.vx,last.vy,last.vz);
+                vec3 error=vec3(member.position)-vec3(last.x,last.y,last.z)-speed*(float(age)*.05f);
+                vec3 dv=vec3(member.velocity)-speed;
+                if(dot(error,error)<CMI_POS_ERROR_SQ && dot(dv,dv)<CMI_POS_SPEED_SQ)return;
+            }
+        }
+        unsigned q=stormPositionQueue(index,i,rotation);
+        unsigned row=atomicAdd(scratch+q,1u);
+        if(row<CMI_POS_CAP)scratch[CMI_POS_COUNTERS+q*CMI_POS_CAP+row]=index;
+        return;
+    }
+}
+
+extern "C" __global__ void compactStormPositions(const StormStepMember* members,StormTick tick,StormDomeBatch* batches){
+    __shared__ unsigned counts[CMI_POS_COUNTERS];
+    unsigned row=threadIdx.x;
+    auto scratch=reinterpret_cast<unsigned*>(batches+1);
+    if(row<CMI_POS_COUNTERS)counts[row]=scratch[row];
+    __syncthreads();
     auto& output=batches->positions;
-    unsigned row=atomicAdd(&output.count,1u);
-    if(row>=CMI_RESOURCE_STORM_POSITION_BATCH_LIMIT)return;
-    vec3 relative=position-center(tick),velocity(member.velocity);
+    unsigned lanes=min(tick.playerCount,CMI_POS_LANES);
+    unsigned total=0;
+    for(unsigned i=0;i<lanes*2;++i)total+=counts[i];
+    if(row==0)output.count=min(total,CMI_POS_CAP);
+    if(row>=total)return;
+    unsigned index=scratch[stormPositionSource(row,lanes,counts)];
+    const auto& member=members[index];
+    vec3 relative=vec3(member.position)-center(tick),velocity(member.velocity);
     output.rows[row]={float(index),0.f,relative.x,relative.y,relative.z,velocity.x,velocity.y,velocity.z};
+    if(tick.positionGeneration)sampleHistory(scratch)[index]={tick.identity,tick.positionGeneration,tick.sampleTime,
+        member.position.x,member.position.y,member.position.z,velocity.x,velocity.y,velocity.z};
 }
 
 __device__ float absoluteColumnTime(float start,float elapsed){

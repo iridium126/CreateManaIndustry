@@ -69,13 +69,21 @@ vec3 correctedVelocity(inout StormStepMember member,StormTick tick,vec3 position
     float4 correction=member.correctionVelocityStrength;
     float age=columnLocalClock(tick.seconds,member.correctionPositionTime.w);
     bool hit=correction.w>2.5f;
-    float window=hit?.25f:1.5f;
-    if(correction.w<=.5f||age<0.f||age>window||(column&&!hit))return velocity;
+    if(correction.w<=.5f||age<0.f||age>(hit?.25f:.8f)||(column&&!hit))return velocity;
     vec3 reference=correction.xyz;
-    vec3 desired=vec3(member.correctionPositionTime)+reference*age;
-    float gain=hit?24.f:8.f*(.25f+.75f*clamp(age/window,0.f,1.f));
-    velocity=velocity+(desired-position)*min(gain*dt,.5f);
-    velocity=velocity+(reference-velocity)*min(2.5f*dt,.35f);
+    // Keep hit impulses independent of visual history. A stale target must lose influence.
+    float trust=hit?1.f:correction.w*clamp((.8f-age)/.6f,0.f,1.f);
+    if(!hit){
+        if((member.terrainState&StormEmbedded)!=0u)return velocity;
+        if((member.terrainState&StormTerrainClipped)!=0u)trust*=.2f;
+        else if((member.terrainState&StormCoverageUnknown)!=0u)trust*=.5f;
+    }
+    vec3 error=vec3(member.correctionPositionTime)+reference*min(age,.4f)-position;
+    float distanceError=length(error);
+    float gain=hit?24.f:12.f*clamp((distanceError-.05f)/.7f,0.f,1.f);
+    if(!hit)gain*=min(1.f,2.f/max(distanceError,.001f));
+    velocity=velocity+error*(trust*min(gain*dt,.5f));
+    velocity=velocity+(reference-velocity)*(trust*min(2.5f*dt,.35f));
     float speed=length(velocity);
     return speed>cap?velocity*(cap/speed):velocity;
 }

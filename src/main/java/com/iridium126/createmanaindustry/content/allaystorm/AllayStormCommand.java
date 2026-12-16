@@ -51,6 +51,8 @@ public final class AllayStormCommand {
                 .requires(src -> src.hasPermission(2))
                 .executes(ctx -> allayStorm(ctx, StormSummoning.POPULATION))
                 .then(Commands.literal("stop").executes(AllayStormCommand::allayStormStop))
+                .then(Commands.literal("network").executes(ctx -> network(ctx, false))
+                        .then(Commands.literal("reset").executes(ctx -> network(ctx, true))))
                 .then(Commands.literal("status").executes(AllayStormCommand::allayStormStatus))
                 .then(Commands.argument("count", IntegerArgumentType.integer(1, 131072))
                         .executes(ctx -> allayStorm(ctx, IntegerArgumentType.getInteger(ctx, "count"))));
@@ -93,6 +95,12 @@ public final class AllayStormCommand {
                 "spin", String.format(Locale.ROOT, "±%.3f rad/s at current radius (derived)", spin),
                 "anchor", data.anchor.getX() + ", " + data.anchor.getY() + ", " + data.anchor.getZ(),
                 "state", "persisted in the level, synced to clients");
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int network(CommandContext<CommandSourceStack> ctx, boolean reset) {
+        CMICommandOutput.sendReportLines(ctx.getSource(), CMICommandOutput.STORM, "Allay Storm network",
+                com.iridium126.createmanaindustry.content.allaystorm.network.StormTraffic.report(reset));
         return Command.SINGLE_SUCCESS;
     }
 

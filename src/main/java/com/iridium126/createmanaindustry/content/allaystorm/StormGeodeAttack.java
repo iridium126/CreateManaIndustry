@@ -320,6 +320,13 @@ final class StormGeodeAttack {
         }
     }
 
+    // Replace a slow observer's outstanding delta chain with the current complete roster.
+    Frame currentRoster(StormIdentity identity, int id) {
+        for (Site site : active) if (site.id == id && site.members != null && site.phase == CARRY)
+            return site.frame(identity, site.phase, site.center(), 0, false);
+        return null;
+    }
+
     void snapshot(StormIdentity identity, Consumer<Frame> send) {
         for (int id : visibleWells) send.accept(wells.get(id).message(identity, true));
         for (Site site : active) if (site.members != null) send.accept(site.frame(identity, site.phase, site.center(), 0, true));

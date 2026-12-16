@@ -1,6 +1,8 @@
 #include "CudaRuntime.h"
 #include "ParticleDevice.h"
 #include "StormStep.h"
+#include "StormSampling.h"
+#include "StormReadback.h"
 #include "StormGeodeInput.h"
 #include "StormSpatial.h"
 #include "StormDisplayTransfer.h"
@@ -72,6 +74,7 @@ struct TickSlot {
     void* controlUpload{};
     void* playerUpload{};
     StormDomeBatch* domeBatch{};
+    StormReadback readback;
     StormFeatherReceipt* featherReceipt{};
     StormTick tick{};
     std::atomic<int> state{};
@@ -96,8 +99,9 @@ class StormControlSession {
     CUcontext context{};
     CUstream stream{};
     CUmodule module{};
-    CUfunction control{},controlBatch{},advance{},seal{},domePrepare{},domeFinish{},positionSnapshot{},prepareSpatial{},captureColumns{};
+    CUfunction control{},controlBatch{},advance{},seal{},domePrepare{},domeFinish{},positionSnapshot{},positionCompact{},prepareSpatial{},captureColumns{};
     CUfunction displayPrepare{},displayPublish{},displaySeal{};
+    unsigned positionRotation{};
     CUfunction compactFeather{};
     CUfunction navigationSchedule{};
     CUdeviceptr members{},deviceControls{},devicePlayers{};
@@ -179,11 +183,6 @@ class StormControlSession {
     static size_t cellBytes(unsigned count){return size_t(count)*CMI_RESOURCE_STORM_TERRAIN_PAGE_BYTES;}
     static size_t commandBytes(unsigned count){return size_t(count)*sizeof(StormControl);}
     static size_t playerBytes(unsigned count){return size_t(count)*sizeof(float4);}
-    static size_t batchBytes(const StormTick& input){
-        if(input.columnCaptureCount)return sizeof(StormDomeBatch);
-        if(input.positionSnapshot)return offsetof(StormDomeBatch,columnCaptures);
-        return input.active&CMI_RESOURCE_STORM_GEODE_WORK?offsetof(StormDomeBatch,positions):offsetof(StormDomeBatch,geodes);
-    }
     static size_t maxTerrainUpload(){return stormMaxTerrainIndexBytes+cellBytes(CMI_RESOURCE_STORM_TERRAIN_MAX_PAGES);}
     static bool ringCommand(StormControl op){
         return op.op>=CMI_RESOURCE_STORM_CONTROL_RING_STATE&&op.op<=CMI_RESOURCE_STORM_CONTROL_RING_ASSIGN;
@@ -249,8 +248,9 @@ class StormControlSession {
     }
     void ensureBatch(){
         if(domeBatch)return;
-        allocate(domeBatch,sizeof(StormDomeBatch));
-        checked(cuMemsetD8Async(domeBatch,0,sizeof(StormDomeBatch),stream));
+        size_t bytes=sizeof(StormDomeBatch)+CMI_POS_WORDS*sizeof(unsigned)+capacity*CMI_POS_HISTORY_BYTES;
+        allocate(domeBatch,bytes);
+        checked(cuMemsetD8Async(domeBatch,0,bytes,stream));
     }
     void ensureGeodes(){
         if(geodes)return;
@@ -290,7 +290,7 @@ class StormControlSession {
         if(input.magic!=CMI_RESOURCE_STORM_TICK_MAGIC||input.abi!=CMI_RESOURCE_ABI||input.controls>CMI_RESOURCE_STORM_MAX_CONTROLS
             ||input.terrainRows>CMI_RESOURCE_STORM_TERRAIN_MAX_ROWS||input.terrainPages>CMI_RESOURCE_STORM_TERRAIN_MAX_PAGES
             ||(input.terrainRows==0&&input.terrainPages!=0)
-            ||input.playerCount>CMI_RESOURCE_STORM_PLAYER_LIMIT||input.positionSnapshot>1u
+            ||input.playerCount>CMI_RESOURCE_STORM_PLAYER_LIMIT||!validStormQueries(input)||input.positionSnapshot>1u
             ||input.columnCaptureCount>CMI_RESOURCE_STORM_COLUMN_CAPTURE_LIMIT
             ||input.featherImpacts>1u
             ||input.terrainEditBytes>CMI_RESOURCE_STORM_TERRAIN_EDIT_MAX_BYTES||input.partitionCount>input.controls||input.shaftCount>input.controls-input.partitionCount
@@ -298,7 +298,7 @@ class StormControlSession {
             ||(!input.movingActive&&input.movingBytes)
             ||(input.positionSnapshot&&!input.playerCount)||(!(input.active&1u)&&(input.playerCount||input.columnCaptureCount))
             ||bytes!=sizeof(StormTick)+commandBytes(input.controls)+rowBytes(input.terrainRows)+cellBytes(input.terrainPages)
-                +playerBytes(input.playerCount)+input.terrainEditBytes+input.movingBytes)reject("layout or feedback counts");
+                +playerBytes(stormInputRows(input))+input.terrainEditBytes+input.movingBytes)reject("layout or feedback counts");
         if(input.active>7||(input.active&2u&&!domeStaged)||input.population>capacity||input.seed>0xffffffu||(!(input.active&1u)&&input.population)
             ||!std::isfinite(input.centerX)||std::abs(input.centerX)>31000000.f
             ||!std::isfinite(input.centerY)||std::abs(input.centerY)>31000000.f
@@ -464,8 +464,9 @@ class StormControlSession {
                 throw std::runtime_error("Invalid Storm voxel page reference");
         }
         auto players=rows+rowBytes(input.terrainRows)+cellBytes(input.terrainPages);
-        validateStormTerrainEdits(players+playerBytes(input.playerCount),input.terrainEditBytes);
-        visitStormMoving(players+playerBytes(input.playerCount)+input.terrainEditBytes,input.movingBytes,
+        validateStormQueries(input,players);
+        validateStormTerrainEdits(players+playerBytes(stormInputRows(input)),input.terrainEditBytes);
+        visitStormMoving(players+playerBytes(stormInputRows(input))+input.terrainEditBytes,input.movingBytes,
                 [](size_t,const unsigned char*,size_t){});
         for(unsigned i=0;i<input.playerCount;i++){
             float4 row;std::memcpy(&row,players+playerBytes(i),sizeof(row));
@@ -583,6 +584,7 @@ public:
             checked(cuModuleGetFunction(&compactFeather,module,"compactStormFeatherImpacts"));
             checked(cuModuleGetFunction(&prepareSpatial,module,"prepareStormSpatial"));
             checked(cuModuleGetFunction(&positionSnapshot,module,"publishStormPositions"));
+            checked(cuModuleGetFunction(&positionCompact,module,"compactStormPositions"));
             checked(cuModuleGetFunction(&captureColumns,module,"captureStormColumns"));
             checked(cuModuleGetFunction(&domePrepare,module,"prepareStormDome"));
             checked(cuModuleGetFunction(&domeFinish,module,"finishStormDome"));
@@ -787,12 +789,12 @@ public:
                 workerGeometryCount=unsigned(rows.size());
                 workerGeometry=copyTerrainSnapshot(1,++terrainRevision,rows.data(),int(rows.size()),rows.size()*sizeof(SpatialParticle),CMI_RESOURCE_STORM_SPATIAL_TERRAIN_LIMIT);
             }
-            if(input.playerCount){
-                size_t limit=playerBytes(CMI_RESOURCE_STORM_PLAYER_LIMIT);
+            if(stormInputRows(input)){
+                size_t limit=playerBytes(CMI_RESOURCE_STORM_PLAYER_LIMIT+2*CMI_RESOURCE_STORM_INTERACTION_SLOTS);
                 if(!devicePlayers)allocate(devicePlayers,limit);
                 if(!s.playerUpload)checked(cuMemAllocHost(&s.playerUpload,limit));
                 auto start=commands+commandBytes(input.controls)+rowBytes(input.terrainRows)+cellBytes(input.terrainPages);
-                std::memcpy(s.playerUpload,start,playerBytes(input.playerCount));
+                std::memcpy(s.playerUpload,start,playerBytes(stormInputRows(input)));
             }
             if(timed)s.packMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-terrainEnd).count();
             s.uploadBytes=terrainChanged?indexBytes+cellBytes(unsigned(terrainCache.uploads.size())):0;
@@ -811,7 +813,7 @@ public:
                 }
                 terrainMask=terrainCache.primary-1;terrainOverflow=terrainCache.overflow;
             }
-            if(input.playerCount)checked(cuMemcpyHtoDAsync(devicePlayers,s.playerUpload,playerBytes(input.playerCount),stream));
+            if(stormInputRows(input))checked(cuMemcpyHtoDAsync(devicePlayers,s.playerUpload,playerBytes(stormInputRows(input)),stream));
             if(movingLive!=bool(input.movingActive))++terrainRevision;
             movingLive=input.movingActive!=0;
             if(input.movingBytes){
@@ -823,7 +825,7 @@ public:
                     checked(cuMemAllocHost(&s.movingUpload,s.movingBytes));
                 }
                 auto source=commands+commandBytes(input.controls)+rowBytes(input.terrainRows)+cellBytes(input.terrainPages)
-                        +playerBytes(input.playerCount)+input.terrainEditBytes;
+                        +playerBytes(stormInputRows(input))+input.terrainEditBytes;
                 std::memcpy(s.movingUpload,source,input.movingBytes);
                 bool geometryChanged=false;
                 visitStormMoving(static_cast<const unsigned char*>(s.movingUpload),input.movingBytes,
@@ -835,7 +837,7 @@ public:
             }
             if(input.terrainEditBytes){
                 auto source=commands+commandBytes(input.controls)+rowBytes(input.terrainRows)+cellBytes(input.terrainPages)
-                        +playerBytes(input.playerCount);
+                        +playerBytes(stormInputRows(input));
                 uint32_t primary{};std::memcpy(&primary,source,sizeof(primary));
                 terrainEdited=primary!=0;
                 ++terrainRevision;
@@ -863,7 +865,7 @@ public:
             mark(9);
             stage="Storm controls";
             applyControls(s,input,commands);
-            if(input.positionSnapshot||input.columnCaptureCount)ensureBatch();
+            if(input.positionSnapshot||input.columnCaptureCount||input.queryBudget)ensureBatch();
             bool feathers=input.featherImpacts&&active&&input.population;
             if(feathers){
                 if(!featherCells)allocate(featherCells,sizeof(StormFeatherCell)*featherImpactLimit);
@@ -898,9 +900,14 @@ public:
                     launch(advance,input.population,args);
                 }
                 mark(5);
-                if(input.positionSnapshot){
-                    void* snapshotArgs[]={&members,&input,&devicePlayers,&domeBatch};
+                if(input.positionSnapshot||input.queryBudget){
+                    void* snapshotArgs[]={&members,&input,&devicePlayers,&domeBatch,&positionRotation};
                     launch(positionSnapshot,input.population,snapshotArgs);
+                }
+                if(input.positionSnapshot){
+                    ++positionRotation;
+                    void* compactArgs[]={&members,&input,&domeBatch};
+                    checked(cuLaunchKernel(positionCompact,1,1,1,CMI_POS_CAP,1,1,0,stream,compactArgs,nullptr));
                 }
             }else for(unsigned stage=2;stage<=5;stage++)mark(stage);
             stage="Storm batch readback";
@@ -910,7 +917,8 @@ public:
                 launch(compactFeather,featherImpactLimit,args);
                 checked(cuMemcpyDtoHAsync(s.featherReceipt,featherResult,sizeof(StormFeatherReceipt),stream));
             }
-            if(view.batch){
+            s.readback.plan(input,domeAttacks!=0);
+            if(view.batch && s.readback.count){
                 if(input.columnCaptureCount){
                     void* args[]={&members,&input,&view};
                     checked(cuLaunchKernel(captureColumns,input.columnCaptureCount,1,1,columnMembers,1,1,0,stream,args,nullptr));
@@ -920,7 +928,9 @@ public:
                     checked(cuLaunchKernel(domeFinish,domeSlots,1,1,128,1,1,0,stream,args,nullptr));
                 }
                 if(!s.domeBatch)checked(cuMemAllocHost(reinterpret_cast<void**>(&s.domeBatch),sizeof(StormDomeBatch)));
-                checked(cuMemcpyDtoHAsync(s.domeBatch,domeBatch,batchBytes(input),stream));
+                s.readback.each([&](size_t at,size_t bytes){
+                    checked(cuMemcpyDtoHAsync(reinterpret_cast<unsigned char*>(s.domeBatch)+at,domeBatch+at,bytes,stream));
+                });
             }
             mark(6);
             stage="Storm display and receipt";
@@ -1037,9 +1047,9 @@ public:
     bool copyDomeBatch(uint64_t sequence,void* destination,size_t bytes){
         if(poll(sequence)!=complete)throw std::runtime_error("Dome result is not ready");
         auto& s=ring[consumed%slots];
-        if(!s.domeBatch)return false;
+        if(!s.domeBatch||!s.readback.count)return false;
         if(!destination||bytes<sizeof(StormDomeBatch))throw std::runtime_error("Dome result buffer too small");
-        std::memcpy(destination,s.domeBatch,batchBytes(s.tick));
+        s.readback.copyTo(destination,s.domeBatch);
         return true;
     }
     unsigned copyFeatherImpacts(uint64_t sequence,void* destination,size_t bytes){

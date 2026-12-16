@@ -55,6 +55,9 @@ public final class NativeStormSimulation {
                 sound==null?null:new net.minecraft.world.phys.Vec3(sound.x(),sound.y(),sound.z()),
                 hit==null?null:new StormFeedback.NativeHit(hit.target(),hit.x(),hit.y(),hit.z(),hit.time()));
     }
+    public boolean requestInteraction(com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.Request request) {
+        return !retired && inputs.request(request);
+    }
     public static NativeStormSimulation selected(){return selected;}
     public static void prepareCapturedInputs(){
         var owner=selected;
@@ -62,7 +65,7 @@ public final class NativeStormSimulation {
     }
     private void acceptPositions(NativeStormControl.PositionFeedback batch){
         if(batch.identity()==inputs.generation())
-            StormFeedback.INSTANCE.acceptPositionSnapshot(storm.identity(),batch.tick(),batch.rows());
+            StormFeedback.INSTANCE.acceptPositionSnapshot(storm.identity(),batch.tick(),batch.frame(),batch.rows());
     }
     private void acceptFeathers(NativeStormControl.FeatherFeedback batch){
         if(batch.identity()==inputs.generation()&&storm.identity()!=null)

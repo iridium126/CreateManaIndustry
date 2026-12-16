@@ -1,6 +1,7 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
 import com.iridium126.createmanaindustry.infrastructure.network.ClientPayloadHandler;
+import com.iridium126.createmanaindustry.content.allaystorm.network.StormRanks;
 import io.netty.handler.codec.DecoderException;
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -19,7 +20,7 @@ public final class StormGeodePackets {
     public static final int MAX_SEATS = 32768;
     public static final int MAX_WAYPOINTS = 12;
     public static final int APPROACH = 0, OCCUPIED = 1, CHASE = 2, RELEASED = 3;
-    private static final int SEATS_PER_PACKET = 8192;
+    static final int SEATS_PER_PACKET = 480;
     private static final ClientPayloadHandler<Frame> CLIENT = new ClientPayloadHandler<>();
     private StormGeodePackets() {}
 
@@ -115,13 +116,35 @@ public final class StormGeodePackets {
             out.writeShort((int) Math.round(seat.local.x * 64));
             out.writeShort((int) Math.round(seat.local.y * 64));
             out.writeShort((int) Math.round(seat.local.z * 64));
-            out.writeByte(seat.sector);
+            boolean compact = compactRoute(seat.route);
+            out.writeByte(seat.sector | seat.state << 3 | (compact ? 32 : 0));
             out.writeShort(seat.lane);
             out.writeVarInt(seat.generation);
-            out.writeByte(seat.state);
             out.writeByte(seat.route.size());
-            for (int point : seat.route) out.writeInt(point);
+            int last = 0;
+            for (int point : seat.route) {
+                if (compact) {
+                    for (int shift = 0; shift < 30; shift += 10)
+                        out.writeByte((point >>> shift) - (last >>> shift));
+                } else out.writeInt(point);
+                last = point;
+            }
         }
+    }
+
+    // Each coordinate occupies ten bits. Modular differences also cross the signed zero seam.
+    private static boolean compactRoute(List<Integer> route) {
+        if (route.isEmpty()) return false;
+        int last = 0;
+        for (int point : route) {
+            if ((point >>> 30) != 0) return false;
+            for (int shift = 0; shift < 30; shift += 10) {
+                int diff = ((point >>> shift) - (last >>> shift)) & 1023;
+                if (diff >= 128 && diff < 896) return false;
+            }
+            last = point;
+        }
+        return true;
     }
 
     private static Frame decodeFrame(RegistryFriendlyByteBuf in) {
@@ -139,7 +162,10 @@ public final class StormGeodePackets {
         if (!validId(id) || phase < GATHER || phase > SHAFT_CLOSE || size < 0 || size > SEATS_PER_PACKET
                 || !Float.isFinite(radius) || radius < 0 || radius > 96 || !Float.isFinite(power) || power < 0 || power > 20
                 || !Float.isFinite(shaftRadius) || shaftRadius < 0 || shaftRadius > 128
-                || revision <= 0 || parts < 1 || parts > MAX_SEATS / SEATS_PER_PACKET || part >= parts
+                || revision <= 0 || parts < 1 || parts > Math.ceilDiv(MAX_SEATS, SEATS_PER_PACKET) || part >= parts
+                || part * SEATS_PER_PACKET + size > MAX_SEATS
+                || part + 1 < parts && size != SEATS_PER_PACKET
+                || phase >= END && (size != 0 || parts != 1)
                 || phase >= SHAFT_OPEN && (size != 0 || parts != 1 || shaftRadius <= 0 || body != null)
                 || delta && (initial || phase != CARRY))
             throw new DecoderException("Invalid geode frame");
@@ -149,10 +175,12 @@ public final class StormGeodePackets {
         for (int i = 0; i < size; i++) {
             int member = in.readVarInt();
             Vec3 local = new Vec3(in.readShort() / 64d, in.readShort() / 64d, in.readShort() / 64d);
-            int sector = in.readUnsignedByte();
+            int flags = in.readUnsignedByte();
+            int sector = flags & 7, state = (flags >>> 3) & 3;
+            boolean compact = (flags & 32) != 0;
             int lane = in.readUnsignedShort();
-            int generation = in.readVarInt(), state = in.readUnsignedByte(), points = in.readUnsignedByte();
-            if (member < 0 || member >= StormAttackMembers.MAX_MEMBERS || sector >= 8 || members.get(member)
+            int generation = in.readVarInt(), points = in.readUnsignedByte();
+            if (member < 0 || member >= StormAttackMembers.MAX_MEMBERS || flags >= 64 || members.get(member)
                     || lane >= MAX_SEATS || lanes.get(lane) || generation <= 0 || state > RELEASED
                     || state == RELEASED && !delta
                     || points > MAX_WAYPOINTS || points != 0 && phase != GATHER)
@@ -160,7 +188,16 @@ public final class StormGeodePackets {
             members.set(member);
             lanes.set(lane);
             var route = new ArrayList<Integer>(points);
-            for (int j = 0; j < points; j++) route.add(in.readInt());
+            int last = 0;
+            for (int j = 0; j < points; j++) {
+                int point = 0;
+                if (compact) {
+                    for (int shift = 0; shift < 30; shift += 10)
+                        point |= (((last >>> shift) + in.readByte()) & 1023) << shift;
+                } else point = in.readInt();
+                route.add(point);
+                last = point;
+            }
             seats.add(new Seat(member, local, sector, lane, generation, state, List.copyOf(route)));
         }
         return new Frame(identity, id, phase, body, center, entrance, naturalAnchor,
@@ -173,8 +210,7 @@ public final class StormGeodePackets {
         for (var arrival : packet.arrivals) {
             out.writeVarInt(arrival.id);
             out.writeVarInt(arrival.revision);
-            out.writeVarInt(arrival.seats.length);
-            for (long word : arrival.seats) out.writeLong(word);
+            StormRanks.writeSeats(out, arrival.seats);
         }
     }
 
@@ -184,12 +220,9 @@ public final class StormGeodePackets {
         if (size < 1 || size > 64) throw new DecoderException("Invalid geode readiness batch");
         var arrivals = new ArrayList<Arrival>(size);
         for (int i = 0; i < size; i++) {
-            int id = in.readVarInt(), revision = in.readVarInt(), words = in.readVarInt();
-            if (!validId(id) || revision <= 0 || words < 0 || words > MAX_SEATS / Long.SIZE)
-                throw new DecoderException("Invalid geode readiness");
-            long[] seats = new long[words];
-            for (int j = 0; j < words; j++) seats[j] = in.readLong();
-            arrivals.add(new Arrival(id, revision, seats));
+            int id = in.readVarInt(), revision = in.readVarInt();
+            if (!validId(id) || revision <= 0) throw new DecoderException("Invalid geode readiness");
+            arrivals.add(new Arrival(id, revision, StormRanks.readSeats(in)));
         }
         return new Ready(identity, List.copyOf(arrivals));
     }

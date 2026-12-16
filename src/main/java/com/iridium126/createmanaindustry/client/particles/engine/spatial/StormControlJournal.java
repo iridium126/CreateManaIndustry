@@ -164,10 +164,16 @@ final class StormControlJournal {
     }
     record Parameters(long identity,boolean active,int population,int seed,float x,float y,float z,float radius,
                       float rotation,float conveyor,float conveyorRate,float omega,float seconds,float speed,boolean domeAvailable,
-                      int minStaticSection,int maxStaticSection) {
+                      int minStaticSection,int maxStaticSection,long positionGeneration,StormNativeQuery query) {
+        Parameters(long identity,boolean active,int population,int seed,float x,float y,float z,float radius,
+                   float rotation,float conveyor,float conveyorRate,float omega,float seconds,float speed,boolean domeAvailable,
+                   int minStaticSection,int maxStaticSection) {
+            this(identity,active,population,seed,x,y,z,radius,rotation,conveyor,conveyorRate,omega,seconds,speed,
+                    domeAvailable,minStaticSection,maxStaticSection,0,null);
+        }
         Parameters(long identity,boolean active,int population,int seed,float x,float y,float z,float radius,
                    float rotation,float conveyor,float conveyorRate,float omega,float seconds,float speed,boolean domeAvailable) {
-            this(identity,active,population,seed,x,y,z,radius,rotation,conveyor,conveyorRate,omega,seconds,speed,domeAvailable,0,0);
+            this(identity,active,population,seed,x,y,z,radius,rotation,conveyor,conveyorRate,omega,seconds,speed,domeAvailable,0,0,0,null);
         }
         static Parameters inactive(long identity,float seconds){
             return new Parameters(identity,false,0,0,0,0,0,2,0,0,0,0,seconds,6,false);
@@ -193,7 +199,7 @@ final class StormControlJournal {
         }
         int bytes(){
             return STORM_TICK_HEADER_BYTES+commands.size()*STORM_CONTROL_BYTES+(terrain==null?0:terrain.bytes())
-                    +players.size()*STORM_PLAYER_BYTES+(edits==null?0:edits.bytes())+moving.bytes();
+                    +players.size()*STORM_PLAYER_BYTES+(parameters.query()==null?0:parameters.query().bytes())+(edits==null?0:edits.bytes())+moving.bytes();
         }
         int encode(ByteBuffer out){
             var p=parameters;
@@ -221,10 +227,15 @@ final class StormControlJournal {
             int shafts = 0;
             for (int i = commands.size() - partitions - 1; i >= 0 && commands.get(i).operation() == STORM_CONTROL_SHAFT_RETURN; i--)
                 shafts++;
-            out.putInt(p.minStaticSection()).putInt(p.maxStaticSection()).putInt(shafts).putInt(0);
+            out.putInt(p.minStaticSection()).putInt(p.maxStaticSection()).putInt(shafts).putInt((int)gameTime);
+            var query=p.query();
+            if(query==null)out.putLong(0).putInt(0);
+            else out.putInt(query.request().regions().size()).putInt(query.request().members().size()).putInt(query.request().perRegion());
+            out.putInt((int)p.positionGeneration());
             for(var command:commands)command.write(out,p.identity());
             if(terrain!=null)terrain.write(out);
             for(var player:players)player.write(out);
+            if(query!=null)query.write(out);
             if(edits!=null)edits.write(out);
             moving.write(out);
             return out.position();

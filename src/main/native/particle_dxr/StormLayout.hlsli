@@ -17,7 +17,8 @@ struct StormTick {
     uint64_t terrainBaseRevision, terrainRevision;
     uint terrainEditBytes, movingBytes, movingActive, partitionCount;
     int minStaticSection, maxStaticSection;
-    uint shaftCount, staticBoundsPadding;
+    uint shaftCount, sampleTime;
+    uint queryRegions, queryMembers, queryBudget, positionGeneration;
 };
 struct StormControl {
     uint op, member, span, flags;
@@ -143,6 +144,10 @@ struct StormPositionBatch {
     uint count, reserved[3];
     StormPositionRow rows[CMI_RESOURCE_STORM_POSITION_BATCH_LIMIT];
 };
+struct StormInteractionRow {
+    uint member;
+    float x,y,z,vx,vy,vz,pad;
+};
 struct StormDomeBatch {
     uint attackIds[domeSlots];
     uint ready[domeSlots][domeBitmapWords];
@@ -156,6 +161,8 @@ struct StormDomeBatch {
     uint geodes[CMI_RESOURCE_STORM_GEODE_SLOTS][2];
     StormPositionBatch positions;
     float columnCaptures[CMI_RESOURCE_STORM_COLUMN_CAPTURE_LIMIT][columnMembers][CMI_RESOURCE_STORM_COLUMN_CAPTURE_FLOATS];
+    uint queryCounts[CMI_RESOURCE_STORM_INTERACTION_SLOTS];
+    StormInteractionRow queryRows[CMI_RESOURCE_STORM_INTERACTION_LIMIT];
 };
 static const uint featherImpactLimit=CMI_RESOURCE_STORM_FEATHER_IMPACT_LIMIT;
 struct StormFeatherCell { int state,x,y,z; float4 impact; };

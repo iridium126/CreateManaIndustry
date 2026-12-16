@@ -1,5 +1,6 @@
 #include "StormDxrGpu.h"
 #include "StormInput.h"
+#include "../particle_common/StormSampling.h"
 #include "../particle_common/StormNavigationQueue.h"
 #include <algorithm>
 #include <atomic>
@@ -241,11 +242,11 @@ void Gpu::initializeBuffers(std::array<DisplayTransfer, slots>& displays) {
     const std::array<size_t, descriptorUavs> bytes{
         args.capacity*strides[0],args.capacity*strides[1],args.capacity*strides[2],domeSlots*strides[3],
         domeSlots*strides[4],(columnSlots+CMI_RESOURCE_STORM_RING_SLOTS)*strides[5],columnSlots*columnMembers*strides[6],
-        columnSlots*columnMembers*strides[7],sizeof(StormDomeBatch),featherImpactLimit*strides[9],featherBytes,
+        columnSlots*columnMembers*strides[7],sizeof(StormDomeBatch)+CMI_POS_WORDS*sizeof(unsigned)+args.capacity*CMI_POS_HISTORY_BYTES,featherImpactLimit*strides[9],featherBytes,
         CMI_NAV_STORAGE_WORDS*sizeof(uint32_t),0,32,sizeof(D3D12_RAYTRACING_INSTANCE_DESC)*(args.capacity+1),args.capacity*strides[15],domeSlots*domeFlows*4,
         CMI_RESOURCE_STORM_GEODE_SLOTS*strides[17]
     };
-    const std::array<size_t, 11> inputBytes{sizeof(StormTick),maxControls,playerBytes(CMI_RESOURCE_STORM_PLAYER_LIMIT),
+    const std::array<size_t, 11> inputBytes{sizeof(StormTick),maxControls,playerBytes(CMI_RESOURCE_STORM_PLAYER_LIMIT+2*CMI_RESOURCE_STORM_INTERACTION_SLOTS),
         maxRows,maxCells,4,4,4,0,16};
     inputs[10]=buffer(4,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     for (unsigned index = 0; index < inputBytes.size(); ++index)
@@ -445,24 +446,21 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
         selectedGeometry = std::move(geometry);
     }
 
-    bool needsBatch = tick.positionSnapshot || tick.columnCaptureCount;
     for (unsigned i=0; i<tick.controls; ++i) {
         StormControl command;
         std::memcpy(&command,payload+commandBytes(i),sizeof(command));
         if (command.identity != tick.identity) continue;
         regional |= regionalCommand(command)||outerCommand(command);
-        needsBatch |= outerCommand(command);
     }
     // An outer flight can finish on a later tick with an empty control stream.
-    outerFeedback |= needsBatch;
-    result.hasBatch = regional || outerFeedback;
+    result.readback.plan(tick,regional);
     args.display = display != nullptr;
     args.feathers = tick.featherImpacts && tick.population && (tick.active & 1u);
     args.regional = regional;
     args.terrainBoxes = geometryCount;
     auto terrainBytes = changedTerrain ? terrain.index.size()*sizeof(int4) + cellBytes(unsigned(terrain.uploads.size())) : 0;
-    auto capacity = sizeof(tick)+commandBytes(tick.controls)+playerBytes(tick.playerCount)+terrainBytes;
-    const auto editData=players+playerBytes(tick.playerCount);
+    auto capacity = sizeof(tick)+commandBytes(tick.controls)+playerBytes(stormInputRows(tick))+terrainBytes;
+    const auto editData=players+playerBytes(stormInputRows(tick));
     if(args.movingActive!=tick.movingActive)++args.terrainRevision;
     args.movingActive=tick.movingActive;
     if(tick.movingActive&&inputs[10].size==4){
@@ -502,7 +500,7 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
     constexpr auto srvState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     uploadData(inputs[0],0,&tick,sizeof(tick),srvState);
     uploadData(inputs[1],0,payload,commandBytes(tick.controls),srvState);
-    uploadData(inputs[2],0,players,playerBytes(tick.playerCount),srvState);
+    uploadData(inputs[2],0,players,playerBytes(stormInputRows(tick)),srvState);
     if (changedTerrain) uploadTerrain(tick, rows);
     if(tick.terrainEditBytes&&args.terrainEdited)uploadData(inputs[9],0,editData,tick.terrainEditBytes,srvState);
     if(tick.movingBytes){
@@ -560,7 +558,14 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
     } else {
         for (unsigned index=2; index<=4; ++index) mark(index,timed);
     }
-    if (activePopulation && tick.positionSnapshot) dispatch(Positions,groups(tick.population));
+    if (activePopulation && (tick.positionSnapshot || tick.queryBudget)) {
+        args.editPad[0] = positionRotation;
+        dispatch(Positions,groups(tick.population));
+        if (tick.positionSnapshot) {
+            ++positionRotation;
+            dispatch(CompactPositions,1);
+        }
+    }
     mark(5, timed);
     if (args.feathers) dispatch(CompactFeathers, groups(featherImpactLimit));
     if (tick.columnCaptureCount) dispatch(CaptureColumns,tick.columnCaptureCount);
@@ -570,7 +575,13 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
         compute.list->CopyBufferRegion(results.resource.Get(),offset,source.resource.Get(),0,bytes);
         transition(source,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     };
-    if (result.hasBatch) copy(storage[8],batchOffset,batchBytes(tick));
+    if (result.readback.count) {
+        transition(storage[8],D3D12_RESOURCE_STATE_COPY_SOURCE);
+        result.readback.each([&](size_t at,size_t bytes) {
+            compute.list->CopyBufferRegion(results.resource.Get(),batchOffset+at,storage[8].resource.Get(),at,bytes);
+        });
+        transition(storage[8],D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    }
     if (args.feathers) copy(storage[10],featherOffset,featherBytes);
     mark(6,timed);
 
@@ -596,7 +607,7 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
     std::memcpy(&result.receipt,results.mapping,sizeof(result.receipt));
     if (result.receipt.sequence!=tick.sequence||result.receipt.tick!=tick.tick||result.receipt.identity!=tick.identity)
         throw std::runtime_error("DXR Storm receipt identity mismatch");
-    if (result.hasBatch) std::memcpy(&result.batch,results.mapping+batchOffset,batchBytes(tick));
+    if (result.readback.count) result.readback.copyTo(&result.batch,results.mapping+batchOffset);
     result.feathers.clear();
     if (args.feathers) {
         unsigned count;

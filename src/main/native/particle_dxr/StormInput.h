@@ -1,5 +1,5 @@
 #pragma once
-#include "../particle_common/StormStep.h"
+#include "../particle_common/StormReadback.h"
 #include "../particle_common/StormGeodeInput.h"
 #include "../particle_common/StormTerrain.h"
 #include <cmath>
@@ -21,11 +21,6 @@ inline size_t rowBytes(unsigned count){return size_t(count)*CMI_RESOURCE_STORM_T
 inline size_t cellBytes(unsigned count){return size_t(count)*CMI_RESOURCE_STORM_TERRAIN_PAGE_BYTES;}
 inline size_t commandBytes(unsigned count){return size_t(count)*sizeof(StormControl);}
 inline size_t playerBytes(unsigned count){return size_t(count)*sizeof(float4);}
-inline size_t batchBytes(const StormTick& input){
-    if(input.columnCaptureCount)return sizeof(StormDomeBatch);
-    if(input.positionSnapshot)return offsetof(StormDomeBatch,columnCaptures);
-    return input.active&CMI_RESOURCE_STORM_GEODE_WORK?offsetof(StormDomeBatch,positions):offsetof(StormDomeBatch,geodes);
-}
 inline size_t maxTerrainUpload(){return rowBytes(CMI_RESOURCE_STORM_TERRAIN_MAX_ROWS+CMI_RESOURCE_STORM_TERRAIN_MAX_SECTIONS)+cellBytes(CMI_RESOURCE_STORM_TERRAIN_MAX_PAGES);}
 inline bool ringCommand(StormControl op){
     return op.op>=CMI_RESOURCE_STORM_CONTROL_RING_STATE&&op.op<=CMI_RESOURCE_STORM_CONTROL_RING_ASSIGN;
@@ -80,7 +75,7 @@ inline void validateHeader(const StormTick& input,size_t bytes,unsigned capacity
     if(input.magic!=CMI_RESOURCE_STORM_TICK_MAGIC||input.abi!=CMI_RESOURCE_ABI||input.controls>CMI_RESOURCE_STORM_MAX_CONTROLS
         ||input.terrainRows>CMI_RESOURCE_STORM_TERRAIN_MAX_ROWS||input.terrainPages>CMI_RESOURCE_STORM_TERRAIN_MAX_PAGES
         ||(input.terrainRows==0&&input.terrainPages!=0)
-        ||input.playerCount>CMI_RESOURCE_STORM_PLAYER_LIMIT||input.positionSnapshot>1u
+        ||input.playerCount>CMI_RESOURCE_STORM_PLAYER_LIMIT||!validStormQueries(input)||input.positionSnapshot>1u
         ||input.columnCaptureCount>CMI_RESOURCE_STORM_COLUMN_CAPTURE_LIMIT
         ||input.featherImpacts>1u
         ||input.terrainEditBytes>CMI_RESOURCE_STORM_TERRAIN_EDIT_MAX_BYTES||input.partitionCount>input.controls||input.shaftCount>input.controls-input.partitionCount
@@ -88,7 +83,7 @@ inline void validateHeader(const StormTick& input,size_t bytes,unsigned capacity
         ||(!input.movingActive&&input.movingBytes)
         ||(input.positionSnapshot&&!input.playerCount)||(!(input.active&1u)&&(input.playerCount||input.columnCaptureCount))
         ||bytes!=sizeof(StormTick)+commandBytes(input.controls)+rowBytes(input.terrainRows)+cellBytes(input.terrainPages)
-            +playerBytes(input.playerCount)+input.terrainEditBytes+input.movingBytes)reject("layout or feedback counts");
+            +playerBytes(stormInputRows(input))+input.terrainEditBytes+input.movingBytes)reject("layout or feedback counts");
     if(input.active>7||(input.active&2u&&!domeStaged)||input.population>capacity||input.seed>0xffffffu||(!(input.active&1u)&&input.population)
         ||!std::isfinite(input.centerX)||std::abs(input.centerX)>31000000.f
         ||!std::isfinite(input.centerY)||std::abs(input.centerY)>31000000.f
@@ -254,8 +249,9 @@ inline void validatePayload(const StormTick& input,const unsigned char* commands
             throw std::runtime_error("Invalid Storm voxel page reference");
     }
     auto players=rows+rowBytes(input.terrainRows)+cellBytes(input.terrainPages);
-    validateStormTerrainEdits(players+playerBytes(input.playerCount),input.terrainEditBytes);
-    visitStormMoving(players+playerBytes(input.playerCount)+input.terrainEditBytes,input.movingBytes,
+    validateStormQueries(input,players);
+    validateStormTerrainEdits(players+playerBytes(stormInputRows(input)),input.terrainEditBytes);
+    visitStormMoving(players+playerBytes(stormInputRows(input))+input.terrainEditBytes,input.movingBytes,
             [](size_t,const unsigned char*,size_t){});
     for(unsigned i=0;i<input.playerCount;i++){
         float4 row;std::memcpy(&row,players+playerBytes(i),sizeof(row));

@@ -16,8 +16,8 @@ class StormLifecyclePacketTest {
     @Test void allActionsRoundTripIdentity() {
         var id = new StormIdentity(OTHER, Long.MIN_VALUE + 67);
         var packets = new ClientboundStormStatePacket[] {
-            ClientboundStormStatePacket.ACTIVATE(id, BlockPos.ZERO, 4096, 123, true, 5, new byte[]{1, 2}, 8, 32, 20, 100),
-            ClientboundStormStatePacket.UPDATE(id, BlockPos.ZERO, 4096, 123, false, 5, 8, 32, 20, 100),
+            ClientboundStormStatePacket.ACTIVATE(id, BlockPos.ZERO, 4096, 123, true, 5, new byte[]{1, 2}, 8, 32, 20, 100).withGeneration(17),
+            ClientboundStormStatePacket.UPDATE(id, BlockPos.ZERO, 4096, 123, false, 5, 8, 32, 20, 100).withGeneration(17),
             ClientboundStormStatePacket.DEACTIVATE(id), ClientboundStormStatePacket.STOP(id)
         };
         for (var p : packets) {
@@ -25,6 +25,7 @@ class StormLifecyclePacketTest {
             try {
                 ClientboundStormStatePacket.STREAM_CODEC.encode(b, p);
                 var q = ClientboundStormStatePacket.STREAM_CODEC.decode(b);
+                assertEquals(p.generation(), q.generation());
                 assertEquals(p.identity(), q.identity()); assertEquals(p.action(), q.action());
                 assertArrayEquals(p.deadBitmap(), q.deadBitmap()); assertFalse(b.isReadable());
             } finally { b.release(); }

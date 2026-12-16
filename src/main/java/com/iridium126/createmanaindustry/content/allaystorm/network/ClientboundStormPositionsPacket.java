@@ -13,8 +13,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 import java.util.function.Consumer;
 
 /**
- * Storm position snapshot relay, server → clients (every active player
- * EXCEPT the authority). Content and wire format are identical to
+ * Storm position snapshot relay, server → interested full observers except the authority. Content and wire format are identical to
  * {@link ServerboundStormPositionsPacket} — the server relays the authority's
  * payload without re-quantization; the {@code gameTime} stamp lets receivers
  * extrapolate targets by the shared clock instead of trusting stale
@@ -22,12 +21,11 @@ import java.util.function.Consumer;
  * <p>
  * Clients write each entry into the per-member correction-slot buffer; the
  * update compute pass eases members toward the extrapolated target with a
- * strength that ramps up as the snapshot ages (early window = local physics
- * rules, late window = converge). Corrections are soft: if the stream stops
+ * bounded prediction and age-dependent decay. Corrections are soft: if the stream stops
  * (handoff gap, packet loss) local simulation simply continues.
  */
 public record ClientboundStormPositionsPacket(net.minecraft.resources.ResourceLocation dimension, long epoch,
-        long gameTime, float[] entries) implements CustomPacketPayload {
+        long gameTime, StormPositionFrame frame, float[] entries) implements CustomPacketPayload {
 
     public com.iridium126.createmanaindustry.content.allaystorm.StormIdentity identity() {
         return new com.iridium126.createmanaindustry.content.allaystorm.StormIdentity(dimension, epoch);
@@ -46,13 +44,14 @@ public record ClientboundStormPositionsPacket(net.minecraft.resources.ResourceLo
         buffer.writeResourceLocation(packet.dimension());
         buffer.writeLong(packet.epoch());
         buffer.writeVarLong(packet.gameTime());
+        packet.frame().write(buffer);
         StormPositionsCodec.write(buffer, packet.entries());
     }
 
     private static ClientboundStormPositionsPacket decode(RegistryFriendlyByteBuf buffer) {
         var dimension = buffer.readResourceLocation();
         long epoch = buffer.readLong(), time = buffer.readVarLong();
-        return new ClientboundStormPositionsPacket(dimension, epoch, time, StormPositionsCodec.read(buffer));
+        return new ClientboundStormPositionsPacket(dimension, epoch, time, StormPositionFrame.read(buffer), StormPositionsCodec.read(buffer));
     }
 
     @Override

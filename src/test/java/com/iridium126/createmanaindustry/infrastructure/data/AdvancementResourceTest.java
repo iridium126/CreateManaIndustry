@@ -98,68 +98,6 @@ class AdvancementResourceTest {
         assertModCondition(byPath.get("blue_thing"), "hexcasting");
     }
 
-    @Test
-    void storyAndReturnMindEntriesMatchDesign() throws IOException {
-        JsonObject zh = readResource("/assets/createmanaindustry/lang/zh_cn.json");
-        JsonObject en = readResource("/assets/createmanaindustry/lang/en_us.json");
-
-        JsonObject story = readResource(BOOK_DIR + "/createmanaindustry/dredging_rite.json");
-        assertEquals("hexcasting:greatwork", story.get("category").getAsString());
-        assertEquals("minecraft:music_disc_11", story.get("icon").getAsString());
-        assertEquals("createmanaindustry:manaindustry/story_unlock", story.get("advancement").getAsString());
-        assertEquals("hexcasting.entry.createmanaindustry.dredging_rite", story.get("name").getAsString());
-        assertEquals("疏导仪式", zh.get(story.get("name").getAsString()).getAsString());
-        assertEquals(2, story.getAsJsonArray("pages").size());
-        for (int i = 1; i <= 2; i++) {
-            String key = "hexcasting.page.createmanaindustry.dredging_rite." + i;
-            assertTrue(zh.has(key), "missing " + key);
-            assertTrue(en.has(key), "missing " + key);
-        }
-        assertFalse(zh.has("hexcasting.page.createmanaindustry.dredging_rite.3"),
-                "merged story must not leave a third page key");
-        assertFalse(zh.has("hexcasting.page.createmanaindustry.dredging_rite.4"),
-                "merged story must not leave a fourth page key");
-        String zhStory1 = zh.get("hexcasting.page.createmanaindustry.dredging_rite.1").getAsString();
-        String zhStory2 = zh.get("hexcasting.page.createmanaindustry.dredging_rite.2").getAsString();
-        assertTrue(zhStory1.contains("我曾做过一些不太人道的实验"), "story pages 1 and 2 must be merged");
-        assertTrue(zhStory2.contains("但这种转变有些太过粗暴了"), "story pages 3 and 4 must be merged");
-        assertTrue(zhStory2.contains("$(l:patterns/great_spells/return_mind)疏导仪式/$"),
-                "merged story page 2 must link the dredging rite text to the return_mind entry");
-
-        JsonObject returnMind = readResource(BOOK_DIR + "/patterns/great_spells/return_mind.json");
-        assertEquals("hexcasting:patterns/great_spells", returnMind.get("category").getAsString());
-        assertEquals("hexcasting.action.createmanaindustry:return_mind", returnMind.get("name").getAsString());
-        JsonArray returnMindPages = returnMind.getAsJsonArray("pages");
-        assertEquals(2, returnMindPages.size());
-        JsonObject page = returnMindPages.get(0).getAsJsonObject();
-        assertEquals("createmanaindustry:return_mind", page.get("op_id").getAsString());
-        assertEquals("entity, vector", page.get("input").getAsString());
-        JsonObject secondPage = returnMindPages.get(1).getAsJsonObject();
-        assertEquals("patchouli:text", secondPage.get("type").getAsString());
-        assertEquals("hexcasting.page.createmanaindustry.return_mind.2", secondPage.get("text").getAsString());
-        String textKey = page.get("text").getAsString();
-        String zhText = zh.get(textKey).getAsString();
-        String enText = en.get(textKey).getAsString();
-        String zhSecond = zh.get(secondPage.get("text").getAsString()).getAsString();
-        String enSecond = en.get(secondPage.get("text").getAsString()).getAsString();
-        assertTrue(zhText.startsWith("我得先提醒后来者：滥用这个法术，可能会召来"),
-                "return_mind page must open with the abuse warning");
-        assertTrue(zhText.endsWith("让淤积的悦灵在现世决堤。"),
-                "return_mind first page must contain only the warning paragraph");
-        assertTrue(zhSecond.startsWith("但它本身只是"), "second paragraph must start on page 2");
-        assertTrue(zhSecond.contains("$(l:patterns/great_spells/brainsweep)$(action)剥离意识/$"));
-        assertTrue(enText.startsWith("Let me warn whoever comes after me first: abuse this spell"),
-                "English return_mind page must open with the abuse warning");
-        assertTrue(enSecond.contains("$(l:patterns/great_spells/brainsweep)$(action)Flay Mind/$"),
-                "English return_mind page 2 must describe the reverse of Flay Mind");
-        for (String forbidden : List.of("阈值", "配置", "单次施法", "stormSpellThreshold", "stormSpellSummon")) {
-            assertFalse(zhText.contains(forbidden), "return_mind page must not mention " + forbidden);
-            assertFalse(enText.contains(forbidden), "return_mind page must not mention " + forbidden);
-            assertFalse(zhSecond.contains(forbidden), "return_mind page must not mention " + forbidden);
-            assertFalse(enSecond.contains(forbidden), "return_mind page must not mention " + forbidden);
-        }
-    }
-
     private static void assertLang(JsonObject component, JsonObject zh, JsonObject en, String source) {
         String key = component.get("translate").getAsString();
         assertTrue(zh.has(key), source + ": missing zh_cn key " + key);

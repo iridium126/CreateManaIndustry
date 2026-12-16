@@ -17,6 +17,11 @@ public final class StormStreamClock {
         return true;
     }
 
+    public boolean acceptSnapshot(StormIdentity incoming, StormIdentity active, ResourceLocation dimension, long time) {
+        if (incoming != null && incoming.equals(identity) && time == lastTime) return false;
+        return accept(incoming, active, dimension, time);
+    }
+
     public void reset() {
         identity = null;
         lastTime = Long.MIN_VALUE;

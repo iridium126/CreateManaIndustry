@@ -29,17 +29,17 @@ public final class StormInteractionPackets {
     private StormInteractionPackets() {}
 
     public static void register(PayloadRegistrar registrar) {
-        registrar.playToClient(Request.TYPE, Request.CODEC, (p, ctx) -> ctx.enqueueWork(() -> REQUESTS.dispatch(p)));
-        registrar.playToServer(Active.TYPE, Active.CODEC, (p, ctx) -> ctx.enqueueWork(() -> {
+        registrar.playToClient(Request.TYPE, StormTraffic.measure(Request.CODEC), (p, ctx) -> ctx.enqueueWork(() -> REQUESTS.dispatch(p)));
+        registrar.playToServer(Active.TYPE, StormTraffic.measure(Active.CODEC), (p, ctx) -> ctx.enqueueWork(() -> {
             if (ctx.player() instanceof ServerPlayer player) AllayStormManager.interactionClientActive(player, p.storm);
         }));
-        registrar.playToServer(Samples.TYPE, Samples.CODEC, (p, ctx) -> ctx.enqueueWork(() -> {
+        registrar.playToServer(Samples.TYPE, StormTraffic.measure(Samples.CODEC), (p, ctx) -> ctx.enqueueWork(() -> {
             if (ctx.player() instanceof ServerPlayer player) AllayStormManager.acceptInteractionSamples(player, p);
         }));
-        registrar.playToClient(Motion.TYPE, Motion.CODEC, (p, ctx) -> ctx.enqueueWork(() -> MOTION.dispatch(p)));
-        registrar.playToClient(Status.TYPE, Status.CODEC, (p, ctx) -> ctx.enqueueWork(() -> STATUS.dispatch(p)));
-        registrar.playToClient(Ritual.TYPE, Ritual.CODEC, (p, ctx) -> ctx.enqueueWork(() -> RITUAL.dispatch(p)));
-        registrar.playToServer(Capture.TYPE, Capture.CODEC, (p, ctx) -> ctx.enqueueWork(() -> {
+        registrar.playToClient(Motion.TYPE, StormTraffic.measure(Motion.CODEC), (p, ctx) -> ctx.enqueueWork(() -> MOTION.dispatch(p)));
+        registrar.playToClient(Status.TYPE, StormTraffic.measure(Status.CODEC), (p, ctx) -> ctx.enqueueWork(() -> STATUS.dispatch(p)));
+        registrar.playToClient(Ritual.TYPE, StormTraffic.measure(Ritual.CODEC), (p, ctx) -> ctx.enqueueWork(() -> RITUAL.dispatch(p)));
+        registrar.playToServer(Capture.TYPE, StormTraffic.measure(Capture.CODEC), (p, ctx) -> ctx.enqueueWork(() -> {
             if (ctx.player() instanceof ServerPlayer player) AllayStormManager.captureWithBurner(player, p);
         }));
     }
@@ -165,15 +165,27 @@ public final class StormInteractionPackets {
             b.writeLong(p.tick);
             b.writeVarLong(p.motionRevision);
             b.writeShort(p.completeRegions);
-            b.writeVarInt(p.records.size());
-            for (var record : p.records) writeSample(b, record);
+            if (p.records.size() > MAX_RECORDS)
+                throw new io.netty.handler.codec.EncoderException("Storm interaction batch exceeds budget");
+            // GPU readbacks are floats. Preserve exact doubles for any other producer.
+            boolean compact = true;
+            for (var record : p.records) {
+                Vec3 v = record.position;
+                if (v.x != (float) v.x || v.y != (float) v.y || v.z != (float) v.z) {
+                    compact = false;
+                    break;
+                }
+            }
+            b.writeVarInt((p.records.size() << 1) | (compact ? 1 : 0));
+            for (var record : p.records) writeSample(b, record, compact);
         }, b -> {
             var storm = readStorm(b);
             long sequence = b.readVarLong(), tick = b.readLong(), revision = b.readVarLong();
             int completeRegions = b.readUnsignedShort();
-            int size = bounded(b, 0, MAX_RECORDS);
+            int header = bounded(b, 0, MAX_RECORDS * 2 + 1);
+            int size = header >>> 1;
             var records = new ArrayList<Sample>(size);
-            for (int i = 0; i < size; i++) records.add(readSample(b));
+            for (int i = 0; i < size; i++) records.add(readSample(b, (header & 1) != 0));
             return new Samples(storm, sequence, tick, revision, completeRegions, List.copyOf(records));
         });
         @Override public Type<Samples> type() { return TYPE; }
@@ -190,10 +202,10 @@ public final class StormInteractionPackets {
             writeStorm(b, p.storm);
             b.writeVarLong(p.revision);
             b.writeLong(p.tick);
-            writeSample(b, p.sample);
+            writeSample(b, p.sample, false);
             b.writeBoolean(p.teleport);
             b.writeVarInt(p.presence);
-        }, b -> new Motion(readStorm(b), b.readVarLong(), b.readLong(), readSample(b), b.readBoolean(), bounded(b, KEEP, IMPULSE)));
+        }, b -> new Motion(readStorm(b), b.readVarLong(), b.readLong(), readSample(b, false), b.readBoolean(), bounded(b, KEEP, IMPULSE)));
         @Override public Type<Motion> type() { return TYPE; }
     }
 
@@ -223,17 +235,23 @@ public final class StormInteractionPackets {
         return value;
     }
 
-    private static void writeSample(RegistryFriendlyByteBuf b, Sample sample) {
+    private static void writeSample(RegistryFriendlyByteBuf b, Sample sample, boolean compact) {
         b.writeVarInt(sample.member);
-        writeVec(b, sample.position);
+        if (compact) {
+            b.writeFloat((float) sample.position.x);
+            b.writeFloat((float) sample.position.y);
+            b.writeFloat((float) sample.position.z);
+        } else writeVec(b, sample.position);
         b.writeFloat((float) sample.velocity.x);
         b.writeFloat((float) sample.velocity.y);
         b.writeFloat((float) sample.velocity.z);
     }
 
-    private static Sample readSample(RegistryFriendlyByteBuf b) {
+    private static Sample readSample(RegistryFriendlyByteBuf b, boolean compact) {
         int member = bounded(b, 0, 131071);
-        var position = readVec(b);
+        var position = compact ? new Vec3(b.readFloat(), b.readFloat(), b.readFloat()) : readVec(b);
+        if (!Double.isFinite(position.x) || !Double.isFinite(position.y) || !Double.isFinite(position.z))
+            throw new DecoderException("Non-finite storm interaction position");
         var velocity = new Vec3(b.readFloat(), b.readFloat(), b.readFloat());
         if (!(Double.isFinite(velocity.x) && Double.isFinite(velocity.y) && Double.isFinite(velocity.z)))
             throw new DecoderException("Non-finite storm interaction velocity");

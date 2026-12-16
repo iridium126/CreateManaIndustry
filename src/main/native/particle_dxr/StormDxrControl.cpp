@@ -270,9 +270,9 @@ public:
     }
     bool copyBatch(uint64_t sequence,void* destination,size_t bytes) {
         const auto& job=completed(sequence);
-        if (!job.result.hasBatch) return false;
+        if (!job.result.readback.count) return false;
         if (!destination||bytes<sizeof(StormDomeBatch)) throw std::runtime_error("DXR Storm batch buffer too small");
-        std::memcpy(destination,&job.result.batch,batchBytes(job.input));
+        job.result.readback.copyTo(destination,&job.result.batch);
         return true;
     }
     unsigned copyFeathers(uint64_t sequence,void* destination,size_t bytes) {

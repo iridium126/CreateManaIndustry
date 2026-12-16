@@ -26,6 +26,7 @@ final class ParticleReadbacks {
         ByteBuffer goldData;
         final ByteBuffer featherData=BufferUtils.createByteBuffer(com.iridium126.createmanaindustry.client.particles.emitter.AllayFeatherLayout.READBACK_BYTES);
         com.iridium126.createmanaindustry.content.allaystorm.StormIdentity positionIdentity;
+        com.iridium126.createmanaindustry.content.allaystorm.network.StormPositionFrame positionFrame;
         ParticleHitRay hitRay;
         final ByteBuffer data = BufferUtils.createByteBuffer(BYTES);
     }

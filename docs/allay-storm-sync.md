@@ -1,6 +1,31 @@
 # Allay Storm：同步与资源契约
 
-注册入口为 `CreateManaIndustry.registerPayloads`：CMI 核心协议为 **37**；晶洞的 Frame／Ready 在该入口单独指定 **33**。网络协议与 [原生粒子 ABI](rt-single-step-status.md)无关。两端应使用同版模组并重启；F3+T 不更新 Java 类及原生模块。攻击规则见[行为与配置](allay-storm-ai.md)，测试见[验证入口](allay-storm-validation.md)。
+注册入口为 `CreateManaIndustry.registerPayloads`。CMI 核心协议为 **41**，晶洞的 Frame／Ready 在该入口单独指定 **34**。网络协议与 [原生粒子 ABI](rt-single-step-status.md)无关。两端应使用同版模组并重启。F3+T 不更新 Java 类及原生模块。攻击规则见[行为与配置](allay-storm-ai.md)，测试见[验证入口](allay-storm-validation.md)。
+
+## 位置流与流量统计
+
+- 只有一个完整模拟客户端时，服务端将位置校正频率设为零，交互与攻击反馈保持开启。权威来源或转发开关变化时，State 下发新的 generation。每代以采样 gameTime 作为序号，同 tick 只接受一次。服务端拒绝超过 40 tick 的旧样本或超前 5 tick 以上的样本。
+- Positions 在 gameTime 后携带 generation 和采样时的三个 float 原点分量。GL 读回和原生后端都随帧保留该原点，接收端用它还原世界坐标。每个成员仍使用 VarInt 身份和六个 short。
+- Interaction Samples 的数量字段为 `(count << 1) | compact`。整批位置均可用 float 精确表达时，每条记录节省 12 字节。否则整批保留 double 坐标。Motion 保留原编码。每名玩家在一次调度中只预热最新区域。
+- 管理员用 `/cmi particle allaystorm network reset` 输出并清零计数，再用 `/cmi particle allaystorm network` 查看经过时间、各方向包数与字节数。统计覆盖当前进程所有维度的风暴编解码器，按压缩前的载荷计算，不含包头。单机本地连接可能绕过编解码，建议使用独立服务端测量。
+
+## 采样调度与观察范围
+
+- 调度仍按维度每两 tick 最多 16 个请求槽、512 条记录。仅含玩家预热区域的请求最多取 128 条。精确、弹射物、跟踪请求优先，预热按上次获配时间轮流调度。玩家位移不足一格且最近完整的大范围预热只有 0～8 条有效记录时，预热间隔延长到四 tick。大范围被截断时交替采样半径尺度为 8 和 32 格的立方体。精确交互的六 tick 有效期不变。
+- OpenGL 常规位置采样达到 256 条后，接下来的 40 tick 尝试从已提交粒子池采样。按 UUID 排序轮选最多 15 名玩家，每人先保留一部分名额，剩余名额由各区域的溢出成员填充。预热、精确交互和本地查询优先使用读回队列。
+- OptiX 和 DXR 在运动完成后统一采样位置与服务端交互请求。每个候选归入第一个距离不超过四格的玩家所在队列，按玩家索引对 16 取模。各非空队列轮流取得名额，共享 256 条上限。三种后端均以稳定成员 ID 的哈希划分八组，轮流优先采样。单组仍可能超过配额，八轮并非任意密度下的覆盖保证。
+- 原生位置流按模拟身份和权威代次维护上次选中的位置、速度和时间。未受伤成员在八 tick 内的线性预测误差小于 0.08 格且速度差小于 0.25 格／秒时，可跳过这次视觉上传。八 tick 后重新参与筛选。精确查询和区域预热不参与该过滤，响应保留采样时的请求序号、运动版本和完整区域掩码，随对应模拟 tick 成功提交后发送。本地拾取仍使用显示端读回。
+- 普通位置按观察者眼睛到成员的距离筛选。32 格内维持原频率，32～96 格每名观察者最多每 10 tick 接收一批中距离校正，超过 96 格省略。已预留成员不受该距离限制。名单、伤害、运动指令等事件继续按原规则传输。
+- 每维度最多保留 16 批权威视觉位置。新观察者优先恢复 32 格内最近 12 tick 的普通成员，每人最多 3 批、512 条。按成员保留最新记录，排除死亡、预留、已被运动指令覆盖的成员，按原始采样时间递增发送。没有近景恢复记录时，仍可回退到六 tick 内的最新可见批次或现任权威任期内经校验的同一 tick 交互样本。视觉缓存不参与玩法判定。
+- 权威交接时，服务端先发送新代次 State，随后仅给继任者补发旧来源的有效近景记录。补发沿用原始时间与坐标基准，用新代次投递。权威端将收到的位置包视为低权重恢复输入。服务端随即清空旧批次，不向其他观察者转发恢复包。
+- GPU 回归命令为 `gradlew.bat -I scripts/particles/validation.init.gradle validateStormDisplayTransferGpu -PstormInteractionOnly --offline --no-configuration-cache`，附加 `-PstormDxr` 验证 DXR 路径。
+
+## 接收端校正和测量
+
+- 客户端最多跟踪 4096 个成员。相邻样本相隔不超过 12 tick 且包围本地播放 tick 时，对位置做受限 Hermite 插值，偏离线性段最多 0.25 格。方向逆转或预测偏差超过一格时降低可信度，直接采用新样本。普通运动指令、受击、代次变更均取消相应待播放记录。
+- 普通样本最多外推 0.4 秒，权重从 0.2 秒开始衰减，0.8 秒归零。位置误差小于 0.05 格时只混合速度，大误差限制位置项，受击单独使用 0.25 秒窗口。所有校正都经过运动积分和限速。原生后端根据上次地形求解的阻挡、嵌入及覆盖状态降权，OpenGL 在校正方向做短距离占用探测。两者均不强制传送。
+- 诊断时在两个客户端设置相同 JVM 参数 `-Dcmi.storm.probes=0,1,2,3`，最多 16 个稳定成员 ID。仅在有空闲读回槽时采集本地已提交状态，结果写入日志，不上传。用 `python scripts/particles/compare_storm_probes.py A.log B.log` 对比同维度、epoch、tick 和成员的位置。缺失项单列，重复键保留最后一次。请分别选择近景与攻击成员，并使用同一场风暴的同一时间段。开启探针会增加 GPU 读回与日志开销。
+- 用上面的 GPU 回归命令将 `-PstormInteractionOnly` 换成 `-PstormProbeTrace`，分别运行 OptiX 和 DXR。执行 `python scripts/particles/compare_storm_probes.py build/benchmarks/current/optix-motion.csv build/benchmarks/current/dxr-motion.csv --strict --max-p95 0.35`。该固定输入测试逐帧强制采样，并对部分成员注入校正，不模拟真实网络。
 
 ## 所有权与身份
 
@@ -9,6 +34,14 @@
 - 存档保留中心、创建时间、种子、冻结增长定义、已生成数量、死亡和稀疏 HP，不保存逐成员 GPU 位置。缺失／非法增长字段使用有限的回退定义，避免恢复出 NaN 或倒退状态。
 - [裂口](allay-storm-rift.md)和 [LOD](allay-storm-lod.md)有独立视觉流，不启动完整成员模拟、也不授予 authority。它们复用规范中心样本及显示时间线。
 
+## 特殊行为流量控制
+
+- `StormRanks` 对每份集合独立选择完整位图、递增 rank 间隔、连续区间或带索引的非零字。大招最多 12,288 位，晶洞就绪最多 32,768 位。就绪和有效名单仍为快照。服务端先校验并释放新增完成成员，再按维度、epoch 和攻击 ID 合并完成增量，在下一次风暴 tick 开始前下发。客户端按并集应用，重复完成不会再次释放成员。星柱恢复继续单独发送完成集合。
+- 开始和恢复时传完整攻击定义。后续 `StormWaveUpdate` 通过 epoch、攻击 ID、种子和类型匹配本地定义。Dome 更新携带暂停时钟与阶段时间。Helix 只携带最新参考帧及生成直线所用的双精度中心、轴向和出口参数，客户端复用 `AllayHelix.linearFlight`，保留最多九帧连续参考。锁定时改用冻结帧。缺少有效定义时忽略增量。
+- 晶洞座位、通道及竖井状态仅同步给完整模拟观察者。发射与撞击特效也送达 224 格内的其他玩家。每观察者每 tick 的座位队列按 32 KiB 编码上界调度，分片最多 480 个座位。结束、发射、撞击和竖井事件立即发送，不计入座位预算。该预算不包含网络封装或其他包。单个大规模初始化可能跨多个 tick，客户端在收齐相同 revision 的全部片段后提交。
+- 同阶段正在发送的完整快照优先发完，尚未开始的旧快照可被新快照替换。阶段切换取消旧片段。CARRY 增量按序发送，同一晶洞积压达到 96 个增量分片时，下一次更新用完整座位表替换积压。退出完整模拟或切换风暴清空队列。
+- 路径点原有三个 10 位坐标保持不变。三个轴的模差值均可放进有符号字节时，每点发 3 字节，否则整条路径回退到每点 4 字节。普通 Positions 仍为独立可解码记录。
+
 ## 消息与完成
 
 消息编码与方向以 `content/allaystorm/network/` 及注册入口为准。
@@ -16,7 +49,7 @@
 | 目的 | 消息／规则 |
 | --- | --- |
 | 生命周期和稀疏状态 | `ClientboundStormStatePacket`、Center、Damage；Positions 双向各一类，服务端只接收当前有效来源。 |
-| 大招计划 | `ClientboundStormWavePacket` 发布 Helix／Dome 开始、更新、锁定及中止；完整名单和已完成 rank 只由对应事件／恢复快照带入。Helix 参考历史有序且有界。 |
+| 大招计划 | `ClientboundStormWavePacket` 发布 Helix／Dome 开始、恢复及中止。更新和锁定使用 `StormWaveUpdate`。 |
 | 大招反馈 | `StormAttackGatheredPacket` 与双向 `StormAttackCompletedPacket` 以有界位图按名单 rank 表述就绪、有效与完成。分母必须是有效名单，不能用未知覆盖、未加载、排队或失败帧伪造退出。 |
 | 星柱恢复 | `ClientboundStormColumnPacket`、`ClientboundStormColumnSnapshotRequest` 与双向 `StormColumnSnapshotPacket`。按需从已提交帧采集，绑定维度、柱、来源及请求令牌；最多每帧 4 柱，恢复不重播旧触地、伤害和动画事件。 |
 | 圆环和地形反馈 | `ClientboundStormRingPacket` 与 `ServerboundStormRingReadyPacket`：服务端确认圆环身份和时窗；就绪门槛为 16 名中的 15 名。Blast 发送已执行的区段变更，原驻留页被替换前使用清除掩码。 |

@@ -9,6 +9,8 @@ struct Sample { uint member; float x, y, z, vx, vy, vz, pad; };
 layout(std430, binding = BIND_STORMPOS) buffer Samples { uint count[16]; Sample rows[]; } result;
 
 uniform int uRegions, uPerRegion, uMembers;
+// Zero for normal interaction requests. Visual captures visit one identity bucket, then its complement.
+uniform int uPriorityPass;
 uniform int uMember[16];
 uniform vec3 uMin[16], uMax[16];
 
@@ -26,6 +28,11 @@ void main() {
     vec4 p = pool.data[base];
     uint member = (uint(p.w + 0.5) & MEMBER_IDX_MASK) - 1u;
     if (member >= 131072u) return;
+    if (uPriorityPass != 0) {
+        uint bucket = (member * 2654435761u) >> 29u;
+        bool preferred = bucket == uint(abs(uPriorityPass) - 1);
+        if (preferred != (uPriorityPass > 0)) return;
+    }
     for (int i = 0; i < uMembers; i++) {
         if (member != uint(uMember[i])) continue;
         vec3 v = pool.data[base + 1u].xyz;
@@ -34,12 +41,28 @@ void main() {
         result.count[query] = 1u;
         return;
     }
+    bool overflow = false;
     for (int i = 0; i < uRegions; i++) {
         if (any(lessThan(p.xyz, uMin[i])) || any(greaterThanEqual(p.xyz, uMax[i]))) continue;
+        if (uPriorityPass != 0) {
+            vec3 delta = p.xyz - (uMin[i] + uMax[i]) * 0.5;
+            if (dot(delta, delta) > 16.0) continue;
+        }
         uint row = atomicAdd(result.count[i], 1u);
-        if (row >= uint(uPerRegion)) continue;
+        if (row >= uint(uPerRegion)) {
+            overflow = true;
+            continue;
+        }
         vec3 v = pool.data[base + 1u].xyz;
         result.rows[uint(i * uPerRegion) + row] = Sample(member, p.x, p.y, p.z, v.x, v.y, v.z, 0.0);
         return;
+    }
+    // Local visual captures reserve the last counter and the back half of the 512-row staging buffer.
+    if (uPriorityPass != 0 && overflow) {
+        uint row = atomicAdd(result.count[15], 1u);
+        if (row < 256u) {
+            vec3 v = pool.data[base + 1u].xyz;
+            result.rows[256u + row] = Sample(member, p.x, p.y, p.z, v.x, v.y, v.z, 0.0);
+        }
     }
 }

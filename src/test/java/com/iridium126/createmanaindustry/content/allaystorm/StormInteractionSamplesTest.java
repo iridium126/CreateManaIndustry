@@ -53,6 +53,80 @@ class StormInteractionSamplesTest {
         assertNull(index.get(b, 0, 12));
     }
 
+    @Test void movingPlayerOnlyWarmsLatestRegionWithoutLosingExactRequests() {
+        index.warmPlayer(a, around(100));
+        index.demand(a, around(10), StormInteractionSamples.EXACT);
+        index.warmPlayer(a, around(101));
+        index.warmPlayer(b, around(200));
+        var requests = new HashMap<UUID, Request>();
+        index.dispatch(10, requests::put);
+        assertEquals(List.of(around(10), around(101)), requests.get(a).regions());
+        assertEquals(List.of(around(200)), requests.get(b).regions());
+    }
+
+    @Test void sparseWarmSkipsOneRoundButMotionAndExactWorkRemainResponsive() {
+        var requests = new HashMap<UUID, Request>();
+        index.warmPlayer(a, area);
+        index.dispatch(10, requests::put);
+        assertEquals(128, requests.get(a).limit());
+        accept(a, requests.get(a), 10, 0, 1);
+        index.warmPlayer(a, area);
+        index.demand(a, 41);
+        index.dispatch(12, requests::put);
+        assertTrue(requests.get(a).regions().isEmpty());
+        assertEquals(List.of(41), requests.get(a).members());
+        index.warmPlayer(a, area);
+        index.dispatch(14, requests::put);
+        assertEquals(List.of(area), requests.get(a).regions());
+        accept(a, requests.get(a), 14, 0, 1);
+        index.warmPlayer(a, area.move(2, 0, 0));
+        index.dispatch(16, requests::put);
+        assertEquals(List.of(area.move(2, 0, 0)), requests.get(a).regions());
+    }
+
+    @Test void truncatedWarmAlternatesNearAndWideWithoutStarvingOtherSources() {
+        var requests = new HashMap<UUID, Request>();
+        index.warmPlayer(a, area);
+        index.dispatch(10, requests::put);
+        accept(a, requests.get(a), 10, 0, 0);
+        index.warmPlayer(a, area);
+        index.dispatch(12, requests::put);
+        assertEquals(List.of(new AABB(-8,-8,-8,8,8,8)), requests.get(a).regions());
+        index.warmPlayer(a, area);
+        index.dispatch(14, requests::put);
+        assertEquals(List.of(area), requests.get(a).regions());
+        requests.clear();
+        for (int tick : new int[]{16, 18}) {
+            for (int i = 1; i <= 20; i++) {
+                var id = new UUID(0, i);
+                index.add(id);
+                index.warmPlayer(id, area);
+            }
+            index.dispatch(tick, requests::put);
+        }
+        assertEquals(20, requests.size());
+    }
+
+    @Test void visualSeedOnlyUsesFreshValidatedRowsFromCurrentAuthority() {
+        var first = dispatch(10);
+        var sample = new Sample(1, Vec3.ZERO, Vec3.ZERO);
+        accept(a, first.get(a), 10, 0, 1, sample);
+        accept(b, first.get(b), 10, 0, 1, sample);
+        assertEquals(List.of(sample), index.visualSeed(storm, a, Vec3.ZERO, 12).samples());
+        assertNull(index.visualSeed(storm, b, Vec3.ZERO, 12));
+        assertNull(index.visualSeed(storm, a, new Vec3(33, 0, 0), 12));
+        assertNull(index.visualSeed(storm, a, Vec3.ZERO, 17));
+        var pending = dispatch(12);
+        index.authority(b);
+        accept(b, pending.get(b), 12, 0, 1, sample);
+        assertNull(index.visualSeed(storm, b, Vec3.ZERO, 12));
+        var fresh = dispatch(14);
+        accept(b, fresh.get(b), 14, 0, 1, sample);
+        assertEquals(14, index.visualSeed(storm, b, Vec3.ZERO, 14).tick());
+        index.override(sample, 15, true);
+        assertNull(index.visualSeed(storm, b, Vec3.ZERO, 15));
+    }
+
     @Test void dimensionBudgetReservesExactOverflowBeforeNewForecastsAndWarmers() {
         for (int i = 0; i < 12; i++) index.demand(a, around(100 + i), StormInteractionSamples.WARM);
         for (int i = 0; i < 8; i++) index.demand(a, around(200 + i), StormInteractionSamples.PROJECTILE);

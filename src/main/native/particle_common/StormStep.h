@@ -21,7 +21,8 @@ struct StormTick {
     uint64_t terrainBaseRevision, terrainRevision;
     uint32_t terrainEditBytes, movingBytes, movingActive, partitionCount;
     int32_t minStaticSection, maxStaticSection;
-    uint32_t shaftCount, staticBoundsPadding;
+    uint32_t shaftCount, sampleTime;
+    uint32_t queryRegions, queryMembers, queryBudget, positionGeneration;
 };
 struct StormControl {
     uint32_t op, member, span, flags;
@@ -156,6 +157,10 @@ struct StormPositionBatch {
     uint32_t count, reserved[3];
     StormPositionRow rows[CMI_RESOURCE_STORM_POSITION_BATCH_LIMIT];
 };
+struct StormInteractionRow {
+    uint32_t member;
+    float x,y,z,vx,vy,vz,pad;
+};
 struct StormDomeBatch {
     uint32_t attackIds[domeSlots];
     uint32_t ready[domeSlots][domeBitmapWords];
@@ -170,6 +175,8 @@ struct StormDomeBatch {
     uint32_t geodeSeated[4096];
     StormPositionBatch positions;
     float columnCaptures[CMI_RESOURCE_STORM_COLUMN_CAPTURE_LIMIT][columnMembers][CMI_RESOURCE_STORM_COLUMN_CAPTURE_FLOATS];
+    uint32_t queryCounts[CMI_RESOURCE_STORM_INTERACTION_SLOTS];
+    StormInteractionRow queryRows[CMI_RESOURCE_STORM_INTERACTION_LIMIT];
 };
 constexpr unsigned featherImpactLimit=CMI_RESOURCE_STORM_FEATHER_IMPACT_LIMIT;
 struct StormFeatherCell { int state,x,y,z; float4 impact; };
@@ -227,6 +234,8 @@ static_assert(sizeof(StormControl) == CMI_RESOURCE_STORM_CONTROL_BYTES);
 static_assert(offsetof(StormControl, identity) == 16 && offsetof(StormControl, a) == 32);
 static_assert(sizeof(StormStepMember) == CMI_RESOURCE_STORM_MEMBER_BYTES);
 static_assert(sizeof(int4) == CMI_RESOURCE_STORM_TERRAIN_ROW_BYTES);
+static_assert(offsetof(StormDomeBatch,queryCounts)==CMI_RESOURCE_STORM_INTERACTION_OFFSET);
+static_assert(sizeof(StormInteractionRow)==CMI_RESOURCE_STORM_INTERACTION_STRIDE);
 static_assert(sizeof(StormDomeBatch) == CMI_RESOURCE_STORM_DOME_BATCH_BYTES);
 static_assert(sizeof(StormDomeHit) == CMI_RESOURCE_STORM_DOME_CONTACT_BYTES);
 static_assert(offsetof(StormDomeBatch,ready) == CMI_RESOURCE_STORM_DOME_READY_OFFSET);

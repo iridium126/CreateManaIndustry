@@ -1,5 +1,6 @@
 #pragma once
 #include "StormDxrAdapter.h"
+#include "../particle_common/StormReadback.h"
 #include "../particle_common/StormTerrain.h"
 #include "../particle_common/StormTopology.h"
 #include <array>
@@ -45,7 +46,7 @@ struct TickResult {
     StormDomeBatch batch{};
     std::vector<float4> feathers;
     std::array<double, 13> timing{};
-    bool hasBatch{};
+    StormReadback readback;
 };
 
 struct DisplayTransfer {
@@ -64,7 +65,7 @@ struct DisplayTransfer {
 class Gpu {
     enum Kernel {
         Controls, Move, Instances, MotionHints, Prepare, FinishDome, ClearFeathers, CompactFeathers,
-        Positions, CaptureColumns, Publish, Seal, GeodeMove, Navigation, Route, Recover, KernelCount
+        Positions, CaptureColumns, Publish, Seal, GeodeMove, Navigation, Route, Recover, CompactPositions, KernelCount
     };
     struct Dispatch {
         uint32_t capacity, terrainMask, terrainRevision, terrainOverflow;
@@ -88,7 +89,8 @@ class Gpu {
     size_t uploadOffset{};
     std::vector<Buffer> retiredBuffers;
     std::shared_ptr<const std::vector<SpatialParticle>> selectedGeometry;
-    bool domeInstalled{}, regional{}, outerFeedback{}, sharedDisplay;
+    unsigned positionRotation{};
+    bool domeInstalled{}, regional{}, sharedDisplay;
     StormTopology topology;
     uint32_t geometryCount{};
     StormTerrainCache terrain;

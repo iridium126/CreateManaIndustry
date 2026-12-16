@@ -1,5 +1,6 @@
 package com.iridium126.createmanaindustry.client.allaystorm;
 
+import com.iridium126.createmanaindustry.content.allaystorm.network.StormWaveUpdate;
 import java.util.BitSet;
 import com.iridium126.createmanaindustry.client.particles.emitter.EmitCommandWriter;
 
@@ -46,6 +47,7 @@ public final class AllayStormRuntime {
     public void tickClock(long gameTime) {tickClock(gameTime,0);}
     public void tickClock(long gameTime,float partialTick) {
         this.gameTimeNow = gameTime;
+        if (stormActive) StormFeedback.INSTANCE.advanceCorrections(gameTime);
         this.renderPartial = partialTick;
         starfallGpu.clock(((gameTime&((1L<<21)-1))+Math.clamp(partialTick,0,1))/20.0);
         this.timeSec = com.iridium126.createmanaindustry.content.allaystorm.StarfallColumnRules.renderSeconds(gameTime,partialTick);
@@ -248,6 +250,8 @@ public final class AllayStormRuntime {
     /** True while THIS client is the authority (runs the position readback). */
     private boolean stormAuthority = false;
     private long memberLifeRevision;
+    private long positionGeneration;
+    public long positionGeneration() { return positionGeneration; }
     private double stormCorrectionHz = 5.0;
     /** Next member index to schedule for spawning (skips dead members). */
     private int stormSpawnCursor = 0;
@@ -306,6 +310,10 @@ public final class AllayStormRuntime {
             traitRevisions.clear();
             particles.resetStormInteractions();
             if (nativeInputs != null) nativeInputs.lifecycle(p.action() == ClientboundStormStatePacket.ACTION_ACTIVATE);
+        }
+        if (positionGeneration != p.generation()) {
+            positionGeneration = p.generation();
+            StormFeedback.INSTANCE.resetPositionClock();
         }
         applyStormState(p.action(), p.authority(), p.correctionHz(), Vec3.atLowerCornerOf(p.anchor()),
                 p.count(), p.stormSeed(), p.creationRadius(), p.finalRadius(), p.growthPerSecond(), p.createdAt(), p.deadBitmap());
@@ -733,6 +741,13 @@ public final class AllayStormRuntime {
     public int columnSlot(int id){var wave=findWaveById(id);return wave==null?-1:wave.slotIdx;}
     public java.util.BitSet columnCompleted(int id){var wave=findWaveById(id);return wave==null?new java.util.BitSet():(java.util.BitSet)wave.completed.clone();}
     public void columnRestored(int id,int token){var wave=findWaveById(id);if(wave==null)return;starfallGpu.columnWaiting(wave.slotIdx,id,false);starfallGpu.columnRestoreToken(wave.slotIdx,id,token);starfallDirty=true;}
+    public void applyWaveUpdate(StormWaveUpdate update) {
+        var wave = findWaveById(update.id());
+        if (wave == null || !wave.alive) return;
+        var merged = update.merge(wave.packet);
+        if (merged != null) applyWave(merged);
+    }
+
     public void applyWave(com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormWavePacket p){
         applyWave(p,null);
     }
@@ -1011,7 +1026,7 @@ public final class AllayStormRuntime {
             inputs.capture(tick,stormCount,stormSeed,center,(float)stormRadius,stormRotPhase,stormConvPhase,
                     stormConvRate,stormOmegaNow,timeSec,AllayStormSpec.MAX_SPEED,
                     eligible?player:null,eligible?player.getId():0,eligible?player.position().add(0,.5,0):null,
-                    level==null?java.util.List.of():level.players(),stormAuthority?stormCorrectionHz:0);
+                    level==null?java.util.List.of():level.players(),stormAuthority ? stormCorrectionHz : 0);
             com.iridium126.createmanaindustry.client.particles.engine.spatial.NativeStormSimulation.prepareCapturedInputs();
             if(captureStart!=0)capture.stormInputCaptured(tick,(System.nanoTime()-captureStart)*1e-6);
         }catch(RuntimeException|LinkageError failure){

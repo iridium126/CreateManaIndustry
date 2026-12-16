@@ -1,4 +1,4 @@
-param([int]$Jobs=8)
+param([int]$Jobs=8, [switch]$NoPublish)
 $ErrorActionPreference='Stop'
 $TaskRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 & python (Join-Path $PSScriptRoot 'generate_gpu_resources.py')
@@ -18,6 +18,8 @@ $Build=Join-Path $TaskRoot '.gradle/particle-optix/build'
 if($LASTEXITCODE -ne 0){throw 'Particle OptiX configure failed'}
 & $Cmake --build $Build --parallel $Jobs
 if($LASTEXITCODE -ne 0){throw 'Particle OptiX build failed'}
-& python (Join-Path $TaskRoot 'scripts/particles/publish_native.py') optix
-if($LASTEXITCODE -ne 0){throw 'Particle OptiX publication failed'}
+if(!$NoPublish){
+    & python (Join-Path $TaskRoot 'scripts/particles/publish_native.py') optix
+    if($LASTEXITCODE -ne 0){throw 'Particle OptiX publication failed'}
+}
 Write-Output (Join-Path $Build 'CmiParticleOptix.dll')

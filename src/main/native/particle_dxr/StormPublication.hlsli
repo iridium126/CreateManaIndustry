@@ -1,9 +1,21 @@
+#define CMI_SAMPLE_FN
+#define CMI_SAMPLE_COUNTS uint counts[32]
+#include "../particle_common/StormSampling.h"
+#define CMI_SAMPLE_BASE CMI_RESOURCE_STORM_DOME_BATCH_BYTES
+uint sampleHistory(uint member) {
+    return CMI_SAMPLE_BASE + CMI_POS_WORDS*4u + CMI_POS_HISTORY_BYTES*member;
+}
+
 uint2 split64(uint64_t value) { return uint2(uint(value),uint(value>>32u)); }
 
 [numthreads(128,1,1)]
 void prepareFeedback(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
     StormTick tick=tickInput[0];
     uint slot=group.x;
+    if(tick.queryBudget!=0 && slot==0 && lane<CMI_RESOURCE_STORM_INTERACTION_SLOTS)
+        batches.Store(CMI_RESOURCE_STORM_INTERACTION_OFFSET+4u*lane,0u);
+    if(tick.positionSnapshot!=0 && slot==0 && lane<CMI_POS_COUNTERS)
+        batches.Store(CMI_SAMPLE_BASE+lane*4u,0u);
     if(slot==0&&lane==0) {
         batches.Store(CMI_RESOURCE_STORM_OUTER_BATCH_OFFSET,0);
         batches.Store(CMI_RESOURCE_STORM_POSITION_BATCH_OFFSET,0);
@@ -111,14 +123,75 @@ void publishPositions(uint index:SV_DispatchThreadID) {
     if(index>=tick.population)return;
     StormStepMember member=members[index];
     if(member.identity!=tick.identity||member.state!=StormAlive)return;
-    if(!nearPlayer(member.position.xyz,tick.playerCount,false))return;
-    uint row;
-    batches.InterlockedAdd(CMI_RESOURCE_STORM_POSITION_BATCH_OFFSET,1u,row);
-    if(row>=CMI_RESOURCE_STORM_POSITION_BATCH_LIMIT)return;
+    if(tick.queryBudget!=0) {
+        uint wanted=tick.queryRegions+tick.queryMembers;
+        for(uint i=0;i<tick.queryMembers;++i) {
+            if(uint(players[tick.playerCount+2*tick.queryRegions+i].x)==index) {
+                wanted=tick.queryRegions+i;
+                break;
+            }
+        }
+        float3 pos=member.position.xyz;
+        for(uint i=0;i<tick.queryRegions+tick.queryMembers;++i) {
+            if(i<tick.queryRegions) {
+                if(wanted!=tick.queryRegions+tick.queryMembers)continue;
+                uint base=tick.playerCount+i*2;
+                if(!all(pos>=players[base].xyz)||!all(pos<players[base+1].xyz))continue;
+            } else if(i!=wanted)continue;
+            uint row;
+            batches.InterlockedAdd(CMI_RESOURCE_STORM_INTERACTION_OFFSET+4u*i,1u,row);
+            if(row>=tick.queryBudget)continue;
+            uint at=CMI_RESOURCE_STORM_INTERACTION_OFFSET+4u*CMI_RESOURCE_STORM_INTERACTION_SLOTS
+                    +(i*tick.queryBudget+row)*CMI_RESOURCE_STORM_INTERACTION_STRIDE;
+            batches.Store4(at,uint4(index,asuint(pos)));
+            batches.Store4(at+16u,asuint(float4(member.velocity.xyz,0.f)));
+            break;
+        }
+    }
+    if(!tick.positionSnapshot)return;
+    for(uint i=0u;i<tick.playerCount;++i) {
+        float3 delta=member.position.xyz-players[i].xyz;
+        if(!(dot(delta,delta)<=16.f))continue;
+        if(tick.positionGeneration!=0 && member.hurt<=0.f) {
+            uint at=sampleHistory(index);
+            uint4 stamp=batches.Load4(at);
+            uint age=tick.sampleTime-stamp.w;
+            if(all(stamp.xy==split64(tick.identity)) && stamp.z==tick.positionGeneration && age<CMI_POS_REFRESH) {
+                float3 speed=asfloat(batches.Load3(at+28u));
+                float3 error=member.position.xyz-asfloat(batches.Load3(at+16u))-speed*(float(age)*.05f);
+                float3 dv=member.velocity.xyz-speed;
+                if(dot(error,error)<CMI_POS_ERROR_SQ && dot(dv,dv)<CMI_POS_SPEED_SQ)return;
+            }
+        }
+        uint q=stormPositionQueue(index,i,editPad.x),slot;
+        batches.InterlockedAdd(CMI_SAMPLE_BASE+4u*q,1u,slot);
+        if(slot<CMI_POS_CAP)batches.Store(CMI_SAMPLE_BASE+4u*(CMI_POS_COUNTERS+q*CMI_POS_CAP+slot),index);
+        return;
+    }
+}
+
+groupshared uint positionCounts[CMI_POS_COUNTERS];
+[numthreads(CMI_POS_CAP,1,1)]
+void compactPositions(uint row:SV_GroupIndex) {
+    if(row<CMI_POS_COUNTERS)positionCounts[row]=batches.Load(CMI_SAMPLE_BASE+4u*row);
+    GroupMemoryBarrierWithGroupSync();
+    StormTick tick=tickInput[0];
+    uint lanes=min(tick.playerCount,CMI_POS_LANES),total=0u;
+    for(uint i=0u;i<lanes*2u;++i)total+=positionCounts[i];
+    if(row==0)batches.Store(CMI_RESOURCE_STORM_POSITION_BATCH_OFFSET,min(total,CMI_POS_CAP));
+    if(row>=total)return;
+    uint index=batches.Load(CMI_SAMPLE_BASE+4u*stormPositionSource(row,lanes,positionCounts));
+    StormStepMember member=members[index];
     uint offset=CMI_RESOURCE_STORM_POSITION_BATCH_OFFSET+16u+row*CMI_RESOURCE_STORM_POSITION_ROW_BYTES;
     vec3 relative=member.position.xyz-center(tick);
     batches.Store4(offset,asuint(float4(float(index),0.f,relative.xy)));
     batches.Store4(offset+16,asuint(float4(relative.z,member.velocity.xyz)));
+    if(tick.positionGeneration!=0) {
+        uint at=sampleHistory(index);
+        batches.Store4(at,uint4(split64(tick.identity),tick.positionGeneration,tick.sampleTime));
+        batches.Store3(at+16u,asuint(member.position.xyz));
+        batches.Store3(at+28u,asuint(member.velocity.xyz));
+    }
 }
 
 float absoluteColumnTime(float start,float elapsed) {

@@ -306,7 +306,10 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
     private long glMotionRevision;
     private long glCompletedMotionRevision;
 
-    public void requestStormInteraction(StormInteractionPackets.Request request) { interactionSamples.request(request); }
+    public void requestStormInteraction(StormInteractionPackets.Request request) {
+        var nativeSimulation = NativeStormSimulation.selected();
+        if (nativeSimulation == null || !nativeSimulation.requestInteraction(request)) interactionSamples.request(request);
+    }
 
     public StormInteractionPackets.Sample stormPose(java.util.UUID id) {
         var runtime = AllayStormRuntime.INSTANCE;
@@ -1249,6 +1252,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                 snapshot.positions=com.iridium126.createmanaindustry.client.allaystorm.StormFeedback.INSTANCE.positionSnapshotPending();
                 snapshot.gameTime=com.iridium126.createmanaindustry.client.allaystorm.StormFeedback.INSTANCE.positionSnapshotTime();
                 snapshot.positionIdentity=com.iridium126.createmanaindustry.client.allaystorm.StormFeedback.INSTANCE.positionSnapshotIdentity();
+                snapshot.positionFrame=com.iridium126.createmanaindustry.client.allaystorm.StormFeedback.INSTANCE.positionFrame();
                 try {
                     ParticleRuntime.this.gpu.copySnapshot(slot,com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.renderFrameToken(),snapshot);feathers.copySnapshot(snapshot);
                     snapshot.fence=GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE,0);
@@ -1343,7 +1347,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
             if (columnLevel != null && AllayStormRuntime.INSTANCE.active()) {
                 long tick = nativeStorm == null ? simulationTick : stormProjection.committedGameTime();
                 long revision = nativeStorm == null ? glMotionRevision : nativeStorm.committedMotionRevision();
-                if (tick != Long.MIN_VALUE) interactionSamples.capture(gpu, slot, committedGeneration, tick, revision, columnLevel.getGameTime());
+                if (tick != Long.MIN_VALUE) interactionSamples.capture(gpu, slot, committedGeneration, tick, revision, columnLevel.getGameTime(), nativeStorm != null);
             }
             if(nativeStorm==null&&columnLevel!=null)com.iridium126.createmanaindustry.client.allaystorm.ColumnSnapshotClient.INSTANCE.capture(ParticleRuntime.this.programs.columnSnapshot(),ParticleRuntime.this.gpu.particleReadBufferId(),ParticleRuntime.this.gpu.counterBufferId(slot),ParticleRuntime.this.gpu.emitterBufferId(),ParticleRuntime.this.gpu.identityEpoch(),columnLevel.getGameTime(),AllayStormRuntime.INSTANCE.timeSec(),frameAliveEstimate);
             ParticleRuntime.this.gpu.beginBindings();
@@ -1487,7 +1491,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                         new Vec3(data.getFloat(hit + 16), data.getFloat(hit + 20), data.getFloat(hit + 24));
                 ModelInteractionRuntime.INSTANCE.onHitReadback(data.getInt(hit), data.getInt(hit + 4), member,
                         data.getInt(hit + 12), memberCenter, snapshot.hitRay, snapshot.generation);
-                if (snapshot.positions) com.iridium126.createmanaindustry.client.allaystorm.StormFeedback.INSTANCE.acceptPositionSnapshot(snapshot.positionIdentity, snapshot.gameTime,
+                if (snapshot.positions) com.iridium126.createmanaindustry.client.allaystorm.StormFeedback.INSTANCE.acceptPositionSnapshot(snapshot.positionIdentity, snapshot.gameTime, snapshot.positionFrame,
                         ParticleReadbacks.entries(data, ParticleReadbacks.STORM_OFFSET,
                                 ParticleBuffers.STORMPOS_CAP, ParticleBuffers.STORMPOS_ENTRY_FLOATS));
             } finally {

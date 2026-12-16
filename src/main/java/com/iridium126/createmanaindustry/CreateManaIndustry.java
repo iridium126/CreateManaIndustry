@@ -1,5 +1,8 @@
 package com.iridium126.createmanaindustry;
 
+import com.iridium126.createmanaindustry.content.allaystorm.network.StormWaveUpdate;
+import com.iridium126.createmanaindustry.content.allaystorm.network.StormTraffic;
+
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormBlastImpulsePacket;
@@ -173,22 +176,22 @@ public class CreateManaIndustry {
     }
 
     private static void registerPayloads(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar(MODID).versioned("39");
+        PayloadRegistrar registrar = event.registrar(MODID).versioned("41");
         com.iridium126.createmanaindustry.compat.hexcasting.network.ClientboundMindReturnedPacket.install(registrar);
         com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.register(registrar);
-        registrar.playToClient(ClientboundStormRingPacket.TYPE,ClientboundStormRingPacket.STREAM_CODEC,ClientboundStormRingPacket::handle);
-        registrar.playToClient(ClientboundStormBlastPacket.TYPE,ClientboundStormBlastPacket.STREAM_CODEC,ClientboundStormBlastPacket::handle);
+        registrar.playToClient(ClientboundStormRingPacket.TYPE,StormTraffic.measure(ClientboundStormRingPacket.STREAM_CODEC),ClientboundStormRingPacket::handle);
+        registrar.playToClient(ClientboundStormBlastPacket.TYPE,StormTraffic.measure(ClientboundStormBlastPacket.STREAM_CODEC),ClientboundStormBlastPacket::handle);
         registrar.optional().playToClient(ClientboundStormBlastImpulsePacket.TYPE,
-                ClientboundStormBlastImpulsePacket.STREAM_CODEC, ClientboundStormBlastImpulsePacket::handle);
-        registrar.playToServer(ServerboundStormRingReadyPacket.TYPE,ServerboundStormRingReadyPacket.STREAM_CODEC,ServerboundStormRingReadyPacket::handle);
-        registrar.versioned("33").playToClient(StormGeodePackets.Frame.TYPE, StormGeodePackets.Frame.CODEC, StormGeodePackets.Frame::handle);
-        registrar.versioned("33").playToServer(StormGeodePackets.Ready.TYPE, StormGeodePackets.Ready.CODEC, StormGeodePackets.Ready::handle);
-        registrar.playToClient(com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPacket.TYPE,com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPacket.STREAM_CODEC,com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPacket::handle);
-        registrar.playToServer(com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPreferencePacket.TYPE,com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPreferencePacket.STREAM_CODEC,com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPreferencePacket::handle);
-        registrar.playToClient(com.iridium126.createmanaindustry.content.allaystorm.rift.AllaySkyPacket.TYPE,com.iridium126.createmanaindustry.content.allaystorm.rift.AllaySkyPacket.STREAM_CODEC,com.iridium126.createmanaindustry.content.allaystorm.rift.AllaySkyPacket::handle);
-        registrar.playToClient(com.iridium126.createmanaindustry.content.allaystorm.rift.RiftSnapshotPacket.TYPE,com.iridium126.createmanaindustry.content.allaystorm.rift.RiftSnapshotPacket.STREAM_CODEC,com.iridium126.createmanaindustry.content.allaystorm.rift.RiftSnapshotPacket::handle);
-        registrar.playToClient(com.iridium126.createmanaindustry.content.allaystorm.rift.RiftArrivalPacket.TYPE,com.iridium126.createmanaindustry.content.allaystorm.rift.RiftArrivalPacket.STREAM_CODEC,com.iridium126.createmanaindustry.content.allaystorm.rift.RiftArrivalPacket::handle);
-        registrar.playToServer(com.iridium126.createmanaindustry.content.allaystorm.rift.RiftReadyPacket.TYPE,com.iridium126.createmanaindustry.content.allaystorm.rift.RiftReadyPacket.STREAM_CODEC,com.iridium126.createmanaindustry.content.allaystorm.rift.RiftReadyPacket::handle);
+                StormTraffic.measure(ClientboundStormBlastImpulsePacket.STREAM_CODEC), ClientboundStormBlastImpulsePacket::handle);
+        registrar.playToServer(ServerboundStormRingReadyPacket.TYPE,StormTraffic.measure(ServerboundStormRingReadyPacket.STREAM_CODEC),ServerboundStormRingReadyPacket::handle);
+        registrar.versioned("34").playToClient(StormGeodePackets.Frame.TYPE, StormTraffic.measure(StormGeodePackets.Frame.CODEC), StormGeodePackets.Frame::handle);
+        registrar.versioned("34").playToServer(StormGeodePackets.Ready.TYPE, StormTraffic.measure(StormGeodePackets.Ready.CODEC), StormGeodePackets.Ready::handle);
+        registrar.playToClient(com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPacket.TYPE,StormTraffic.measure(com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPacket.STREAM_CODEC),com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPacket::handle);
+        registrar.playToServer(com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPreferencePacket.TYPE,StormTraffic.measure(com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPreferencePacket.STREAM_CODEC),com.iridium126.createmanaindustry.content.allaystorm.network.StormLodPreferencePacket::handle);
+        registrar.playToClient(com.iridium126.createmanaindustry.content.allaystorm.rift.AllaySkyPacket.TYPE,StormTraffic.measure(com.iridium126.createmanaindustry.content.allaystorm.rift.AllaySkyPacket.STREAM_CODEC),com.iridium126.createmanaindustry.content.allaystorm.rift.AllaySkyPacket::handle);
+        registrar.playToClient(com.iridium126.createmanaindustry.content.allaystorm.rift.RiftSnapshotPacket.TYPE,StormTraffic.measure(com.iridium126.createmanaindustry.content.allaystorm.rift.RiftSnapshotPacket.STREAM_CODEC),com.iridium126.createmanaindustry.content.allaystorm.rift.RiftSnapshotPacket::handle);
+        registrar.playToClient(com.iridium126.createmanaindustry.content.allaystorm.rift.RiftArrivalPacket.TYPE,StormTraffic.measure(com.iridium126.createmanaindustry.content.allaystorm.rift.RiftArrivalPacket.STREAM_CODEC),com.iridium126.createmanaindustry.content.allaystorm.rift.RiftArrivalPacket::handle);
+        registrar.playToServer(com.iridium126.createmanaindustry.content.allaystorm.rift.RiftReadyPacket.TYPE,StormTraffic.measure(com.iridium126.createmanaindustry.content.allaystorm.rift.RiftReadyPacket.STREAM_CODEC),com.iridium126.createmanaindustry.content.allaystorm.rift.RiftReadyPacket::handle);
         registrar.playToClient(
                 com.iridium126.createmanaindustry.compat.trickster.net.ClientboundSharedFatePacket.TYPE,
                 com.iridium126.createmanaindustry.compat.trickster.net.ClientboundSharedFatePacket.STREAM_CODEC,
@@ -263,57 +266,58 @@ public class CreateManaIndustry {
         // Allay Storm lifecycle/corrections, hits and authority position snapshots.
         registrar.playToClient(
                 ClientboundStormStatePacket.TYPE,
-                ClientboundStormStatePacket.STREAM_CODEC,
+                StormTraffic.measure(ClientboundStormStatePacket.STREAM_CODEC),
                 ClientboundStormStatePacket::handle);
         registrar.playToClient(
                 ClientboundStormDamagePacket.TYPE,
-                ClientboundStormDamagePacket.STREAM_CODEC,
+                StormTraffic.measure(ClientboundStormDamagePacket.STREAM_CODEC),
                 ClientboundStormDamagePacket::handle);
         registrar.playToClient(
                 ClientboundStormPositionsPacket.TYPE,
-                ClientboundStormPositionsPacket.STREAM_CODEC,
+                StormTraffic.measure(ClientboundStormPositionsPacket.STREAM_CODEC),
                 ClientboundStormPositionsPacket::handle);
         registrar.playToClient(
                 ClientboundStormCenterPacket.TYPE,
-                ClientboundStormCenterPacket.STREAM_CODEC,
+                StormTraffic.measure(ClientboundStormCenterPacket.STREAM_CODEC),
                 ClientboundStormCenterPacket::handle);
         registrar.playToServer(com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackGatheredPacket.TYPE,
-                com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackGatheredPacket.STREAM_CODEC,
+                StormTraffic.measure(com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackGatheredPacket.STREAM_CODEC),
                 com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackGatheredPacket::handle);
         registrar.playBidirectional(
                 com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket.TYPE,
-                com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket.STREAM_CODEC,
+                StormTraffic.measure(com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket.STREAM_CODEC),
                 com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket::handle);
         // dive-wave AI: one event per wave launch/abort, contact self-reports
         registrar.playToClient(
                 com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnPacket.TYPE,
-                com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnPacket.STREAM_CODEC,
+                StormTraffic.measure(com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnPacket.STREAM_CODEC),
                 com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnPacket::handle);
         registrar.playToClient(com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnSnapshotRequest.TYPE,
-                com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnSnapshotRequest.STREAM_CODEC,
+                StormTraffic.measure(com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnSnapshotRequest.STREAM_CODEC),
                 com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnSnapshotRequest::handle);
         registrar.playBidirectional(
                 com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket.TYPE,
-                com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket.STREAM_CODEC,
+                StormTraffic.measure(com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket.STREAM_CODEC),
                 com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket::handle);
         registrar.playBidirectional(com.iridium126.createmanaindustry.content.allaystorm.network.StormColumnSnapshotPacket.TYPE,
-                com.iridium126.createmanaindustry.content.allaystorm.network.StormColumnSnapshotPacket.STREAM_CODEC,
+                StormTraffic.measure(com.iridium126.createmanaindustry.content.allaystorm.network.StormColumnSnapshotPacket.STREAM_CODEC),
                 com.iridium126.createmanaindustry.content.allaystorm.network.StormColumnSnapshotPacket::handle);
         registrar.playToClient(
                 ClientboundStormWavePacket.TYPE,
-                ClientboundStormWavePacket.STREAM_CODEC,
+                StormTraffic.measure(ClientboundStormWavePacket.STREAM_CODEC),
                 ClientboundStormWavePacket::handle);
+        registrar.playToClient(StormWaveUpdate.TYPE, StormTraffic.measure(StormWaveUpdate.CODEC), StormWaveUpdate::handle);
         registrar.playToServer(
                 ServerboundStormHitPacket.TYPE,
-                ServerboundStormHitPacket.STREAM_CODEC,
+                StormTraffic.measure(ServerboundStormHitPacket.STREAM_CODEC),
                 ServerboundStormHitPacket::handle);
         registrar.playToServer(
                 ServerboundStormWaveContactPacket.TYPE,
-                ServerboundStormWaveContactPacket.STREAM_CODEC,
+                StormTraffic.measure(ServerboundStormWaveContactPacket.STREAM_CODEC),
                 ServerboundStormWaveContactPacket::handle);
         registrar.playToServer(
                 ServerboundStormPositionsPacket.TYPE,
-                ServerboundStormPositionsPacket.STREAM_CODEC,
+                StormTraffic.measure(ServerboundStormPositionsPacket.STREAM_CODEC),
                 ServerboundStormPositionsPacket::handle);
         registrar.playToServer(
             com.iridium126.createmanaindustry.dimension.net.ServerboundAllvrResyncPacket.TYPE,

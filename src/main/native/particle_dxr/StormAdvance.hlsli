@@ -264,7 +264,7 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     velocity=proposed;
     float speed=length(velocity);
     if(speed>cap)velocity=velocity*(cap/speed);
-    velocity=correctedVelocity(member,tick,position,velocity,cap,false);
+    velocity=correctedVelocity(member,tick,position,velocity,cap,!ordinary||shaftHandoff);
     if(shaftHandoff)velocity=shaftTurnVelocity(member,prior,velocity,cap);
     bool interactionTeleport=(member.terrainState&StormInteractionTeleport)!=0u;
     if(member.terrainState&StormInteractionMotion)velocity=member.velocity.xyz;

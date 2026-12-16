@@ -1,6 +1,7 @@
 package com.iridium126.createmanaindustry.client.allaystorm;
 
 
+import com.iridium126.createmanaindustry.content.allaystorm.network.StormPositionFrame;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormPositionsPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormWaveContactPacket;
 
@@ -17,7 +18,41 @@ public final class StormFeedback {
     /** Set when the compute phase dispatched a readback; consumed at fence poll. */
     private final it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap interactionMotionTicks = new it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap();
 
-    public void interactionMotion(int member, long tick) { interactionMotionTicks.put(member, tick); }
+    private final StormCorrectionHistory history = new StormCorrectionHistory();
+    private final it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap hitUntil = new it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap();
+
+    public void interactionMotion(int member, long tick) {
+        history.invalidate(member);
+        interactionMotionTicks.put(member, tick);
+    }
+
+    void advanceCorrections(long tick) { history.advance(tick, particles); }
+
+    private long rotateUntil = Long.MIN_VALUE;
+    private long lastSent = Long.MIN_VALUE;
+
+    public boolean rotating(long tick) {
+        return tick < rotateUntil;
+    }
+
+    public StormPositionFrame rotationFrame(long tick) {
+        var runtime = AllayStormRuntime.INSTANCE;
+        var state = runtime.feedbackState();
+        if (!rotating(tick) || !state.active() || !state.authority() || state.correctionHz() <= 0
+                || lastSnapshotGameTime != Long.MIN_VALUE && tick - lastSnapshotGameTime < 20.0 / state.correctionHz())
+            return null;
+        lastSnapshotGameTime = tick;
+        return new StormPositionFrame(runtime.positionGeneration(), state.center());
+    }
+
+    private StormPositionFrame positionFrame;
+    public StormPositionFrame positionFrame() { return positionFrame; }
+    public void resetPositionClock() {
+        rotateUntil = lastSent = Long.MIN_VALUE;
+        correctionClock.reset();
+        history.clear();
+        lastSnapshotGameTime = Long.MIN_VALUE;
+    }
 
     private boolean stormPosPending = false;
     private long stormPosGameTime = 0;
@@ -33,23 +68,24 @@ public final class StormFeedback {
     public void applyCorrections(com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormPositionsPacket packet) {
         var state=AllayStormRuntime.INSTANCE.feedbackState();
         var level = Minecraft.getInstance().level;
-        if (level == null || !correctionClock.accept(packet.identity(), AllayStormRuntime.INSTANCE.identity(), level.dimension().location(), packet.gameTime())) return;
+        if (level == null || packet.frame().generation() != AllayStormRuntime.INSTANCE.positionGeneration()
+                || !correctionClock.acceptSnapshot(packet.identity(), AllayStormRuntime.INSTANCE.identity(), level.dimension().location(), packet.gameTime())) return;
         float[] entries = packet.entries();
         long gameTime = packet.gameTime();
         if (!state.active() || entries == null || entries.length < 8)
             return;
-        float arrival = (gameTime & ((1L<<21)-1))*.05f;
-        var target = particles; // captured before the member loop
+        long now = level.getGameTime();
         int cap = StormIdentityBuffers.LIMIT;
         for (int o = 0; o + 7 < entries.length; o += 8) {
             int memberIdx = (int) entries[o];
             if (memberIdx < 0 || memberIdx >= cap || gameTime <= interactionMotionTicks.getOrDefault(memberIdx, Long.MIN_VALUE))
                 continue; // no correction slot exists for this identity
-            float mx = (float) state.center().x + entries[o + 2];
-            float my = (float) state.center().y + entries[o + 3];
-            float mz = (float) state.center().z + entries[o + 4];
-            target.correction(memberIdx, mx, my, mz, arrival,
-                    entries[o + 5], entries[o + 6], entries[o + 7], 1.0f);
+            float mx = packet.frame().x() + entries[o + 2];
+            float my = packet.frame().y() + entries[o + 3];
+            float mz = packet.frame().z() + entries[o + 4];
+            if (gameTime <= hitUntil.getOrDefault(memberIdx, Long.MIN_VALUE)) continue;
+            history.accept(memberIdx, new StormCorrectionHistory.Sample(gameTime, new Vec3(mx, my, mz),
+                    new Vec3(entries[o + 5], entries[o + 6], entries[o + 7])), now, state.authority(), particles);
         }
     }
 
@@ -64,6 +100,8 @@ public final class StormFeedback {
         if (!state.active() || memberIdx < 0 || memberIdx >= StormIdentityBuffers.LIMIT)
             return;
         float arrival = (gameTime & ((1L<<21)-1))*.05f;
+        history.invalidate(memberIdx);
+        hitUntil.put(memberIdx, gameTime + 5);
         particles.correction(memberIdx,
                 (float) position.x,
                 (float) position.y,
@@ -93,6 +131,7 @@ public final class StormFeedback {
         if (mc.level == null)
             return;
         long now = mc.level.getGameTime();
+        if (rotating(now)) return;
         if (this.lastSnapshotGameTime != Long.MIN_VALUE
                 && now - this.lastSnapshotGameTime < 20.0 / state.correctionHz())
             return;
@@ -100,6 +139,7 @@ public final class StormFeedback {
             return;
         this.lastSnapshotGameTime = now;
         if (!particles.capturePositions(slot, state.center(), state.players())) return;
+        this.positionFrame = new StormPositionFrame(AllayStormRuntime.INSTANCE.positionGeneration(), state.center());
         this.stormPosPending = true;
         this.stormPosGameTime = now;
         this.stormPosIdentity = AllayStormRuntime.INSTANCE.identity();
@@ -113,12 +153,19 @@ public final class StormFeedback {
     public long positionSnapshotTime() { return this.stormPosGameTime; }
     public com.iridium126.createmanaindustry.content.allaystorm.StormIdentity positionSnapshotIdentity() { return stormPosIdentity; }
 
-    public void acceptPositionSnapshot(com.iridium126.createmanaindustry.content.allaystorm.StormIdentity identity, long gameTime, float[] entries) {
+    public void acceptPositionSnapshot(com.iridium126.createmanaindustry.content.allaystorm.StormIdentity identity, long gameTime, StormPositionFrame frame, float[] entries) {
         var level = Minecraft.getInstance().level;
         if (identity == null || level == null || !identity.equals(AllayStormRuntime.INSTANCE.identity())
                 || !identity.dimension().equals(level.dimension().location()) || !AllayStormRuntime.INSTANCE.feedbackState().authority()) return;
-        if (entries != null && entries.length >= 8)
-            PacketDistributor.sendToServer(new ServerboundStormPositionsPacket(identity.dimension(), identity.epoch(), gameTime, entries));
+        if (frame == null || frame.generation() != AllayStormRuntime.INSTANCE.positionGeneration()
+                || entries == null || entries.length < 8 || gameTime <= lastSent) return;
+        if (!rotating(gameTime) && entries.length == ServerboundStormPositionsPacket.MAX_ENTRIES * 8) {
+            // Probe the standard backend again after a bounded interval, even if the shared readback fails.
+            rotateUntil = gameTime + 41;
+            lastSnapshotGameTime = gameTime;
+        }
+        lastSent = gameTime;
+        PacketDistributor.sendToServer(new ServerboundStormPositionsPacket(identity.dimension(), identity.epoch(), gameTime, frame, entries));
     }
 
     /** Drops a pending readback (fence WAIT_FAILED; a fresh one is scheduled anyway). */
@@ -309,7 +356,7 @@ public final class StormFeedback {
         return true;
     }
     public StormFeedback(StormFeedbackPort particles) {this.particles=java.util.Objects.requireNonNull(particles);}
-    public void reset() {interactionMotionTicks.clear();outerReported.clear();stormPosPending=false;stormPosIdentity=null;correctionClock.reset();lastSnapshotGameTime=Long.MIN_VALUE;reported.clear();gathered.clear();flowRevisions.clear();completions.clear();completionTick=Long.MIN_VALUE;}
+    public void reset() {hitUntil.clear();interactionMotionTicks.clear();outerReported.clear();stormPosPending=false;stormPosIdentity=null;resetPositionClock();reported.clear();gathered.clear();flowRevisions.clear();completions.clear();completionTick=Long.MIN_VALUE;}
     public void retireWaves() {
         retireWaveReports();
     }

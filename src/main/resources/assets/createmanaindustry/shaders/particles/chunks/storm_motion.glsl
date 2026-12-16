@@ -1,4 +1,5 @@
 // Included in update.comp; shares its declared simulation state.
+    bool cmiPlanSteering = false;
     // ---- storm swarm steering ------------------------------------------------
     // Typhoon: world-frame SERVO onto each member's circulating home
     // point on one of 6 trailing log-spiral arms (shared cmiTyphoonHome:
@@ -428,6 +429,7 @@
                 spMaxV=cap;
             }
         }
+        cmiPlanSteering=waveEngaged||columnEngaged||domeGather;
         cmiStormFrameCap=spMaxV;
         float spdV = length(vel);
         if (spdV > spMaxV)
@@ -435,17 +437,7 @@
     }
 
     // ---- network correction (storm members, server-synced positions) -------
-    // SOFT convergence only: an acceleration toward the extrapolated target
-    // plus a velocity blend. Positions always travel through the integrator
-    // (velocity × time, speed-capped by the storm clamp above), so a stale or
-    // multi-block correction reads as "flying back into formation", never a
-    // teleport. Regular snapshots ramp their strength with slot age -- early
-    // window lets local physics speak, late window converges before the next
-    // snapshot lands; hit corrections (server DAMAGE broadcasts) run a fixed
-    // short window at high strength so the corpse/poof plays at the exact
-    // spot the attacker struck.
-    // HEADER storm slot gate (see the damage-queue isStorm note): member 0's
-    // p0.w (1.0) is indistinguishable from a non-storm MODEL multiplier
+    // Velocity-only convergence. Keep hit impulses independent of visual history.
     if (!corpse && stormA.x > 0.5) {
         uint memberIdx = (uint(p0.w + 0.5) & MEMBER_IDX_MASK) - 1u;
         // Identity capacity is independent of the shared pool. Minimal bindings
@@ -455,16 +447,30 @@
             vec4 cA = correction.c[ci];
             vec4 cB = correction.c[ci + 1u];
             float cage = uTimeSec - cA.w;
+            if(cage < -52428.8)cage += 104857.6;
+            if(cage > 52428.8)cage -= 104857.6;
             if (cB.w > 0.5 && cage >= 0.0) {
                 bool hitC = cB.w > 2.5;
-                float window = hitC ? 0.25 : 1.5;
+                float window = hitC ? 0.25 : 0.8;
                 uint assignment=cmiStarAssignment(p0.w);
-                if (cage <= window && (hitC||(!cmiShaftReturning&&!cmiShaftHandoff&&cmiManaRing==0u&&!cmiColumnAssignment(assignment)))) {
-                    vec3 target = cA.xyz + cB.xyz * cage; // velocity extrapolation
-                    float ramp = hitC ? 1.0 : (0.25 + 0.75 * clamp(cage / window, 0.0, 1.0));
-                    float k = (hitC ? 24.0 : 8.0) * ramp;
-                    vel += (target - pos) * min(k * uDt, 0.5);
-                    vel += (cB.xyz - vel) * min(2.5 * uDt, 0.35);
+                if (cage <= window && (hitC||(!cmiPlanSteering&&!cmiShaftReturning&&!cmiShaftHandoff&&cmiManaRing==0u&&!cmiColumnAssignment(assignment)))) {
+                    vec3 error=cA.xyz+cB.xyz*min(cage,.4)-pos;
+                    float distanceError=length(error);
+                    float trust=hitC?1.:cB.w*clamp((.8-cage)/.6,0.,1.);
+                    float gain=hitC?24.:12.*clamp((distanceError-.05)/.7,0.,1.);
+                    if(!hitC)gain*=min(1.,2./max(distanceError,.001));
+                    vec3 delta=error*min(gain*uDt,.5);
+                    vec3 direction=delta+(cB.xyz-vel)*min(2.5*uDt,.35);
+                    if(!hitC&&cmiStormVoxel&&dot(direction,direction)>.000001){
+                        // Probe only the next correction direction. Do not change the sweep's coverage flags.
+                        bool missing=cmiStormMissing;
+                        cmiStormMissing=false;
+                        bool blocked=cmiStormSolid(pos+vec3(0,.3,0)+normalize(direction)*.35);
+                        trust*=blocked?.2:(cmiStormMissing?.5:1.);
+                        cmiStormMissing=missing;
+                    }
+                    vel+=trust*delta;
+                    vel+=(cB.xyz-vel)*(trust*min(2.5*uDt,.35));
                     // Network correction follows the servo; it must obey the same motion cap.
                     float cap=cmiStormFrameCap,speed=length(vel);
                     if(speed>cap)vel*=cap/speed;

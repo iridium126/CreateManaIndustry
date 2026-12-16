@@ -65,7 +65,7 @@ public record ClientboundStormWavePacket(int waveId,long epoch,int event,int wav
   if(p.dome()){b.writeVarInt(com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.VERSION);p.gatherFlows.write(b);}
   if(p.helixAttack()){b.writeVarInt(com.iridium126.createmanaindustry.content.allaystorm.HelixTemplate.VERSION);var h=p.helix;b.writeByte(h.armA());b.writeByte(h.armB());for(float f:new float[]{h.length(),h.radius(),h.maxSpeed(),h.speed(),h.charge(),h.thrust(),h.finish(),h.curvature(),h.targetArc(),h.axisX(),h.axisY(),h.axisZ()})b.writeFloat(f);b.writeByte(h.controls().length/3);for(float f:h.controls())b.writeFloat(f);for(float f:h.samples())b.writeFloat(f);}
   if(p.helixAttack()){b.writeByte(p.gatherFrames.length);for(var frame:p.gatherFrames)frame.write(b);}
-  if(p.dome()||p.helixAttack())b.writeLongArray(p.completedRanks);
+  if(p.dome()||p.helixAttack())StormRanks.write(b,p.completedRanks);
  }
  private static ClientboundStormWavePacket decode(RegistryFriendlyByteBuf b){
   int id=b.readVarInt();long epoch=b.readLong();int event=b.readUnsignedByte();if(id<=0||event>StormAttack.EVENT_ABORT)throw new DecoderException("Invalid attack event");if(event==StormAttack.EVENT_ABORT){int reason=b.readUnsignedByte();if(reason>9)throw new DecoderException("Invalid abort reason");return abort(id,epoch,reason);}
@@ -101,7 +101,7 @@ public record ClientboundStormWavePacket(int waveId,long epoch,int event,int wav
    helix=new AllayHelix.Flight(a,other,h[0],h[1],h[2],h[3],h[4],h[5],h[6],h[7],h[8],controls,samples,h[9],h[10],h[11]);
   }
   HelixGatherFrame[] frames=new HelixGatherFrame[0];if(kind==StormAttack.HELIX){int size=b.readUnsignedByte();if(size>9)throw new DecoderException("Helix reference history");frames=new HelixGatherFrame[size];for(int i=0;i<size;i++){frames[i]=HelixGatherFrame.read(b);if(i>0&&(frames[i].version()!=frames[i-1].version()+1||Math.abs(frames[i].seconds()-frames[i-1].seconds()-.25f)>.001))throw new DecoderException("Helix reference order");}}
-  long[] completed=b.readLongArray(new long[0],192);if(java.util.BitSet.valueOf(completed).length()>previous)throw new DecoderException("Invalid finished roster");
+  long[] completed=StormRanks.read(b);if(java.util.BitSet.valueOf(completed).length()>previous)throw new DecoderException("Invalid finished roster");
   return new ClientboundStormWavePacket(id,epoch,event,seed,target,tier,columns,per,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],members,path,land,kind,phase,ends,f[8],f[9],f[10],f[11],direction,f[12],fallback,helix,completed,gatherFlows,frames);
  }
  private static float finite(RegistryFriendlyByteBuf b){float f=b.readFloat();if(!Float.isFinite(f))throw new DecoderException("Nonfinite attack parameter");return f;}

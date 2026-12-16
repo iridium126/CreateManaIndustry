@@ -25,7 +25,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  * tier as client-reported member hit candidates).
  */
 public record ServerboundStormPositionsPacket(net.minecraft.resources.ResourceLocation dimension, long epoch,
-        long gameTime, float[] entries) implements CustomPacketPayload {
+        long gameTime, StormPositionFrame frame, float[] entries) implements CustomPacketPayload {
 
     public com.iridium126.createmanaindustry.content.allaystorm.StormIdentity identity() {
         return new com.iridium126.createmanaindustry.content.allaystorm.StormIdentity(dimension, epoch);
@@ -56,13 +56,14 @@ public record ServerboundStormPositionsPacket(net.minecraft.resources.ResourceLo
         buffer.writeResourceLocation(packet.dimension());
         buffer.writeLong(packet.epoch());
         buffer.writeVarLong(packet.gameTime());
+        packet.frame().write(buffer);
         StormPositionsCodec.write(buffer, packet.entries());
     }
 
     private static ServerboundStormPositionsPacket decode(RegistryFriendlyByteBuf buffer) {
         var dimension = buffer.readResourceLocation();
         long epoch = buffer.readLong(), time = buffer.readVarLong();
-        return new ServerboundStormPositionsPacket(dimension, epoch, time, StormPositionsCodec.read(buffer));
+        return new ServerboundStormPositionsPacket(dimension, epoch, time, StormPositionFrame.read(buffer), StormPositionsCodec.read(buffer));
     }
 
     @Override

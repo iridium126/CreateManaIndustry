@@ -17,6 +17,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
+import com.iridium126.createmanaindustry.content.allaystorm.StormIdentity;
+import com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
@@ -71,6 +74,7 @@ public final class StormDisplayTransferGpuValidation {
                 var device = dxr ? StormGpuDevices.discoverDxr().stream()
                         .filter(gpu -> adapter.isEmpty() || gpu.selection().label().equalsIgnoreCase(adapter))
                         .findFirst().orElseThrow().selection().uuid() : StormGpuDevices.discoverCuda().getFirst().uuid();
+                validatePositionRotation(new StormControlNative(dxr), device);
                 validateInteractionMotion(new StormControlNative(dxr), device);
                 validateNativeRitual(new StormControlNative(dxr), device);
                 return;
@@ -274,6 +278,54 @@ public final class StormDisplayTransferGpuValidation {
             GL45.glGetNamedBufferSubData(buffers[4], 0, result);
             check(result.getInt(0) == 1 && result.getInt(4) == 0 && result.getInt(header) == 612,
                     "GPU identity demand missed a living member or selected a corpse");
+            GL20.glUniform1i(GL20.glGetUniformLocation(program, "uMembers"), 0);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program, "uRegions"), 1);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program, "uPerRegion"), 256);
+            GL20.glUniform3f(GL20.glGetUniformLocation(program, "uMin[0]"), 1, -4, -4);
+            GL20.glUniform3f(GL20.glGetUniformLocation(program, "uMax[0]"), 9, 4, 4);
+            var covered = new java.util.BitSet();
+            int pass = GL20.glGetUniformLocation(program, "uPriorityPass");
+            for (int bucket = 1; bucket <= 8; bucket++) {
+                GL45.glClearNamedBufferData(buffers[4], GL30.GL_R32UI, GL30.GL_RED_INTEGER,
+                        GL11.GL_UNSIGNED_INT, (java.nio.IntBuffer) null);
+                for (int direction : new int[]{1, -1}) {
+                    GL20.glUniform1i(pass, direction * bucket);
+                    GL43.glDispatchCompute((members + 63) / 64, 1, 1);
+                    GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+                }
+                GL45.glGetNamedBufferSubData(buffers[4], 0, result);
+                check(result.getInt(0) == 610, "Visual passes must partition candidates");
+                seen.clear();
+                for (int i = 0; i < 256; i++) {
+                    int member = result.getInt(header + i * 32);
+                    check(member >= 0 && member < 610 && seen.add(member), "Invalid visual rotation row");
+                    covered.set(member);
+                }
+                for (int member = 0; member < 610; member++)
+                    if (((member * 0x9e3779b1) >>> 29) == bucket - 1)
+                        check(seen.contains(member), "Priority bucket starved");
+            }
+            check(covered.cardinality() == 610, "Incomplete rotation coverage");
+            // Simulate two players. Empty regions must lend their share of the wire budget.
+            GL45.glClearNamedBufferData(buffers[4], GL30.GL_R32UI, GL30.GL_RED_INTEGER,
+                    GL11.GL_UNSIGNED_INT, (java.nio.IntBuffer) null);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program, "uRegions"), 2);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program, "uPerRegion"), 128);
+            GL20.glUniform3f(GL20.glGetUniformLocation(program, "uMin[1]"), 51, -4, -4);
+            GL20.glUniform3f(GL20.glGetUniformLocation(program, "uMax[1]"), 59, 4, 4);
+            for (int direction : new int[]{1, -1}) {
+                GL20.glUniform1i(pass, direction);
+                GL43.glDispatchCompute((members + 63) / 64, 1, 1);
+                GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+            }
+            GL45.glGetNamedBufferSubData(buffers[4], 0, result);
+            check(result.getInt(4) == 0 && result.getInt(60) == 482, "Incorrect visual overflow count");
+            seen.clear();
+            for (int i = 0; i < 128; i++) {
+                check(seen.add(result.getInt(header + i * 32)), "Duplicate reserved row");
+                check(seen.add(result.getInt(header + (256 + i) * 32)), "Duplicate borrowed row");
+            }
+            System.out.println("OpenGL rotation passed: 610 candidates across eight capped snapshots");
             System.out.println("OpenGL interaction sampling passed: position, velocity, priority, deduplication and regional bounds");
         } finally {
             GL20.glUseProgram(0);
@@ -444,6 +496,21 @@ public final class StormDisplayTransferGpuValidation {
             GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
             GL45.glGetNamedBufferSubData(buffers[1], 0, result);
             check(result.getFloat(12) == 1 && Math.abs(result.getFloat(0) - 41) > .05, "OpenGL replayed a committed command");
+            // Repeat the same committed input. A fresh sideways correction should fade, then expire.
+            float baseline = result.getFloat(24), previous = Float.POSITIVE_INFINITY;
+            for (float age : new float[]{0f, .5f, .9f}) {
+                GL45.glNamedBufferSubData(buffers[8], 0, BufferUtils.createByteBuffer(32)
+                        .putFloat(0, 41).putFloat(4, 65).putFloat(8, 3).putFloat(12, -age).putFloat(28, 1));
+                GL45.glNamedBufferSubData(buffers[2], 0, data[2]);
+                GL43.glDispatchCompute(1, 1, 1);
+                GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+                GL45.glGetNamedBufferSubData(buffers[1], 0, result);
+                float change = Math.abs(result.getFloat(24) - baseline);
+                check(change < previous && (age < .8f ? change > .001f : change < .0001f),
+                        "OpenGL correction decay at " + age + " change=" + change + " previous=" + previous);
+                previous = change;
+            }
+            GL45.glNamedBufferSubData(buffers[8], 0, BufferUtils.createByteBuffer(32));
             GL45.glNamedBufferSubData(buffers[8], partitionOffset, BufferUtils.createByteBuffer(32)
                     .putFloat(0, 41).putFloat(4, 64).putFloat(8, 0).putFloat(16, 42).putFloat(20, 68).putFloat(24, 2));
             GL45.glNamedBufferSubData(buffers[8], traitOffset, BufferUtils.createByteBuffer(32)
@@ -609,6 +676,89 @@ public final class StormDisplayTransferGpuValidation {
                     check(System.nanoTime() < retirement, "Interaction worker retirement");
                     Thread.sleep(1);
                 }
+            }
+        }
+    }
+
+    private static void validatePositionRotation(StormControlNative api, String device) throws Exception {
+        int population = 610;
+        try (var staged = new StormStagedDisplay(population)) {
+            long worker = api.dxr() ? StormDxrNative.create(population, device, staged.mappings, 2, 0, 0)
+                    : SpatialNative.createStagedStormControl(population, device, staged.mappings, 2);
+            long deadline = System.nanoTime() + 60_000_000_000L;
+            try {
+                var journal = new StormControlJournal();
+                var batch = BufferUtils.createByteBuffer(STORM_DOME_BATCH_BYTES);
+                var coverage = new java.util.BitSet();
+                var id = new StormIdentity(net.minecraft.resources.ResourceLocation.parse("minecraft:overworld"), 1);
+                var query = new StormNativeQuery(new StormInteractionPackets.Request(id, 55, 16,
+                        List.of(new AABB(-2,63,-2,2,67,2), new AABB(18,63,-2,22,67,2)), List.of(609)), 11);
+                for (int round = 0; round < 9; round++) {
+                    var state = new StormControlJournal.Parameters(1,true,population,19,0,64,0,4,
+                            0,0,0,1,1+round*.05f,6,false,0,0,0,query);
+                    var commands = new ArrayList<StormControlJournal.Command>();
+                    if (round == 0) {
+                        commands.add(StormControlJournal.Command.lifecycle(true));
+                        commands.add(StormControlJournal.Command.spawn(0,population,true));
+                    }
+                    for (int i = 0; i < population; i++)
+                        commands.add(new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION,i,1,1,0,
+                                new StormControlJournal.Float4(i < 600 ? 0 : 20,65,0,0), StormControlJournal.Float4.ZERO));
+                    var players = round < 8 ? List.of(new StormControlJournal.Float4(0,65,0,64),
+                            new StormControlJournal.Float4(20,65,0,64)) : List.of(new StormControlJournal.Float4(100,65,0,64));
+                    journal.appendWorldSample(20+round,state,commands,round==0?movingTerrainPages():null,
+                            StormControlJournal.Target.ABSENT,0,players,true,null,List.of(),false);
+                    batch.putInt(0,17).putInt(STORM_OUTER_BATCH_OFFSET,99).putInt(STORM_GEODE_BATCH_OFFSET,123);
+                    submitMovingTick(api,worker,journal,batch,deadline,false);
+                    var reply = query.decode(batch, 20+round);
+                    check(reply.records().size()==26 && reply.completeRegions()==2 && reply.sequence()==55
+                            && reply.motionRevision()==11 && reply.tick()==20+round,"Invalid native interaction batch "+reply);
+                    check(reply.records().stream().filter(row -> row.member()==609).count()==1,
+                            "Native exact member missing or duplicated");
+                    check(batch.getInt(0)==0 && batch.getInt(STORM_OUTER_BATCH_OFFSET)==0,
+                            "Stale regional feedback in position-only tick");
+                    check(batch.getInt(STORM_GEODE_BATCH_OFFSET)==123, "Unused geode span copied");
+                    int count = batch.getInt(STORM_POSITION_BATCH_OFFSET);
+                    check(count==(round<8?256:0),"Position batch size "+count);
+                    var frame = new java.util.BitSet();
+                    for (int i = 0; i < count; i++) {
+                        int row = STORM_POSITION_BATCH_OFFSET+16+i*STORM_POSITION_ROW_BYTES;
+                        int member = (int)batch.getFloat(row);
+                        check(member>=0 && member<population && !frame.get(member),"Invalid native sample");
+                        check(Math.abs(batch.getFloat(row+8)-(member<600?0:20))<1,"Wrong sampled position");
+                        frame.set(member);
+                    }
+                    if (round<8) {
+                        check(frame.get(600,610).cardinality()==10,"Small player region starved");
+                        for(int i=0;i<population;i++) if(((i*0x9e3779b1)>>>29)==round)
+                            check(frame.get(i),"Missing native priority sample "+i);
+                    }
+                    coverage.or(frame);
+                }
+                check(coverage.cardinality()==population,"Incomplete native rotation");
+                // A stationary cluster is eligible for suppression until the eight-tick refresh.
+                for (int step=0;step<5;step++) {
+                    int time = new int[]{30,31,38,39,40}[step];
+                    var state = new StormControlJournal.Parameters(1,true,population,19,0,64,0,4,
+                            0,0,0,1,time*.05f,6,false,0,0,step==3?3:2,query);
+                    var commands = new ArrayList<StormControlJournal.Command>();
+                    for (int i=600;i<610;i++)
+                        commands.add(new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION,i,1,1,0,
+                                new StormControlJournal.Float4(20,65,0,0),StormControlJournal.Float4.ZERO));
+                    boolean visual = step!=4;
+                    journal.appendWorldSample(time,state,commands,null,StormControlJournal.Target.ABSENT,0,
+                            visual ? List.of(new StormControlJournal.Float4(20,65,0,64)) : List.of(),
+                            visual,null,List.of(),false);
+                    submitMovingTick(api,worker,journal,batch,deadline,false);
+                    int count = batch.getInt(STORM_POSITION_BATCH_OFFSET);
+                    if (visual) check(step==1 ? count<10 : count==10, "Native prediction step "+step+" returned "+count);
+                    check(query.decode(batch,time).records().stream().anyMatch(row->row.member()==609),
+                            "Prediction suppressed exact feedback");
+                }
+                System.out.println("Native interaction, prediction, refresh and authority handoff passed");
+                System.out.println((api.dxr()?"DXR":"OptiX")+" native rotation passed: 610/610, sparse region, isolated readback");
+            } finally {
+                while(!api.closeStormControl(worker)){ check(System.nanoTime()<deadline,"Rotation worker retirement"); Thread.sleep(1); }
             }
         }
     }
@@ -797,9 +947,18 @@ public final class StormDisplayTransferGpuValidation {
                 var lines=new ArrayList<String>();
                 lines.add("tick,member,x,y,z,vx,vy,vz");
                 for(int i=0;i<48;i++){
-                    var params=new StormControlJournal.Parameters(1,true,n,19,0,64,0,2,i*.05f,0,0,1,1+i*.05f,6,false);
-                    journal.appendWorldSample(20+i,params,i==0?List.of(StormControlJournal.Command.lifecycle(true),
-                            StormControlJournal.Command.spawn(0,n,false)):List.of(),i==0?movingTerrainPages():null,
+                    var params=new StormControlJournal.Parameters(1,true,n,19,0,64,0,2,i*.05f,0,0,1,1+i*.05f,6,false,0,0,i+1,null);
+                    // Force a complete diagnostic frame even when prediction suppresses ordinary uploads.
+                    var commands=new ArrayList<StormControlJournal.Command>();
+                    if(i==0){
+                        commands.add(StormControlJournal.Command.lifecycle(true));
+                        commands.add(StormControlJournal.Command.spawn(0,n,false));
+                    }
+                    if(i==8||i==28)for(int member=0;member<16;member++)
+                        commands.add(StormControlJournal.Command.correction(member,
+                                new StormControlJournal.Float4(1,65,0,1+i*.05f),
+                                new StormControlJournal.Float4(0,0,0,.85f)));
+                    journal.appendWorldSample(20+i,params,commands,i==0?movingTerrainPages():null,
                             StormControlJournal.Target.ABSENT,0,List.of(new StormControlJournal.Float4(0,65,0,64)),true,null,List.of(),false);
                     submitMovingTick(api,worker,journal,batch,deadline,false);
                     int count=batch.getInt(STORM_POSITION_BATCH_OFFSET);
