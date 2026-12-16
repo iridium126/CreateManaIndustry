@@ -6,6 +6,7 @@ import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
+import java.util.function.IntBinaryOperator;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
@@ -19,7 +20,6 @@ final class StormTerrainHeight {
     private static final java.util.concurrent.Executor WORKER = Executors.newSingleThreadExecutor(
             Thread.ofPlatform().daemon().name("cmi-storm-height").factory());
     private final ServerLevel level;
-    private final Long2IntOpenHashMap live = new Long2IntOpenHashMap();
     private final Long2IntLinkedOpenHashMap base = new Long2IntLinkedOpenHashMap();
     private final LongLinkedOpenHashSet requested = new LongLinkedOpenHashSet();
     private final LongOpenHashSet computing = new LongOpenHashSet();
@@ -28,14 +28,12 @@ final class StormTerrainHeight {
 
     StormTerrainHeight(ServerLevel level) {
         this.level = level;
-        live.defaultReturnValue(UNKNOWN);
         base.defaultReturnValue(UNKNOWN);
     }
 
     void begin(long now) {
         if (tick == now) return;
         tick = now;
-        live.clear();
         if (work == null || !work.isDone()) return;
         if (!work.isCompletedExceptionally()) {
             work.join().long2IntEntrySet().fastForEach(e -> base.putAndMoveToLast(e.getLongKey(), e.getIntValue()));
@@ -45,23 +43,26 @@ final class StormTerrainHeight {
         computing.clear();
     }
 
+    /** A single tall column (even a 3x3 pillar) cannot raise the median of these three samples. */
+    static int representative(int x, int z, IntBinaryOperator column) {
+        int a = column.applyAsInt(x, z);
+        int b = column.applyAsInt(x + TILE - 1, z);
+        int c = column.applyAsInt(x + TILE / 2, z + TILE - 1);
+        return Math.clamp(c, Math.min(a, b), Math.max(a, b));
+    }
+
+    // The caller deduplicates tiles for one tick, including cold misses.
     int height(int x, int z) {
         x = Math.floorDiv(x, TILE) * TILE;
         z = Math.floorDiv(z, TILE) * TILE;
         long key = ChunkPos.asLong(x, z);
-        int cached = live.get(key);
-        if (cached != UNKNOWN) return cached;
         var chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
         if (chunk == null) {
             int estimate = base.getAndMoveToLast(key);
             if (estimate == UNKNOWN && requested.size() < MAX_REQUESTS && !computing.contains(key)) requested.add(key);
             return estimate;
         }
-        int height = level.getMinBuildHeight();
-        for (int dx = 0; dx < TILE; dx++) for (int dz = 0; dz < TILE; dz++)
-            height = Math.max(height, chunk.getHeight(LIVE, (x + dx) & 15, (z + dz) & 15) + 1);
-        live.put(key, height);
-        return height;
+        return representative(x, z, (sx, sz) -> chunk.getHeight(LIVE, sx & 15, sz & 15) + 1);
     }
 
     void submit() {
@@ -77,15 +78,9 @@ final class StormTerrainHeight {
         }
         work = CompletableFuture.supplyAsync(() -> {
             var answers = new Long2IntOpenHashMap(tiles.length);
-            for (long key : tiles) {
-                int x = ChunkPos.getX(key), z = ChunkPos.getZ(key);
-                int height = limits.getMinBuildHeight();
-                for (int dx = 0; dx < TILE; dx += TILE - 1) for (int dz = 0; dz < TILE; dz += TILE - 1)
-                    height = Math.max(height, generator.getBaseHeight(x + dx, z + dz,
-                            Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, limits, random));
-                answers.put(key, Math.max(height, generator.getBaseHeight(x + 2, z + 2,
-                        Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, limits, random)));
-            }
+            IntBinaryOperator column = (x, z) -> generator.getBaseHeight(x, z, LIVE, limits, random);
+            for (long key : tiles)
+                answers.put(key, representative(ChunkPos.getX(key), ChunkPos.getZ(key), column));
             return answers;
         }, WORKER);
     }
@@ -95,7 +90,6 @@ final class StormTerrainHeight {
         work = null;
         computing.clear();
         requested.clear();
-        live.clear();
         base.clear();
     }
 }
