@@ -152,4 +152,18 @@ class PackageDeltaJournalTest {
             assertEquals(0,journal.sendReady((s,b)->fail("partial prepared group sent"),1,4));
         }
     }
+    @Test void maximumQuantizedVelocityAtPositiveBoundEncodesWithoutOverflow() {
+        var tasks=new ArrayDeque<Runnable>();
+        try(var journal=new PackageDeltaJournal(1,new PackageDeltaJournal.Encoder(tasks::add,4))) {
+            journal.append(metadata(1),1);
+            var input=records(0,1,false);
+            input.putInt(48,32768).putInt(52,32768).putInt(56,32768).putInt(60,Short.MAX_VALUE);
+            assertTrue(journal.offer(1,input,0));workers(tasks,journal);
+            assertEquals(1,journal.sendReady((s,b)->{
+                var value=PackageDeltaCodec.decode(b).getFirst().value();
+                assertEquals(32768,value.vx());assertEquals(32768,value.vy());assertEquals(32768,value.vz());
+                assertEquals(Short.MAX_VALUE,value.yaw());return true;
+            },2,4));
+        }
+    }
 }

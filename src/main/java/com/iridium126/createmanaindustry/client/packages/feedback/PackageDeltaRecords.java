@@ -5,12 +5,14 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 import com.iridium126.createmanaindustry.content.logistics.gpupackage.PackageDeltaCodec;
+import com.iridium126.createmanaindustry.content.logistics.gpupackage.PackageAuthorityRegion;
 import com.iridium126.createmanaindustry.content.logistics.gpupackage.PackageBatchDeltaCodec;
 
 /** Allocation-free wire encoding of a bounded immutable GPU fragment, on a worker thread. */
 final class PackageDeltaRecords {
     static final int BYTES=64,BATCH=512,MAX_WIRE_BYTES=24576;
     static final int MAX_BATCH_WIRE_BYTES=PackageBatchDeltaCodec.MAX_RECORD_BYTES*BATCH+2;
+    static final int MAX_QUANTIZED_VELOCITY=(int)Math.round(PackageAuthorityRegion.MAX_PACKAGE_SPEED*PackageDeltaCodec.VELOCITY_SCALE);
     private static final ThreadLocal<PackageBatchDeltaCodec.Writer> WRITERS=ThreadLocal.withInitial(PackageBatchDeltaCodec.Writer::new);
     private PackageDeltaRecords() {}
     static int encode(ByteBuffer raw,int count,ByteBuffer wire,long[] order,long[] identities,int[] localIds,int identityCount) {
@@ -48,8 +50,10 @@ final class PackageDeltaRecords {
                     || (release==0?!PackageDeltaCodec.validMask(mask) || mask==PackageDeltaCodec.RELEASE:release!=1 || mask!=0))
                 throw new IllegalArgumentException("GPU delta identity/mask/status");
             if(release==0) {
-                for(int v=48;v<=60;v+=4)if(input.getInt(p+v)<Short.MIN_VALUE || input.getInt(p+v)>Short.MAX_VALUE)
-                    throw new IllegalArgumentException("GPU delta short overflow");
+                for(int v=48;v<=56;v+=4)if(input.getInt(p+v)<-MAX_QUANTIZED_VELOCITY || input.getInt(p+v)>MAX_QUANTIZED_VELOCITY)
+                    throw new IllegalArgumentException("GPU delta velocity overflow");
+                int yaw=input.getInt(p+60);
+                if(yaw<Short.MIN_VALUE || yaw>Short.MAX_VALUE)throw new IllegalArgumentException("GPU delta yaw overflow");
                 if((input.getInt(p+44)&~3)!=0)throw new IllegalArgumentException("GPU delta flags");
             }
             order[i]=((long)id<<32)|(i&0xffffffffL);

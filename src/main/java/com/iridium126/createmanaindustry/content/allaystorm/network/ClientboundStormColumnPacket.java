@@ -37,9 +37,8 @@ public record ClientboundStormColumnPacket(ResourceLocation dimension,long epoch
         if(id<=0||id>=1<<24)throw new DecoderException("Invalid column id");
         if(abort)return new ClientboundStormColumnPacket(dim,epoch,id,true,0,0,0,0,0,0,0,0,0,0,0,0,2,new int[0]);
         boolean resume=b.readBoolean();int seed=b.readVarInt();float[] f=new float[12];for(int i=0;i<f.length;i++){f[i]=b.readFloat();if(!Float.isFinite(f[i]))throw new DecoderException("Nonfinite column");}
-        if(f[1]<=f[0]||f[2]<=f[1]||f[3]<f[2]+StarfallColumnRules.BLOOM||f[4]<=f[3]||f[4]-f[0]>600||f[8]<=f[6]+3||f[11]<2||f[11]>64)
+        if(StormAttackMembers.elapsed(f[1],f[0])<=0||StormAttackMembers.elapsed(f[2],f[1])<=0||StormAttackMembers.elapsed(f[3],f[2])<StarfallColumnRules.BLOOM||StormAttackMembers.elapsed(f[4],f[3])<=0||StormAttackMembers.elapsed(f[4],f[0])<=0||StormAttackMembers.elapsed(f[4],f[0])>600||f[11]<2||f[11]>AllayStormData.RADIUS_MAX)
             throw new DecoderException("Invalid column geometry or schedule");
-        if(Math.hypot(f[5]-f[9],f[7]-f[10])>f[11]+.01)throw new DecoderException("Column outside storm");
         int[] roster=new int[64];BitSet seen=new BitSet();for(int i=0;i<64;i++){int m=b.readVarInt();if(m<0||m>=StormAttackMembers.MAX_MEMBERS||seen.get(m))throw new DecoderException("Invalid column roster");seen.set(m);roster[i]=m;}
         return new ClientboundStormColumnPacket(dim,epoch,id,false,seed,f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9],f[10],f[11],roster,resume);
     }

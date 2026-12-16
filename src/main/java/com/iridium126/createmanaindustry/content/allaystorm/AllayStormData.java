@@ -163,7 +163,7 @@ public final class AllayStormData {
         d.stormSeed = seed & SEED_MASK;
         d.createdAtGameTime = createdAtGameTime;
         if(d.count>=com.iridium126.createmanaindustry.content.allaystorm.rift.RiftRules.OPEN_COUNT)d.riftOpenedAt=createdAtGameTime;
-        d.growthPerSecond = Math.max(0.0, ServerConfig.stormGrowthPerSecond);
+        d.growthPerSecond = Math.clamp(ServerConfig.stormGrowthPerSecond, 0.0, ServerConfig.MAX_STORM_GROWTH_PER_SECOND);
         d.finalCount = (int) Math.min(MAX_COUNT, Math.max(d.count, ServerConfig.stormMaxCount));
         d.creationRadius = vortexRadius(d.count);
         // a zero rate means the storm never grows: the growth window is
@@ -245,6 +245,7 @@ public final class AllayStormData {
             boolean validLaw = tag.contains("CreationRadius") && tag.contains("GrowthRate")
                     && tag.contains("FinalCount") && tag.contains("CreatedAt")
                     && Float.isFinite((float)d.growthPerSecond) && d.growthPerSecond >= 0
+                    && d.growthPerSecond <= ServerConfig.MAX_STORM_GROWTH_PER_SECOND
                     && d.createdAtGameTime >= 0 && d.createdAtGameTime <= loadTime
                     && tag.getInt("FinalCount") >= d.count && tag.getInt("FinalCount") <= MAX_COUNT
                     && Float.isFinite(savedRadius) && savedRadius >= 2 && savedRadius <= vortexRadius(d.count);

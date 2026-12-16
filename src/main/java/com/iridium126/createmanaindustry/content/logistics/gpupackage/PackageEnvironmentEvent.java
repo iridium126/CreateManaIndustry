@@ -33,9 +33,13 @@ public record PackageEnvironmentEvent(PackageLease.Identity identity,long lease,
     }
     public record Sample(long step,int contact,int x,int y,int z,float px,float py,float pz,int fireTicks,float health,int ticks) {
         public int effects(){return contact==NATIVE_BATCH?fireTicks:0;}
-        public float vx(){return contact==NATIVE_BATCH?Float.intBitsToFloat(x):0;}
-        public float vy(){return contact==NATIVE_BATCH?Float.intBitsToFloat(y):0;}
-        public float vz(){return contact==NATIVE_BATCH?Float.intBitsToFloat(z):0;}
+        public float vx(){return contact==NATIVE_BATCH?speed(x):0;}
+        public float vy(){return contact==NATIVE_BATCH?speed(y):0;}
+        public float vz(){return contact==NATIVE_BATCH?speed(z):0;}
+        private static float speed(int bits){
+            float limit=(float)PackageAuthorityRegion.MAX_PACKAGE_SPEED;
+            return Math.clamp(Float.intBitsToFloat(bits),-limit,limit);
+        }
         public float fallDistance(){return contact==NATIVE_BATCH?health:0;}
         /** Native batches carry the entity's logical age in the former run-length word. */
         public int duration(){return contact==NATIVE_BATCH?1:ticks;}
@@ -62,8 +66,7 @@ public record PackageEnvironmentEvent(PackageLease.Identity identity,long lease,
             int ticks=Math.max(1,b.getInt(p+44));
             boolean batch=contact==NATIVE_BATCH;
             boolean invalidBatch=batch&&(!Float.isFinite(health)||health<0||health>1e9
-                    ||!Float.isFinite(Float.intBitsToFloat(b.getInt(p)))||!Float.isFinite(Float.intBitsToFloat(b.getInt(p+4)))||!Float.isFinite(Float.intBitsToFloat(b.getInt(p+8)))
-                    ||Math.max(Math.abs(Float.intBitsToFloat(b.getInt(p))),Math.max(Math.abs(Float.intBitsToFloat(b.getInt(p+4))),Math.abs(Float.intBitsToFloat(b.getInt(p+8)))))>2048);
+                    ||!Float.isFinite(Float.intBitsToFloat(b.getInt(p)))||!Float.isFinite(Float.intBitsToFloat(b.getInt(p+4)))||!Float.isFinite(Float.intBitsToFloat(b.getInt(p+8))));
             int duration=batch?1:ticks;
             if(!batch&&ticks>10000||b.getInt(p+44)<0||step-duration<previous||step<duration||(contact!=0&&contact!=1&&contact!=2&&contact!=4&&contact!=8&&contact!=16&&!batch)
                     ||invalidBatch||!batch&&(fire< -20||fire>72000||!Float.isFinite(health)||health<0||health>1024)||!Float.isFinite(x)||!Float.isFinite(y)||!Float.isFinite(z))

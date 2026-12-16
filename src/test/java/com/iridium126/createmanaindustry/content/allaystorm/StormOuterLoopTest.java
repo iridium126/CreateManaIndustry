@@ -31,6 +31,11 @@ class StormOuterLoopTest {
         q.dead(5,reserved);assertFalse(reserved.get(5));
         assertNotNull(q.dead(4,reserved));assertFalse(reserved.get(4));q.clear();assertTrue(q.flights().isEmpty());
     }
+    @Test void outerRateUsesConfiguredGrowthCeiling(){
+        var q=new StormOuterLoop();var reserved=new BitSet();q.configure(30000,30000,20000,5000);
+        int accepted=0;for(int i=0;i<20000;i++)if(q.offer(i,reserved))accepted++;
+        assertEquals((int)Math.ceil(com.iridium126.createmanaindustry.infrastructure.config.ServerConfig.MAX_STORM_GROWTH_PER_SECOND*5),accepted);
+    }
     @Test void packetRoundTripAndBounds(){
         var codec=com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket.STREAM_CODEC;
         var b=new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(),net.minecraft.core.RegistryAccess.EMPTY,net.neoforged.neoforge.network.connection.ConnectionType.OTHER);

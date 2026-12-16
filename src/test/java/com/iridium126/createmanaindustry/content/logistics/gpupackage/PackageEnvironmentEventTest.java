@@ -16,6 +16,13 @@ class PackageEnvironmentEventTest {
         assertEquals(65,region.originX()+sample.px());assertEquals(130,region.originY()+sample.py());assertEquals(259,region.originZ()+sample.pz());
         raw.putInt(at,Float.floatToRawIntBits(Float.NaN));assertThrows(IllegalArgumentException.class,()->PackageEnvironmentEvent.decode(raw.array()));
     }
+    @Test void nativeVelocityOverflowIsClampedInsteadOfRejected(){
+        var raw=event();raw.putInt(64+12,32);raw.putInt(64,Float.floatToRawIntBits(2048.02f));
+        raw.putInt(64+4,Float.floatToRawIntBits(-2048.02f)).putInt(64+8,Float.floatToRawIntBits(3))
+                .putInt(64+24,0).putFloat(64+28,5).putInt(64+44,1);
+        var sample=PackageEnvironmentEvent.decode(raw.array()).samples().getFirst();
+        assertEquals(2048f,sample.vx());assertEquals(-2048f,sample.vy());assertEquals(3f,sample.vz());
+    }
     @Test void coalescedRunsPreserveDurationAndRejectOverlapOrOversizedRuns(){
         var b=event();b.putInt(24,3).putLong(64+16,140).putInt(64+44,40);
         var sample=PackageEnvironmentEvent.decode(b.array()).samples().getFirst();assertEquals(40,sample.ticks());assertEquals(140,sample.step());

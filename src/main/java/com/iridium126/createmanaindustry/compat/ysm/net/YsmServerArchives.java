@@ -91,13 +91,14 @@ public final class YsmServerArchives implements AutoCloseable {
                         job.target, job.revision, job.archive.digest(), job.model, bytes.length));
                 job = job.markBegun(); budget--;
             }
-            if (budget > 0 && job.next * ClientboundYsmArchivePacket.CHUNK_BYTES < bytes.length) {
-                int from = job.next * ClientboundYsmArchivePacket.CHUNK_BYTES;
-                byte[] chunk = Arrays.copyOfRange(bytes, from, Math.min(bytes.length, from + ClientboundYsmArchivePacket.CHUNK_BYTES));
+            long from=(long)job.next * ClientboundYsmArchivePacket.CHUNK_BYTES;
+            if (budget > 0 && from < bytes.length) {
+                int start=(int)from;
+                byte[] chunk = Arrays.copyOfRange(bytes, start, start + (int)Math.min(ClientboundYsmArchivePacket.CHUNK_BYTES, bytes.length - from));
                 PacketDistributor.sendToPlayer(viewer, ClientboundYsmArchivePacket.chunk(job.transfer, job.target, job.revision, job.next, chunk));
                 job = job.advance(); budget--;
             }
-            if (job.next * ClientboundYsmArchivePacket.CHUNK_BYTES < bytes.length) jobs.addLast(job);
+            if ((long)job.next * ClientboundYsmArchivePacket.CHUNK_BYTES < bytes.length) jobs.addLast(job);
             else transmitting.remove(job.recipient, job.transfer);
         }
     }

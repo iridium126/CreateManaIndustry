@@ -1,5 +1,6 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
+import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
 import java.util.*;
 import java.util.function.IntPredicate;
 
@@ -12,7 +13,7 @@ public final class StormOuterLoop {
     private double rate,credit;
     private int limit,serial;
     public void configure(int generated,int maximum,int alive,double growth) {
-        rate=generated>=maximum?Math.clamp(growth,0,2048):0;
+        rate=generated>=maximum?Math.clamp(growth,0,ServerConfig.MAX_STORM_GROWTH_PER_SECOND):0;
         limit=(int)Math.min(Math.max(0,alive),Math.ceil(rate*5));
     }
     public boolean offer(int member,BitSet reserved) {

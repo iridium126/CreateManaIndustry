@@ -1,5 +1,6 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
+import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import org.junit.jupiter.api.Test;
@@ -67,7 +68,7 @@ class AllayStormPersistenceTest {
         }
     }
     @Test void invalidOrMissingLawRebasesWithoutLosingLives() {
-        for (int mode=0;mode<5;mode++) {
+        for (int mode=0;mode<6;mode++) {
             CompoundTag tag=serializer.write(storm(16384,20),null);
             switch(mode) {
                 case 0 -> tag.remove("CreationRadius");
@@ -75,6 +76,7 @@ class AllayStormPersistenceTest {
                 case 2 -> tag.putDouble("GrowthRate",Double.POSITIVE_INFINITY);
                 case 3 -> tag.putLong("CreatedAt",Long.MAX_VALUE);
                 case 4 -> tag.putDouble("GrowthRate",1e300);
+                case 5 -> tag.putDouble("GrowthRate",ServerConfig.MAX_STORM_GROWTH_PER_SECOND+1);
             }
             var restored=serializer.readAt(tag,20000);
             assertEquals(0,restored.growthPerSecond); assertEquals(16384,restored.finalCount);

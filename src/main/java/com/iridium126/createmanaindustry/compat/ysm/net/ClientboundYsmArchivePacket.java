@@ -16,6 +16,7 @@ public record ClientboundYsmArchivePacket(byte kind, UUID transfer, UUID target,
         String digest, String modelId, int size, int index, byte[] bytes) implements CustomPacketPayload {
     public static final int APPLY = 0, EXPORT = 1, CLEAR = 2, CHUNK = 3;
     public static final int CHUNK_BYTES = 16 * 1024;
+    public static final int MAX_MODEL_ID = 32767;
     private static final ClientPayloadHandler<ClientboundYsmArchivePacket> CLIENT_HANDLER =
             new ClientPayloadHandler<>();
 
@@ -37,7 +38,7 @@ public record ClientboundYsmArchivePacket(byte kind, UUID transfer, UUID target,
         out.writeByte(packet.kind); out.writeUUID(packet.transfer); out.writeUUID(packet.target);
         out.writeLong(packet.revision);
         if (packet.kind == CHUNK) { out.writeVarInt(packet.index); out.writeByteArray(packet.bytes); }
-        else { out.writeUtf(packet.digest, 64); out.writeUtf(packet.modelId, 128); out.writeVarInt(packet.size); }
+        else { out.writeUtf(packet.digest, 64); out.writeUtf(packet.modelId, MAX_MODEL_ID); out.writeVarInt(packet.size); }
     }
     private static ClientboundYsmArchivePacket decode(RegistryFriendlyByteBuf in) {
         byte kind = in.readByte();
@@ -49,7 +50,7 @@ public record ClientboundYsmArchivePacket(byte kind, UUID transfer, UUID target,
             if (index < 0 || bytes.length == 0) throw new DecoderException("Invalid YSM archive chunk");
             return chunk(transfer, target, revision, index, bytes);
         }
-        String digest = in.readUtf(64), modelId = in.readUtf(128); int size = in.readVarInt();
+        String digest = in.readUtf(64), modelId = in.readUtf(MAX_MODEL_ID); int size = in.readVarInt();
         if (kind != CLEAR && (digest.length() != 64 || !digest.matches("[0-9a-f]{64}")
                 || size < 1 || size > Integer.MAX_VALUE - 8)) throw new DecoderException("Invalid YSM archive header");
         return begin(kind, transfer, target, revision, digest, modelId, size);

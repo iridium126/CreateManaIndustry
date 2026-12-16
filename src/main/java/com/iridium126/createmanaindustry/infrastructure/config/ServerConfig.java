@@ -46,6 +46,8 @@ public final class ServerConfig {
     public static final double DEFAULT_PACKAGE_MAIN_THREAD_BUDGET_MS = 10.0;
     public static final int DEFAULT_STORM_GEODE_MAX_PURSUERS = 64;
     public static final int DEFAULT_STORM_BLAST_DROP_SAMPLES = 4;
+    /** Upper bound for {@code stormGrowthPerSecond}; shared with StormOuterLoop's admission rate. */
+    public static final double MAX_STORM_GROWTH_PER_SECOND = 2000.0;
 
     public static volatile HexJitMode hexJitMode = HexJitMode.OFF;
     public static volatile int hexTrickMaxDepth = 32;
@@ -294,7 +296,7 @@ public final class ServerConfig {
                 .defineInRange("stormSpellThreshold", 64, 16, 4096);
         STORM_GROWTH_PER_SECOND = BUILDER
                 .comment("Members the storm generates per second while below stormMaxCount (growth runs on the server tick regardless of whether any player is in range). New members spawn on a ring just outside the visible envelope and fly to their storm positions. 0 disables growth (storms spawn at their initial count and never grow).")
-                .defineInRange("stormGrowthPerSecond", 20.0, 0.0, 2000.0);
+                .defineInRange("stormGrowthPerSecond", 20.0, 0.0, MAX_STORM_GROWTH_PER_SECOND);
         STORM_HELIX_CHANCE=BUILDER.comment("Helix probability per eligible player and opportunity. 每名合格玩家独立发动概率。").defineInRange("stormHelixChance",.5,0,1);
         STORM_HELIX_INTERVAL_MIN=BUILDER.comment("Minimum seconds between helix opportunities for one eligible player. A uniform random interval is sampled on first qualification and after every opportunity, including failed draws. Reversed bounds are sorted; equal bounds give a fixed interval. Changes apply to the next sampled interval.").defineInRange("stormHelixIntervalMin",30.,5.,600.);
         STORM_HELIX_INTERVAL_MAX=BUILDER.comment("Maximum seconds between helix opportunities for one eligible player; see stormHelixIntervalMin.").defineInRange("stormHelixIntervalMax",60.,5.,600.);

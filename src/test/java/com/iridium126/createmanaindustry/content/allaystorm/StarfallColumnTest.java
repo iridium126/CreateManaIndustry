@@ -154,6 +154,18 @@ class StarfallColumnTest {
             if(rank<60)assertEquals(.7,StarfallColumnRules.gather(Vec3.ZERO,rank+4,123).y-p.y,1e-9);
         }
     }
+    @Test void productionRadiusAndWrappedScheduleRoundTrip(){
+        long boundary=1L<<21,launch=boundary-200;
+        float radius=AllayStormData.vortexRadius(AllayStormData.MAX_COUNT);
+        assertTrue(radius>64&&radius<=AllayStormData.RADIUS_MAX);
+        float start=StarfallColumns.clock(launch+4),assemble=StarfallColumns.clock(launch+44);
+        float touch=StarfallColumns.clock(launch+444),bloomEnd=StarfallColumns.clock(launch+574);
+        float end=StarfallColumns.clock(launch+1374);
+        assertTrue(assemble>start&&touch<assemble,"fixture must cross the shared clock wrap");
+        var p=new ClientboundStormColumnPacket(Level.OVERWORLD.location(),87,7,false,123,start,assemble,touch,bloomEnd,end,1500,64.02f,-2300,120,1500,-2300,radius,IntStream.range(0,64).toArray());
+        var b=new RegistryFriendlyByteBuf(Unpooled.buffer(),RegistryAccess.EMPTY,ConnectionType.OTHER);
+        try{ClientboundStormColumnPacket.STREAM_CODEC.encode(b,p);var q=assertDoesNotThrow(()->ClientboundStormColumnPacket.STREAM_CODEC.decode(b));assertEquals(radius,q.radius());assertEquals(start,q.start());assertEquals(end,q.end());assertArrayEquals(p.members(),q.members());}finally{b.release();}
+    }
     @Test void packetRoundtripPreservesDimensionFrozenPlanAndRoster(){
         var p=packet(1);var b=new RegistryFriendlyByteBuf(Unpooled.buffer(),RegistryAccess.EMPTY,ConnectionType.OTHER);
         try{ClientboundStormColumnPacket.STREAM_CODEC.encode(b,p);var q=ClientboundStormColumnPacket.STREAM_CODEC.decode(b);assertEquals(p.dimension(),q.dimension());assertEquals(p.epoch(),q.epoch());assertEquals(p.x(),q.x());assertEquals(p.gatherY(),q.gatherY());assertEquals(p.bloomEnd(),q.bloomEnd());assertArrayEquals(p.members(),q.members());assertFalse(b.isReadable());}finally{b.release();}
@@ -165,7 +177,7 @@ class StarfallColumnTest {
     @Test void malformedColumnIsRejected(){
         for(int mode=0;mode<3;mode++){
             var p=packet(1);int[] roster=p.members().clone();if(mode==0)roster[1]=roster[0];
-            var invalid=new ClientboundStormColumnPacket(p.dimension(),p.epoch(),1,false,p.seed(),p.start(),p.assemble(),p.touch(),p.bloomEnd(),p.end(),mode==1?Float.NaN:p.x(),p.y(),p.z(),mode==2?60:p.gatherY(),p.centerX(),p.centerZ(),p.radius(),roster);
+            var invalid=new ClientboundStormColumnPacket(p.dimension(),p.epoch(),1,false,p.seed(),p.start(),p.assemble(),p.touch(),p.bloomEnd(),p.end(),mode==1?Float.NaN:p.x(),p.y(),p.z(),p.gatherY(),p.centerX(),p.centerZ(),mode==2?AllayStormData.RADIUS_MAX+1:p.radius(),roster);
             var b=new RegistryFriendlyByteBuf(Unpooled.buffer(),RegistryAccess.EMPTY,ConnectionType.OTHER);
             try{ClientboundStormColumnPacket.STREAM_CODEC.encode(b,invalid);assertThrows(DecoderException.class,()->ClientboundStormColumnPacket.STREAM_CODEC.decode(b));}finally{b.release();}
         }
