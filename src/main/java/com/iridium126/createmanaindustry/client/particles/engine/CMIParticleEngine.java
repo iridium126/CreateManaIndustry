@@ -58,7 +58,7 @@ public final class CMIParticleEngine {
         }
         var world=Minecraft.getInstance().level;
         if(r.hexInputWorld!=world){r.hexParticles.clear();r.hexSprays.clear();r.hexInputWorld=world;}
-        r.hexSprays.add(new ParticleRuntime.HexSpray((float)pos.x,(float)pos.y,(float)pos.z,(float)vel.x,(float)vel.y,(float)vel.z,
+        r.hexSprays.add(new ParticleRuntime.HexSpray(pos.x,pos.y,pos.z,(float)vel.x,(float)vel.y,(float)vel.z,
                 (float)fuzziness,(float)spread,count,pigment,recovery,r.hexTick+1));
         return true;
     }

@@ -6,7 +6,7 @@ import java.util.function.IntPredicate;
 
 /** Server admission only. Positions, flight and arrival are GPU-owned. */
 public final class StormOuterLoop {
-    public record Flight(int member,int cycle,float x,float y,float z) {}
+    public record Flight(int member,int cycle,double x,double y,double z) {}
     private final ArrayDeque<Integer> queue=new ArrayDeque<>();
     private final BitSet queued=new BitSet();
     private final LinkedHashMap<Integer,Flight> flights=new LinkedHashMap<>();
@@ -20,7 +20,7 @@ public final class StormOuterLoop {
         if(rate<=0||queue.size()>=limit||queued.get(member)||flights.containsKey(member))return false;
         queue.addLast(member);queued.set(member);reserved.set(member);return true;
     }
-    public List<Flight> tick(IntPredicate living,BitSet reserved,float x,float y,float z,float radius) {
+    public List<Flight> tick(IntPredicate living,BitSet reserved,double x,double y,double z,float radius) {
         if(queue.isEmpty()){credit=0;return List.of();}
         credit=Math.min(Math.max(1,rate),credit+rate/20.);
         var out=new ArrayList<Flight>();

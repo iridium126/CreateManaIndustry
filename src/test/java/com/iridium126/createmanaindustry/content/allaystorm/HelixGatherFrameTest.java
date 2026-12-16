@@ -49,9 +49,10 @@ class HelixGatherFrameTest {
         var end=frames.get(7).sample(began+.25);var corrected=recovery.apply(end,began+.25);assertTrue(end.point(local).distanceTo(corrected.point(local))<1e-8);assertTrue(end.motion(local).distanceTo(corrected.motion(local))<1e-8);
     }
     @Test void referenceHistorySurvivesPacketsAndCopies(){
-        var frame=HelixGatherFrame.initial(new Vec3(-24,4,0),new Vec3(1,0,0),Vec3.ZERO);
+        var frame=HelixGatherFrame.initial(new Vec3(-29999984.125,4,29999984.375),new Vec3(1,0,0),Vec3.ZERO);
         var p=HelixPacketTest.packet(0,1,true).withGatherFrames(new HelixGatherFrame[]{frame,frame.next(new Vec3(0,0,40),Vec3.ZERO)});
         var q=HelixPacketTest.roundtrip(p);assertEquals(2,q.gatherFrames().length);
+        assertEquals(frame.center(),q.gatherFrames()[0].center());
         assertEquals(2,q.withMembers(new int[0]).gatherFrames().length);
         assertTrue(q.gatherFrames()[1].sample(.4).axis().distanceTo(p.gatherFrames()[1].sample(.4).axis())<1e-6);
     }

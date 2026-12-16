@@ -116,6 +116,9 @@ public final class ModelRenderPublication implements AutoCloseable {
                 .put(s.dispatch).put(keygenOrder).put(current.population()).put(frozenEmitters).flip();
         GpuBindings.bindBases(GL43.GL_SHADER_STORAGE_BUFFER,0,displayBindings);
         gpu.bindOrdinaryRead(program,false,current.generation());
+        ParticleSpace.previous().bindDelta(program,"uHistoryDelta",ParticleSpace.current());
+        ParticleSpace.previousEffects().bindDelta(program,"uEffectHistoryDelta",ParticleSpace.effects());
+        ParticleSpace.effects().bindDelta(program,"uEffectsToPool",ParticleSpace.current());
         var cameraNow=camera.getPosition();var currentDelta=gpu.currentCameraOrigin().subtract(cameraNow);var previousDelta=gpu.previousCameraOrigin().subtract(cameraNow);
         DisplayParameters.write(s.parameterBytes,capacity,gpu.historyWordBase(),gpu.metaSlotIndex(),carrierCapacity,
                 history?alpha:1,hexPartialTick,currentDelta,previousDelta);
@@ -148,7 +151,7 @@ public final class ModelRenderPublication implements AutoCloseable {
         int animation=poses.begin(gpu);
         gpu.setDisplayResources(s.pool,s.commands,s.add,s.opaque,s.permutation,s.alpha);
         gpu.displayFrozenInputs(frozenEmitters,animation,poses.stamp());
-        var pos=camera.getPosition();
+        var pos=ParticleSpace.current().local(camera.getPosition());
         view.get(viewValues);
         mainPreparation = () -> prepareMainLists(gpu, shaders, current, s, keygenOrder, alternateOrder,
                 pos, animation);
@@ -187,7 +190,7 @@ public final class ModelRenderPublication implements AutoCloseable {
         GL41.glProgramUniform2i(keygen,GpuUniforms.loc(keygen,"cmiDepthExtent"),opaqueDepth.width(),opaqueDepth.height());
         GpuUniforms.setMat4Uniform(keygen,"cmiCullProjection",cullProjection);
         var storm = AllayStormRuntime.INSTANCE;
-        var center = storm.center().subtract(camera);
+        var center = ParticleSpace.current().local(storm.center()).subtract(camera);
         GpuUniforms.uniform4f(keygen,GpuUniforms.loc(keygen,"cmiStormCullBounds"),(float)center.x,(float)center.y,
                 (float)center.z,storm.active()?(float)(storm.radius()*1.2+16):0);
 

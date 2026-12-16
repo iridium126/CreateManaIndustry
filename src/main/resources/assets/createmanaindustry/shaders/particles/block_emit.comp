@@ -4,7 +4,7 @@ layout(local_size_x = 64) in;
 layout(std430, binding = BIND_POOL_WRITE) buffer ParticleWrite { vec4 data[]; } writeBuf;
 layout(std430, binding = BIND_COUNTER) buffer CounterBuf { uint writeSlot; uint spare; uint translucentCensus; uint sortItems; } counter;
 layout(std430, binding = BIND_EMITTER) readonly buffer EmitterBuf { vec4 u[]; } emitters;
-struct BlockEmitter { vec4 originRate; vec4 params; }; // eid, phase, conservative cull radius, reserved
+struct BlockEmitter { vec4 originRate; vec4 params; ivec4 cell; }; // eid, phase, conservative cull radius, reserved
 layout(std430, binding = BIND_EMITCMD) buffer BlockEmitters { BlockEmitter data[]; } blocks;
 uniform uint uEmitterCount;
 uniform uint uEmitterOffset;
@@ -12,6 +12,7 @@ uniform uint uCapacity;
 uniform float uDtScale;
 uniform float uSeed;
 uniform vec3 uCamPos;
+uniform ivec3 uBlockOrigin;
 uniform float uRangeSquared;
 uniform vec4 uFrustum[6];
 shared uint counts[4];
@@ -54,6 +55,7 @@ void main() {
         specs[cluster] = 0u;
         if (work < uEmitterCount) {
             BlockEmitter e = blocks.data[index];
+            e.originRate.xyz += vec3(e.cell.xyz - uBlockOrigin);
             vec3 rel = e.originRate.xyz - uCamPos;
             bool visible = e.originRate.w > 0.0 && !cmiOutsideRange(rel,uRangeSquared);
             // Cull the effect envelope, not just the attached face.

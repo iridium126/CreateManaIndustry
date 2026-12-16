@@ -13,6 +13,7 @@ uniform vec4 uStormBlasts[CMI_FEATHER_MAX_BLASTS_PER_STEP];
 uniform bool uFeatherSupport;
 uint cmiSupportTag(ivec3 block){
     if(!uFeatherSupport)return 0u;
+    block+=uStormSectionOrigin*16;
     uint hash=cmiFeatherCellHash(block);
     for(uint i=0u;i<8u;i++){
         ivec4 row=featherSupport.rows[(hash+i)&8191u];

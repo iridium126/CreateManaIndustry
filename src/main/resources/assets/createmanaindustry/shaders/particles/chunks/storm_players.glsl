@@ -1,7 +1,8 @@
 // One table: eyes.xyz / next, feet/centre offsets + stable entity ID, and attack eyes.
 const float CMI_ALLAY_LOOK_RANGE=6.,CMI_ALLAY_LOOK_RANGE_SQ=36.;
 vec4 cmiPlayerMeta(int i){int base=int(players.pl[uPlayerCount].y);return base>0?players.pl[base+i]:vec4(0,0,intBitsToFloat(i+1),0);}
-vec3 cmiPlayerEyes(int i){return players.pl[i].xyz;}
+vec3 cmiPlayerOffset=vec3(0);
+vec3 cmiPlayerEyes(int i){return players.pl[i].xyz+cmiPlayerOffset;}
 vec3 cmiPlayerFeet(int i){return cmiPlayerEyes(i)+vec3(0,cmiPlayerMeta(i).x,0);}
 vec3 cmiPlayerCenter(int i){return cmiPlayerEyes(i)+vec3(0,cmiPlayerMeta(i).y,0);}
 int cmiPlayerId(int i){return floatBitsToInt(cmiPlayerMeta(i).z);}

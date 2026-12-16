@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.particles.engine.spatial;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import com.iridium126.createmanaindustry.client.gpu.state.GpuBindings;
 
 import com.iridium126.createmanaindustry.client.allaystorm.*;
@@ -73,7 +75,7 @@ public final class OpenGlStormScene implements AutoCloseable {
         hintsMembers=memberRange();
         hintsNonce=++nonce;packet(input,tick-1,hintsNonce,time-.05f);var center=AllayStormRuntime.INSTANCE.center();
         glIndex.queryRange(input,output,hintsNonce,epoch,tick-1,scene,probes,0,
-                (float)center.x,(float)center.y,(float)center.z,hintsMembers,terrain.count());
+                ParticleSpace.storm().localX(center.x),ParticleSpace.storm().localY(center.y),ParticleSpace.storm().localZ(center.z),hintsMembers,terrain.count());
         int members=memberRange();images();ui(program,"memberRange",members);phase(0,members);pending=true;
     }
     public void bindUpdate(int update,long tick){

@@ -52,7 +52,7 @@ public final class BlockParticleEmitterClient {
             int id = ParticleRuntime.INSTANCE.ensureEmitter(source.spec());
             if (id < 0) return;
             int slot = com.iridium126.createmanaindustry.client.particles.engine.BlockEmitterTable.INSTANCE.add(
-                    pos.getX() + source.x(), pos.getY() + source.y(), pos.getZ() + source.z(),
+                    (double) pos.getX() + source.x(), (double) pos.getY() + source.y(), (double) pos.getZ() + source.z(),
                     source.rate(), id, source.cullRadius());
             if (slot >= 0) slots.add(slot);
         });

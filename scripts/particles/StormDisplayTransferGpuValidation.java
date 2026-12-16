@@ -691,8 +691,10 @@ public final class StormDisplayTransferGpuValidation {
                 var batch = BufferUtils.createByteBuffer(STORM_DOME_BATCH_BYTES);
                 var coverage = new java.util.BitSet();
                 var id = new StormIdentity(net.minecraft.resources.ResourceLocation.parse("minecraft:overworld"), 1);
+                var space = new com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace(29999872,0,-29999872);
                 var query = new StormNativeQuery(new StormInteractionPackets.Request(id, 55, 16,
-                        List.of(new AABB(-2,63,-2,2,67,2), new AABB(18,63,-2,22,67,2)), List.of(609)), 11);
+                        List.of(new AABB(-2,63,-2,2,67,2).move(space.x(),0,space.z()),
+                                new AABB(18,63,-2,22,67,2).move(space.x(),0,space.z())), List.of(609)), 11, space);
                 for (int round = 0; round < 9; round++) {
                     var state = new StormControlJournal.Parameters(1,true,population,19,0,64,0,4,
                             0,0,0,1,1+round*.05f,6,false,0,0,0,query);
@@ -703,7 +705,7 @@ public final class StormDisplayTransferGpuValidation {
                     }
                     for (int i = 0; i < population; i++)
                         commands.add(new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION,i,1,1,0,
-                                new StormControlJournal.Float4(i < 600 ? 0 : 20,65,0,0), StormControlJournal.Float4.ZERO));
+                                new StormControlJournal.Float4(i < 600 ? .125f : 20.125f,65,-.375f,0), StormControlJournal.Float4.ZERO));
                     var players = round < 8 ? List.of(new StormControlJournal.Float4(0,65,0,64),
                             new StormControlJournal.Float4(20,65,0,64)) : List.of(new StormControlJournal.Float4(100,65,0,64));
                     journal.appendWorldSample(20+round,state,commands,round==0?movingTerrainPages():null,
@@ -711,6 +713,11 @@ public final class StormDisplayTransferGpuValidation {
                     batch.putInt(0,17).putInt(STORM_OUTER_BATCH_OFFSET,99).putInt(STORM_GEODE_BATCH_OFFSET,123);
                     submitMovingTick(api,worker,journal,batch,deadline,false);
                     var reply = query.decode(batch, 20+round);
+                    if (round==0) {
+                        var point = reply.records().stream().filter(row -> row.member()==609).findFirst().orElseThrow().position();
+                        check(Math.abs(point.x-space.x()-20.125)<.1 && Math.abs(point.z-space.z()+.375)<.1,
+                                "Native large-coordinate sub-block precision lost " + point);
+                    }
                     check(reply.records().size()==26 && reply.completeRegions()==2 && reply.sequence()==55
                             && reply.motionRevision()==11 && reply.tick()==20+round,"Invalid native interaction batch "+reply);
                     check(reply.records().stream().filter(row -> row.member()==609).count()==1,

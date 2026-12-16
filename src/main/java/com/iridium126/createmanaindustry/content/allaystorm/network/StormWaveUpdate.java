@@ -70,16 +70,17 @@ public record StormWaveUpdate(int id, long epoch, int seed, int target, boolean 
                 || old.waveSeed() != seed || (aim == null ? !old.dome() : !old.helixAttack())
                 || assemble < old.startSec() || !locked && assemble != old.assembleSec()
                 || !flows.extendsState(old.gatherFlows())) return null;
-        float x = old.centerX(), y = old.centerY(), z = old.centerZ(), seconds = old.centerSec();
+        double x = old.centerX(), y = old.centerY(), z = old.centerZ();
+        float seconds = old.centerSec();
         var history = old.gatherFrames();
         AllayHelix.Flight flight = null;
         if (aim != null) {
             var previous = old.helix();
             var roster = new AllayHelix.Selection(previous.armA(), previous.armB(), old.members(), old.groupEnds());
             flight = AllayHelix.linearFlight(roster, aim.center, aim.axis, aim.exit, assemble);
-            x = (float)aim.center.x;
-            y = (float)aim.center.y;
-            z = (float)aim.center.z;
+            x = aim.center.x;
+            y = aim.center.y;
+            z = aim.center.z;
             seconds = aim.seconds;
             int keep = locked ? 0 : Math.min(8, history.length);
             if (keep > 0) {

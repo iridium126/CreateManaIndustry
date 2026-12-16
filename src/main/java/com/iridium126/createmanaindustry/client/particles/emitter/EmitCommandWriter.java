@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.particles.emitter;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import java.nio.FloatBuffer;
 import java.util.Arrays;
 import net.minecraft.world.phys.Vec3;
@@ -29,6 +31,11 @@ public final class EmitCommandWriter {
     public int capacity() { return parameters.length; }
     public boolean full() { return size == capacity(); }
     public int particles() { return Math.toIntExact(particles); }
+    private ParticleSpace space = ParticleSpace.ZERO;
+    public void begin(ParticleSpace space) {
+        clear();
+        this.space = space;
+    }
     public void clear() {
         Arrays.fill(parameters, 0, size, null);
         size = 0;
@@ -39,13 +46,13 @@ public final class EmitCommandWriter {
         return append(emitter, count, origin.x, origin.y, origin.z, 0, light, 0, 0, 0, null);
     }
     public boolean tracked(int emitter, int count, int token, int memberKey, float light) {
-        return append(emitter, count, 0, 0, 0, Float.intBitsToFloat(token), light, 0, memberKey, 0, null);
+        return append(emitter, count, space.x(), space.y(), space.z(), Float.intBitsToFloat(token), light, 0, memberKey, 0, null);
     }
     public boolean members(int emitter, int count, Vec3 center, int memberBase, boolean ring) {
         return append(emitter, count, center.x, center.y, center.z, 0, 0, memberBase, 0, ring ? 1 : 0, null);
     }
 
-    public boolean parameterized(int emitter, int count, float x, float y, float z,
+    public boolean parameterized(int emitter, int count, double x, double y, double z,
                                  float vx, float vy, float vz, float packed, Parameters input) {
         return append(emitter, count, x, y, z, 0, vx, vy, vz, packed,
                 java.util.Objects.requireNonNull(input));
@@ -60,7 +67,7 @@ public final class EmitCommandWriter {
             com.iridium126.createmanaindustry.client.gpu.profile.GpuBudgetLedger.queued(0,0,1,0);return false;
         }
         int b = size * WORDS;
-        rows[b] = (float)x; rows[b+1] = (float)y; rows[b+2] = (float)z; rows[b+ParticleLayout.COMMAND_COUNT] = count;
+        rows[b] = space.localX(x); rows[b+1] = space.localY(y); rows[b+2] = space.localZ(z); rows[b+ParticleLayout.COMMAND_COUNT] = count;
         rows[b+ParticleLayout.COMMAND_EMITTER] = emitter; rows[b+ParticleLayout.COMMAND_SEED] = 0; rows[b+ParticleLayout.COMMAND_PREFIX] = 0; rows[b+ParticleLayout.COMMAND_REFERENCE] = reference;
         rows[b+8] = c0; rows[b+9] = c1; rows[b+10] = c2; rows[b+11] = c3;
         parameters[size++] = input;

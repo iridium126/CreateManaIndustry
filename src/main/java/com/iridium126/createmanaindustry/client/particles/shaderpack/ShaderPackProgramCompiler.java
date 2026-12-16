@@ -816,6 +816,7 @@ public final class ShaderPackProgramCompiler {
                 """);
         sb.append("""
                 uniform vec3 cmi_CameraPos;
+                uniform vec3 uPoolToStormPose;
                 uniform float cmi_FadeDist;
                 uniform bool cmi_ShadowPass;
 
@@ -1079,14 +1080,14 @@ public final class ShaderPackProgramCompiler {
                     }
                     if (stormA.x > 0.5 && !gone && !cmiAllayCachedPose) {
                         anim = cmiStormAnimOverride(
-                                distance(p0.xyz, texelFetch(cmi_Emitters, int(hb + 19u)).xyz),
+                                distance(p0.xyz+uPoolToStormPose, texelFetch(cmi_Emitters, int(hb + 19u)).xyz),
                                 stormA.y, p3.z, uTimeSec);
                     }
                     if (corpse)
                         anim = 3;
                     float sinceDeath = corpse ? -p3.y : 0.0;
                     float yaw;
-                    mat4 M = gone ? mat4(1.0) : cmiAllayAttackPartTransform(p3.x, p3.z,p0.w, p0.xyz, p1.xyz, anim, pid, yaw, carryRamp, p1.w, !corpse && stormA.x > .5);
+                    mat4 M = gone ? mat4(1.0) : cmiAllayAttackPartTransform(p3.x, p3.z,p0.w, stormA.x>.5?p0.xyz+uPoolToStormPose:p0.xyz, p1.xyz, anim, pid, yaw, carryRamp, p1.w, !corpse && stormA.x > .5);
 
                     vec3 local=gone?vec3(0):geoA.xyz;
                     vec2 uv=gone?vec2(.5):vec2(geoA.w,geoB.x);
@@ -1118,12 +1119,12 @@ public final class ShaderPackProgramCompiler {
                     vec3 nWorld = vec3(cos(ry) * nFlipped.x + sin(ry) * nFlipped.z,
                                        nFlipped.y,
                                        -sin(ry) * nFlipped.x + cos(ry) * nFlipped.z);
-                    vec3 world = p0.xyz + worldOff;
+                    vec3 relativePos = (p0.xyz - cmi_CameraPos) + worldOff;
                     cmi_NormalLevel = nWorld;
 
                     cmi_VertexLevel = gone
                         ? vec4(0.0, 0.0, 1e9, 1.0)
-                        : vec4(world - cmi_CameraPos, 1.0);
+                        : vec4(relativePos, 1.0);
                     cmi_TexCoord0v = vec4(uv, 0.0, 1.0);
                     cmi_LightCoordv = vec4(240.0, 240.0, 0.0, 1.0); // block light 15 + full sky
 

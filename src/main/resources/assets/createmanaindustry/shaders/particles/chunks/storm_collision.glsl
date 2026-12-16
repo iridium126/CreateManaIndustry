@@ -1,5 +1,6 @@
 // Dedicated section-bit atlas. Ordinary MODEL / sprite particles retain their eight-slice bake.
 #pragma cmi_include chunks/storm_moving_collision.glsl
+uniform ivec3 uStormSectionOrigin;
 uniform bool uStormCollisionEnabled;
 uniform bool uStormCollisionOn;
 layout(binding=1) uniform usampler3D uStormCollisionAtlas;
@@ -24,6 +25,7 @@ ivec3 cmiStormEditCachedKey=ivec3(2147483647);
 int cmiStormEditCached=-1;
 int cmiStormEditPage(ivec3 key){
  if(!uStormTerrainEdited)return -1;
+ key+=uStormSectionOrigin;
  if(all(equal(key,cmiStormEditCachedKey)))return cmiStormEditCached;
  cmiStormEditCachedKey=key;cmiStormEditCached=-1;
  uint primary=texelFetch(uStormTerrainEdits,0).x,mask=primary-1u;
@@ -53,6 +55,7 @@ uint cmiStormEditedWord(uint bits,int edit,uint word){
  return bits;
 }
 ivec2 cmiStormLookupEntry(ivec3 key){
+ key+=uStormSectionOrigin;
  if(uStormMinStaticSection<uStormMaxStaticSection&&(key.y<uStormMinStaticSection||key.y>=uStormMaxStaticSection))return ivec2(-1,-2);
  if(uStormCollisionOn){uint row=cmiStormSectionHash(key)&uStormCollisionMask;
   // A uniform bound avoids exponential driver unrolling in nested body probes.

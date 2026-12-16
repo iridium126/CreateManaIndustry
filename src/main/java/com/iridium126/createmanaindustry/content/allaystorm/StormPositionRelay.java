@@ -62,7 +62,7 @@ final class StormPositionRelay {
                 if (seen.get(member)) continue;
                 seen.set(member);
                 if (batch.removed.get(member) || dead.get(member) || reserved.get(member)) continue;
-                if (eye.distanceToSqr(origin.x()+rows[i+2], origin.y()+rows[i+3], origin.z()+rows[i+4]) > NEAR*NEAR)
+                if (eye.distanceToSqr((double)origin.x()+rows[i+2], (double)origin.y()+rows[i+3], (double)origin.z()+rows[i+4]) > NEAR*NEAR)
                     continue;
                 System.arraycopy(rows, i, selected, count, STRIDE);
                 count += STRIDE;
@@ -105,7 +105,7 @@ final class StormPositionRelay {
             int member = (int) rows[i];
             if (invalid.get(member) || dead.get(member)) continue;
             if (!reserved.get(member)) {
-                double distance = eye.distanceToSqr(origin.x() + rows[i + 2], origin.y() + rows[i + 3], origin.z() + rows[i + 4]);
+                double distance = eye.distanceToSqr((double)origin.x() + rows[i + 2], (double)origin.y() + rows[i + 3], (double)origin.z() + rows[i + 4]);
                 if (distance > FAR * FAR) continue;
                 if (distance > NEAR * NEAR) {
                     if (!allowMid) continue;

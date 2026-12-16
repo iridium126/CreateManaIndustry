@@ -230,7 +230,15 @@ final class NativeStormControl {
                     rows[i]=domeResult.getFloat(STORM_POSITION_BATCH_OFFSET+16+i*Float.BYTES);
                 var parameters = tick.parameters();
                 var frame = new com.iridium126.createmanaindustry.content.allaystorm.network.StormPositionFrame(
-                        parameters.positionGeneration(), parameters.x(), parameters.y(), parameters.z());
+                        parameters.positionGeneration(), tick.space().world(new net.minecraft.world.phys.Vec3(
+                                parameters.x(), parameters.y(), parameters.z())));
+                // The wire anchor is a float. Preserve its rounding residual in each relative row.
+                float dx=parameters.x()-tick.space().localX(frame.x());
+                float dy=parameters.y()-tick.space().localY(frame.y());
+                float dz=parameters.z()-tick.space().localZ(frame.z());
+                for(int i=0;i<rows.length;i+=STORM_POSITION_ROW_BYTES/Float.BYTES){
+                    rows[i+2]+=dx;rows[i+3]+=dy;rows[i+4]+=dz;
+                }
                 positions=new PositionFeedback(parameters.identity(),tick.gameTime(),frame,rows);
             }
         }

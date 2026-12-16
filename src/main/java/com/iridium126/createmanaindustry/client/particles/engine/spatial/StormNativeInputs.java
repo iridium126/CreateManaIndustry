@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.particles.engine.spatial;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import com.iridium126.createmanaindustry.client.allaystorm.StormCollisionRuntime;
 import com.iridium126.createmanaindustry.client.allaystorm.StormTerrainEdits;
 import com.iridium126.createmanaindustry.client.allaystorm.StormMovingTerrain;
@@ -110,7 +112,7 @@ public final class StormNativeInputs {
             default -> motion.teleport() ? 1 : 0;
         };
         add(new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION, sample.member(), 1,
-                flags, 0, vector(sample.position(), 0), vector(sample.velocity(), 0)));
+                flags, 0, point(sample.position(), 0), vector(sample.velocity(), 0)));
         interactionMotions.addLast(new MotionReceipt(journal.nextSequence(), motion));
     }
 
@@ -132,6 +134,7 @@ public final class StormNativeInputs {
     public void lifecycle(boolean active){
         generation=Math.incrementExact(generation);
         this.active=active;
+        terrainCursor=null; lastMoving=null; lastEdits=null;
         projectedSequence=0;
         recoveryDamage.clear();
         interactionMotions.clear();
@@ -167,7 +170,7 @@ public final class StormNativeInputs {
     }
     public void ritualOrigin(int member, Vec3 origin) {
         add(new StormControlJournal.Command(STORM_CONTROL_INTERACTION_MOTION, member, 1, 1, 0,
-                vector(origin, 0), StormControlJournal.Float4.ZERO));
+                point(origin, 0), StormControlJournal.Float4.ZERO));
     }
     public void damage(int member,float damage,float kbX,float kbZ,float light,boolean died){
         if(active){
@@ -192,11 +195,14 @@ public final class StormNativeInputs {
             return;
         }
         add(new StormControlJournal.Command(STORM_CONTROL_RING_STATE,0,1,frame.phase(),scope,
-                vector(frame.center(),StarfallColumns.clock(sampleTick)),vector(frame.axis(),StarfallColumns.clock(frame.startTick()))));
+                point(frame.center(),StarfallColumns.clock(sampleTick)),vector(frame.axis(),StarfallColumns.clock(frame.startTick()))));
         add(new StormControlJournal.Command(STORM_CONTROL_RING_BASIS,0,1,0,scope,
                 vector(frame.right(),0),vector(frame.velocity(),0)));
         for(int rank=0;rank<frame.roster().length;rank++)
             add(new StormControlJournal.Command(STORM_CONTROL_RING_ASSIGN,frame.roster()[rank],1,rank,scope,zero,zero));
+    }
+    private static StormControlJournal.Float4 point(Vec3 value,float w){
+        return vector(ParticleSpace.storm().local(value),w);
     }
     private static StormControlJournal.Float4 vector(Vec3 value,float w){
         return new StormControlJournal.Float4((float)value.x,(float)value.y,(float)value.z,w);
@@ -207,11 +213,11 @@ public final class StormNativeInputs {
         if(!active)return;
         long scope=StormControlJournal.Command.geodeScope(frame.id(),slot);
         geodeStates.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_STATE,0,1,phase==0?STORM_GEODE_PAUSED:phase,scope,
-                vector(center,frame.radius()),vector(frame.entrance(),frame.shaftRadius())));
+                point(center,frame.radius()),point(frame.entrance(),frame.shaftRadius())));
         // The natural anchor also supplies a stationary transform during GATHER.
         if(phase>=STORM_GEODE_GATHER){
             geodePoses.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_POSE,0,1,0,scope,
-                    vector(anchor,(float)frame.entrance().y),
+                    point(anchor,ParticleSpace.storm().localY(frame.entrance().y)),
                     new StormControlJournal.Float4(rotation.x(),rotation.y(),rotation.z(),rotation.w())));
             geodeMotion.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_MOTION,0,1,0,scope,vector(velocity,frame.revision()),
                     vector(angularVelocity,0)));
@@ -308,9 +314,9 @@ public final class StormNativeInputs {
                 if(outerCycles[member]==cycle)continue;
                 if(outerCycles[member]==0)outerCount++;
                 outerCycles[member]=cycle;
-                float[] xyz=packet.targets();
+                double[] xyz=packet.targets();
                 add(StormControlJournal.Command.outer(member,cycle,new StormControlJournal.Float4(
-                        xyz[i*3],xyz[i*3+1],xyz[i*3+2],0)));
+                        ParticleSpace.storm().localX(xyz[i*3]),ParticleSpace.storm().localY(xyz[i*3+1]),ParticleSpace.storm().localZ(xyz[i*3+2]),0)));
             }else if(outerExpected(member,cycle)){
                 outerCycles[member]=0;
                 outerCount--;
@@ -332,7 +338,7 @@ public final class StormNativeInputs {
         if(packet.dome()){
             if(packet.abort()){add(StormControlJournal.Command.domeCancel(packet.waveId(),slot));return;}
             needsDome=true;
-            var center=new StormControlJournal.Float4(packet.centerX(),packet.centerY(),packet.centerZ(),packet.orientation());
+            var center=new StormControlJournal.Float4(ParticleSpace.storm().localX(packet.centerX()),ParticleSpace.storm().localY(packet.centerY()),ParticleSpace.storm().localZ(packet.centerZ()),packet.orientation());
             add(StormControlJournal.Command.domeState(packet.waveId(),slot,packet.locked()?2:1,replacement,center,
                     packet.startSec(),elapsed(packet.lockSec(),packet),elapsed(packet.diveUntilSec(),packet),packet.crownRadius()));
             for(int flow=0;flow<STORM_DOME_FLOWS;flow++){
@@ -405,22 +411,22 @@ public final class StormNativeInputs {
         long tick=journal.nextLogicalTick();
         var terrain=terrainRevision();
         var level=net.minecraft.client.Minecraft.getInstance().level;
-        var p=active?new StormControlJournal.Parameters(generation,true,population,seed,(float)center.x,(float)center.y,
-                (float)center.z,Math.max(2,radius),rotation,conveyor,conveyorRate,omega,seconds,speed,needsDome&&DomeTemplate.keysReady(),
-                StormCollisionRuntime.minStaticSection(level),StormCollisionRuntime.maxStaticSection(level),
+        var p=active?new StormControlJournal.Parameters(generation,true,population,seed,ParticleSpace.storm().localX(center.x),ParticleSpace.storm().localY(center.y),
+                ParticleSpace.storm().localZ(center.z),Math.max(2,radius),rotation,conveyor,conveyorRate,omega,seconds,speed,needsDome&&DomeTemplate.keysReady(),
+                StormCollisionRuntime.minStaticSection(level)-(ParticleSpace.storm().y()>>4),StormCollisionRuntime.maxStaticSection(level)-(ParticleSpace.storm().y()>>4),
                 com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE.positionGeneration(),nextQuery(gameTime)):
                 StormControlJournal.Parameters.inactive(generation,seconds);
         var contact=StormControlJournal.Target.ABSENT;
         if(active&&target!=null&&targetId>0&&aim!=null){
             var previous=previousTarget==target?previousAim:aim;
-            contact=new StormControlJournal.Target(targetId,(float)previous.x,(float)previous.y,(float)previous.z,
-                    (float)aim.x,(float)aim.y,(float)aim.z);
+            contact=new StormControlJournal.Target(targetId,ParticleSpace.storm().localX(previous.x),ParticleSpace.storm().localY(previous.y),ParticleSpace.storm().localZ(previous.z),
+                    ParticleSpace.storm().localX(aim.x),ParticleSpace.storm().localY(aim.y),ParticleSpace.storm().localZ(aim.z));
         }
         var samples=new ArrayList<StormControlJournal.Float4>(active?players.size():0);
         if(active)for(var player:players){
             if(player.isAlive()&&!player.isSpectator())
-                samples.add(new StormControlJournal.Float4((float)player.getX(),
-                        (float)player.getBoundingBox().getCenter().y,(float)player.getZ(),(float)player.getY()));
+                samples.add(new StormControlJournal.Float4(ParticleSpace.storm().localX(player.getX()),
+                        ParticleSpace.storm().localY(player.getBoundingBox().getCenter().y),ParticleSpace.storm().localZ(player.getZ()),ParticleSpace.storm().localY(player.getY())));
         }
         boolean positionSnapshot=population>0&&!samples.isEmpty()&&correctionHz>0
                 &&(lastPositionSnapshot==Long.MIN_VALUE||tick-lastPositionSnapshot>=20.0/correctionHz);
@@ -438,11 +444,11 @@ public final class StormNativeInputs {
             // Read-only shaft descriptors precede the partition tail. No per-member commands.
             for (var shaft : shafts)
                 pending.add(new StormControlJournal.Command(STORM_CONTROL_SHAFT_RETURN, 0, 1, 0, 0,
-                        vector(shaft.entrance(), shaft.shaftRadius()),
-                        new StormControlJournal.Float4((float)shaft.center().y, 0, 0, 0)));
+                        point(shaft.entrance(), shaft.shaftRadius()),
+                        new StormControlJournal.Float4(ParticleSpace.storm().localY(shaft.center().y), 0, 0, 0)));
             for (var bounds : partitions) pending.add(new StormControlJournal.Command(STORM_CONTROL_PARTITION, 0, 1, 0, 0,
-                    new StormControlJournal.Float4(bounds.minX(), bounds.minY(), bounds.minZ(), 0),
-                    new StormControlJournal.Float4((float) bounds.high(0), (float) bounds.high(1), (float) bounds.high(2), 0)));
+                    new StormControlJournal.Float4(bounds.minX()-ParticleSpace.storm().x(), bounds.minY()-ParticleSpace.storm().y(), bounds.minZ()-ParticleSpace.storm().z(), 0),
+                    new StormControlJournal.Float4(ParticleSpace.storm().localX(bounds.high(0)), ParticleSpace.storm().localY(bounds.high(1)), ParticleSpace.storm().localZ(bounds.high(2)), 0)));
         }
         journal.appendWorldSample(gameTime,p,pending,terrain,contact,projectedSequence,samples,positionSnapshot,geometry,captures,
                 featherImpacts,edits==lastEdits?null:edits,moving.active(),moving.changesFrom(lastMoving));

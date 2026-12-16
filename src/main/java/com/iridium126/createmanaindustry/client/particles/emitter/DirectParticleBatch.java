@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.particles.emitter;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import java.nio.FloatBuffer;
 import java.util.Arrays;
 import org.lwjgl.BufferUtils;
@@ -49,13 +51,16 @@ public final class DirectParticleBatch {
     public void tick(){ready=count;}
 
     public FloatBuffer encode(int emitter, int frameSeed) {
+        return encode(emitter, frameSeed, ParticleSpace.ZERO);
+    }
+    public FloatBuffer encode(int emitter, int frameSeed, ParticleSpace space) {
         staging.clear();
         for (int i=0; i<ready; i++) {
             int b=i*6;
             boolean gravity=inputs[b+3]!=0 && inputs[b+4]!=0 && inputs[b+5]!=0;
             int packed=(colors[i]&0xffffff)|(gravity?0x80000000:0);
             float seed=(((long)frameSeed*2654435761L+i*73856093L)>>>8)%1_000_000*.000001f;
-            staging.put((float)inputs[b]).put((float)inputs[b+1]).put((float)inputs[b+2]).put(1);
+            staging.put(space.localX(inputs[b])).put(space.localY(inputs[b+1])).put(space.localZ(inputs[b+2])).put(1);
             staging.put(emitter).put(seed).put(i).put(Float.intBitsToFloat(born[i]));
             staging.put((float)(inputs[b+3]*20)).put((float)(inputs[b+4]*20))
                     .put((float)(inputs[b+5]*20)).put(Float.intBitsToFloat(packed));

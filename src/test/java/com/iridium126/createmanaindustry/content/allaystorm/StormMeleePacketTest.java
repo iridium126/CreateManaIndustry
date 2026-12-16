@@ -18,6 +18,20 @@ class StormMeleePacketTest {
         var b=buffer();try{ServerboundStormHitPacket.STREAM_CODEC.encode(b,p);assertEquals(p,ServerboundStormHitPacket.STREAM_CODEC.decode(b));assertFalse(b.isReadable());}finally{b.release();}
         assertEquals(10,ServerboundStormHitPacket.class.getRecordComponents().length);
     }
+    @Test void farWorldContactAndCenterKeepFractionalCoordinates() {
+        var hit=new ServerboundStormHitPacket(dimension,1,7,1,29999872.125,1,-29999872.375,
+                29999872.25,1,-29999872.5);
+        var contact=new ServerboundStormWaveContactPacket(dimension,2,1,12,.6f,
+                29999872.125,1,-29999872.375);
+        var b=buffer();
+        try {
+            ServerboundStormHitPacket.STREAM_CODEC.encode(b,hit);
+            ServerboundStormWaveContactPacket.STREAM_CODEC.encode(b,contact);
+            assertEquals(hit,ServerboundStormHitPacket.STREAM_CODEC.decode(b));
+            assertEquals(contact,ServerboundStormWaveContactPacket.STREAM_CODEC.decode(b));
+            assertFalse(b.isReadable());
+        } finally { b.release(); }
+    }
     @Test void damageAndKnockbackAreNotByteClamped() {
         var p=new ClientboundStormDamagePacket(3,250.125f,8.25f,-4.125f,240,true,8,true,true,10,100000.123,80,-100000.321,dimension,77);
         var b=buffer();try{ClientboundStormDamagePacket.STREAM_CODEC.encode(b,p);assertEquals(p,ClientboundStormDamagePacket.STREAM_CODEC.decode(b));assertFalse(b.isReadable());}finally{b.release();}

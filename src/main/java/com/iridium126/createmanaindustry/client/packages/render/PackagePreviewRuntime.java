@@ -71,7 +71,7 @@ public final class PackagePreviewRuntime implements AutoCloseable {
     }
     private void refreshSource() {
         pool.source(physics.stateBuffer(),physics.chainBuffer(),physics.historyBuffer(),physics.count(),
-                (float)origin.x,(float)origin.y,(float)origin.z);
+                origin.x,origin.y,origin.z);
     }
     @Override public void close() {
         if(physics!=null)physics.close();physics=null;

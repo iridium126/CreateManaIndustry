@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.particles.engine.spatial;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime;
 import com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets.*;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -13,7 +15,8 @@ import java.util.ArrayList;
 import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.*;
 
 /** A single request frozen alongside the simulation input that will answer it. */
-record StormNativeQuery(Request request, long revision) {
+record StormNativeQuery(Request request, long revision, ParticleSpace space) {
+    StormNativeQuery(Request request, long revision) { this(request, revision, ParticleSpace.storm()); }
     StormNativeQuery {
         if (request.slots() < 1 || request.slots() > STORM_INTERACTION_SLOTS || request.perRegion() < 1
                 || request.perRegion() > STORM_INTERACTION_LIMIT / request.slots())
@@ -25,7 +28,8 @@ record StormNativeQuery(Request request, long revision) {
     }
 
     void write(ByteBuffer out) {
-        for (var box : request.regions()) {
+        for (var region : request.regions()) {
+            var box = region.move(-space.x(),-space.y(),-space.z());
             vector(out, box.minX, box.minY, box.minZ);
             vector(out, box.maxX, box.maxY, box.maxZ);
         }
@@ -52,7 +56,7 @@ record StormNativeQuery(Request request, long revision) {
             for (int j=0; j<Math.min(reported, region ? cap : 1); j++) {
                 int at = base + (i*cap+j)*STORM_INTERACTION_STRIDE;
                 int member = data.getInt(at);
-                if (seen.add(member)) rows.add(new Sample(member, vector(data, at+4), vector(data, at+16)));
+                if (seen.add(member)) rows.add(new Sample(member, space.world(vector(data, at+4)), vector(data, at+16)));
             }
         }
         return new Samples(request.storm(), request.sequence(), tick, revision, complete, rows);

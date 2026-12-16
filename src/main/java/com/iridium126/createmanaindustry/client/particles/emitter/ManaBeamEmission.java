@@ -26,7 +26,7 @@ public record ManaBeamEmission(Vec3 origin, Vec3 direction, float distance, Dire
         int sparks = (int) Math.ceil(8 * distance) + (hitFace == null ? 0 : 40);
         int detail = Math.min(MAX_PARTICLES - MAIN_PARTICLES, arcSegments + sparks);
         int count = MAIN_PARTICLES + (int) Math.round(detail * Math.clamp(scale, 0, 1));
-        return writer.parameterized(emitter, count, (float) origin.x, (float) origin.y, (float) origin.z,
+        return writer.parameterized(emitter, count, origin.x, origin.y, origin.z,
                 (float) direction.x, (float) direction.y, (float) direction.z, distance, target -> {
                     target.put(hitFace == null ? 0 : hitFace.getStepX());
                     target.put(hitFace == null ? 0 : hitFace.getStepY());

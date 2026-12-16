@@ -191,9 +191,9 @@ void main() {
     }
     vec2 rollv = vec2(cos(roll) * cornerUn.x - sin(roll) * cornerUn.y,
                       sin(roll) * cornerUn.x + cos(roll) * cornerUn.y);
-    vec3 worldPos = p0.xyz + uCamRight * (rollv.x * size) + uCamUp * (rollv.y * size);
+    vec3 relativePos = (p0.xyz - uCamPos) + uCamRight * (rollv.x * size) + uCamUp * (rollv.y * size);
 
-    vec4 clip = ProjMat * ModelViewMat * vec4(worldPos - uCamPos, 1.0);
+    vec4 clip = ProjMat * ModelViewMat * vec4(relativePos, 1.0);
     gl_Position = clip;
 
     // Vanilla pairs the quad TOP with minV (SingleQuadParticle.renderRotatedQuad:
@@ -202,7 +202,7 @@ void main() {
     // hide it; the damage heart exposes it)
     vec2 localUv = vec2(cornerUn.x + 0.5, 0.5 - cornerUn.y);
     vUv = frameRect.xy + localUv * frameRect.zw;
-    vDist = length(worldPos - uCamPos);
+    vDist = length(relativePos);
     // constant alpha over life (vanilla petals do not fade); sprite alpha in fsh.
     // lightMode particles carry the PACKED LIGHT in p2.w (not an intensity) —
     // OPAQUE cutout ignores vAlpha entirely, but keep ALPHA-mode math honest

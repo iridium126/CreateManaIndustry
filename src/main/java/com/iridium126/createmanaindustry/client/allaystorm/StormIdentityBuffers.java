@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.allaystorm;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import com.iridium126.createmanaindustry.client.gpu.state.GpuBindings;
 import com.iridium126.createmanaindustry.compat.trickster.partition.PartitionBounds;
 
@@ -79,8 +81,10 @@ public final class StormIdentityBuffers implements AutoCloseable {
                 GL43.GL_SHADER_STORAGE_BUFFER, (LIMIT + identity) * 32L, values);
     }
 
+    private ParticleSpace partitionSpace;
     public int partitions(List<PartitionBounds> current) {
-        if (current.equals(partitions)) return current.size();
+        var space=ParticleSpace.storm();
+        if (space.equals(partitionSpace) && current.equals(partitions)) return current.size();
         if (!current.isEmpty()) {
             ensureMembers();
             if (current.size() > partitionCapacity || !traitStorage) {
@@ -90,8 +94,8 @@ public final class StormIdentityBuffers implements AutoCloseable {
             }
             var data = BufferUtils.createFloatBuffer(current.size() * 8);
             for (var bounds : current) {
-                data.put(bounds.minX()).put(bounds.minY()).put(bounds.minZ()).put(0);
-                data.put((float) bounds.high(0)).put((float) bounds.high(1)).put((float) bounds.high(2)).put(0);
+                data.put(bounds.minX()-space.x()).put(bounds.minY()-space.y()).put(bounds.minZ()-space.z()).put(0);
+                data.put(space.localX(bounds.high(0))).put(space.localY(bounds.high(1))).put(space.localZ(bounds.high(2))).put(0);
             }
             data.flip();
             GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER, corrections);
@@ -99,6 +103,7 @@ public final class StormIdentityBuffers implements AutoCloseable {
                     GL43.GL_SHADER_STORAGE_BUFFER, LIMIT * 96L, data);
         }
         partitions = current;
+        partitionSpace = space;
         return current.size();
     }
 

@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.allaystorm;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames;
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms;
@@ -131,6 +133,20 @@ public final class StormTerrainEdits implements AutoCloseable {
     private static boolean empty(int[] words) {
         if (words != null) for (int word : words) if (word != 0) return false;
         return true;
+    }
+
+    private ParticleSpace nativeSpace;
+    private Snapshot nativeSnapshot;
+    public Snapshot nativeSnapshot() {
+        var origin=ParticleSpace.storm();
+        if (origin.equals(ParticleSpace.ZERO)) return snapshot();
+        if (origin.equals(nativeSpace) && nativeSnapshot.revision == revision) return nativeSnapshot;
+        var local=new LinkedHashMap<Section,Mask>();
+        masks.forEach((s,m)->local.put(new Section(s.x()-(origin.x()>>4),
+                s.y()-(origin.y()>>4),s.z()-(origin.z()>>4)),m));
+        nativeSnapshot=packMasks(revision,local);
+        nativeSpace=origin;
+        return nativeSnapshot;
     }
 
     public Snapshot snapshot() {

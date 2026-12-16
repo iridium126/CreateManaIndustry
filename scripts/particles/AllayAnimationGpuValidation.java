@@ -79,8 +79,8 @@ public class AllayAnimationGpuValidation extends DomeGpuValidation {
     }
     static int animationKernel(){
         return compileText("production allay animation state",
-                "layout(std430,binding=5)readonly buffer E{vec4 u[];}emitters;layout(std430,binding=18)readonly buffer P{vec4 pl[];}players;layout(std430,binding=28)buffer S{uint words[];}starStateWrite;uniform int uPlayerCount,uCollisionOn;uniform float uAge;uniform uint uCount,uInitialize,uReverse,uMode;uniform vec3 uVelocity,uPosition;bool cmiStormVoxel=false;bool cmiStormKnown(vec3 p){return false;}bool cmiStormSolid(vec3 p){return false;}bool solidAt(vec3 p,vec3 origin,int slice){return false;}"+
-                source("chunks/allay_storm.glsl")+source("chunks/storm_players.glsl")+source("chunks/allay_animation_state.glsl")+source("chunks/allay_animation_update.glsl")+
+                "layout(std430,binding=5)readonly buffer E{vec4 u[];}emitters;layout(std430,binding=18)readonly buffer P{vec4 pl[];}players;layout(std430,binding=28)buffer S{uint words[];}starStateWrite;uniform int uPlayerCount,uCollisionOn;uniform float uAge;uniform uint uCount,uInitialize,uReverse,uMode;uniform vec3 uVelocity,uPosition;bool solidAt(vec3 p,vec3 origin,int slice){return false;}"+
+                source("chunks/allay_storm.glsl")+source("chunks/storm_players.glsl")+source("chunks/storm_ring.glsl")+source("chunks/storm_collision.glsl")+source("chunks/allay_animation_state.glsl")+source("chunks/allay_animation_update.glsl")+
                 "layout(local_size_x=64)in;void main(){uint i=gl_GlobalInvocationID.x;if(i>=uCount)return;vec3 p=uPosition+vec3(float(i)*.001,0,0);if(uInitialize!=0u){cmiInitializeAllayAnimation(i,p,vec3(float(i)*.01,0,1),float(i)/float(uCount));return;}uint dst=uReverse!=0u?uCount-i-1u:i;vec4 p0=vec4(p,1),p1=vec4(uVelocity,0),p3=vec4(uAge,20,float(i)/float(uCount),0);cmiUpdateAllayAnimation(i,dst,p0,p1,p3,p,uVelocity,uAge,false,uMode==3u,int(uMode),uMode==2u?1.:0.,false,0.);}");
     }
     static void sidecar()throws Exception{

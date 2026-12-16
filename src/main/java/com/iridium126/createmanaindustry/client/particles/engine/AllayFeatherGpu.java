@@ -170,7 +170,7 @@ public final class AllayFeatherGpu implements AutoCloseable {
         if(leaves+gold==0)return;
         setUIntUniform(p,"uCapacity",capacity);setUIntUniform(p,"uCount",leaves);setUIntUniform(p,"uGoldCount",gold);
         setUIntUniform(p,"uEmitter",Math.max(0,featherId));setUIntUniform(p,"uGoldEmitter",Math.max(0,goldId));
-        setFloatUniform(p,"uCenter",(float)origin.x,(float)origin.y,(float)origin.z);setFloatUniform(p,"uRadius",(float)radius);
+        setFloatUniform(p,"uCenter",ParticleSpace.stagedEffects().localX(origin.x),ParticleSpace.stagedEffects().localY(origin.y),ParticleSpace.stagedEffects().localZ(origin.z));setFloatUniform(p,"uRadius",(float)radius);
         setUIntUniform(p,"uSeed",seed);setIntUniform(p,"uSurfaceReady",ready?1:0);if(ready)surface.bindEmitter(p);
         com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.dispatchCompute((leaves+gold+63)/64,1,1);barrier();
     }
@@ -190,7 +190,7 @@ public final class AllayFeatherGpu implements AutoCloseable {
         setUIntUniform(p,"uPhase",2);
         for (var blast : blasts) {
             if (stagedBlasts == MAX_BLASTS_PER_STEP) break;
-            var center = blast.center();
+            var center = ParticleSpace.stagedEffects().local(blast.center());
             uniform4f(p, loc(p, "uStormBlasts[" + stagedBlasts + "]"),
                     (float) center.x, (float) center.y, (float) center.z, blast.power());
             stagedBlasts++;
@@ -265,7 +265,7 @@ public final class AllayFeatherGpu implements AutoCloseable {
             var data=slot.featherData;int n=Math.clamp(data.getInt(0),0,MAX_REQUESTS);requests.clear();
             for(int i=0;i<n;i++){
                 int b=16+i*16,x=data.getInt(b),y=data.getInt(b+4),z=data.getInt(b+8),kind=data.getInt(b+12);
-                if(kind==1)requests.add(new StormCollisionPages.Section(x,y,z));
+                if(kind==1)requests.add(new StormCollisionPages.Section(x+(slot.space.x()>>4),y+(slot.space.y()>>4),z+(slot.space.z()>>4)));
                 if(kind==2)FeatherSupportGpu.INSTANCE.request(slot.featherSupportEpoch,x,y,z);
             }
             StormCollisionRuntime.retainFeathers(requests,80);
@@ -310,7 +310,7 @@ public final class AllayFeatherGpu implements AutoCloseable {
         int p=ParticlePrograms.INSTANCE.featherRender();com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(p);
         com.iridium126.createmanaindustry.client.xessfg.XessFgRuntime.gpuParticleMotion(p, ParticleBuffers.INSTANCE);
         GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,1,ParticleBuffers.INSTANCE.particleDrawBufferId());GpuBindings.bindRange(GL43.GL_SHADER_STORAGE_BUFFER,20,drawBuffer(),drawOffset(),BYTES);
-        setMat4Uniform(p,"ModelViewMat",view);setMat4Uniform(p,"ProjMat",projection);var pos=camera.getPosition();setFloatUniform(p,"uCamPos",(float)pos.x,(float)pos.y,(float)pos.z);camera(p,camera);
+        setMat4Uniform(p,"ModelViewMat",view);setMat4Uniform(p,"ProjMat",projection);var pos=ParticleSpace.current().local(camera.getPosition());setFloatUniform(p,"uCamPos",(float)pos.x,(float)pos.y,(float)pos.z);camera(p,camera);
         ParticleAtlas.ALLAY.bind(1);setIntUniform(p,"uSprite",1);setIntUniform(p,"uMode",1);setFloatUniform(p,"uFadeDist",ClientConfig.particleFadeDistance);
         com.mojang.blaze3d.systems.RenderSystem.enableDepthTest();com.mojang.blaze3d.systems.RenderSystem.depthMask(true);com.mojang.blaze3d.systems.RenderSystem.disableBlend();GL11.glDisable(GL11.GL_CULL_FACE);
         ParticleBuffers.INSTANCE.bindVao();GpuBindings.bind(GL40.GL_DRAW_INDIRECT_BUFFER,drawBuffer());GpuBindings.prepareStorage();GL40.glDrawArraysIndirect(GL11.GL_TRIANGLES,drawOffset()+11L*4);GL11.glEnable(GL11.GL_CULL_FACE);

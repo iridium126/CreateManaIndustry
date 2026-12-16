@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.allaystorm;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import com.iridium126.createmanaindustry.client.gpu.state.GpuBindings;
 import com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers;
 import com.iridium126.createmanaindustry.content.allaystorm.AllayDome;
@@ -35,7 +37,7 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
    if(packet.operation()==0){
     if(cycle<=outerSerial[member])continue;
     if(words[at]==0)outerCount++;outerSerial[member]=cycle;words[at]=cycle;
-    for(int k=0;k<3;k++)words[at+1+k]=Float.floatToRawIntBits(packet.targets()[i*3+k]);
+    for(int k=0;k<3;k++)words[at+1+k]=Float.floatToRawIntBits(ParticleSpace.storm().localAxis(k,packet.targets()[i*3+k]));
     StormCollisionRuntime.detachReturn(member);
    }else{if(words[at]!=cycle)continue;words[at]=0;outerCount--;}
    outerDirty[0].set(member);outerDirty[1].set(member);
@@ -149,22 +151,22 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
      if(!Float.isNaN(domeLocalLocks[slot]))lock=domeLocalLocks[slot];
     }
    }put(b+4,p.startSec(),p.assembleSec(),lock,p.diveUntilSec());
-   put(b+8,p.crownX(),p.crownY(),p.crownZ(),p.crownRadius());int end=p.path().length-3;
-   put(b+12,p.path()[end],p.path()[end+1],p.path()[end+2],p.waveSeed());put(b+16,p.swordTier(),p.abort()?p.lockSec():-1,0,0);
+   put(b+8,ParticleSpace.storm().localX(p.crownX()),ParticleSpace.storm().localY(p.crownY()),ParticleSpace.storm().localZ(p.crownZ()),p.crownRadius());int end=p.path().length-3;
+   put(b+12,ParticleSpace.storm().localX(p.path()[end]),ParticleSpace.storm().localY(p.path()[end+1]),ParticleSpace.storm().localZ(p.path()[end+2]),p.waveSeed());put(b+16,p.swordTier(),p.abort()?p.lockSec():-1,0,0);
    put(b+20,p.attackType(),p.phase(),p.orientation(),p.direction());
-   int ci=slot*3;float[] next={p.centerX(),p.centerY(),p.centerZ()};
+   int ci=slot*3;float[] next={ParticleSpace.storm().localX(p.centerX()),ParticleSpace.storm().localY(p.centerY()),ParticleSpace.storm().localZ(p.centerZ())};
    if(centerWaveIds[slot]!=p.waveId()||p.locked()){previousHeadings[slot]=p.orientation();for(int k=0;k<3;k++)centerPrevious[ci+k]=next[k];}
    else if(centerTimes[slot]!=p.centerSec()){previousHeadings[slot]=headings[slot];for(int k=0;k<3;k++)centerPrevious[ci+k]=centerNow[ci+k];}
    for(int k=0;k<3;k++)centerNow[ci+k]=next[k];
    headings[slot]=p.orientation();put(b+16,p.swordTier(),p.abort()?p.lockSec():-1,previousHeadings[slot],0);
    centerTimes[slot]=p.centerSec();centerWaveIds[slot]=p.waveId();
-   put(b+24,p.centerX(),p.centerY(),p.centerZ(),p.dome()?AllayDome.closeSeconds(p.crownRadius()):0);
+   put(b+24,ParticleSpace.storm().localX(p.centerX()),ParticleSpace.storm().localY(p.centerY()),ParticleSpace.storm().localZ(p.centerZ()),p.dome()?AllayDome.closeSeconds(p.crownRadius()):0);
    put(b+28,centerPrevious[ci],centerPrevious[ci+1],centerPrevious[ci+2],p.centerSec());
-   for(int i=0;i<p.path().length/3;i++)put(b+32+i*4,p.path()[i*3],p.path()[i*3+1],p.path()[i*3+2],1);
+   for(int i=0;i<p.path().length/3;i++)put(b+32+i*4,ParticleSpace.storm().localX(p.path()[i*3]),ParticleSpace.storm().localY(p.path()[i*3+1]),ParticleSpace.storm().localZ(p.path()[i*3+2]),1);
    if(p.dome())for(int c=0;c<p.columns();c++){
     int first=c==0?0:p.groupEnds()[c-1],size=p.groupEnds()[c]-first,cb=b+56+c*8;
     float warn=AllayDome.warningStart(p.lockSec(),p.crownRadius(),c),close=AllayDome.closeSeconds(p.crownRadius());
-    put(cb,p.landings()[c*4],p.landings()[c*4+1],p.landings()[c*4+2],warn);
+    put(cb,ParticleSpace.storm().localX(p.landings()[c*4]),ParticleSpace.storm().localY(p.landings()[c*4+1]),ParticleSpace.storm().localZ(p.landings()[c*4+2]),warn);
     put(cb+4,warn+close,size,1.2f,warn);
    }
    if(p.column()){
@@ -172,7 +174,13 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
     put(b+24,p.landings()[3],(readyColumns[slot-4]?1:0),0,0);
      if(columnOwners[slot-4]!=p.waveId()){columnOwners[slot-4]=p.waveId();columnWaiting[slot-4]=false;columnRestoreTokens[slot-4]=0;}
      words[b+26]=Float.floatToRawIntBits(columnWaiting[slot-4]?1:0);words[b+27]=columnRestoreTokens[slot-4];
-    put(b+56,p.landings()[0],p.landings()[1],p.landings()[2],p.lockSec());
+    // Column snapshots retain the exact horizontal landing in the crown.
+    var space=ParticleSpace.storm();
+    float x=space.localX(p.crownX()),z=space.localZ(p.crownZ()),y=space.localY(p.centerY());
+    put(b+12,x,y,z,p.waveSeed());
+    put(b+32,x,space.localY(p.crownY()),z,1);
+    put(b+36,x,y,z,1);
+    put(b+56,x,y,z,p.lockSec());
     put(b+60,p.landings()[3],64,4,p.startSec());
    }
    if(slot<4)for(int rank=0;rank<p.members().length;rank++)words[NAV_MEMBER_BY_RANK+slot*12288+rank]=p.members()[rank];
@@ -180,7 +188,7 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
    if(p.dome()&&!domeLoaded){if(!com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.available())throw new IllegalStateException("Dome template unavailable");for(int i=0;i<com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.WORDS;i++)words[DOME_DATA+i]=Float.floatToRawIntBits(com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.word(i));for(int rank=0;rank<12288;rank++)words[DOME_FLOW_MAP+rank]=com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.flowIndex(rank);domeLoaded=true;gaussianVersion++;}
    if(p.helixAttack()){
     int reference=HELIX_GATHER_FRAMES+slot*HELIX_FRAME_WORDS;words[reference]=Float.floatToRawIntBits(p.gatherFrames().length);
-    for(int frame=0;frame<p.gatherFrames().length;frame++){float[] values=p.gatherFrames()[frame].words();for(int k=0;k<values.length;k++)words[reference+4+frame*32+k]=Float.floatToRawIntBits(values[k]);}
+    for(int frame=0;frame<p.gatherFrames().length;frame++){float[] values=p.gatherFrames()[frame].words(ParticleSpace.storm().x(),ParticleSpace.storm().y(),ParticleSpace.storm().z());for(int k=0;k<values.length;k++)words[reference+4+frame*32+k]=Float.floatToRawIntBits(values[k]);}
 
     if(words[3]!=Float.floatToRawIntBits(com.iridium126.createmanaindustry.content.allaystorm.StormMotion.HELIX_LIMIT)){words[3]=Float.floatToRawIntBits(com.iridium126.createmanaindustry.content.allaystorm.StormMotion.HELIX_LIMIT);readyVersion++;}
     if(gaussianIds[slot]==0){
@@ -200,8 +208,21 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
     put(b+300,(float)previousAxis.x,(float)previousAxis.y,(float)previousAxis.z,1);
     put(b+304,(float)side.x,(float)side.y,(float)side.z,0);
     lastAxes[ai]=(float)axis.x;lastAxes[ai+1]=(float)axis.y;lastAxes[ai+2]=(float)axis.z;lastSides[ai]=(float)side.x;lastSides[ai+1]=(float)side.y;lastSides[ai+2]=(float)side.z;
-    for(int i=0;i<AllayHelix.SAMPLES;i++)put(b+72+i*4,h.samples()[i*4],h.samples()[i*4+1],h.samples()[i*4+2],h.samples()[i*4+3]);
-    for(int i=0;i<h.controls().length/3;i++)put(b+264+i*4,h.controls()[i*3],h.controls()[i*3+1],h.controls()[i*3+2],1);
+    // Linear attacks already carry an exact center and distances. Rebuild in local space.
+    if(p.gatherFrames().length>0){
+     for(int i=0;i<AllayHelix.SAMPLES;i++){
+      float arc=h.samples()[i*4+3];
+      put(b+72+i*4,next[0]+h.axisX()*arc,next[1]+h.axisY()*arc,next[2]+h.axisZ()*arc,arc);
+     }
+     int count=h.controls().length/3;
+     for(int i=0;i<count;i++){
+      float arc=h.arcLength()*i/(count-1);
+      put(b+264+i*4,next[0]+h.axisX()*arc,next[1]+h.axisY()*arc,next[2]+h.axisZ()*arc,1);
+     }
+    }else{
+    for(int i=0;i<AllayHelix.SAMPLES;i++)put(b+72+i*4,ParticleSpace.storm().localX(h.samples()[i*4]),ParticleSpace.storm().localY(h.samples()[i*4+1]),ParticleSpace.storm().localZ(h.samples()[i*4+2]),h.samples()[i*4+3]);
+    for(int i=0;i<h.controls().length/3;i++)put(b+264+i*4,ParticleSpace.storm().localX(h.controls()[i*3]),ParticleSpace.storm().localY(h.controls()[i*3+1]),ParticleSpace.storm().localZ(h.controls()[i*3+2]),1);
+    }
     put(b+288,h.length(),h.radius(),h.speed(),h.maxSpeed());put(b+292,h.charge(),h.thrust(),h.finish(),p.diveUntilSec());
     put(b+296,h.arcLength(),h.controls().length/3,h.targetArc(),h.curvature());put(b+308,h.axisX(),h.axisY(),h.axisZ(),com.iridium126.createmanaindustry.content.allaystorm.HelixTemplate.VERSION);
     for(int g=0;g<2;g++){int first=g==0?0:p.groupEnds()[0];put(b+56+g*8,0,0,0,h.thrust());put(b+60+g*8,h.finish(),p.groupEnds()[g]-first,h.radius(),h.charge());}
@@ -374,6 +395,7 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
   Arrays.fill(domeLocalLocks,Float.NaN);
  }
  public void bindRenderClock(int program,float offset){
+  ParticleSpace.current().bindDelta(program,"uPoolToStormPose",ParticleSpace.effects());
   bindDomeClock(program,read);
   if(domeClockValid[read]){float[] elapsed=domeElapsed[read].clone();for(int i=0;i<elapsed.length;i++)elapsed[i]+=offset;GL41.glProgramUniform4fv(program,com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.loc(program,"uDomeElapsed"),elapsed);}
  }

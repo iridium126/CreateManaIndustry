@@ -19,10 +19,16 @@ int cmiAllayNearestVisible(vec3 position,vec3 eye){
  for(int i=0;i<uPlayerCount;i++){vec3 delta=position-cmiPlayerFeet(i);float q=dot(delta,delta);if(q<=nearest&&(best<0||q<nearest||cmiPlayerId(i)<cmiPlayerId(best))&&cmiAllayLookVisible(eye,cmiPlayerEyes(i))){nearest=q;best=i;}}
  return best;
 }
+uniform vec3 uAnimationOriginDelta,uAnimationEffectDelta,uPlayersToPool;
 void cmiUpdateAllayAnimation(uint src,uint dst,vec4 p0,vec4 p1,vec4 p3,vec3 position,vec3 velocity,float age,bool storm,bool corpse,int animation,float carry,bool overrideBody,float bodyYaw){
+ cmiPlayerOffset=storm?vec3(0):uPlayersToPool;
  if(!uAllayAnimationWriteEnabled||dst*4u+3u>=uint(imageSize(cmi_AllayAnimationWrite)))return;
  uvec4 a=cmiAnimationReadRow(src*4u),b=cmiAnimationReadRow(src*4u+1u),c=cmiAnimationReadRow(src*4u+2u),anchor=cmiAnimationReadRow(src*4u+3u);
- if((c.z&0x80000000u)==0u){cmiInitializeAllayAnimation(dst,p0.xyz,p1.xyz,p3.z);memoryBarrierImage();a=cmiAnimationWrittenRow(dst*4u);b=cmiAnimationWrittenRow(dst*4u+1u);c=cmiAnimationWrittenRow(dst*4u+2u);anchor=cmiAnimationWrittenRow(dst*4u+3u);}
+ bool initialized=(c.z&0x80000000u)!=0u;
+ if(!initialized){cmiInitializeAllayAnimation(dst,p0.xyz,p1.xyz,p3.z);memoryBarrierImage();a=cmiAnimationWrittenRow(dst*4u);b=cmiAnimationWrittenRow(dst*4u+1u);c=cmiAnimationWrittenRow(dst*4u+2u);anchor=cmiAnimationWrittenRow(dst*4u+3u);}
+ // Birth writes both banks in the destination space. Only carried samples need translation.
+ if(initialized&&anchor.w==0u)anchor.xyz=floatBitsToUint(uintBitsToFloat(anchor.xyz)+(storm?uAnimationEffectDelta:uAnimationOriginDelta));
+ anchor.w=0u;
  uint tick=uAllayAnimationClockEnabled?uAllayAnimationTick:uint(floor(max(0.,age)*20.+.00001)),n=uAllayAnimationClockEnabled?tick-c.w:tick>=c.w?tick-c.w:0u;
  vec2 old=cmiAnimationAngles(a.y),head=cmiAnimationHead(a.w);float oldCarry=cmiAnimationUnpack(b.z).y;
  bool wasDead=(c.z&0x40000000u)!=0u;

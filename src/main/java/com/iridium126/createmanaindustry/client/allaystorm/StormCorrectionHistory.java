@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.allaystorm;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import java.util.LinkedHashMap;
 import net.minecraft.world.phys.Vec3;
 
@@ -73,7 +75,7 @@ final class StormCorrectionHistory {
 
     private static void emit(int member, Sample sample, float trust, StormFeedbackPort out) {
         Vec3 p = sample.position, v = sample.velocity;
-        out.correction(member, (float)p.x, (float)p.y, (float)p.z, (sample.tick & 0x1fffffL)*.05f,
+        out.correction(member, ParticleSpace.storm().localX(p.x), ParticleSpace.storm().localY(p.y), ParticleSpace.storm().localZ(p.z), (sample.tick & 0x1fffffL)*.05f,
                 (float)v.x, (float)v.y, (float)v.z, trust);
     }
 }

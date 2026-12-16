@@ -1,4 +1,6 @@
 package com.iridium126.createmanaindustry.client.particles.interaction;
+
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
 import com.iridium126.createmanaindustry.client.particles.engine.*;
 
 import java.nio.ByteBuffer;
@@ -550,7 +552,7 @@ public final class ModelInteractionRuntime {
         this.dmgTmp.putInt(off + 24, token);
         this.dmgTmp.putInt(off + 28, 0);
         for(int word=8;word<16;word++)dmgTmp.putInt(off+word*4,0);
-        if(eye!=null){dmgTmp.putFloat(off+32,(float)eye.x).putFloat(off+36,(float)eye.y).putFloat(off+40,(float)eye.z).putFloat(off+44,reach);
+        if(eye!=null){eye=ParticleSpace.current().local(eye);dmgTmp.putFloat(off+32,(float)eye.x).putFloat(off+36,(float)eye.y).putFloat(off+40,(float)eye.z).putFloat(off+44,reach);
             dmgTmp.putFloat(off+48,(float)look.x).putFloat(off+52,(float)look.y).putFloat(off+56,(float)look.z).putInt(off+60,1);}
         this.dmgCount++;
         this.dmgPending = true;

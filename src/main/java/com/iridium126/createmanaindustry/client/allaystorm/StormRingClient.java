@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.allaystorm;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames;
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuReadbackBuffer;
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands;
@@ -211,7 +213,7 @@ public final class StormRingClient {
             return;
         }
         var frame = slot.frame;
-        vector(frame.center(), StarfallColumns.clock(slot.sample));
+        vector(ParticleSpace.storm().local(frame.center()), StarfallColumns.clock(slot.sample));
         vector(frame.axis(), StarfallColumns.clock(frame.startTick()));
         vector(frame.right(), frame.phase());
         vector(frame.velocity(), frame.id());

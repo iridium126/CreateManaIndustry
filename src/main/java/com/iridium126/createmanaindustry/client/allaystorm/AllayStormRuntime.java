@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.allaystorm;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import com.iridium126.createmanaindustry.content.allaystorm.network.StormWaveUpdate;
 import java.util.BitSet;
 import com.iridium126.createmanaindustry.client.particles.emitter.EmitCommandWriter;
@@ -325,6 +327,7 @@ public final class AllayStormRuntime {
             byte[] deadBitmap) {
         switch (action) {
             case ClientboundStormStatePacket.ACTION_ACTIVATE -> {
+                ParticleSpace.beginStorm(anchor);
                 centerClock.reset();
                 StormFeedback.INSTANCE.reset();
                 // full restart: expire whatever storm generation is live
@@ -389,7 +392,7 @@ public final class AllayStormRuntime {
                 this.stormCorrectionHz = correctionHz;
                 if (this.stormHeaderWritten && this.stormEmitId >= 0) {
                     // re-pack header so G(t)/springs retarget on the next dispatch
-                    float[] h = AllayStormSpec.packedHeader(this.stormRadius, this.center);
+                    float[] h = AllayStormSpec.packedHeader(this.stormRadius, ParticleSpace.storm().local(this.center));
                     h[16 * 4 + 0] = particles.ensurePoofEmitter();
                     particles.header(this.stormEmitId, h);
                 }
@@ -584,14 +587,14 @@ public final class AllayStormRuntime {
         boolean featherMotion=com.iridium126.createmanaindustry.client.particles.engine.AllayFeatherGpu.INSTANCE.needsPlayers();
         if(featherMotion&&featherMovements.length<size*4)featherMovements=new float[Math.max(16,size*4)];
         int count=0;for(var p:mc.level.players()){if(!p.isAlive()||p.isSpectator())continue;
-            playerScratch[count*3]=(float)p.getX();playerScratch[count*3+1]=(float)p.getBoundingBox().getCenter().y;playerScratch[count*3+2]=(float)p.getZ();count++;
-            int i=count-1;playerEyes[i*3]=(float)p.getX();playerEyes[i*3+1]=(float)p.getEyeY();playerEyes[i*3+2]=(float)p.getZ();
-            playerFeet[i*3]=(float)p.getX();playerFeet[i*3+1]=(float)p.getY();playerFeet[i*3+2]=(float)p.getZ();playerIds[i]=p.getId();
+            playerScratch[count*3]=ParticleSpace.stagedEffects().localX(p.getX());playerScratch[count*3+1]=ParticleSpace.stagedEffects().localY(p.getBoundingBox().getCenter().y);playerScratch[count*3+2]=ParticleSpace.stagedEffects().localZ(p.getZ());count++;
+            int i=count-1;playerEyes[i*3]=ParticleSpace.stagedEffects().localX(p.getX());playerEyes[i*3+1]=ParticleSpace.stagedEffects().localY(p.getEyeY());playerEyes[i*3+2]=ParticleSpace.stagedEffects().localZ(p.getZ());
+            playerFeet[i*3]=ParticleSpace.stagedEffects().localX(p.getX());playerFeet[i*3+1]=ParticleSpace.stagedEffects().localY(p.getY());playerFeet[i*3+2]=ParticleSpace.stagedEffects().localZ(p.getZ());playerIds[i]=p.getId();
             if(featherMotion){double dx=p.getX()-p.xo,dz=p.getZ()-p.zo,speed=Math.sqrt(dx*dx+dz*dz)*20;
-            featherMovements[i*4]=(float)p.getX();featherMovements[i*4+1]=(float)p.getY();featherMovements[i*4+2]=(float)p.getZ();
+            featherMovements[i*4]=ParticleSpace.stagedEffects().localX(p.getX());featherMovements[i*4+1]=ParticleSpace.stagedEffects().localY(p.getY());featherMovements[i*4+2]=ParticleSpace.stagedEffects().localZ(p.getZ());
             featherMovements[i*4+3]=p.onGround()&&speed>.1&&speed<32?(float)Math.min(3.5,.7+speed*.15):0;}
         }
-        java.util.Arrays.fill(attackEyes,0);for(int slot=0;slot<68;slot++){int id=starfallGpu.lookTarget(slot);var target=id==0?null:mc.level.getEntity(id);if(target!=null&&target.isAlive()){int b=slot*4;attackEyes[b]=(float)target.getX();attackEyes[b+1]=(float)target.getEyeY();attackEyes[b+2]=(float)target.getZ();attackEyes[b+3]=1;}}
+        java.util.Arrays.fill(attackEyes,0);for(int slot=0;slot<68;slot++){int id=starfallGpu.lookTarget(slot);var target=id==0?null:mc.level.getEntity(id);if(target!=null&&target.isAlive()){int b=slot*4;attackEyes[b]=ParticleSpace.stagedEffects().localX(target.getX());attackEyes[b+1]=ParticleSpace.stagedEffects().localY(target.getEyeY());attackEyes[b+2]=ParticleSpace.stagedEffects().localZ(target.getZ());attackEyes[b+3]=1;}}
         this.lastPlayerCount = count;
         return count;
     }
@@ -627,7 +630,7 @@ public final class AllayStormRuntime {
                     // emitter id is patched here (MODEL particles poof on expiry).
                     // refreshCenterHeader rewrites the center every frame after
                     // this, so the initial value is just the seed.
-                    float[] h = AllayStormSpec.packedHeader(this.stormRadius, this.center);
+                    float[] h = AllayStormSpec.packedHeader(this.stormRadius, ParticleSpace.storm().local(this.center));
                     h[16 * 4 + 0] = particles.ensurePoofEmitter();
                     particles.header(id, h); // uploaded below this frame
                     this.stormEmitId = id;
@@ -673,7 +676,7 @@ public final class AllayStormRuntime {
     public void refreshCenterHeader() {
         if (!this.stormActive || !this.stormHeaderWritten || this.stormEmitId < 0)
             return;
-        float[] h = AllayStormSpec.packedHeader(this.stormRadius, this.center);
+        float[] h = AllayStormSpec.packedHeader(this.stormRadius, ParticleSpace.storm().local(this.center));
         h[16 * 4 + 0] = particles.ensurePoofEmitter();
         particles.header(this.stormEmitId, h);
     }
@@ -824,7 +827,8 @@ public final class AllayStormRuntime {
         w.lockSound=true;
         if(columnSoundTick!=gameTimeNow){columnSoundTick=gameTimeNow;columnSounds=0;}
         if(columnSounds>=2)return;columnSounds++;
-        mc.level.playLocalSound(x,y,z,net.minecraft.sounds.SoundEvents.AMETHYST_BLOCK_CHIME,net.minecraft.sounds.SoundSource.HOSTILE,.35f,.9f+(w.packet.waveSeed()&7)*.03f,false);
+        var origin=ParticleSpace.storm();
+        mc.level.playLocalSound(origin.x()+(double)x,origin.y()+(double)y,origin.z()+(double)z,net.minecraft.sounds.SoundEvents.AMETHYST_BLOCK_CHIME,net.minecraft.sounds.SoundSource.HOSTILE,.35f,.9f+(w.packet.waveSeed()&7)*.03f,false);
     }
 
 

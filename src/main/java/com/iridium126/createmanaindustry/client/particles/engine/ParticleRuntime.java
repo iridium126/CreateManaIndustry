@@ -172,7 +172,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
     private final EmitCommandWriter emitCommands = new EmitCommandWriter();
 
     /** One-shot Hexcasting conjure spray (spawnStyle 4), drained next compute. */
-    record HexSpray(float x, float y, float z, float vx, float vy, float vz,
+    record HexSpray(double x, double y, double z, float vx, float vy, float vz,
             float fuzz, float spread, int count, com.iridium126.createmanaindustry.client.hex.particles.HexPigmentData pigment, Runnable recovery, int bornTick)
             implements com.iridium126.createmanaindustry.client.particles.emitter.EmitCommandWriter.Parameters {
         public void write(FloatBuffer target) {
@@ -462,6 +462,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
     }
 
     private void resetPoolState() {
+        ParticleSpace.reset();
         feathers.reset();
         this.sharedFate.reset();
         this.partition.reset();
@@ -570,10 +571,6 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
 
         // 0. Refresh stale collision bakes + make CPU-side uploads visible.
         ParticleRuntime.this.collisionBake.tick();
-        if (ParticleRuntime.this.collisionBake.metaDirty()) {
-            ParticleRuntime.this.gpu.uploadBakeMeta(ParticleRuntime.this.collisionBake.meta());
-            ParticleRuntime.this.collisionBake.markMetaClean();
-        }
         if (ParticleRuntime.this.collisionBake.ready()) {
             // host texture writes must be visible to the compute pass
             com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
@@ -642,7 +639,12 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
             AllayStormRuntime.INSTANCE.tickClock(simulationTick,0);
 
         // Producers share one bounded writer. No producer owns parallel command metadata.
-        ParticleRuntime.this.emitCommands.clear();
+        ParticleSpace.begin(camera.getPosition(), AllayStormRuntime.INSTANCE.active());
+        if (collisionBake.metaDirty() || collisionBake.metaSpaceChanged()) {
+            gpu.uploadBakeMeta(collisionBake.meta());
+            collisionBake.markMetaClean();
+        }
+        ParticleRuntime.this.emitCommands.begin(ParticleSpace.staged());
         if (!frameManaBeams.isEmpty()) {
             int emitter = ensureEmitter(ManaBeamEmission.SPEC);
             if (emitter >= 0) {
@@ -877,6 +879,9 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                 ParticleDiagnostics.INSTANCE.beginUpdate(pass==0?ParticleDiagnostics.UpdateStage.RECOVERY:pass==1?ParticleDiagnostics.UpdateStage.GENERIC:ParticleDiagnostics.UpdateStage.MODEL,updateFrame,updateGeneration);boolean firstDone=false;
                 try{
                 com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(updateProgram);
+                ParticleSpace.current().bindDelta(updateProgram,"uPoolDelta",ParticleSpace.staged());
+                ParticleSpace.effects().bindDelta(updateProgram,"uEffectDelta",ParticleSpace.stagedEffects());
+                ParticleSpace.stagedEffects().bindDelta(updateProgram,"uDeathOffset",ParticleSpace.staged());
                 if(pass==0)ParticleRuntime.this.gpu.bindUpdateCapacity(updateProgram);
                 if(pass==1)gpu.bindOrdinaryRead(updateProgram,false,committedGeneration);
                 ParticleRuntime.this.gpu.bindIdentities(updateProgram);
@@ -981,6 +986,9 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         }
         private void dispatchEmits(boolean ritual) {
             int program = programs.emit();
+            ParticleSpace.current().bindDelta(program,"uPoolDelta",ParticleSpace.staged());
+            ParticleSpace.effects().bindDelta(program,"uTrackedStormDelta",ParticleSpace.staged());
+            ParticleSpace.staged().bindDelta(program,"uClassicToEffects",ParticleSpace.stagedEffects());
             GpuBindings.program(program);
             feathers.bind(program);
             StarfallGpuBuffers.INSTANCE.bind(program, true);
@@ -1038,7 +1046,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
 
             if(directHexCount>0){
                 int program=programs.emit();
-                var records=hexParticles.encode(directHexEmitter,frameSeed);
+                var records=hexParticles.encode(directHexEmitter,frameSeed,ParticleSpace.staged());
                 int buffer=hexDirectStorage.ensure((long)records.remaining()*4);
                 GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,buffer);
                 com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,0,records);
@@ -1071,7 +1079,10 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                 setFloatUniform(be, "uSeed", (float) (ParticleRuntime.this.frameSeed & 0xffff));
                 setUIntUniform(be, "uEmitterOffset", (int) (Integer.toUnsignedLong(ParticleRuntime.this.frameSeed * 16777619)
                         % ParticleRuntime.this.blockEmitters.dispatchSize()));
-                Vec3 blockCamera = camera.getPosition();
+                var space = ParticleSpace.staged();
+            org.lwjgl.opengl.GL41.glProgramUniform3i(be, GpuUniforms.loc(be,"uBlockOrigin"),space.x(),space.y(),space.z());
+            space.bindDelta(be,"uClassicToEffects",ParticleSpace.stagedEffects());
+            Vec3 blockCamera = space.local(camera.getPosition());
                 setFloatUniform(be, "uCamPos", (float) blockCamera.x, (float) blockCamera.y, (float) blockCamera.z);
                 float range = (float) renderDistanceBlocks();
                 setFloatUniform(be, "uRangeSquared", range * range);
@@ -1121,6 +1132,9 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
             if(!gpu.allayAnimation().tickPending())return;
             int animate=programs.allayAnimate();com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(animate);gpu.bindModelMembers(animate);
             gpu.bindPopulationRead(animate,true,committedGeneration+1);
+                ParticleSpace.current().bindDelta(animate,"uAnimationOriginDelta",ParticleSpace.staged());
+                ParticleSpace.effects().bindDelta(animate,"uAnimationEffectDelta",ParticleSpace.stagedEffects());
+                ParticleSpace.stagedEffects().bindDelta(animate,"uPlayersToPool",ParticleSpace.staged());
             gpu.bindParticleWrite(0);gpu.bindCounter(3,slot);gpu.bindEmitters(5);gpu.bindPlayers();
             if(collisionBake.ready()){collisionBake.bind(0);gpu.bindBakeMeta();setIntUniform(animate,"uCollisionOn",1);}else setIntUniform(animate,"uCollisionOn",0);
             setIntUniform(animate,"uPlayerCount",AllayStormRuntime.INSTANCE.lastPlayerCount());
@@ -1248,7 +1262,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                     AllayStormRuntime.INSTANCE.identity(),targetIdentity);
             snapshot= ParticleRuntime.this.readbacks.freeSlot();
             if(snapshot!=null) {
-                snapshot.published=false;snapshot.generation=nextGeneration;snapshot.epoch=ParticleRuntime.this.gpu.identityEpoch();snapshot.hitRay=submittedHitRay;
+                snapshot.published=false;snapshot.generation=nextGeneration;snapshot.epoch=ParticleRuntime.this.gpu.identityEpoch();snapshot.hitRay=submittedHitRay;snapshot.space=ParticleSpace.stagedEffects();
                 snapshot.positions=com.iridium126.createmanaindustry.client.allaystorm.StormFeedback.INSTANCE.positionSnapshotPending();
                 snapshot.gameTime=com.iridium126.createmanaindustry.client.allaystorm.StormFeedback.INSTANCE.positionSnapshotTime();
                 snapshot.positionIdentity=com.iridium126.createmanaindustry.client.allaystorm.StormFeedback.INSTANCE.positionSnapshotIdentity();
@@ -1269,6 +1283,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         public com.iridium126.createmanaindustry.client.render.scene.ParticleRenderFrame commit() {require(4);
             com.iridium126.createmanaindustry.client.allaystorm.StormCollisionRuntime.submitted();
             ParticleRuntime.this.gpu.swap();
+            ParticleSpace.commit();
             ParticleRuntime.this.gpu.commitCameraOrigin(camera.getPosition());
             ParticleRuntime.this.sharedFate.commit();
             ParticleRuntime.this.partition.commit();
@@ -1355,6 +1370,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         }
         @Override public void close() {
             ParticleChainCapture.INSTANCE.finish(committed);
+            ParticleSpace.abort();
             if(spatial!=null&&!committed)spatial.abort();
             if(!committed&&snapshot!=null&&snapshot.fence!=0)readbacks.release(snapshot);
             if(!committed) {
@@ -1433,7 +1449,9 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         this.gpu.bindPopulationRead(hg,true,committedGeneration+1);
         Vec3 eye = player.getEyePosition();
         Vec3 look = Vec3.directionFromRotation(camera.getXRot(), camera.getYRot());
-        submittedHitRay=new ParticleHitRay((float)eye.x,(float)eye.y,(float)eye.z,(float)look.x,(float)look.y,(float)look.z,(float)player.entityInteractionRange());
+        submittedHitRay=new ParticleHitRay(eye.x,eye.y,eye.z,(float)look.x,(float)look.y,(float)look.z,(float)player.entityInteractionRange());
+        ParticleSpace.staged().bindDelta(hg,"uEyeToStorm",ParticleSpace.stagedEffects());
+        eye=ParticleSpace.staged().local(eye);
         setFloatUniform(hg, "uEye", (float) eye.x, (float) eye.y, (float) eye.z);
         setFloatUniform(hg, "uLook", (float) look.x, (float) look.y, (float) look.z);
         setFloatUniform(hg, "uReach", (float) player.entityInteractionRange());
@@ -1488,7 +1506,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                 int hit = ParticleReadbacks.HIT_OFFSET;
                 int member = data.getInt(hit + 8);
                 Vec3 memberCenter = member < 0 ? null :
-                        new Vec3(data.getFloat(hit + 16), data.getFloat(hit + 20), data.getFloat(hit + 24));
+                        snapshot.space.world(new Vec3(data.getFloat(hit + 16), data.getFloat(hit + 20), data.getFloat(hit + 24)));
                 ModelInteractionRuntime.INSTANCE.onHitReadback(data.getInt(hit), data.getInt(hit + 4), member,
                         data.getInt(hit + 12), memberCenter, snapshot.hitRay, snapshot.generation);
                 if (snapshot.positions) com.iridium126.createmanaindustry.client.allaystorm.StormFeedback.INSTANCE.acceptPositionSnapshot(snapshot.positionIdentity, snapshot.gameTime, snapshot.positionFrame,
@@ -1689,6 +1707,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         pool.bindEmitters(5);
         pool.bindPlayers();
         pool.bindStormPos();
+        anchor = ParticleSpace.stagedEffects().local(new Vec3((float)anchor.x,(float)anchor.y,(float)anchor.z));
         pool.bindPopulationRead(program, true, currentGeneration() + 1);
         com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.setFloatUniform(program, "uAnchor", (float) anchor.x, (float) anchor.y, (float) anchor.z);
         com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.setIntUniform(program, "uPlayerCount", players);
@@ -1726,10 +1745,10 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.setIntUniform(program,"uStormNavigationDiagnostics",1);
         pool.bindPopulationRead(program, true, currentGeneration() + 1);
         com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.setUIntUniform(program, "uLocalWaveMask", localMask);
-        com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.setFloatUniform(program, "uLocalPlayerPos", (float) aim.x, (float) aim.y, (float) aim.z);
+        com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.setFloatUniform(program, "uLocalPlayerPos", ParticleSpace.storm().localX(aim.x), ParticleSpace.storm().localY(aim.y), ParticleSpace.storm().localZ(aim.z));
         boolean targetHistory=previous!=null;
         Vec3 previousAim=targetHistory?previous:aim;
-        GpuUniforms.setFloatUniform(program,"uLocalPlayerPrevious",(float)previousAim.x,(float)previousAim.y,(float)previousAim.z);
+        GpuUniforms.setFloatUniform(program,"uLocalPlayerPrevious",ParticleSpace.storm().localX(previousAim.x),ParticleSpace.storm().localY(previousAim.y),ParticleSpace.storm().localZ(previousAim.z));
         GpuUniforms.setIntUniform(program,"uLocalPlayerSweepEnabled",targetHistory?1:0);
         GpuUniforms.setIntUniform(program,"uContactHistoryEnabled",1);
         var local=Minecraft.getInstance().player;
@@ -1790,7 +1809,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
     }
     public long importPackages(com.iridium126.createmanaindustry.client.packages.render.PackagePoolGpu pool,int emitter,float[] frustum,Camera camera) {
         writes.validate(writes.appendDomain(),gpu.identityEpoch());
-        var position=camera.getPosition();
+        var position=ParticleSpace.staged().local(camera.getPosition());
         pool.stage(gpu.particleWriteBufferId(),gpu.counterBufferId(frameCandidate.slot),emitter,frustum,
                 (float)position.x,(float)position.y,(float)position.z,
                 !dev.engine_room.flywheel.lib.util.ShadersModHelper.isShaderPackInUse());

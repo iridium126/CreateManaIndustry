@@ -43,6 +43,7 @@ final class StormInteractionGpu implements AutoCloseable {
     private static final int MAX_IN_FLIGHT = 4;
     private record Work(Request request, long received) {}
     private static final class Slot {
+        ParticleSpace space;
         final GpuReadbackBuffer result = new GpuReadbackBuffer(BYTES);
         Request request;
         StormPositionFrame visual;
@@ -177,7 +178,8 @@ final class StormInteractionGpu implements AutoCloseable {
             for (int i = 0; i < request.members().size(); i++)
                 GpuUniforms.setIntUniform(program, "uMember[" + i + "]", request.members().get(i));
             for (int i = 0; i < request.regions().size(); i++) {
-                var b = request.regions().get(i);
+                var origin = ParticleSpace.effects();
+                var b = request.regions().get(i).move(-origin.x(),-origin.y(),-origin.z());
                 GpuUniforms.setFloatUniform(program, "uMin[" + i + "]", (float) b.minX, (float) b.minY, (float) b.minZ);
                 GpuUniforms.setFloatUniform(program, "uMax[" + i + "]", (float) b.maxX, (float) b.maxY, (float) b.maxZ);
             }
@@ -196,6 +198,7 @@ final class StormInteractionGpu implements AutoCloseable {
             if (slot.fence == 0) throw new IllegalStateException("Storm interaction sample fence unavailable");
             slot.visual = visual;
             slot.request = request;
+        slot.space = ParticleSpace.effects();
             slot.tick = tick;
             slot.epoch = gpu.identityEpoch();
             slot.activation = activation;
@@ -247,7 +250,7 @@ final class StormInteractionGpu implements AutoCloseable {
             for (int j = 0; j < count; j++) {
                 int offset = HEADER + j * STRIDE;
                 int member = data.getInt(offset);
-                if (seen.add(member)) samples.add(new Sample(member, vec(offset + 4), vec(offset + 16)));
+                if (seen.add(member)) samples.add(new Sample(member, slot.space.world(vec(offset + 4)), vec(offset + 16)));
             }
         }
         if (slot.visual != null) {

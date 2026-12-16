@@ -82,7 +82,7 @@ public class StarfallColumnGpuValidation extends ModelPopulationGpuValidation {
     for(int i=0;i<n;i++){int o=i*64;check(result.getFloat(o+28)<=-1&&result.getFloat(o+28)>-2.5,"actual floor did not enable bloom");for(int j=0;j<7;j++)check(Float.isFinite(result.getFloat(o+j*4)),"column update nonfinite");}
     // Report against a different local player near a column in the upper half of the slot domain.
     gpu.bind(contact,true);bind(1,output);bind(3,q.counter);bind(5,q.emit);bind(22,hits);bind(30,stamps);ui(contact,"uLocalWaveMask",16);f(contact,"uTimeSec",25.05f);f(contact,"uDt",.05f);
-    var c=column(63);GL41.glProgramUniform3f(contact,GL20.glGetUniformLocation(contact,"uLocalPlayerPos"),c.x(),c.y()+.5f,c.z());
+    var c=column(63);GL41.glProgramUniform3f(contact,GL20.glGetUniformLocation(contact,"uLocalPlayerPos"),(float)c.x(),c.y()+.5f,(float)c.z());
     int stateBuffer=GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,28);var state=read(stateBuffer,StarfallGpuBuffers.DOME_JOIN*4);
     state.putInt((262528+63)*4,127);put(stateBuffer,state);
     state.putInt((262528+63)*4,128);put(stateBuffer,state);dispatch(contact,64);int count=read(hits,4).getInt(0),contactCount=0,sounds=0;var events=read(hits,4+count*24);

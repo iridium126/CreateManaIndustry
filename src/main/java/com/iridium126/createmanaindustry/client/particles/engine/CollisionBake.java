@@ -261,14 +261,17 @@ public final class CollisionBake {
      * presence flag is only raised once the slice has been built for its
      * anchor, so particles never collide against a previous occupant's voxels.
      */
+    private ParticleSpace metaSpace = ParticleSpace.ZERO;
+    boolean metaSpaceChanged() { return !metaSpace.equals(ParticleSpace.staged()); }
     public float[] meta() {
+        metaSpace = ParticleSpace.staged();
         for (int i = 0; i < MAX_SLICES; i++) {
             int base = i * 4;
             Slot s = findSlot(i);
             if (s != null && !s.dirty && s.lastBuilt != Long.MIN_VALUE) {
-                meta[base + 0] = s.ax;
-                meta[base + 1] = s.ay;
-                meta[base + 2] = s.az;
+                meta[base + 0] = s.ax - metaSpace.x();
+                meta[base + 1] = s.ay - metaSpace.y();
+                meta[base + 2] = s.az - metaSpace.z();
                 meta[base + 3] = 1f;
             } else {
                 meta[base + 0] = 0f;

@@ -28,6 +28,7 @@ final class ParticleReadbacks {
         com.iridium126.createmanaindustry.content.allaystorm.StormIdentity positionIdentity;
         com.iridium126.createmanaindustry.content.allaystorm.network.StormPositionFrame positionFrame;
         ParticleHitRay hitRay;
+        ParticleSpace space = ParticleSpace.ZERO;
         final ByteBuffer data = BufferUtils.createByteBuffer(BYTES);
     }
     private final Slot[] slots = {new Slot(), new Slot(), new Slot(), new Slot()};

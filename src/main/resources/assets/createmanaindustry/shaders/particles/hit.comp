@@ -33,6 +33,7 @@ layout(std430, binding = BIND_EMITTER) readonly buffer EmitterBuf { vec4 u[]; } 
 // for a non-storm MODEL particle); hit.comp itself only reduces x.
 layout(std430, binding = BIND_HIT) buffer HitBuf { uvec4 pair; } hitOut;
 
+uniform vec3 uEyeToStorm;
 uniform vec3 uEye;    // player eye position (world space)
 uniform vec3 uLook;   // normalized view direction
 uniform float uReach; // entity interaction range (blocks)
@@ -55,7 +56,7 @@ void main() {
     if (matId < 1.5 || matId >= 2.5)
         return; // MODEL material only
 
-    uint distance=cmiModelRayDistance(p0,p3,hb,uEye,uLook,uReach);
+    uint distance=cmiModelRayDistance(p0,p3,hb,emitters.u[hb+18u].x>.5?uEye+uEyeToStorm:uEye,uLook,uReach);
     if(!uHitResolve)atomicMin(hitOut.pair.x,distance);
     else if(distance!=0xffffffffu&&distance==hitOut.pair.x)atomicMin(hitOut.pair.z,idx);
 }

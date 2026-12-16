@@ -41,10 +41,10 @@ class StormOuterLoopTest {
         var b=new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(),net.minecraft.core.RegistryAccess.EMPTY,net.neoforged.neoforge.network.connection.ConnectionType.OTHER);
         try{
             for(int operation=0;operation<3;operation++){
-                var p=com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket.batch(net.minecraft.world.level.Level.OVERWORLD.location(),17,operation,List.of(new StormOuterLoop.Flight(131071,Integer.MAX_VALUE,1,2,3)));
+                var p=com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket.batch(net.minecraft.world.level.Level.OVERWORLD.location(),17,operation,List.of(new StormOuterLoop.Flight(131071,Integer.MAX_VALUE,29999984.125,2,-29999984.375)));
                 codec.encode(b,p);var copy=codec.decode(b);assertEquals(p.epoch(),copy.epoch());assertEquals(operation,copy.operation());assertArrayEquals(p.members(),copy.members());assertArrayEquals(p.cycles(),copy.cycles());assertArrayEquals(p.targets(),copy.targets());assertFalse(b.isReadable());b.clear();
             }
-            assertThrows(IllegalArgumentException.class,()->new com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket(net.minecraft.world.level.Level.OVERWORLD.location(),1,0,new int[1025],new int[1025],new float[3075]));
+            assertThrows(IllegalArgumentException.class,()->new com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket(net.minecraft.world.level.Level.OVERWORLD.location(),1,0,new int[1025],new int[1025],new double[3075]));
         }finally{b.release();}
     }
 }

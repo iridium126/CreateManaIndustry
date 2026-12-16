@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.particles.engine.spatial;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import com.iridium126.createmanaindustry.client.allaystorm.*;
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames;
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands;
@@ -19,6 +21,7 @@ public final class SpatialTerrain implements AutoCloseable {
     private final Map<Section,Tile> tiles=new LinkedHashMap<>();
     private final ByteBuffer staging=BufferUtils.createByteBuffer(CAPACITY*64).order(ByteOrder.nativeOrder());
     private int buffer,count;
+    private ParticleSpace space = ParticleSpace.ZERO;
     private long sourceVersion=Long.MIN_VALUE,revision;
     private Object source;
     private long uploadedRevision=Long.MIN_VALUE;
@@ -54,6 +57,8 @@ public final class SpatialTerrain implements AutoCloseable {
     public void refresh(){
         var nextSource=StormCollisionRuntime.spatialSource();
         long next=StormCollisionRuntime.spatialVersion();
+        var origin=ParticleSpace.storm();
+        if (!origin.equals(space)) { space=origin; source=null; sourceVersion=Long.MIN_VALUE; }
         if(next!=sourceVersion||source!=nextSource)refresh(nextSource,next,StormCollisionRuntime.spatialPages());
     }
     void refreshOpaque(StormCollisionCache cache){
@@ -71,7 +76,7 @@ public final class SpatialTerrain implements AutoCloseable {
         for(var entry:pages.entrySet()){
             var key=entry.getKey();var page=entry.getValue();var old=tiles.get(key);
             if(!replaced&&old!=null&&old.revision()==page.revision())continue;
-            var geometry=geometry(key,page);
+            var geometry=geometry(new Section(key.x()-(space.x()>>4),key.y()-(space.y()>>4),key.z()-(space.z()>>4)),page);
             changed|=old==null?!geometry.isEmpty():!old.boxes().equals(geometry);
             tiles.put(key,new Tile(page.revision(),geometry));
         }
@@ -87,7 +92,7 @@ public final class SpatialTerrain implements AutoCloseable {
                 opaqueBounds[1]=Math.min(opaqueBounds[1],box.y()-box.sy());opaqueBounds[4]=Math.max(opaqueBounds[4],box.y()+box.sy());
                 opaqueBounds[2]=Math.min(opaqueBounds[2],box.z()-box.sz());opaqueBounds[5]=Math.max(opaqueBounds[5],box.z()+box.sz());
             }
-            staging.putInt(at+32,section.x()).putInt(at+36,section.y()).putInt(at+40,section.z()).putInt(at+44,mask);count++;
+            staging.putInt(at+32,section.x()-(space.x()>>4)).putInt(at+36,section.y()-(space.y()>>4)).putInt(at+40,section.z()-(space.z()>>4)).putInt(at+44,mask);count++;
         }
         staging.limit(count*64);revision++;
     }

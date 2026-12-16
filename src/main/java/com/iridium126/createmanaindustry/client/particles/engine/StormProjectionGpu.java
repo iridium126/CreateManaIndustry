@@ -82,6 +82,7 @@ final class StormProjectionGpu implements AutoCloseable {
         boolean reusable=candidateIdentity!=0&&candidateIdentity==identity&&candidateEpoch==resourceEpoch&&candidateOwnerEpoch==ownerEpoch;
         boolean continuous=reusable&&candidateSequence>=sequence&&candidateSequence-sequence<=1;
         GpuUniforms.setIntUniform(program,"uPlaybackWrite",0);
+        ParticleSpace.stagedEffects().bindDelta(program,"uDeathOffset",ParticleSpace.staged());
         var starfall=StarfallGpuBuffers.INSTANCE;
         GpuBindings.program(program);
         StormRingClient.INSTANCE.bind(program,display==null?0:StarfallColumns.clock(display.gameTime()),

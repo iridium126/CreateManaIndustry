@@ -58,6 +58,7 @@ uniform uint capacity,historyBase,metaSlot,carrierLimit;
 uniform float alpha,hexPartialTick;
 uniform vec3 currentCameraDelta,previousCameraDelta;
 #endif
+uniform vec3 uHistoryDelta,uEffectHistoryDelta,uEffectsToPool;
 void main(){
  uint i=gl_GlobalInvocationID.x;
  if(phase==3u){
@@ -91,6 +92,7 @@ void main(){
   fields=0u;
  }
  bool relative=(fields&CMI_DISPLAY_CAMERA_RELATIVE)!=0u,model=(fields&CMI_DISPLAY_MODEL)!=0u;
+ bool effectSpace=(model&&emitters.rows[hb+18u].x>.5)||type==CMI_FEATHER_TYPE||type==CMI_GOLD_TYPE;
  bool nativeMember=uStormPlaybackStamp!=0u&&model&&emitters.rows[hb+18u].x>.5;
  if(relative)p0.xyz+=currentCameraDelta;
  uint member=model&&emitters.rows[hb+18u].x>.5?cmiStarMember(p0.w):131072u;
@@ -102,7 +104,7 @@ void main(){
   uint b=(prior-1u)*4u;
   vec4 q0=previousPool.rows[b];
   // Producers own birth, death and teleport semantics. Render values are never keys.
-  if(relative)q0.xyz+=previousCameraDelta;
+  q0.xyz += relative ? previousCameraDelta : (effectSpace ? uEffectHistoryDelta : uHistoryDelta);
   bool feather=(fields&CMI_DISPLAY_FEATHER)!=0u;
   bool featherLanded=feather&&p0.w<0.&&q0.w>=0.;
   // A settled feather must use the contact position that selected its support face.
@@ -181,5 +183,6 @@ void main(){
    p0.xyz=vec3(0.,1.e7,0.);
   }
  }
+ if(effectSpace)p0.xyz+=uEffectsToPool;
  displayPool.rows[base]=p0;displayPool.rows[base+1u]=p1;displayPool.rows[base+2u]=p2;displayPool.rows[base+3u]=p3;
 }

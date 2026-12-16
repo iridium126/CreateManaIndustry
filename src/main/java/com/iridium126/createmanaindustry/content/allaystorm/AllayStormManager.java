@@ -164,15 +164,15 @@ public final class AllayStormManager {
         float offsetX,offsetZ;
         final AllayDome.Contacts reported=new AllayDome.Contacts();
         int kind, fallbackReason, currentPhase=1; int[] groupEnds;
-        float centerX,centerY,centerZ,orientation,centerSec; int direction=1;
+        double centerX,centerY,centerZ; float orientation,centerSec; int direction=1;
         int abortReason;
         long lastDomeGatherSample=Long.MIN_VALUE;
         AllayHelix.Flight helix; final java.util.ArrayDeque<HelixGatherFrame> helixFrames=new java.util.ArrayDeque<>(); HelixGatherFrame.Sample lockedReference; float referenceSample; int referenceVersion; AllayHelix.Selection helixRoster; long lastObstacleTick;
         final it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap memberColumns=new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap();
-        final float start,crownX,crownY,crownZ; float assemble,radius;
+        final float start; final double crownX,crownY,crownZ; float assemble,radius;
         DomeGatherState gatherFlows=DomeGatherState.EMPTY;
         float lock,end; float[] route,landings; boolean locked,gathered; long lastAimTick;
-        Wave(int id,int seed,UUID target,long epoch,long tick,StormAttackMembers.Selection selection,int tier,int kind,float now,float x,float y,float z,float stormRadius,float[] route){
+        Wave(int id,int seed,UUID target,long epoch,long tick,StormAttackMembers.Selection selection,int tier,int kind,float now,double x,double y,double z,float stormRadius,float[] route){
             this.id=id;this.seed=seed;this.target=target;this.epoch=epoch;launchTick=tick;this.kind=kind;
             members=selection.members();perColumn=selection.perColumn();columns=selection.columns();this.tier=tier;
             groupEnds=AllayDome.columns(members.length,perColumn);
@@ -359,7 +359,7 @@ public final class AllayStormManager {
         rt.geodes.resumeFlights(data, stormCenter,
                 rt.waveReserved, () -> nextAttackId(rt), frame -> broadcastGeode(level, frame));
         rt.outer.configure(data.count,data.finalCount,data.aliveCount(),data.growthPerSecond);
-        var batch=rt.outer.tick(member->member<data.count&&!data.dead.get(member),rt.waveReserved,(float)rt.chaseX,ServerConfig.stormChaseY,(float)rt.chaseZ,AllayStormData.vortexRadius(data.count));
+        var batch=rt.outer.tick(member->member<data.count&&!data.dead.get(member),rt.waveReserved,rt.chaseX,ServerConfig.stormChaseY,rt.chaseZ,AllayStormData.vortexRadius(data.count));
         if(!batch.isEmpty())broadcastOuter(level,rt,com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket.batch(level.dimension().location(),StormIdentity.of(level,data).epoch(),0,batch));
         com.iridium126.createmanaindustry.content.allaystorm.rift.StormRiftServer.tick(level,data,rt.chaseX,rt.chaseZ);
         var columnPlayers=new ArrayList<ServerPlayer>();
@@ -617,9 +617,9 @@ public final class AllayStormManager {
         Vec3 from=new Vec3(rt.chaseX,ServerConfig.stormChaseY,rt.chaseZ),center=from.add(ox,-8,oz),axis=target.getBoundingBox().getCenter().subtract(center).normalize();
         if(axis.lengthSqr()<.5)axis=new Vec3(-dx/n,-1,-dz/n).normalize();
         int id=nextAttackId(rt);
-        Wave w=new Wave(id,seed,target.getUUID(),StormIdentity.of(level,data).epoch(),tick,new StormAttackMembers.Selection(2,2048,roster.members()),5,StormAttack.HELIX,clockSeconds(tick),(float)from.x,(float)from.y-8,(float)from.z,AllayStormData.vortexRadius(data.count),new float[]{(float)from.x,(float)from.y,(float)from.z,(float)center.x,(float)center.y,(float)center.z});
+        Wave w=new Wave(id,seed,target.getUUID(),StormIdentity.of(level,data).epoch(),tick,new StormAttackMembers.Selection(2,2048,roster.members()),5,StormAttack.HELIX,clockSeconds(tick),from.x,from.y-8,from.z,AllayStormData.vortexRadius(data.count),new float[]{(float)from.x,(float)from.y,(float)from.z,(float)center.x,(float)center.y,(float)center.z});
         w.helixRoster=roster;w.radius=32;w.groupEnds=roster.ends();w.offsetX=ox;w.offsetZ=oz;
-        w.centerX=(float)center.x;w.centerY=(float)center.y;w.centerZ=(float)center.z;w.centerSec=clockSeconds(tick);
+        w.centerX=center.x;w.centerY=center.y;w.centerZ=center.z;w.centerSec=clockSeconds(tick);
         // Account for 2m/s body motion and worst-case rotating outer-envelope velocity.
         w.assemble=w.start+AllayHelix.gatherSeconds(AllayStormData.vortexRadius(data.count));
         w.lock=w.assemble;w.helix=AllayHelix.linearFlight(roster,center,axis,Math.max(0,target.getBoundingBox().getCenter().subtract(center).dot(axis))+12,w.assemble);
@@ -636,7 +636,7 @@ public final class AllayStormManager {
             if(StormGatherRules.elapsedTicks(clock,w.start)>StormGatherRules.durationTicks(w.start,w.assemble)&&!w.gathered){w.abortReason=7;return false;}
             if(w.gathered){
                 var reference=w.lockedReference;Vec3 center=reference.center(),axis=reference.axis();
-                w.centerX=(float)center.x;w.centerY=(float)center.y;w.centerZ=(float)center.z;w.centerSec=w.start+w.referenceSample;
+                w.centerX=center.x;w.centerY=center.y;w.centerZ=center.z;w.centerSec=w.start+w.referenceSample;
                 double exit = Math.max(-32,target.getBoundingBox().getCenter().subtract(center).dot(axis))+12;
                 if (!(exit <= 928)) { w.abortReason = 8; return false; }
                 w.helix=AllayHelix.linearFlight(w.helixRoster,center,axis,exit,now);
@@ -649,7 +649,7 @@ public final class AllayStormManager {
                 HelixGatherFrame frame=w.helixFrames.getLast().next(target.getBoundingBox().getCenter(),new Vec3(rt.chaseVX,0,rt.chaseVZ),new Vec3(rt.chaseX+w.offsetX,ServerConfig.stormChaseY-8,rt.chaseZ+w.offsetZ));
                 w.helixFrames.add(frame);while(w.helixFrames.size()>9)w.helixFrames.removeFirst();
                 var reference=frame.sample(frame.seconds());Vec3 center=reference.center(),axis=reference.axis();
-                w.centerX=(float)center.x;w.centerY=(float)center.y;w.centerZ=(float)center.z;w.centerSec=now;
+                w.centerX=center.x;w.centerY=center.y;w.centerZ=center.z;w.centerSec=now;
                 double exit = Math.max(-32,target.getBoundingBox().getCenter().subtract(center).dot(axis))+12;
                 if (!(exit <= 928)) { w.abortReason = 8; return false; }
                 w.helix=AllayHelix.linearFlight(w.helixRoster,center,axis,exit,w.assemble);
@@ -669,12 +669,12 @@ public final class AllayStormManager {
     private static boolean launchDome(ServerLevel level,Runtime rt,AllayStormData data,ServerPlayer target,long tick,int seed,int[] roster,Track track){
         if(domeOverlapsBody(rt,data,target))return false;
         if(!DomeTemplate.available())return false;
-        float x=(float)target.getX(),z=(float)target.getZ(),y=(float)target.getBoundingBox().getCenter().y;
+        double x=target.getX(),z=target.getZ(),y=target.getBoundingBox().getCenter().y;
         float now=clockSeconds(tick),radius=32,orientation=(StormAttackMembers.mix(seed)&65535)*(float)(Math.PI*2/65536);
         Vec3 from=new Vec3(rt.chaseX,ServerConfig.stormChaseY,rt.chaseZ);
         Wave w=new Wave(nextAttackId(rt),seed,target.getUUID(),StormIdentity.of(level,data).epoch(),tick,
-            new StormAttackMembers.Selection(1,AllayDome.MAX_MEMBERS,roster),5,StormAttack.DOME,now,(float)from.x,(float)from.y-8,(float)from.z,AllayStormData.vortexRadius(data.count),
-            new float[]{(float)from.x,(float)from.y,(float)from.z,x,y,z});
+            new StormAttackMembers.Selection(1,AllayDome.MAX_MEMBERS,roster),5,StormAttack.DOME,now,from.x,from.y-8,from.z,AllayStormData.vortexRadius(data.count),
+            new float[]{(float)from.x,(float)from.y,(float)from.z,(float)x,(float)y,(float)z});
         w.radius=radius;w.groupEnds=new int[]{AllayDome.MAX_MEMBERS};w.orientation=orientation;
         w.centerX=x;w.centerY=y;w.centerZ=z;w.centerSec=now;
         w.assemble=w.start+AllayDome.gatherSeconds(from.distanceTo(new Vec3(x,y,z)),AllayStormData.vortexRadius(data.count));

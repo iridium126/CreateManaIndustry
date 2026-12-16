@@ -11,7 +11,7 @@ bool updateHexParticle(uint emitterBase,vec4 p0,vec4 p1,vec4 p2,vec4 p3){
     if(uHexTickReady){ticks=int(uHexCurrentTick-floatBitsToUint(p3.z));after=before+max(0,ticks);age=float(after)*.05;}
     int lifetime=int(round(p3.y*20.));
     if(after>lifetime)return true;
-    vec3 position=p0.xyz,previousPosition=p2.xyz,velocity=p1.xyz;
+    vec3 position=p0.xyz,previousPosition=p2.xyz+uPoolDelta,velocity=p1.xyz;
     advanceHexTicks(position,previousPosition,velocity,p2.w<0.,max(0,ticks));
     uint slot=cmiReserveParticle();
     if(slot<uCapacity){

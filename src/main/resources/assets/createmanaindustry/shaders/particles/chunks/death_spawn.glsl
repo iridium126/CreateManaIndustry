@@ -5,6 +5,7 @@ vec2 cmiGauss2(float s) {
     return vec2(r * cos(6.2831853 * u2), r * sin(6.2831853 * u2));
 }
 
+uniform vec3 uDeathOffset;
 void spawnDeathPoof(uint hb, vec4 p0, vec4 p1, vec4 p3) {
     float chain = emitters.u[hb + 16u].x; // deathEmitId (0 = none)
     if (chain < 0.5)
@@ -12,6 +13,7 @@ void spawnDeathPoof(uint hb, vec4 p0, vec4 p1, vec4 p3) {
     // storm members carry their IDENTITY in p0.w (memberIdx+1, up to 131073)
     // -- the size multiplier for them is a constant 1.0 (header storm slot
     // 18.x > 0.5), or the poof metrics would scale with the member index
+    if(emitters.u[hb+18u].x>.5)p0.xyz+=uDeathOffset;
     float pmul = emitters.u[hb + 18u].x > 0.5 ? 1.0 : p0.w;
     float ssize = emitters.u[hb + 5u].w * pmul; // corpse life clamps to 1 → sizeEnd
     float sscale = (2.0 * ssize) / MODEL_ABOVE_FEET;

@@ -59,7 +59,10 @@ public final class StormSurfaceGpu implements AutoCloseable {
     private void upload(ByteBuffer data){GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,buffer);uploaded+=data.remaining();GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,PATCH_WORD*4L,data);barrier();}
     public void feedback(Vec3 center,double radius,boolean frame){
         if(!frame||!feedbackDue||buffer==0)return;
-        bind();com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(program);com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.current2f(loc(program,"uSurfaceCenter"),(float)center.x,(float)center.z);setFloatUniform(program,"uSurfaceRadius",(float)(2*radius));
+        bind();com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(program);
+        var space=ParticleSpace.stagedEffects();
+        org.lwjgl.opengl.GL41.glProgramUniform3i(program,loc(program,"uStormSectionOrigin"),space.x()>>4,space.y()>>4,space.z()>>4);
+        com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.current2f(loc(program,"uSurfaceCenter"),ParticleSpace.stagedEffects().localX(center.x),ParticleSpace.stagedEffects().localZ(center.z));setFloatUniform(program,"uSurfaceRadius",(float)(2*radius));
         setUIntUniform(program,"uSurfacePhase",2);com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.dispatchCompute(32,1,1);barrier();feedbackGenerated=true;
     }
     void copySnapshot(ParticleReadbacks.Slot slot){
@@ -70,7 +73,7 @@ public final class StormSurfaceGpu implements AutoCloseable {
     void observe(ParticleReadbacks.Slot slot){if(slot.goldSurface)cache.feedback(slot.goldSurfaceEpoch,slot.goldData);}
     void commit(){if(feedbackStaged)feedbackDue=false;feedbackGenerated=feedbackStaged=false;}
     public void bind(){GpuBindings.bindBase(GL43.GL_SHADER_STORAGE_BUFFER,BINDING,buffer);}
-    public void bindEmitter(int program){bind();com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.current2i(loc(program,"uSurfaceOrigin"),cache.originX,cache.originZ);}
+    public void bindEmitter(int program){bind();com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.current2i(loc(program,"uSurfaceOrigin"),cache.originX-ParticleSpace.stagedEffects().x(),cache.originZ-ParticleSpace.stagedEffects().z());}
     public int buffer(){return buffer;}
     public long rebuilds(){return rebuilds;}
     public long uploaded(){return uploaded;}

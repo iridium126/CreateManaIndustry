@@ -39,6 +39,7 @@
 uniform mat4 ModelViewMat;
 uniform mat4 ProjMat;
 uniform vec3 uCamPos;
+uniform vec3 uPoolToStormPose;
 uniform float uFadeDist;
 // uTimeSec / uWave / uWaveTarget are declared by chunks/allay_storm.glsl
 // (included below) next to cmiStormWaveClaim, the carrier predicate.
@@ -217,14 +218,14 @@ void main() {
     // Storm members: inner-band members near the chased anchor periodically
     // run full vanilla dance cycles instead of plain flight.
     if (stormA.x > 0.5 && !cmiAllayCachedPose) {
-        anim = cmiStormAnimOverride(distance(p0.xyz, emitters.u[hb + 19u].xyz),
+        anim = cmiStormAnimOverride(distance(p0.xyz+uPoolToStormPose, emitters.u[hb + 19u].xyz),
                 stormA.y, p3.z, uTimeSec);
     }
     if (corpse)
         anim = 3;
     float sinceDeath = corpse ? -p3.y : 0.0;
     float yaw;
-    mat4 M = cmiAllayAttackPartTransform(p3.x, p3.z,p0.w, p0.xyz, p1.xyz, anim, pid, yaw, carryRamp, p1.w, !corpse && stormA.x > .5);
+    mat4 M = cmiAllayAttackPartTransform(p3.x, p3.z,p0.w, stormA.x>.5?p0.xyz+uPoolToStormPose:p0.xyz, p1.xyz, anim, pid, yaw, carryRamp, p1.w, !corpse && stormA.x > .5);
 
     // ---- vertex transform to world ----
     vec3 local = vec3(geo.v[vb], geo.v[vb + 1u], geo.v[vb + 2u]);
@@ -246,7 +247,7 @@ void main() {
         flipped = cmiDeathRoll(flipped, sinceDeath);
     flipped *= scale;
     float ry = CMI_PI - yaw;
-    vec3 world = p0.xyz + vec3(cos(ry) * flipped.x + sin(ry) * flipped.z,
+    vec3 relativePos = (p0.xyz - uCamPos) + vec3(cos(ry) * flipped.x + sin(ry) * flipped.z,
                                flipped.y,
                                -sin(ry) * flipped.x + cos(ry) * flipped.z);
 
@@ -261,7 +262,7 @@ void main() {
                        -sin(ry) * nFlipped.x + cos(ry) * nFlipped.z);
     vNormalView = normalize(mat3(ModelViewMat) * nWorld);
 
-    gl_Position = ProjMat * ModelViewMat * vec4(world - uCamPos, 1.0);
+    gl_Position = ProjMat * ModelViewMat * vec4(relativePos, 1.0);
 
     // colour keyframes as the fullbright tint (default presets stay white)
     int cc = max(1, min(8, int(emitters.u[hb + 6u].z)));

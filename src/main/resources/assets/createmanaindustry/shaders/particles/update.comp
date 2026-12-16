@@ -188,6 +188,7 @@ uint cmiDomeFlowWord(uint at){return CMI_STATE(starStateRead,at);}
 
 #pragma cmi_types update
 
+uniform vec3 uPoolDelta,uEffectDelta;
 #pragma cmi_include chunks/hex_motion.glsl
 #if defined(CMI_UPDATE_DOMAIN) && CMI_UPDATE_DOMAIN == 1
 #pragma cmi_include chunks/ordinary_roster.glsl
@@ -262,6 +263,11 @@ void main() {
     if(stormA.x<=.5)return;
 #endif
     if (eid == uKillEmit) {if(uModelPass>=2u)cmiModelRetire(animationSlot);return;}
+    uint particleType=uint(emitters.u[hb].x);
+    bool effectSpace=stormA.x>.5||particleType==CMI_FEATHER_TYPE||particleType==CMI_GOLD_TYPE;
+    if(effectSpace) p0.xyz += uEffectDelta;
+    else if(any(notEqual(uPoolDelta,vec3(0.))) &&
+            (cmiDisplayFields(particleType)&CMI_DISPLAY_CAMERA_RELATIVE)==0u) p0.xyz += uPoolDelta;
     cmiStormVoxel=stormA.x>.5&&uStormCollisionEnabled;
     vec4 matMotion = emitters.u[hb + 7u]; // x matId, y collide mode, z flutter
     // identity map write (see the buffer declaration). Header-flag gate

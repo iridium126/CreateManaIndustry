@@ -22,7 +22,7 @@ void main(){
         if(!uSurfaceReady)return;ivec2 column=ivec2(floor(p.xz))-uSurfaceOrigin;
         if(any(lessThan(column,ivec2(0)))||any(greaterThanEqual(column,ivec2(256))))return;
         uint code=surface.words[cmiSurfaceCell(ivec2(floor(p.xz)))];if((code&0xc0000000u)==0u)return;int top=cmiSurfaceHeight(code);
-        p.y=float(top)+.02;if(!cmiGoldReserve())return;
+        p.y=float(top-uStormSectionOrigin.y*16)+.02;if(!cmiGoldReserve())return;
     }else{
         p.y-=8.*cmiGoldUnit(seed+4u);cmiFeatherRequest(p);
         if(!cmiStormKnown(p)||cmiStormSolid(p)||!cmiFeatherReserve())return;

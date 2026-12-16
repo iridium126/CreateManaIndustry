@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.allaystorm;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 
 import com.iridium126.createmanaindustry.content.allaystorm.network.StormPositionFrame;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormPositionsPacket;
@@ -80,9 +82,9 @@ public final class StormFeedback {
             int memberIdx = (int) entries[o];
             if (memberIdx < 0 || memberIdx >= cap || gameTime <= interactionMotionTicks.getOrDefault(memberIdx, Long.MIN_VALUE))
                 continue; // no correction slot exists for this identity
-            float mx = packet.frame().x() + entries[o + 2];
-            float my = packet.frame().y() + entries[o + 3];
-            float mz = packet.frame().z() + entries[o + 4];
+            double mx = (double) packet.frame().x() + entries[o + 2];
+            double my = (double) packet.frame().y() + entries[o + 3];
+            double mz = (double) packet.frame().z() + entries[o + 4];
             if (gameTime <= hitUntil.getOrDefault(memberIdx, Long.MIN_VALUE)) continue;
             history.accept(memberIdx, new StormCorrectionHistory.Sample(gameTime, new Vec3(mx, my, mz),
                     new Vec3(entries[o + 5], entries[o + 6], entries[o + 7])), now, state.authority(), particles);
@@ -103,9 +105,9 @@ public final class StormFeedback {
         history.invalidate(memberIdx);
         hitUntil.put(memberIdx, gameTime + 5);
         particles.correction(memberIdx,
-                (float) position.x,
-                (float) position.y,
-                (float) position.z,
+                ParticleSpace.storm().localX(position.x),
+                ParticleSpace.storm().localY(position.y),
+                ParticleSpace.storm().localZ(position.z),
                 arrival, 0f, 0f, 0f, 10.0f);
     }
 
@@ -269,8 +271,15 @@ public final class StormFeedback {
         if(hit==null||mc.player==null||mc.player.getId()!=hit.target()||mc.level==null
                 ||!mc.player.isAlive()||mc.player.isSpectator()
                 ||!AllayStormRuntime.INSTANCE.acceptsContactNow(owner.id(),hit.time())||!acceptSample(owner,tick))return;
-        PacketDistributor.sendToServer(new ServerboundStormWaveContactPacket(mc.level.dimension().location(),
-                owner.id(),owner.epoch(),tick,hit.time(),hit.x(),hit.y(),hit.z()));
+        sendContact(owner.id(),owner.epoch(),tick,hit.time(),hit.x(),hit.y(),hit.z());
+    }
+
+    // Both backends reduce contact positions in the active Storm's simulation space.
+    private static void sendContact(int id,long epoch,long tick,float time,float x,float y,float z) {
+        var origin=ParticleSpace.storm();
+        PacketDistributor.sendToServer(new ServerboundStormWaveContactPacket(
+                Minecraft.getInstance().level.dimension().location(),id,epoch,tick,time,
+                origin.x()+(double)x,origin.y()+(double)y,origin.z()+(double)z));
     }
     public void acceptWaveSnapshot(long tick,boolean targetCurrent,float[] entries) {
         retireWaves();
@@ -309,7 +318,7 @@ public final class StormFeedback {
             if(member== -2){if(w!=null){int word=Math.round(entries[o+2]),bits=Math.round(entries[o+3])|(Math.round(entries[o+4])<<16);if(word>=0&&word<384){var plan=AllayStormRuntime.INSTANCE.wavePacket(id);var sink=plan!=null&&plan.dome()&&!plan.locked()?domeExits:completions;var mask=sink.computeIfAbsent(id,k->new java.util.BitSet());for(int bit=0;bit<32;bit++)if((bits&(1<<bit))!=0)mask.set(word*32+bit);}}continue;}
             if(member<0){if(w!=null)AllayStormRuntime.INSTANCE.columnTouchSound(id,entries[o+2],entries[o+3],entries[o+4]);continue;}
             if(!targetCurrent||w==null||!AllayStormRuntime.INSTANCE.acceptsContactNow(id,entries[o+5])||!acceptSample(w,tick))continue;
-            PacketDistributor.sendToServer(new ServerboundStormWaveContactPacket(Minecraft.getInstance().level.dimension().location(),id,w.epoch(),tick,entries[o+5],entries[o+2],entries[o+3],entries[o+4]));
+            sendContact(id,w.epoch(),tick,entries[o+5],entries[o+2],entries[o+3],entries[o+4]);
         }
         var mc=Minecraft.getInstance();
         if(mc.level!=null&&AllayStormRuntime.INSTANCE.feedbackState().authority()){
@@ -374,7 +383,7 @@ public final class StormFeedback {
         if (identity == null || level == null) return;
         PacketDistributor.sendToServer(new com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormHitPacket(
                 identity.dimension(), identity.epoch(), member, ++attackSequence, hit.x, hit.y, hit.z,
-                (float) memberCenter.x, (float) memberCenter.y, (float) memberCenter.z));
+                memberCenter.x, memberCenter.y, memberCenter.z));
     }
 
 }

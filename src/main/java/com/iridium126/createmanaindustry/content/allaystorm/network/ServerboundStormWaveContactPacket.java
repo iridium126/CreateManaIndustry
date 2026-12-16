@@ -11,7 +11,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  * membership, launch eligibility, lifecycle and damage remain server-owned. */
 public record ServerboundStormWaveContactPacket(
         net.minecraft.resources.ResourceLocation dimension, int waveId, long epoch, long sampleTick,
-        float sampleSec, float relX, float relY, float relZ) implements CustomPacketPayload {
+        float sampleSec, double relX, double relY, double relZ) implements CustomPacketPayload {
 
     public static final CustomPacketPayload.Type<ServerboundStormWaveContactPacket> TYPE =
             new CustomPacketPayload.Type<>(net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("createmanaindustry","storm_wave_contact"));
@@ -23,14 +23,14 @@ public record ServerboundStormWaveContactPacket(
         buffer.writeResourceLocation(p.dimension);
         ByteBufCodecs.VAR_INT.encode(buffer, p.waveId);
         buffer.writeLong(p.epoch);buffer.writeVarLong(p.sampleTick);buffer.writeFloat(p.sampleSec);
-        buffer.writeFloat(p.relX);
-        buffer.writeFloat(p.relY);
-        buffer.writeFloat(p.relZ);
+        buffer.writeDouble(p.relX);
+        buffer.writeDouble(p.relY);
+        buffer.writeDouble(p.relZ);
     }
 
     private static ServerboundStormWaveContactPacket decode(RegistryFriendlyByteBuf b){
         return new ServerboundStormWaveContactPacket(b.readResourceLocation(),b.readVarInt(),b.readLong(),
-                b.readVarLong(),b.readFloat(),b.readFloat(),b.readFloat(),b.readFloat());
+                b.readVarLong(),b.readFloat(),b.readDouble(),b.readDouble(),b.readDouble());
     }
 
     @Override

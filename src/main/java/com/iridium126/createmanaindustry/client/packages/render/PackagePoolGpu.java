@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.packages.render;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import com.iridium126.createmanaindustry.client.gpu.state.GpuBindings;
 import com.iridium126.createmanaindustry.client.packages.authority.PackageGpuIdentityReservations;
 import com.iridium126.createmanaindustry.client.packages.simulation.PackageChainFramesGpu;
@@ -73,7 +75,7 @@ public final class PackagePoolGpu implements AutoCloseable {
     private final byte[] candidateFlags;
     private final int[] candidateBodies;
     private final java.util.TreeSet<Integer> reusable=new java.util.TreeSet<>();
-    private float originX,originY,originZ;
+    private double originX,originY,originZ;
     private float chainPartial=Float.NaN;
     private float viewScale=1;
     private float mainRangeSquared=-1;
@@ -314,9 +316,9 @@ public final class PackagePoolGpu implements AutoCloseable {
         com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
         GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,buffer);com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,0,bytes);
     }
-    public void source(int bodyBuffer,int chainBuffer,int historyBuffer,int bodyCount,float x,float y,float z) {
+    public void source(int bodyBuffer,int chainBuffer,int historyBuffer,int bodyCount,double x,double y,double z) {
         ensureOpen();
-        if(bodyBuffer<=0 || chainBuffer<=0 || historyBuffer<=0 || bodyCount<0 || !Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z))
+        if(bodyBuffer<=0 || chainBuffer<=0 || historyBuffer<=0 || bodyCount<0 || !Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z))
             throw new IllegalArgumentException("Package GPU source");
         this.bodyBuffer=bodyBuffer;this.chainBuffer=chainBuffer;this.historyBuffer=historyBuffer;this.bodyCount=bodyCount;
         originX=x;originY=y;originZ=z;
@@ -342,7 +344,7 @@ public final class PackagePoolGpu implements AutoCloseable {
         int buffer=view.buffer(),count=view.count();chainFrames(buffer,count);frameView=view;
     }
     private void sealFrames(){if(frameView!=null){var view=frameView;frameView=null;view.close();}}
-    public boolean sourceMatches(int bodies,int chains,int history,int count,float x,float y,float z) {
+    public boolean sourceMatches(int bodies,int chains,int history,int count,double x,double y,double z) {
         ensureOpen();return bodyBuffer==bodies && chainBuffer==chains && historyBuffer==history
                 && bodyCount==count && originX==x && originY==y && originZ==z;
     }
@@ -382,7 +384,8 @@ public final class PackagePoolGpu implements AutoCloseable {
         }
         int importer=prepareBasicDraw?2:12;
         use(importer);com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.current1ui(locations[importer][4],emitter);
-        com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.current3f(locations[importer][5],originX,originY,originZ);dispatch(stagedCount);
+        com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.current3f(locations[importer][5],
+                ParticleSpace.staged().localX(originX),ParticleSpace.staged().localY(originY),ParticleSpace.staged().localZ(originZ));dispatch(stagedCount);
         if(!prepareBasicDraw)return;
         try(MemoryStack stack=MemoryStack.stackPush()) {
             GpuBindings.bindBases(GL43.GL_SHADER_STORAGE_BUFFER,0,stack.ints(pool,admission[staged],commands[staged],
@@ -596,6 +599,8 @@ public final class PackagePoolGpu implements AutoCloseable {
             if(light==null || candidateCounts[committed]==0)return;
             com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
             use(7,candidateCounts[committed]);
+            var space=ParticleSpace.current();
+            GL41.glProgramUniform3i(programs[7],locations[7][5],space.x(),space.y(),space.z());
             try(MemoryStack stack=MemoryStack.stackPush()) {
                 GpuBindings.bindBases(GL43.GL_SHADER_STORAGE_BUFFER,0,stack.ints(pool,admission[committed]));
                 GpuBindings.bindBases(GL43.GL_SHADER_STORAGE_BUFFER,6,stack.ints(attachments[committed],sampledLight));

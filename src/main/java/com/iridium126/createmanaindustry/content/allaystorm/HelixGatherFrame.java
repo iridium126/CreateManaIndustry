@@ -62,8 +62,31 @@ public record HelixGatherFrame(int version,float seconds,Vec3 center,Vec3 veloci
     static Vec3 jacobian(Vec3 r,Vec3 v){double a=r.length();if(a<1e-8)return v;return v.add(r.cross(v).scale((1-Math.cos(a))/(a*a))).add(r.cross(r.cross(v)).scale((a-Math.sin(a))/(a*a*a)));}
     static Quaterniond exp(Vec3 r){double a=r.length(),s=a<1e-8?.5:Math.sin(a*.5)/a;return new Quaterniond(r.x*s,r.y*s,r.z*s,Math.cos(a*.5));}
     static Vec3 rotate(Quaterniond q,Vec3 v){var p=q.transform(new Vector3d(v.x,v.y,v.z));return new Vec3(p.x,p.y,p.z);}
-    public float[] words(){return new float[]{version,seconds,STEP,1,(float)center.x,(float)center.y,(float)center.z,0,(float)velocity.x,(float)velocity.y,(float)velocity.z,0,(float)nextVelocity.x,(float)nextVelocity.y,(float)nextVelocity.z,0,(float)qx,(float)qy,(float)qz,(float)qw,(float)omega.x,(float)omega.y,(float)omega.z,0,(float)nextOmega.x,(float)nextOmega.y,(float)nextOmega.z,0,(float)(endpoint.x-center.x),(float)(endpoint.y-center.y),(float)(endpoint.z-center.z),0};}
-    public void write(RegistryFriendlyByteBuf b){for(float f:words())b.writeFloat(f);}
-    public static HelixGatherFrame read(RegistryFriendlyByteBuf b){float[] f=new float[WORDS];for(int i=0;i<f.length;i++){f[i]=b.readFloat();if(!Float.isFinite(f[i]))throw new io.netty.handler.codec.DecoderException("Nonfinite helix reference");}if(f[0]!=(int)f[0]||f[2]!=STEP||f[3]!=1)throw new io.netty.handler.codec.DecoderException("Invalid helix reference header");try{return new HelixGatherFrame((int)f[0],f[1],vec(f,4),vec(f,8),vec(f,12),f[16],f[17],f[18],f[19],vec(f,20),vec(f,24),vec(f,4).add(vec(f,28)));}catch(IllegalArgumentException e){throw new io.netty.handler.codec.DecoderException(e);}}
+    public float[] words(){return words(0,0,0);}
+    public float[] words(int x,int y,int z){return new float[]{version,seconds,STEP,1,(float)(center.x-x),(float)(center.y-y),(float)(center.z-z),0,(float)velocity.x,(float)velocity.y,(float)velocity.z,0,(float)nextVelocity.x,(float)nextVelocity.y,(float)nextVelocity.z,0,(float)qx,(float)qy,(float)qz,(float)qw,(float)omega.x,(float)omega.y,(float)omega.z,0,(float)nextOmega.x,(float)nextOmega.y,(float)nextOmega.z,0,(float)(endpoint.x-center.x),(float)(endpoint.y-center.y),(float)(endpoint.z-center.z),0};}
+    // Omit GPU vec4 padding on the wire. The center is the only absolute vector.
+    private static boolean wireWord(int i) {
+        return i < 4 || i >= 8 && (i % 4 != 3 || i == 19);
+    }
+    public void write(RegistryFriendlyByteBuf b) {
+        b.writeVec3(center);
+        float[] f=words();
+        for(int i=0;i<WORDS;i++) if(wireWord(i)) b.writeFloat(f[i]);
+    }
+    public static HelixGatherFrame read(RegistryFriendlyByteBuf b) {
+        Vec3 origin=b.readVec3();
+        float[] f=new float[WORDS];
+        for(int i=0;i<WORDS;i++) if(wireWord(i)) {
+            f[i]=b.readFloat();
+            if(!Float.isFinite(f[i])) throw new io.netty.handler.codec.DecoderException("Nonfinite helix reference");
+        }
+        if(f[0]!=(int)f[0]||f[2]!=STEP||f[3]!=1) throw new io.netty.handler.codec.DecoderException("Invalid helix reference header");
+        try {
+            return new HelixGatherFrame((int)f[0],f[1],origin,vec(f,8),vec(f,12),f[16],f[17],f[18],f[19],
+                    vec(f,20),vec(f,24),origin.add(vec(f,28)));
+        } catch(IllegalArgumentException e) {
+            throw new io.netty.handler.codec.DecoderException(e);
+        }
+    }
     private static Vec3 vec(float[] f,int i){return new Vec3(f[i],f[i+1],f[i+2]);}
 }

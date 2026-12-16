@@ -9,6 +9,7 @@ layout(std430,binding=5) readonly buffer PoseEmitters {vec4 rows[];} poseEmitter
 layout(std430,binding=CMI_RESOURCE_POSE_OUTPUT_BINDING) buffer PoseOutput {uvec4 rows[];} poseOutput;
 #define CMI_POSE_PRODUCER
 #pragma cmi_include chunks/allay_pose.glsl
+uniform vec3 uPoolToStormPose;
 uniform uint poseStamp;
 uniform bool uPreparePoseDispatch;
 uniform bool uMeasurePose;
@@ -22,6 +23,7 @@ bool publishPose(uint rank){
  if(poseOutput.rows[outputBase].y==poseStamp)return false;
  uint at=slot*4u;vec4 p0=posePool.rows[at],p1=posePool.rows[at+1u],p3=posePool.rows[at+3u];
  uint hb=floatBitsToUint(p3.w)*VEC4_PER_EMITTER;vec4 storm=poseEmitters.rows[hb+18u];
+ if(storm.x>.5)p0.xyz+=uPoolToStormPose;
  bool corpse=p3.y<=0.;int animation=int(poseEmitters.rows[hb+17u].x);
  if(storm.x>.5)animation=cmiStormAnimOverride(distance(p0.xyz,poseEmitters.rows[hb+19u].xyz),storm.y,p3.z,uTimeSec);
  if(corpse)animation=3;

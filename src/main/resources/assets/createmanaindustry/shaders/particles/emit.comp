@@ -126,6 +126,7 @@ float wideSeed(float seed, float inner) {
 // Source allay metrics for the combat styles: bbWidth/bbHeight from the
 // referenced particle's emitter header (corpse/alive life clamps to 1, so
 // sizeEnd is the operative size — same formula as hit.comp).
+uniform vec3 uPoolDelta,uTrackedStormDelta;
 void sourceMetrics(uint srcIdx, out vec3 feet, out float width, out float height) {
     uint sb = srcIdx * VEC4_PER_PARTICLE;
     vec4 sp0 = readBuf.data[sb + 0u];
@@ -139,7 +140,7 @@ void sourceMetrics(uint srcIdx, out vec3 feet, out float width, out float height
     float pmul = emitters.u[shb + 18u].x > 0.5 ? 1.0 : sp0.w;
     float ssize = emitters.u[shb + 5u].w * pmul;
     float sscale = (2.0 * ssize) / MODEL_ABOVE_FEET;
-    feet = sp0.xyz;
+    feet = sp0.xyz + (emitters.u[shb+18u].x>.5?uTrackedStormDelta:uPoolDelta);
     width = 0.35 * sscale;  // vanilla Allay bbWidth × render scale
     height = 0.6 * sscale;  // vanilla Allay bbHeight × render scale
 }

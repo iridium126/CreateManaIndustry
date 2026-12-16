@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.allaystorm;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import com.iridium126.createmanaindustry.client.packages.world.PackageSableCollisionCoordinates;
 import dev.ryanhcode.sable.api.block.BlockSubLevelCollisionShape;
 import dev.ryanhcode.sable.api.block.BlockSubLevelDynamicCollider;
@@ -72,10 +74,13 @@ final class StormSableTerrain implements StormMovingTerrain.Source {
         Source(ClientSubLevel sub, BlockPos anchor) { this.sub = sub; this.anchor = anchor.immutable(); }
     }
 
+    private ParticleSpace sampleSpace;
     @Override public Snapshot sample(AABB demand, long now, long budget) {
         if (demand == null) return EMPTY;
         // GL may issue multiple passes for the same game tick. Only the first owns the motion.
-        if (tick == now) return snapshot;
+        var space = AllayStormRuntime.INSTANCE.active()?ParticleSpace.storm():ParticleSpace.staged();
+        if (tick == now && space.equals(sampleSpace)) return snapshot;
+        sampleSpace=space;
         long deadline = System.nanoTime() + budget;
         var container = SubLevelContainer.getContainer(level);
         sources.values().forEach(source -> source.seen = false);
@@ -114,11 +119,11 @@ final class StormSableTerrain implements StormMovingTerrain.Source {
                 overflow = overflow == null ? source.swept : overflow.minmax(source.swept);
                 continue;
             }
-            bodies.add(new Body(source.swept, source.previous, source.current, source.angle, source.stamp, source.start, source.words));
+            bodies.add(new Body(source.swept.move(-space.x(),-space.y(),-space.z()), local(source.previous,space), local(source.current,space), source.angle, source.stamp, source.start, source.words));
         }
         if (overflow != null) {
             var identity = new Pose(0, 0, 0, new Quaternionf());
-            bodies.add(new Body(overflow, identity, identity, 0, stamp, 0, 0));
+            bodies.add(new Body(overflow.move(-space.x(),-space.y(),-space.z()), identity, identity, 0, stamp, 0, 0));
         }
         tick = now;
         snapshot = pack(bodies, geometry, now % 20 == 0 ? EMPTY : snapshot);
@@ -327,6 +332,10 @@ final class StormSableTerrain implements StormMovingTerrain.Source {
                 }
         source.stamp = ++stamp;
         dirty = source.geometryDirty = true;
+    }
+
+    private static Pose local(Pose p,ParticleSpace space) {
+        return new Pose(p.x()-space.x(),p.y()-space.y(),p.z()-space.z(),p.rotation());
     }
 
     private Pose pose(Pose3dc pose, BlockPos anchor) {

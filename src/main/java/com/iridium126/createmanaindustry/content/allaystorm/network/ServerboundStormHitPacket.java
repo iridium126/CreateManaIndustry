@@ -13,13 +13,13 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 /** GPU hit candidate only. Combat values are exclusively calculated by the server. */
 public record ServerboundStormHitPacket(ResourceLocation dimension, long epoch, int memberIdx,
         long attackSeq, double x, double y, double z,
-        float memberX, float memberY, float memberZ) implements CustomPacketPayload {
+        double memberX, double memberY, double memberZ) implements CustomPacketPayload {
     public StormIdentity identity() { return new StormIdentity(dimension, epoch); }
     public Vec3 contact() { return new Vec3(x, y, z); }
     public Vec3 memberCenter() { return new Vec3(memberX, memberY, memberZ); }
     public boolean finite() {
         return Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(z)
-                && Float.isFinite(memberX) && Float.isFinite(memberY) && Float.isFinite(memberZ);
+                && Double.isFinite(memberX) && Double.isFinite(memberY) && Double.isFinite(memberZ);
     }
     public static final Type<ServerboundStormHitPacket> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(CreateManaIndustry.MODID, "storm_hit"));
     public static final StreamCodec<RegistryFriendlyByteBuf, ServerboundStormHitPacket> STREAM_CODEC =
@@ -29,12 +29,12 @@ public record ServerboundStormHitPacket(ResourceLocation dimension, long epoch, 
         ResourceLocation.STREAM_CODEC.encode(b, p.dimension);
         b.writeLong(p.epoch); b.writeVarInt(p.memberIdx); b.writeVarLong(p.attackSeq);
         b.writeDouble(p.x); b.writeDouble(p.y); b.writeDouble(p.z);
-        b.writeFloat(p.memberX); b.writeFloat(p.memberY); b.writeFloat(p.memberZ);
+        b.writeDouble(p.memberX); b.writeDouble(p.memberY); b.writeDouble(p.memberZ);
     }
     private static ServerboundStormHitPacket decode(RegistryFriendlyByteBuf b) {
         var p = new ServerboundStormHitPacket(ResourceLocation.STREAM_CODEC.decode(b), b.readLong(),
                 b.readVarInt(), b.readVarLong(), b.readDouble(), b.readDouble(), b.readDouble(),
-                b.readFloat(), b.readFloat(), b.readFloat());
+                b.readDouble(), b.readDouble(), b.readDouble());
         if (p.attackSeq < 1 || p.memberIdx < 0 || p.memberIdx >= 131072 || !p.finite())
             throw new DecoderException("Invalid storm hit candidate");
         return p;

@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.particles.engine.spatial;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import com.iridium126.createmanaindustry.client.allaystorm.StormCollisionCache;
 import com.iridium126.createmanaindustry.client.allaystorm.StormCollisionPages;
 import com.iridium126.createmanaindustry.client.allaystorm.StormCollisionPages.Page;
@@ -12,6 +14,7 @@ import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.
 final class StormControlTerrain {
     private final StormCollisionCache.Changes changes;
     private final int pages;
+    private final ParticleSpace origin = ParticleSpace.storm();
     private StormControlTerrain(StormCollisionCache.Changes changes){
         this.changes=changes;
         pages=(int)changes.entries().stream().filter(e->e.page()!=null&&e.page().kind()>=0).count();
@@ -34,7 +37,7 @@ final class StormControlTerrain {
         int mixed=0;
         for(var e:changes.entries()){
             var key=e.section();var page=e.page();
-            out.putInt(key.x()).putInt(key.y()).putInt(key.z()).putInt(page==null?-1:page.kind()>=0?mixed++:page.kind());
+            out.putInt(key.x()-(origin.x()>>4)).putInt(key.y()-(origin.y()>>4)).putInt(key.z()-(origin.z()>>4)).putInt(page==null?-1:page.kind()>=0?mixed++:page.kind());
         }
         for(var e:changes.entries())if(e.page()!=null&&e.page().kind()>=0)for(int word:e.page().words())out.putInt(word);
     }

@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.allaystorm;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import com.iridium126.createmanaindustry.client.gpu.state.GpuBindings;
 import com.iridium126.createmanaindustry.client.gpu.state.GpuGlErrors;
 
@@ -165,6 +167,9 @@ public final class StormCollisionGpu implements AutoCloseable {
         GL13.glActiveTexture(GL13.GL_TEXTURE0);lastUpload=System.nanoTime()-began;if(lastUpload>nanos)overruns++;
     }
     public void bind(int program){
+        var space=ParticleSpace.stagedEffects();
+        org.lwjgl.opengl.GL41.glProgramUniform3i(program,GpuUniforms.loc(program,"uStormSectionOrigin"),
+                space.x()>>4,space.y()>>4,space.z()>>4);
         bindSingle(program);
     }
     private void bindSingle(int program){

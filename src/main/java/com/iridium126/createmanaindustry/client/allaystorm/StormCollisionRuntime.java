@@ -259,7 +259,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
     public static long spatialVersion(){return current==null?-1:current.cache.version();}
     public static Object spatialSource(){return current==null?null:current.cache;}
     public static StormCollisionCache spatialCache(){return current==null?null:current.cache;}
-    public static StormTerrainEdits.Snapshot terrainEdits(){return current==null?StormTerrainEdits.EMPTY:current.edits.snapshot();}
+    public static StormTerrainEdits.Snapshot terrainEdits(){return current==null?StormTerrainEdits.EMPTY:current.edits.nativeSnapshot();}
     public static StormMovingTerrain.Snapshot movingTerrain(){return current==null?StormMovingTerrain.EMPTY:current.moving;}
     public static void movingBlockChanged(ClientLevel level,UUID id,BlockPos position){
         if(current!=null&&current.level==level&&current.sable!=null)current.sable.changed(id,position);

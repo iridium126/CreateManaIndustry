@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.allaystorm;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import static com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.*;
 import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.SAMPLER_STORM_GEODE;
 import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.STORM_GEODE_SLOTS;
@@ -242,9 +244,9 @@ public final class StormGeodeClient {
         if (shaftsDirty && !shafts.isEmpty()) {
             var rows = BufferUtils.createByteBuffer(shafts.size() * SHAFT_BYTES);
             for (Frame shaft : shafts.values()) {
-                var p = shaft.entrance();
+                var p = ParticleSpace.storm().local(shaft.entrance());
                 rows.putFloat((float)p.x).putFloat((float)p.y).putFloat((float)p.z).putFloat(shaft.shaftRadius());
-                rows.putFloat((float)shaft.center().y).putInt(shaft.id()).putLong(0);
+                rows.putFloat(ParticleSpace.storm().localY(shaft.center().y)).putInt(shaft.id()).putLong(0);
             }
             GpuReplayCommands.namedBufferSubData(buffer, MEMBER_BYTES + SITE_BYTES, rows.flip());
             shaftsDirty = false;
@@ -262,14 +264,14 @@ public final class StormGeodeClient {
             Frame frame = site.frame;
             var pose = sampleBody(frame, game, partial);
             gather |= (frame.phase() == GATHER || frame.phase() == CARRY) && pose != null && !site.seats.isEmpty();
-            vector(pose == null ? frame.center() : pose.center, frame.radius());
-            vector(frame.entrance(), pose == null ? 0 : frame.phase());
-            Vec3 anchor = pose == null ? frame.center() : pose.anchor;
+            vector(ParticleSpace.storm().local(pose == null ? frame.center() : pose.center), frame.radius());
+            vector(ParticleSpace.storm().local(frame.entrance()), pose == null ? 0 : frame.phase());
+            Vec3 anchor = ParticleSpace.storm().local(pose == null ? frame.center() : pose.anchor);
             siteUpload.putFloat((float) anchor.x).putFloat((float) anchor.y).putFloat((float) anchor.z).putInt(frame.id());
             if (pose == null) siteUpload.putFloat(0).putFloat(0).putFloat(0).putFloat(1);
             else siteUpload.putFloat(pose.rotation.x).putFloat(pose.rotation.y).putFloat(pose.rotation.z).putFloat(pose.rotation.w);
             // The velocity row's spare component stores the excavated shaft mouth height.
-            vector(pose == null ? Vec3.ZERO : pose.velocity, (float) frame.entrance().y);
+            vector(pose == null ? Vec3.ZERO : pose.velocity, ParticleSpace.storm().localY(frame.entrance().y));
             // at+20.w carries the excavated shaft radius.
             vector(pose == null ? Vec3.ZERO : pose.angularVelocity, frame.shaftRadius());
             vector(Vec3.ZERO, 0);

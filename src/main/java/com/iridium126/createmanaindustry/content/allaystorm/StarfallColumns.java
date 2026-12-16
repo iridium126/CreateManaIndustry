@@ -105,7 +105,7 @@ public final class StarfallColumns {
             long end=bloomEnd+Math.round(20*Math.max(4,StarfallColumnRules.descentSeconds(gather+6-y)*.5f));
             int id=ids.getAsInt();
             var packet=new ClientboundStormColumnPacket(level.dimension().location(),StormIdentity.of(level,data).epoch(),id,false,seed,clock(start),clock(assemble),clock(touch),clock(bloomEnd),clock(end),
-                (float)landing.x,y,(float)landing.z,gather,(float)cx,(float)cz,radius,roster);
+                landing.x,y,landing.z,gather,cx,cz,radius,roster);
             reserve(packet,reserved,bloomEnd,end);available-=64;send.accept(packet);stats.count(StormAttackStats.Reason.LAUNCHED);
         }
     }

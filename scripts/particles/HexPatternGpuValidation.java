@@ -86,11 +86,12 @@ public class HexPatternGpuValidation {
             GL15.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER,20,phase);
             for(int i=1;i<100;i++)table.add(i,2,3,100,0,8);
             table.uploadAndBind();int grown=GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,4);
-            var rows=bytes(100*32);read(grown,rows);
+            int stride=BlockEmitterTable.STRIDE;
+            var rows=bytes(100*stride);read(grown,rows);
             check(rows.getFloat(20)==.875f,"source growth reset GPU-owned fractional phase");
-            check(rows.getFloat(99*32)==99,"source growth lost dirty tail");
+            check(rows.getInt(99*stride+32)==99,"source growth lost dirty tail");
             table.remove(50);table.uploadAndBind();read(grown,rows);
-            check(rows.getFloat(50*32+12)==0,"removed source still active");
+            check(rows.getFloat(50*stride+12)==0,"removed source still active");
             check(rows.getFloat(20)==.875f,"neighbor dirty update reset phase");
             identities.initialize();
             GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,identities.corrections());
@@ -134,6 +135,16 @@ public class HexPatternGpuValidation {
             uint(program, "uCapacity", capacity);
             GL20.glUniform1f(GL20.glGetUniformLocation(program, "uRangeSquared"), 120 * 120);
             GL20.glUniform1f(GL20.glGetUniformLocation(program, "uSeed"), 1234);
+            int origin = GL20.glGetUniformLocation(program, "uBlockOrigin");
+            GL20.glUniform3i(origin, 29_999_872, -256, -29_999_872);
+            table.add(29_999_872.125, -255.75, -29_999_872.375, 16, 0, 1);
+            table.uploadAndBind();
+            check(emitBlocks(program, counter, 1, 0, .0625f) == 1, "large-coordinate block emitter");
+            var far = bytes(stride);
+            read(pool,far);
+            check(far.getFloat(0)==.125f && far.getFloat(4)==.25f && far.getFloat(8)==-.375f,
+                    "integer cell + fractional source lost precision");
+            GL20.glUniform3i(origin, 0, 0, 0);
             for (int count : new int[] {1, 3, 10_000, 50_000}) {
                 table.clear();
                 for (int i = 0; i < count; i++)
@@ -254,8 +265,8 @@ public class HexPatternGpuValidation {
                 Object nativeParticle=constructor.newInstance(null,4.,5.,6.,velocity[0],velocity[1],velocity[2],sprites,0xffab65eb);
                 lifetime.setInt(nativeParticle,40);age.setInt(nativeParticle,0);
                 data.clear();for(int i=0;i<64;i+=4)data.putInt(i,0);
-                data.putFloat(0,4).putFloat(4,5).putFloat(8,6).putFloat(12,1).putFloat(16,(float)(velocity[0]*20)).putFloat(20,(float)(velocity[1]*20)).putFloat(24,(float)(velocity[2]*20));
-                data.putFloat(32,4).putFloat(36,5).putFloat(40,6);
+                data.putFloat(0,260).putFloat(4,5).putFloat(8,-250).putFloat(12,1).putFloat(16,(float)(velocity[0]*20)).putFloat(20,(float)(velocity[1]*20)).putFloat(24,(float)(velocity[2]*20));
+                data.putFloat(32,260).putFloat(36,5).putFloat(40,-250);
                 data.putFloat(44,velocity[0]!=0&&velocity[1]!=0&&velocity[2]!=0?-1:1).putFloat(52,2);
                 upload(input,data);int logical=0;
                 for(int frame=1;frame<=(int)Math.round(1.5/dt);frame++){
@@ -264,6 +275,7 @@ public class HexPatternGpuValidation {
                     upload(counter,bytes(16));GL20.glUseProgram(program);
                     GL20.glUniform1f(GL20.glGetUniformLocation(program,"uDt"),.05f);
                     GL20.glUniform1f(GL20.glGetUniformLocation(program,"uHexDt"),dt);
+                    GL20.glUniform3f(GL20.glGetUniformLocation(program,"uPoolDelta"),frame==1?-256:0,0,frame==1?256:0);
                     dispatch(program,1);read(output,result);
                     for(int axis=0;axis<3;axis++){
                         check(Math.abs(result.getFloat(axis*4)-positions[axis].getDouble(nativeParticle))<.0001,"native Conjure position differs at tick "+logical);
@@ -623,7 +635,7 @@ public class HexPatternGpuValidation {
             setField(slots[i],"generation",(long)i);
             gpu.bindCounter(3,0);int buffer=GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,3);
             ByteBuffer count=bytes(16);count.putInt(0,i+100);upload(buffer,count);
-            invoke(gpu,"copySnapshot",new Class<?>[]{int.class,int.class,long.class,slots[i].getClass()},0,0,(long)i,slots[i]);
+            invoke(gpu,"copySnapshot",new Class<?>[]{int.class,long.class,slots[i].getClass()},0,(long)i,slots[i]);
             setField(slots[i],"fence",GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE,0));
         }
         for(int frame=0;frame<8;frame++)check(invoke(ring,"freeSlot",new Class<?>[]{})==null,"overwrote an unconsumed readback slot");
@@ -675,6 +687,7 @@ public class HexPatternGpuValidation {
             for(int scene=0;scene<7;scene++)for(boolean early:new boolean[]{false,true}) {
                 boolean models=scene==3;boolean culled=scene==5||scene==6;int count=scene==6?0:scene<3?1:4;
                 gpu.beginBindings();
+                gpu.endBindings(); // Foreign bindings must live outside the engine cache scope.
                 for(int binding=0;binding<16;binding++)GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,binding,foreign);
                 if(early)boundary.capture();
                 gpu.beginComputeFrame();
@@ -705,7 +718,8 @@ public class HexPatternGpuValidation {
                 // Simulate the ordinary package/light pass overwriting all draw slots,
                 // including sort slot 7; this must not affect the next material.
                 for(int mode=0;mode<3;mode++) {
-                    for(int binding=0;binding<16;binding++)GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,binding,foreign);
+                    gpu.endBindings(); // Foreign bindings must live outside the engine cache scope.
+                for(int binding=0;binding<16;binding++)GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,binding,foreign);
                     gpu.beginBindings();gpu.bindBillboardDrawInputs(mode,permutation);
                     int program=mode==0?additive:textured;GL20.glUseProgram(program);
                     GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program,"ModelViewMat"),false,identity);GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program,"ProjMat"),false,identity);
@@ -718,6 +732,7 @@ public class HexPatternGpuValidation {
                     check((pixel.get(0)&255)>30==(cmd.getInt(new int[]{4,24,104}[mode])>0),"billboard pixel missing / scene "+scene+" early="+early+" mode="+mode);
                     check(GL11.glGetError()==GL11.GL_NO_ERROR,"billboard draw GL error");
                 }
+                gpu.endBindings(); // Foreign bindings must live outside the engine cache scope.
                 for(int binding=0;binding<16;binding++)GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,binding,foreign);
                 gpu.beginBindings();gpu.bindModelDrawInputs(permutation);
                 check(GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,7)==permutation,"MODEL inherited package or shadow sort list");
@@ -752,20 +767,30 @@ public class HexPatternGpuValidation {
         int program=compute("wavecontact.comp");GL20.glUseProgram(program);
         GL20.glUniform4fv(GL20.glGetUniformLocation(program,"uWave"),new float[]{1,1,0,100,0,0,0,0,0,0,0,0,0,0,0,0});
         GL20.glUniform4fv(GL20.glGetUniformLocation(program,"uWaveTarget"),new float[]{0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0});
-        for(int frame=0;frame<8;frame++) { counts.putInt(0,frame+1);upload(counter,counts);dispatch(program,1); }
+        // Production reduces all members to one event per wave slot per candidate tick.
+        int batch = GL20.glGetUniformLocation(program,"uContactBatchStamp");
+        GL20.glUniform1i(GL20.glGetUniformLocation(program,"uContactTargetEnabled"),1);
+        uint(program,"uLocalWaveMask",1);
+        for(int frame=0;frame<8;frame++) {
+            GL30.glUniform1ui(batch,frame+1);
+            counts.putInt(0,frame+1);upload(counter,counts);dispatch(program,1);
+            read(queue,events);
+            check(events.getInt(0)==frame+1,"expected one reduced event per candidate tick");
+        }
         read(queue,events);check(events.getInt(0)==8,"contacts lost while snapshots unavailable or latch already set");
         dispatch(program,1);read(queue,events);check(events.getInt(0)==8,"duplicate wave contacts");
         // Snapshot copied/acknowledged: clear only the queue, preserve per-wave deduplication.
         upload(queue,bytes(events.capacity()));dispatch(program,1);read(queue,events);
         check(events.getInt(0)==0,"acknowledged wave reported twice");
-        counts.putInt(0,9);upload(counter,counts);dispatch(program,1);read(queue,events);
+        GL30.glUniform1ui(batch,9);counts.putInt(0,9);upload(counter,counts);dispatch(program,1);read(queue,events);
         check(events.getInt(0)==1,"new contact blocked by older acknowledgement");
-        // An acknowledged earlier slot must not hide an overlapping later wave.
+        // A second slot in the same candidate tick has its own stamp. The fallback
+        // membership fixture assigns all members to the first active slot.
         GL20.glUniform4fv(GL20.glGetUniformLocation(program,"uWave"),new float[]{1,1,0,100,1,1,0,100,0,0,0,0,0,0,0,0});
-        GL20.glUniform4fv(GL20.glGetUniformLocation(program,"uWaveTarget"),new float[]{0,0,0,1,0,0,0,2,0,0,0,0,0,0,0,0});
+        GL20.glUniform4fv(GL20.glGetUniformLocation(program,"uWaveTarget"),new float[]{0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0});
         dispatch(program,1);read(queue,events);
-        check(events.getInt(0)==10,"earlier wave stamp hid overlapping wave");
-        dispatch(program,1);read(queue,events);check(events.getInt(0)==10,"overlapping wave duplicated");
+        check(events.getInt(0)==2 && events.getFloat(28)==2,"earlier wave stamp hid second wave");
+        dispatch(program,1);read(queue,events);check(events.getInt(0)==2,"second wave duplicated");
         for(int id:new int[]{pool,emitter,counter,queue,stamp})GL15.glDeleteBuffers(id);
         GL20.glDeleteProgram(program);System.out.println("Wave contacts persist across eight delayed frames and are reported once");
     }

@@ -9,7 +9,9 @@ layout(std430, binding=3) buffer FeatherLeafDisplay {uvec4 outputRows[];};
 
 uniform uint cmi_LeafStamp;
 
+uniform ivec3 cmi_LeafOrigin;
 int cmiFeatherLeafRow(ivec3 block) {
+    block+=cmi_LeafOrigin;
     uint hash=uint(block.x)*0x8da6b343u^uint(block.y)*0xd8163841u^uint(block.z)*0xcb1ab31fu;
     hash ^= hash>>16u;
     for (uint i=0u; i<8u; i++) {

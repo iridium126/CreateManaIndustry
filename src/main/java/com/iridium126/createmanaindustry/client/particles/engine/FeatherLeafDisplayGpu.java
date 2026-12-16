@@ -146,7 +146,10 @@ public final class FeatherLeafDisplayGpu implements AutoCloseable {
                 GpuBindings.bindBase(STORAGE, 2, FeatherSupportGpu.INSTANCE.buffer());
                 GpuBindings.bindBase(STORAGE, 3, buffer);
                 int x = (int) Math.floor(camera.x), y = (int) Math.floor(camera.y), z = (int) Math.floor(camera.z);
-                GL41.glProgramUniform3i(program, GpuUniforms.loc(program, "cmi_LeafCameraBlock"), x, y, z);
+                var space=ParticleSpace.current();
+                GL41.glProgramUniform3i(program, GpuUniforms.loc(program, "cmi_LeafOrigin"), space.x(),space.y(),space.z());
+                GL41.glProgramUniform3i(program, GpuUniforms.loc(program, "cmi_LeafCameraBlock"),
+                        x-space.x(),y-space.y(),z-space.z());
                 GpuUniforms.setFloatUniform(program, "cmi_LeafCameraFraction",
                         (float) (camera.x - x), (float) (camera.y - y), (float) (camera.z - z));
                 GpuUniforms.setUIntUniform(program, "cmi_LeafStamp", stamp);

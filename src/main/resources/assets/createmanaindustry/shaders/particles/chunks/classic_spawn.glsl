@@ -1,10 +1,13 @@
 #pragma cmi_types spawn
 // Requires emitters, writeBuf, hash1 and randomDir. Caller reserves a valid slot.
+uniform vec3 uClassicToEffects;
 void cmiSpawnClassic(uint eid, float seed, vec3 origin, float lightPacked, uint slot) {
     vec3 pos;
     vec3 velDir;
     // ---- classic style-0 path (shape-based) ----
     uint hb = eid * VEC4_PER_EMITTER;
+    uint sourceType=uint(emitters.u[hb].x);
+    if(sourceType==CMI_FEATHER_TYPE||sourceType==CMI_GOLD_TYPE)origin+=uClassicToEffects;
     float shape = emitters.u[hb + 1u].x;
     float speedMin = emitters.u[hb + 1u].y;
     float speedMax = emitters.u[hb + 1u].z;

@@ -3,7 +3,7 @@
 // 0: previous/current body yaw+head pitch, previous/current relative head yaw+walk amount.
 // 1: previous/current walk phase, previous/current carry, dance ticks/spin/first-cycle flag.
 // 2: stable observed entity ID, look deadline, stable-head yaw/counter + valid/dead, sampled tick.
-// 3: sampled tick position.xyz (float bits), reserved. Independent of physical pool compaction.
+// 3: sampled tick position.xyz (float bits), birth flag in initial bank. Independent of physical pool compaction.
 // Reserve a distinct unit even before the lazy allocation; sampler types may not alias.
 layout(binding=3)uniform usamplerBuffer cmi_AllayAnimationRead;
 layout(rgba32ui,binding=0)coherent uniform uimageBuffer cmi_AllayAnimationWrite;
@@ -27,5 +27,6 @@ void cmiInitializeAllayAnimation(uint slot,vec3 position,vec3 velocity,float see
 // Only slots absent from the committed MODEL list may be initialized in both banks.
 void cmiInitializeModelAnimation(uint animation,vec3 position,vec3 velocity,float seed){
  cmiInitializeAllayAnimation(animation,position,velocity,seed);memoryBarrierImage();
- for(uint k=0u;k<4u;k++)imageStore(cmi_AllayAnimationInitial,int(animation*4u+k),cmiAnimationWrittenRow(animation*4u+k));
+ for(uint k=0u;k<3u;k++)imageStore(cmi_AllayAnimationInitial,int(animation*4u+k),cmiAnimationWrittenRow(animation*4u+k));
+ imageStore(cmi_AllayAnimationInitial,int(animation*4u+3u),uvec4(floatBitsToUint(position),1u));
 }

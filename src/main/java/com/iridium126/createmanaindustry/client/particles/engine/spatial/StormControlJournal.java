@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.particles.engine.spatial;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
+
 import com.iridium126.createmanaindustry.client.allaystorm.ColumnSnapshotClient;
 import com.iridium126.createmanaindustry.client.allaystorm.StormTerrainEdits;
 import com.iridium126.createmanaindustry.content.allaystorm.HelixGatherFrame;
@@ -95,7 +97,7 @@ final class StormControlJournal {
             if(frames.length>STORM_HELIX_FRAMES)throw new IllegalArgumentException("Too many Helix reference frames");
             long scope=attackScope(id,slot);
             for(int frame=0;frame<frames.length;frame++){
-                float[] words=frames[frame].words();
+                float[] words=frames[frame].words(ParticleSpace.storm().x(),ParticleSpace.storm().y(),ParticleSpace.storm().z());
                 for(int part=0;part<STORM_HELIX_FRAME_ROWS/2;part++){
                     int offset=part*8;
                     out.add(new Command(STORM_CONTROL_HELIX_FRAME,frame*(STORM_HELIX_FRAME_ROWS/2)+part,
@@ -120,7 +122,8 @@ final class StormControlJournal {
             if(packet.abort())return new Command(STORM_CONTROL_COLUMN_STATE,0,1,0,scope,Float4.ZERO,Float4.ZERO);
             int flags=(packet.resume()?2:1)|(create?STORM_DOME_CONTROL_CREATE:0);
             return new Command(STORM_CONTROL_COLUMN_STATE,packet.seed(),1,flags,scope,
-                    new Float4(packet.x(),packet.y(),packet.z(),packet.gatherY()),
+                    new Float4(ParticleSpace.storm().localX(packet.x()),ParticleSpace.storm().localY(packet.y()),
+                            ParticleSpace.storm().localZ(packet.z()),ParticleSpace.storm().localY(packet.gatherY())),
                     new Float4(packet.start(),StormAttackMembers.elapsed(packet.assemble(),packet.start()),
                             StormAttackMembers.elapsed(packet.touch(),packet.start()),StormAttackMembers.elapsed(packet.end(),packet.start())));
         }
@@ -187,7 +190,7 @@ final class StormControlJournal {
         }
     }
     record Geometry(long revision,int count,byte[] rows) {}
-    record Tick(long sequence,long tick,long gameTime,Parameters parameters,List<Command> commands,StormControlTerrain terrain,
+    record Tick(ParticleSpace space,long sequence,long tick,long gameTime,Parameters parameters,List<Command> commands,StormControlTerrain terrain,
                 Target target,long projectedSequence,List<Float4> players,boolean positionSnapshot,Geometry geometry,
                 List<ColumnSnapshotClient.NativeCapture> columnCaptures,boolean featherImpacts,StormTerrainEdits.Snapshot edits,
                 boolean movingActive,StormMovingTerrain.Upload moving) {
@@ -307,7 +310,7 @@ final class StormControlJournal {
             throw new IllegalArgumentException("Too many Starfall column captures");
         if(edits!=null&&edits.bytes()>STORM_TERRAIN_EDIT_MAX_BYTES)throw new IllegalArgumentException("Too many storm terrain edit sections");
         if(moving.bytes()>STORM_MOVING_PATCH_BYTES)throw new IllegalArgumentException("Storm moving terrain upload exceeds capacity");
-        var input=new Tick(written+1,tick,gameTime,parameters,List.copyOf(commands),terrain,target,projectedSequence,
+        var input=new Tick(ParticleSpace.storm(),written+1,tick,gameTime,parameters,List.copyOf(commands),terrain,target,projectedSequence,
                 List.copyOf(players),positionSnapshot,geometry,List.copyOf(columnCaptures),featherImpacts,edits,movingActive,moving);
         log.addLast(input);unsent.addLast(input);written++;lastTick=tick;
         lastIdentity=parameters.identity();lastActive=parameters.active();

@@ -13,7 +13,8 @@ import org.lwjgl.opengl.GL43;
 public final class BlockEmitterTable {
     public static final BlockEmitterTable INSTANCE=new BlockEmitterTable();
     public static final int CAPACITY = 262140;
-    private static final int WORDS = 8;
+    private static final int WORDS = 12;
+    public static final int STRIDE = WORDS * Float.BYTES;
     private FloatBuffer staging = BufferUtils.createFloatBuffer(0);
     private final com.iridium126.createmanaindustry.client.gpu.buffer.GpuGrowingBuffer storage =
             new com.iridium126.createmanaindustry.client.gpu.buffer.GpuGrowingBuffer();
@@ -24,7 +25,7 @@ public final class BlockEmitterTable {
     private int buffer;
     private float maxRate;
 
-    public int add(float x, float y, float z, float rate, int spec, float radius) {
+    public int add(double x, double y, double z, float rate, int spec, float radius) {
         int slot = occupied.nextClearBit(nextFree);
         if (slot >= CAPACITY) return -1;
         ensureStaging(slot + 1);
@@ -33,7 +34,11 @@ public final class BlockEmitterTable {
         highWater = Math.max(highWater, slot + 1);
         maxRate = Math.max(maxRate, rate);
         int b = slot * WORDS;
-        staging.put(b, x).put(b + 1, y).put(b + 2, z).put(b + 3, rate);
+        // Keep the phase GPU-owned across origin changes. The integer cell is stored as raw bits.
+        int ix=(int)Math.floor(x), iy=(int)Math.floor(y), iz=(int)Math.floor(z);
+        staging.put(b, (float)(x-ix)).put(b+1, (float)(y-iy)).put(b+2, (float)(z-iz)).put(b+3,rate);
+        staging.put(b+8, Float.intBitsToFloat(ix)).put(b+9, Float.intBitsToFloat(iy))
+                .put(b+10, Float.intBitsToFloat(iz)).put(b+11,0);
         // Deterministic stagger prevents all low-rate emitters firing together.
         staging.put(b + 4, spec).put(b + 5, ((slot * 0x9e3779b9) >>> 8) * 0x1.0p-24f)
                 .put(b + 6, radius).put(b + 7, 0f);

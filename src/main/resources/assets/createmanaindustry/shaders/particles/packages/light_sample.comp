@@ -11,6 +11,7 @@ uniform bool uSeparateChainInterpolation;
 layout(std430,binding=9) writeonly buffer MissingSections { ivec4 missing[]; };
 layout(std430,binding=10) buffer Representatives { uint winners[]; };
 uniform uint uFeedback;
+uniform ivec3 uOrigin;
 uint hashSection(ivec3 s) {
     uint h=uint(s.x)*0x8da6b343u^uint(s.y)*0xd8163841u^uint(s.z)*0xcb1ab31fu;
     return h^(h>>16u);
@@ -26,7 +27,7 @@ uint sampleCandidate(uint i) {
     vec3 position=mix(pool[p+1u].xyz,pool[p].xyz,partialTick);
     // Ground imports store the exact native probe offset in otherwise unused attachment.w.
     if((a.y&1u)==0u)position.y+=attachment[2u*i+1u].w;
-    ivec3 block=ivec3(floor(position)),section=block>>4;
+    ivec3 block=ivec3(floor(position))+uOrigin,section=block>>4;
     uint head=hashSection(section)&(uLightTableSize-1u);
     bool resident=false;
     for(uint probe=0u;probe<uLightTableSize;probe++) {
