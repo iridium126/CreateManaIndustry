@@ -49,7 +49,15 @@ public final class GpuShaderCompiler {
             this.shaders = new int[sources.length];
             parallel = GL.getCapabilities().GL_ARB_parallel_shader_compile;
         }
-        public boolean poll() {
+        public boolean poll() { return advance(false); }
+
+        /** Finish the same in-flight job if its first consumer arrives before the next poll. */
+        public int finish() {
+            while (!advance(true)) { /* blocking status queries advance one stage */ }
+            return take();
+        }
+
+        private boolean advance(boolean wait) {
             if (closed) throw new IllegalStateException("Shader compilation is closed: " + label);
             if (complete) return true;
             if (index < shaders.length) {
@@ -62,7 +70,7 @@ public final class GpuShaderCompiler {
                     submitted = true;
                     return false;
                 }
-                if (parallel && GL20.glGetShaderi(shaders[index], ARBParallelShaderCompile.GL_COMPLETION_STATUS_ARB) == 0) return false;
+                if (!wait && parallel && GL20.glGetShaderi(shaders[index], ARBParallelShaderCompile.GL_COMPLETION_STATUS_ARB) == 0) return false;
                 if (GL20.glGetShaderi(shaders[index], GL20.GL_COMPILE_STATUS) == 0)
                     throw new IllegalStateException(label + ": " + GL20.glGetShaderInfoLog(shaders[index]));
                 index++;
@@ -77,7 +85,7 @@ public final class GpuShaderCompiler {
                 linked = true;
                 return false;
             }
-            if (parallel && GL20.glGetProgrami(program, ARBParallelShaderCompile.GL_COMPLETION_STATUS_ARB) == 0) return false;
+            if (!wait && parallel && GL20.glGetProgrami(program, ARBParallelShaderCompile.GL_COMPLETION_STATUS_ARB) == 0) return false;
             if (GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) == 0)
                 throw new IllegalStateException(label + ": " + GL20.glGetProgramInfoLog(program));
             for (int shader : shaders) GL20.glDetachShader(program, shader);

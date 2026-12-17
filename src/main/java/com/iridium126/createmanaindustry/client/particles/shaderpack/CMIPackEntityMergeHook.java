@@ -124,7 +124,7 @@ public final class CMIPackEntityMergeHook {
         else if(current&&renderer.shaderPackShadowStatus.startsWith("draw failed"))error+=(error.isEmpty()?"":"; ")+renderer.shaderPackShadowStatus;
         if(!ClientConfig.particleEnabled||!ClientConfig.shaderPackIntegration)error="";
         var state=!ClientConfig.particleEnabled||!ClientConfig.shaderPackIntegration?State.OFF:
-                !current?State.PENDING:
+                !current||COMPILER.pending()?State.PENDING:
                 !COMPILER.isReady()||!error.isEmpty()?State.FALLBACK:
                 State.ACTIVE;
         var atlas=com.iridium126.createmanaindustry.client.particles.engine.ParticleAtlas.ALLAY;
@@ -161,12 +161,20 @@ public final class CMIPackEntityMergeHook {
             if (!scene.primaryLevelFrame() || com.iridium126.createmanaindustry.client.allaystorm.rift.RiftRenderFrame.auxiliary()
                     || !ClientConfig.shaderPackIntegration
                     || !IrisWorldEffects.shaderPackActive()
-                    || publication == null && !anchored.pending(token)
-                    || !com.iridium126.createmanaindustry.client.particles.engine.ParticleAtlas.ALLAY.ready())
+                    || !ClientConfig.particleEnabled)
                 return;
 
-            if (!ensureCompiledWithListener())
-                return; // sticky failure recorded; the engine's plain AFTER_LEVEL path takes over
+            // beginHand also runs on idle frames. Build ahead of the first model or atlas upload.
+            if (!COMPILER.currentSession() || COMPILER.pending()) {
+                if (!ParticlePrograms.INSTANCE.ready() || ParticlePrograms.INSTANCE.needsRebuild()) return;
+                try (var modelState = new ModelRenderState();
+                     var targets = new com.iridium126.createmanaindustry.client.allaystorm.rift.SkyRenderState()) {
+                    if (!ensureCompiledWithListener()) return;
+                }
+            }
+            if (!COMPILER.isReady() || publication == null && !anchored.pending(token)
+                    || !com.iridium126.createmanaindustry.client.particles.engine.ParticleAtlas.ALLAY.ready())
+                return;
             var captured = CapturedRenderingState.INSTANCE;
             scene.prepareMainDraw(captured.getGbufferModelView(), captured.getGbufferProjection(), true);
             boolean combined = anchored.prepare(token, publication == null ? 0 : ParticleBuffers.INSTANCE.drawIndirectBuffer());
@@ -247,11 +255,14 @@ public final class CMIPackEntityMergeHook {
             try(var modelState=new ModelRenderState();var targetState=new ModelShadowRasterState()) {
             shadowDrawState.capture();
             try{
-                // First-use shader construction belongs inside the same boundary as drawing.
-                if(!ensureCompiledWithListener()){com.iridium126.createmanaindustry.client.render.scene.ParticleRenderer.INSTANCE.shaderPackShadowStatus="merge failed";return;}
+                if(!COMPILER.currentSession() || !COMPILER.isReady()){
+                    com.iridium126.createmanaindustry.client.render.scene.ParticleRenderer.INSTANCE.shaderPackShadowStatus =
+                            COMPILER.pending() || !COMPILER.currentSession() ? "pending" : "merge failed";
+                    return;
+                }
                 if(!COMPILER.shadowReady()){com.iridium126.createmanaindustry.client.render.scene.ParticleRenderer.INSTANCE.shaderPackShadowStatus="no shadow track";return;}
                 var gpu=ParticleBuffers.INSTANCE;
-                if(MODEL_SHADOW==null||MODEL_SHADOW.capacity()!=gpu.capacity()||MODEL_SHADOW.carrierCapacity()!=gpu.carrierCapacity()){invalidateShadow();MODEL_SHADOW=new ModelShadowGpu(gpu.capacity(),gpu.carrierCapacity(),ParticlePrograms::loadParticlePlain);}
+                if(MODEL_SHADOW==null||MODEL_SHADOW.capacity()!=gpu.capacity()||MODEL_SHADOW.carrierCapacity()!=gpu.carrierCapacity()){invalidateShadow();MODEL_SHADOW=new ModelShadowGpu(gpu.capacity(),gpu.carrierCapacity());}
                 com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.addExternalGpuMs(SHADOW_TIMING.poll());
                 SHADOW_TIMING.begin(timingEnabled,detailed,com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.renderFrameToken(),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().generation());
                 boolean shadowSucceeded=false;

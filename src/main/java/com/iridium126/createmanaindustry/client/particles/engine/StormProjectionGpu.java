@@ -7,7 +7,6 @@ import com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames;
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuPrograms;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuProgramContract;
-import com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderCompiler;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms;
 import com.iridium126.createmanaindustry.client.gpu.state.GpuBindings;
 import com.iridium126.createmanaindustry.client.particles.engine.spatial.NativeStormSimulation;
@@ -46,8 +45,7 @@ final class StormProjectionGpu implements AutoCloseable {
     private void ensure(){
         if(program!=0)return;
         try{
-            program=GpuShaderCompiler.compute("native storm projection","#version 450 core\n"+
-                    ParticlePrograms.commonPrelude()+(shaderSource==null?ParticlePrograms.loadParticlePlain("storm_projection.comp"):shaderSource));
+            program=StormComputePrograms.PROJECTION.acquire(shaderSource == null ? null : ignored -> shaderSource);
             GpuProgramContract.installSamplers(program);
             GpuProgramContract.verify(program,"storm_projection.comp");
             map=GL45.glCreateBuffers();

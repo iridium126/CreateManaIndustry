@@ -23,6 +23,45 @@ class ParticleRenderLifecycleContractTest {
         for(var insn:method.instructions)if(insn instanceof MethodInsnNode call&&call.owner.equals(owner)&&call.name.equals(name))return true;
         return false;
     }
+    @Test void packCompilationPrecedesDemandAndNeverRunsInShadowDraws() throws IOException {
+        var hook=read("com/iridium126/createmanaindustry/client/particles/shaderpack/CMIPackEntityMergeHook");
+        var render=method(hook,"render");
+        int compile=-1, atlas=-1, demand=-1;
+        for(int i=0;i<render.instructions.size();i++) if(render.instructions.get(i) instanceof MethodInsnNode call) {
+            if(call.name.equals("ensureCompiledWithListener"))compile=i;
+            if(call.owner.equals(ENGINE+"ParticleAtlas")&&call.name.equals("ready"))atlas=i;
+            if(call.owner.equals(ENGINE+"BurnerAllayGpu")&&call.name.equals("pending"))demand=i;
+        }
+        assertTrue(compile>=0 && compile<atlas && compile<demand);
+        assertFalse(calls(method(hook,"renderShadow"),hook.name,"ensureCompiledWithListener"));
+        var compiler=read("com/iridium126/createmanaindustry/client/particles/shaderpack/ShaderPackProgramCompiler");
+        for(String action : new String[]{"reset","fail"})
+            assertTrue(calls(method(compiler,action),"java/util/ArrayDeque","clear"));
+        assertTrue(calls(method(compiler,"isReady"),"java/util/ArrayDeque","isEmpty"));
+    }
+
+    @Test void stagedKernelsFollowBackendAndShadowSelection() {
+        for(boolean nativeBackend : new boolean[]{true,false}) for(boolean shadows : new boolean[]{true,false}) {
+            var expected=java.util.EnumSet.of(StormComputePrograms.DISPLAY, StormComputePrograms.POSE, StormComputePrograms.INTERACTION);
+            if(nativeBackend) expected.add(StormComputePrograms.PROJECTION);
+            else expected.addAll(java.util.EnumSet.of(StormComputePrograms.MOTION, StormComputePrograms.BVH));
+            if(shadows) expected.addAll(java.util.EnumSet.of(StormComputePrograms.SHADOW_PREPARE,
+                    StormComputePrograms.SHADOW_COLLECT, StormComputePrograms.SHADOW_FINISH));
+            for(var kernel:StormComputePrograms.values())
+                assertEquals(expected.contains(kernel),kernel.needed(nativeBackend,shadows),kernel.name());
+        }
+    }
+
+    @Test void stagedProgramsFollowResourceLifecycle() throws IOException {
+        var runtime=read(ENGINE+"ParticleRuntime");
+        assertTrue(calls(method(runtime,"prepareResources"),ENGINE+"StormComputePrograms","advance"));
+        for(String action : new String[]{"reloadPrograms","resetWorld","closeResources"})
+            assertTrue(calls(method(runtime,action),ENGINE+"StormComputePrograms","invalidate"),action);
+        for(String owner : new String[]{"ModelRenderPublication","ModelPosePublication","ModelShadowGpu",
+                "StormInteractionGpu","StormProjectionGpu","spatial/OpenGlStormScene","spatial/GlSpatialIndex"})
+            assertTrue(read(ENGINE+owner).methods.stream().anyMatch(m->calls(m,ENGINE+"StormComputePrograms","acquire")),owner);
+    }
+
     @Test void selectedUpdateBindsActualPoolCapacityBeforeDispatch()throws IOException{
         var simulate=method(read(ENGINE+"ParticleRuntime$FrameCandidate"),"simulate");
         int parameters=-1,selected=-1,capacity=-1,identities=-1,dispatch=-1;

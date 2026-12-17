@@ -5,6 +5,7 @@ import com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms;
 import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.accessor.CMIProgramDirectivesAccessor;
 import com.iridium126.createmanaindustry.client.particles.engine.ParticlePrograms;
+import com.iridium126.createmanaindustry.client.particles.engine.ParticleAtlasLayout;
 
 import com.mojang.blaze3d.shaders.Uniform;
 
@@ -148,7 +149,7 @@ public final class ShaderPackProgramCompiler {
     private final ShaderInstance[] receiverShaders=new ShaderInstance[3];
     private final int[] receiverSamplers=new int[3];
     private String receiverStatus="effective material programs not checked";
-    private boolean unshadowed(){return !com.iridium126.createmanaindustry.client.particles.engine.ModelShadowFrame.receivesShadows()&&receiverShaders[0]!=null&&sessionGeneration==com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession.current().generation();}
+    private boolean unshadowed(){return isReady() && !com.iridium126.createmanaindustry.client.particles.engine.ModelShadowFrame.receivesShadows()&&receiverShaders[0]!=null&&sessionGeneration==com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession.current().generation();}
     public String receiverStatus(){return com.iridium126.createmanaindustry.client.particles.engine.ModelShadowFrame.receivesShadows()?"native":(unshadowed()?"unshadowed: ":"native receiving fallback: ")+receiverStatus;}
     private String featherOptimization="pending";
     public String featherOptimization(){return "shared entity program; "+featherOptimization;}
@@ -207,7 +208,7 @@ public final class ShaderPackProgramCompiler {
     private boolean blendPinWarned;
 
     public boolean isReady() {
-        return entitiesShader != null && ghostShader != null && carrierShader != null;
+        return steps.isEmpty() && entitiesShader != null && ghostShader != null && carrierShader != null;
     }
 
     /**
@@ -233,12 +234,13 @@ public final class ShaderPackProgramCompiler {
     public ShaderInstance carrierShader(){return unshadowed()?receiverShaders[1]:carrierShader;}
     public int carrierGtextureUnit(){return unshadowed()?receiverSamplers[1]:carrierGtextureUnit;}
 
-    /**
-     * Builds (or rebuilds, after a pipeline change) the merged program.
-     * Returns false on any failure -- the early hook then stands down and the
-     * late-window self-drawn fallback takes over; this class records the reason
-     * for /cmi particle shaderpack status.
-     */
+    @FunctionalInterface
+    private interface CompileStep { void run() throws Exception; }
+    private final java.util.ArrayDeque<CompileStep> steps = new java.util.ArrayDeque<>();
+
+    public boolean pending() { return !steps.isEmpty(); }
+
+    /** Advance only at the primary Iris model boundary. Never expose a partial set. */
     public boolean ensureCompiled() {
         return ensureCompiled(true);
     }
@@ -250,8 +252,16 @@ public final class ShaderPackProgramCompiler {
         // the pipeline INSTANCE changes (pack switch / reload). Prevents re-running
         // the expensive AST/jcpp attempt every frame against the same broken pack.
         long session=com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession.current().generation();
-        if (this.owningPipeline == pipeline && sessionGeneration==session)
-            return this.isReady();
+        if (this.owningPipeline == pipeline && sessionGeneration==session) {
+            if (!steps.isEmpty()) {
+                try {
+                    steps.removeFirst().run();
+                } catch (Exception | LinkageError failure) {
+                    return compilationFailed(failure);
+                }
+            }
+            return isReady();
+        }
 
         this.reset();
         this.failed = false;
@@ -336,74 +346,106 @@ public final class ShaderPackProgramCompiler {
             CreateManaIndustry.LOGGER.info(CMILog.PARTICLES + "pack entity merge: hurt overlay via {}",
                     overlayExact ? "pack entityColor chain (exact)" : "vertex tint approximation");
 
-            var properties = ((CMIIrisProgramProperties) programSet).cmi$shaderProperties();
-
-            var inheritedAlpha = refProgram.getDirectives().getAlphaTestOverride()
-                    .map(String::valueOf)
-                    .orElse("none -> fallback " + FALLBACK_ALPHA_TEST);
-
             var stages=new ModelShaderOptimization.Stages(patched,refProgram.getGeometrySource().orElse(null),
                     refProgram.getTessControlSource().orElse(null),refProgram.getTessEvalSource().orElse(null),fragResolved);
-            var atlas=com.iridium126.createmanaindustry.client.particles.engine.ParticleAtlas.ALLAY;
-            ModelShaderOptimization.Plan bodyPlan,carrierPlan;
-            ModelShaderOptimization.Stages ghostStages;
-            try(var batch=ModelShaderOptimization.batch()){
-                var body=ModelShaderOptimization.prepare(stages,entityContext.allayId(),atlas.width(),atlas.height());
-                var carrier=ModelShaderOptimization.prepare(stages,0,atlas.width(),atlas.height());
-                ghostStages=body.stages();
-                var feather=ModelShaderOptimization.prepareFeatherBranches(body.stages(),overlayExact);
-                featherOptimization=feather.report();
-                bodyPlan=combinePlans(body,feather);
-                carrierPlan=carrier.stages().equals(body.stages())?bodyPlan:carrier;
-            }
-            optimizationReport=bodyPlan.report()+"; carrier="+(bodyPlan.applied().equals(carrierPlan.applied())&&bodyPlan.skipped().equals(carrierPlan.skipped())?"same rules, neutral identity":carrierPlan.report());
+            boolean exact = overlayExact;
+            steps.add(() -> planVariants(accessor, programSet, resolver, refProgram, stages, exact, session));
+            return false;
+        } catch (Exception | LinkageError failure) {
+            return compilationFailed(failure);
+        }
+    }
 
-            // Route-A directive inheritance: the synthetic names never match
-            // name-keyed pack properties (ProgramDirectives resolves
-            // alphaTest.<name>/blend.<name> against source.getName()), so both
-            // programs receive the resolved Entities directives wholesale and
-            // ShaderCreator honours them exactly as for a native entity draw;
-            // absent fields fall through unchanged (alpha -> FALLBACK_ALPHA_TEST,
-            // blend -> ProgramId.Entities' built-in default).
+    // Keep source injection, material specialization and each Iris creation on separate frames.
+    private void planVariants(CMIPackageIrisPipeline accessor, ProgramSet programSet,
+                              ProgramFallbackResolver resolver, ProgramSource refProgram,
+                              ModelShaderOptimization.Stages stages, boolean overlayExact, long session) {
+        var properties = ((CMIIrisProgramProperties) programSet).cmi$shaderProperties();
+
+        var inheritedAlpha = refProgram.getDirectives().getAlphaTestOverride()
+                .map(String::valueOf)
+                .orElse("none -> fallback " + FALLBACK_ALPHA_TEST);
+
+        ModelShaderOptimization.Plan bodyPlan,carrierPlan;
+        ModelShaderOptimization.Stages ghostStages;
+        try(var batch=ModelShaderOptimization.batch()){
+            var body=ModelShaderOptimization.prepare(stages,entityContext.allayId(),ParticleAtlasLayout.ALLAY_WIDTH,ParticleAtlasLayout.ALLAY_HEIGHT);
+            var carrier=ModelShaderOptimization.prepare(stages,0,ParticleAtlasLayout.ALLAY_WIDTH,ParticleAtlasLayout.ALLAY_HEIGHT);
+            ghostStages=body.stages();
+            var feather=ModelShaderOptimization.prepareFeatherBranches(body.stages(),overlayExact);
+            featherOptimization=feather.report();
+            bodyPlan=combinePlans(body,feather);
+            carrierPlan=carrier.stages().equals(body.stages())?bodyPlan:carrier;
+        }
+        optimizationReport=bodyPlan.report()+"; carrier="+(bodyPlan.applied().equals(carrierPlan.applied())&&bodyPlan.skipped().equals(carrierPlan.skipped())?"same rules, neutral identity":carrierPlan.report());
+
+        // Route-A directive inheritance: the synthetic names never match
+        // name-keyed pack properties (ProgramDirectives resolves
+        // alphaTest.<name>/blend.<name> against source.getName()), so both
+        // programs receive the resolved Entities directives wholesale and
+        // ShaderCreator honours them exactly as for a native entity draw;
+        // absent fields fall through unchanged (alpha -> FALLBACK_ALPHA_TEST,
+        // blend -> ProgramId.Entities' built-in default).
+        steps.add(() -> {
             this.entitiesShader = this.compileMerged(accessor, programSet, properties,
                     bodyPlan.stages(), refProgram, SHADER_NAME, refProgram.getDirectives(), null);
             if (this.entitiesShader == null)
-                return fail("Iris returned no shader instance");
+                throw new IllegalStateException("Iris returned no shader instance");
             this.gtextureUnit = findSamplerUnit(this.entitiesShader);
+        });
 
+        steps.add(() -> {
             // Identical contexts share the entity program; a distinct neutral
             // item program is compiled only when specialization changes a stage.
             this.carrierShader=carrierPlan.stages().equals(bodyPlan.stages())?this.entitiesShader:
                     this.compileMerged(accessor,programSet,properties,carrierPlan.stages(),refProgram,
                             CARRIER_SHADER_NAME,refProgram.getDirectives(),null);
-            if(this.carrierShader==null)return fail("Iris returned no carrier shader instance");
+            if(this.carrierShader==null)throw new IllegalStateException("Iris returned no carrier shader instance");
             this.carrierGtextureUnit=findSamplerUnit(this.carrierShader);
+        });
 
-            // Preserve explicit MRT blending. Otherwise pin the legacy alpha
-            // fallback on a private copy, without mutating the native directives.
-            var ghostDirectives = refProgram.getDirectives()
-                    .withOverriddenDrawBuffers(refProgram.getDirectives().getDrawBuffers());
-            blendPlan=ModelBlendPlan.resolve(ghostDirectives);
+        // Preserve explicit MRT blending. Otherwise pin the legacy alpha
+        // fallback on a private copy, without mutating the native directives.
+        var ghostDirectives = refProgram.getDirectives()
+                .withOverriddenDrawBuffers(refProgram.getDirectives().getDrawBuffers());
+        blendPlan=ModelBlendPlan.resolve(ghostDirectives);
+        steps.add(() -> {
             this.ghostShader = this.compileMerged(accessor, programSet, properties,
                     ghostStages, refProgram, GHOST_SHADER_NAME, ghostDirectives, blendPlan.nativeAttachments()?null:GHOST_BLEND_OVERRIDE);
             if (this.ghostShader == null)
-                return fail("Iris returned no ghost shader instance");
+                throw new IllegalStateException("Iris returned no ghost shader instance");
             this.ghostGtextureUnit = findSamplerUnit(this.ghostShader);
+        });
 
-            var receiving=ShadowReceiverContract.resolve(com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession.current().inventory());
-            receiverStatus=receiving.pack()+": "+receiving.reason();
-            if(receiving.forward())try{
-                var lowBody=receiving.adapt(bodyPlan.stages());var lowCarrier=receiving.adapt(carrierPlan.stages());var lowGhost=receiving.adapt(ghostStages);
-                receiverShaders[0]=compileMerged(accessor,programSet,properties,lowBody,refProgram,SHADER_NAME+"_unshadowed",refProgram.getDirectives(),null);
-                receiverShaders[1]=lowCarrier.equals(lowBody)?receiverShaders[0]:compileMerged(accessor,programSet,properties,lowCarrier,refProgram,CARRIER_SHADER_NAME+"_unshadowed",refProgram.getDirectives(),null);
-                receiverShaders[2]=compileMerged(accessor,programSet,properties,lowGhost,refProgram,GHOST_SHADER_NAME+"_unshadowed",ghostDirectives,blendPlan.nativeAttachments()?null:GHOST_BLEND_OVERRIDE);
-                for(int i=0;i<3;i++){if(receiverShaders[i]==null)throw new IllegalStateException("unshadowed shader missing");receiverSamplers[i]=findSamplerUnit(receiverShaders[i]);}
-            }catch(Exception|LinkageError materialFailure){
-                receiverStatus=receiving.pack()+": "+describeCompileFailure(materialFailure);
-                releaseReceiverPrograms();
-                CreateManaIndustry.LOGGER.warn(CMILog.PARTICLES + "no-receive contract failed; native receiving retained: {}",receiverStatus);
+        var receiving=ShadowReceiverContract.resolve(com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession.current().inventory());
+        receiverStatus=receiving.pack()+": "+receiving.reason();
+        if (receiving.forward()) {
+            var variants = new ModelShaderOptimization.Stages[]{bodyPlan.stages(), carrierPlan.stages(), ghostStages};
+            var names = new String[]{SHADER_NAME, CARRIER_SHADER_NAME, GHOST_SHADER_NAME};
+            var adapted = new ModelShaderOptimization.Stages[variants.length];
+            for (int i = 0; i < variants.length; i++) {
+                int slot = i;
+                steps.add(() -> {
+                    if (slot > 0 && receiverShaders[0] == null) return;
+                    try {
+                        var low = adapted[slot] = receiving.adapt(variants[slot]);
+                        receiverShaders[slot] = slot == 1 && low.equals(adapted[0])
+                                ? receiverShaders[0]
+                                : compileMerged(accessor, programSet, properties, low, refProgram,
+                                        names[slot] + "_unshadowed", slot == 2 ? ghostDirectives : refProgram.getDirectives(),
+                                        slot == 2 && !blendPlan.nativeAttachments() ? GHOST_BLEND_OVERRIDE : null);
+                        if (receiverShaders[slot] == null) throw new IllegalStateException("unshadowed shader missing");
+                        receiverSamplers[slot] = findSamplerUnit(receiverShaders[slot]);
+                    } catch (Exception | LinkageError materialFailure) {
+                        receiverStatus=receiving.pack()+": "+describeCompileFailure(materialFailure);
+                        releaseReceiverPrograms();
+                        CreateManaIndustry.LOGGER.warn(CMILog.PARTICLES + "no-receive contract failed; native receiving retained: {}",receiverStatus);
+                    }
+                });
             }
+        }
 
+        steps.add(() -> {
             // Shadow track: compiled last and fully isolated --
             // any failure here only costs particle shadows, never the merge.
             this.compileShadow(accessor, programSet, properties, resolver);
@@ -415,20 +457,18 @@ public final class ShaderPackProgramCompiler {
                     inheritedAlpha);
             CreateManaIndustry.LOGGER.info(CMILog.PARTICLES + "model entity context: allayId={}, {}",entityContext.allayId(),blendPlan.report());
             if(packWritesFragmentDepth)CreateManaIndustry.LOGGER.info(CMILog.PARTICLES + "pack entity merge: {} writes gl_FragDepth; MODEL shading rate stays 1x1",sourceProgram);
-            return true;
-        } catch (Exception e) {
-            if(leafSway!=null&&allowLeafSway){
-                String reason=describeCompileFailure(e);
-                reset();
-                boolean ready=ensureCompiled(false);
-                leafSwayStatus="native static feather fallback: "+reason;
-                return ready;
-            }
-            releasePrograms();
-            this.gtextureUnit = -1;
-            this.ghostGtextureUnit = -1;
-            return fail(describeCompileFailure(e));
+        });
+    }
+
+    private boolean compilationFailed(Throwable failure) {
+        String reason = describeCompileFailure(failure);
+        if (leafSway != null) {
+            reset();
+            boolean ready = ensureCompiled(false);
+            leafSwayStatus = "native static feather fallback: " + reason;
+            return ready;
         }
+        return fail(reason);
     }
 
     public ShaderInstance entitiesShader() {
@@ -473,6 +513,7 @@ public final class ShaderPackProgramCompiler {
 
     /** Drops compiled state (pipeline changed, reload, or failure). */
     public void reset() {
+        steps.clear();
         leafSway=null;solidLeafSway=null;cutoutLeafSway=null;leafSwayStatus="pending";FeatherLeafSway.compiled(null,null,-1);
         releasePrograms();optimizationReport="pending";sourceProgram="pending";featherOptimization="pending";packWritesFragmentDepth=false;
         receiverStatus="effective material programs not checked";
@@ -566,6 +607,7 @@ public final class ShaderPackProgramCompiler {
     }
 
     private boolean fail(String reason) {
+        steps.clear();
         if (!this.failed)
             CreateManaIndustry.LOGGER.warn(CMILog.PARTICLES + "pack entity merge unavailable: {}; staying on the self-drawn path", reason);
         this.failed = true;

@@ -50,7 +50,7 @@ public final class ModelRenderPublication implements AutoCloseable {
     private Matrix4fc cullProjection;
     private final java.util.function.Function<String,String> sources;
     private final ModelPosePublication poses;
-    public ModelRenderPublication(){this(ParticlePrograms::loadParticlePlain);}
+    public ModelRenderPublication(){this(null);}
     public ModelRenderPublication(java.util.function.Function<String,String> sources){
         this.sources=sources;poses=new ModelPosePublication(sources);
     }
@@ -68,7 +68,7 @@ public final class ModelRenderPublication implements AutoCloseable {
         if(capacity==gpu.capacity()&&carrierCapacity==gpu.carrierCapacity())return;
         close();capacity=gpu.capacity();carrierCapacity=gpu.carrierCapacity();
         try{
-        program=GpuShaderCompiler.compute("display interpolation","#version 450 core\n"+DisplayParameters.prelude()+ParticlePrograms.commonPrelude()+sources.apply("display.comp"));
+        program=StormComputePrograms.DISPLAY.acquire(sources);
         DisplayParameters.verify(program);
         GpuProgramContract.installSamplers(program);GpuProgramContract.verify(program,"display.comp");
         frozenEmitters=buffer(GL45.glGetNamedBufferParameteri64(gpu.emitterBufferId(),GL15.GL_BUFFER_SIZE));

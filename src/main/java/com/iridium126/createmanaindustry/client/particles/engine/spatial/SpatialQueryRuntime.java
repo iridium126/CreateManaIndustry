@@ -24,7 +24,7 @@ public final class SpatialQueryRuntime implements AutoCloseable {
                                  String simulationGpu, String api, String transport, boolean pending, String failure,
                                  String diagnostics) {}
     private SpatialQueryRuntime(){}
-    private boolean nativeSelected(){return selected.backend()!=StormSimulationBackend.OPENGL && fallbackReason.isEmpty();}
+    public boolean nativeSelected(){return selected.backend()!=StormSimulationBackend.OPENGL && fallbackReason.isEmpty();}
     public void invalidate(){resetOpenGl=true;}
     public void beforeStormActivation(AllayStormRuntime storm){
         applyChange(storm);

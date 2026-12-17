@@ -9,7 +9,6 @@ import com.iridium126.createmanaindustry.content.allaystorm.StormIdentity;
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuReadbackBuffer;
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuPrograms;
-import com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderCompiler;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms;
 import com.iridium126.createmanaindustry.client.gpu.state.GpuBindings;
 import com.iridium126.createmanaindustry.content.allaystorm.network.StormInteractionPackets;
@@ -159,8 +158,7 @@ final class StormInteractionGpu implements AutoCloseable {
 
     private void dispatch(ParticleBuffers gpu, int counter, long generation, long tick, long revision, Request request,
                           StormPositionFrame visual) {
-        if (program == 0) program = GpuShaderCompiler.compute("storm interaction sampling", "#version 450 core\n"
-                + ParticlePrograms.commonPrelude() + ParticlePrograms.loadParticlePlain("storm_interaction.comp"));
+        if (program == 0) program = StormComputePrograms.INTERACTION.acquire();
         var slot = available.pollFirst();
         if (slot == null) slot = new Slot();
         int target = slot.result.id();

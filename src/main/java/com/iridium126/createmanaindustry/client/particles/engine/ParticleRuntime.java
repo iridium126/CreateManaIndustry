@@ -387,10 +387,19 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
 
     private ParticleRuntime() {
     }
-    public void reloadPrograms() { ClientFrameCapture.INSTANCE.invalidate("particle program reload");com.iridium126.createmanaindustry.client.particles.engine.spatial.SpatialQueryRuntime.INSTANCE.invalidate();this.programs.requestRebuild();interactionSamples.invalidateProgram();BurnerAllayGpu.reset(); }
+    public void reloadPrograms() {
+        ClientFrameCapture.INSTANCE.invalidate("particle program reload");
+        StormComputePrograms.invalidate();
+        stormProjection.close();
+        com.iridium126.createmanaindustry.client.particles.engine.spatial.SpatialQueryRuntime.INSTANCE.invalidate();
+        this.programs.requestRebuild();
+        interactionSamples.invalidateProgram();
+        BurnerAllayGpu.reset();
+    }
 
     /** Frees all GPU resources on client shutdown. Safe when never initialised. */
     public void closeResources() {
+        StormComputePrograms.invalidate();
         BurnerAllayGpu.reset();
         var owner=com.iridium126.createmanaindustry.client.particles.engine.spatial.NativeStormSimulation.selected();
         if(owner!=null)owner.retire();
@@ -1610,6 +1619,7 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
         return id >= 0 ? (float) id : 0f;
     }
     public void resetWorld() {
+        StormComputePrograms.invalidate();
         com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.INSTANCE.close();
         var owner=com.iridium126.createmanaindustry.client.particles.engine.spatial.NativeStormSimulation.selected();
         if(owner!=null)owner.retire();
@@ -1793,6 +1803,10 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
                 this.programs.configureStatic(this.gpu.capacity());
             }
         }
+        StormComputePrograms.advance(
+                com.iridium126.createmanaindustry.client.particles.engine.spatial.SpatialQueryRuntime.INSTANCE.nativeSelected(),
+                CreateManaIndustry.IRIS_ACTIVE && ClientConfig.shaderPackIntegration && ModelShadowFrame.casting()
+                        && com.iridium126.createmanaindustry.client.render.shaderpack.IrisWorldEffects.shaderPackActive());
         if (!this.programs.ready())
             return false; // shaders not compiled yet (or compile failed) — retry on reload
 

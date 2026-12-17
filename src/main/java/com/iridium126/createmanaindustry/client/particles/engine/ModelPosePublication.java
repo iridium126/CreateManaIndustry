@@ -19,7 +19,7 @@ final class ModelPosePublication implements AutoCloseable {
         if(rows>GL11.glGetInteger(GL31.GL_MAX_TEXTURE_BUFFER_SIZE)||rows*16>GL32.glGetInteger64(GL43.GL_MAX_SHADER_STORAGE_BLOCK_SIZE))
             throw new IllegalStateException("Frozen model pose capacity exceeds device limits");
         try{
-            program=GpuShaderCompiler.compute("frozen model poses","#version 450 core\n"+ParticlePrograms.commonPrelude()+sources.apply("pose_cache.comp"));
+            program=StormComputePrograms.POSE.acquire(sources);
             GpuProgramContract.installSamplers(program);
             GpuProgramContract.verify(program,"pose_cache.comp");
             buffer=GL45.glCreateBuffers();GL45.glNamedBufferData(buffer,rows*16,GL15.GL_DYNAMIC_COPY);

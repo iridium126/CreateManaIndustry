@@ -36,7 +36,7 @@ public final class OpenGlStormScene implements AutoCloseable {
     private boolean pending;
     public OpenGlStormScene(){
         try{
-        program=GpuShaderCompiler.compute("motion publication","#version 450 core\n"+ParticlePrograms.commonPrelude()+ParticlePrograms.loadParticlePlain("spatial/motion_publication.comp"));
+        program=StormComputePrograms.MOTION.acquire();
         GpuProgramContract.verify(program,"spatial/motion_publication.comp");
         ui(program,"capacity",CAPACITY);ui(program,"probes",probes);ui(program,"kind",0);
         for(int i=0;i<2;i++){states[i]=buffer(CAPACITY*64L);textures[i]=texture(states[i]);GpuReplayCommands.clearNamedBufferData(states[i],GL30.GL_R32UI,GL30.GL_RED_INTEGER,GL11.GL_UNSIGNED_INT,(IntBuffer)null);}

@@ -5,6 +5,7 @@ import com.iridium126.createmanaindustry.client.gpu.state.GpuBindings;
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames;
 import com.iridium126.createmanaindustry.client.gpu.shader.*;
 import com.iridium126.createmanaindustry.client.particles.engine.ParticlePrograms;
+import com.iridium126.createmanaindustry.client.particles.engine.StormComputePrograms;
 import org.lwjgl.opengl.*;
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands;
 
@@ -19,11 +20,11 @@ public final class GlSpatialIndex implements AutoCloseable {
     private final int[] keys=new int[2];
     private int nodes,histogram,offsets;
     public GlSpatialIndex(int capacity,int terrainCapacity){
-        this(capacity,terrainCapacity,ParticlePrograms.loadParticlePlain("spatial/bvh.comp"));
+        this(capacity,terrainCapacity,null);
     }
     public GlSpatialIndex(int capacity,int terrainCapacity,String source){
         this.capacity=capacity;this.terrainCapacity=terrainCapacity;n=capacity+terrainCapacity;groups=(n+255)/256;
-        try{program=GpuShaderCompiler.compute("GL spatial LBVH","#version 450 core\n"+ParticlePrograms.commonPrelude()+source);
+        try{program=source==null?StormComputePrograms.BVH.acquire():GpuShaderCompiler.compute("GL spatial LBVH","#version 450 core\n"+ParticlePrograms.commonPrelude()+source);
         keys[0]=buffer(n*8L);keys[1]=buffer(n*8L);nodes=buffer((2L*n-1)*48);histogram=buffer(groups*256L*4);offsets=buffer(groups*256L*4);
         }catch(RuntimeException|LinkageError failure){close();throw failure;}
     }

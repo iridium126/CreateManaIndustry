@@ -11,6 +11,9 @@ import org.lwjgl.system.MemoryStack;
 
 /** Shadow-only permutations/commands. Reads the committed pool, never modifies main draw data. */
 public final class ModelShadowGpu implements AutoCloseable {
+    private static final StormComputePrograms[] KERNELS = {StormComputePrograms.SHADOW_PREPARE,
+            StormComputePrograms.SHADOW_COLLECT, StormComputePrograms.SHADOW_FINISH};
+    public ModelShadowGpu(int capacity,int carrierCapacity){this(capacity,carrierCapacity,null);}
     private final int capacity,meta,carrierCapacity;private int instances,commands;private final int[] programs=new int[3];
     private final int[][] locations=new int[3][14];private boolean closed;
     private final int[][] populationLocations=new int[3][2];
@@ -21,7 +24,7 @@ public final class ModelShadowGpu implements AutoCloseable {
         try{
             instances=allocate((long)(meta+1)*8);commands=allocate((ParticleBuffers.INDIRECT_UINTS+4L)*4);
             for(int p=0;p<3;p++){
-                programs[p]=com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderCompiler.compute("ModelShadowGpu", "#version 450 core\n"+ParticlePrograms.commonPrelude()+source.apply("model_shadow_"+new String[]{"prepare","collect","finish"}[p]+".comp"));
+                programs[p]=KERNELS[p].acquire(source);
                 populationLocations[p][0]=GL20.glGetUniformLocation(programs[p],"uPopulationReadEnabled");populationLocations[p][1]=GL20.glGetUniformLocation(programs[p],"uPopulationGeneration");
                 for(int i=0;i<NAMES.length;i++)locations[p][i]=GL20.glGetUniformLocation(programs[p],NAMES[i]);
                 com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1ui(programs[p],GL20.glGetUniformLocation(programs[p],"uCarrierLimit"),carrierCapacity);
