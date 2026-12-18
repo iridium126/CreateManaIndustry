@@ -83,6 +83,25 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
     protected int remainingBurnTime;
     protected boolean isCreative;
     private UUID capturedAllay;
+    private int stormMember = -1;
+    private boolean staleStormHeat;
+
+    public boolean stormBound() { return stormMember >= 0 || staleStormHeat; }
+
+    public void bindStorm(int member) {
+        if (member < 0 || capturedAllay != null || stormBound() || isCreative) return;
+        stormMember = member;
+        setBlockHeat(AllayBurnerBlock.HeatLevel.ALLAYHEATED);
+    }
+
+    public void releaseStorm() {
+        if (!stormBound() || level == null || level.isClientSide || isRemoved()) return;
+        finishStormExtraction();
+        setBlockHeat(AllayBurnerBlock.HeatLevel.NONE);
+        stormMember = -1;
+        staleStormHeat = false;
+        level.removeBlockEntity(worldPosition);
+    }
 
     protected SmartFluidTankBehaviour tank;
 
@@ -134,6 +153,7 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
 
     @Nullable
     public Runnable stageStormExtraction() {
+        if (stormBound()) return null;
         if (getHeatLevelFromBlock() == AllayBurnerBlock.HeatLevel.NONE || level == null || level.isClientSide)
             return null;
         var original = getBlockState();
@@ -183,6 +203,10 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
             return;
         }
 
+        if (staleStormHeat) {
+            releaseStorm();
+            return;
+        }
         // Jukebox mirror: tick the song player (fires 1011 + game events when
         // the song ends; mirrors JukeboxBlockEntity.tick).
         jukeboxSongPlayer.tick(level, getBlockState());
@@ -212,7 +236,7 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
             sendData();
         }
 
-        if (isCreative || getHeatLevelFromBlock() == AllayBurnerBlock.HeatLevel.NONE)
+        if (stormBound() || isCreative || getHeatLevelFromBlock() == AllayBurnerBlock.HeatLevel.NONE)
             return;
 
         if (remainingBurnTime > 0)
@@ -263,6 +287,7 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
 
     @Override
     public void write(CompoundTag compound, HolderLookup.Provider registries, boolean clientPacket) {
+        if (stormBound()) compound.putBoolean("StormTemporary", true);
         if (!clientPacket && capturedAllay != null) compound.putUUID(BurnerCaptures.KEY, capturedAllay);
         if (!isCreative) {
             compound.putInt("fuelLevel", activeFuel.ordinal());
@@ -284,6 +309,7 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
 
     @Override
     protected void read(CompoundTag compound, HolderLookup.Provider registries, boolean clientPacket) {
+        staleStormHeat = compound.getBoolean("StormTemporary");
         if (!clientPacket) capturedAllay = BurnerCaptures.token(compound);
         activeFuel = FuelType.values()[compound.getInt("fuelLevel")];
         remainingBurnTime = compound.getInt("burnTimeRemaining");
@@ -298,7 +324,7 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
         if (clientPacket) {
             wasActive = compound.getBoolean("MistActive");
             currentRadius = compound.getInt("MistRadius");
-            MistSync.notifyClientSync(worldPosition,
+            MistSync.notifyClientSync(level, worldPosition,
                 wasActive ? new FluidStack(CMIFluids.LIQUID_SOUL.get().getSource(), 1) : FluidStack.EMPTY, currentRadius);
         }
         super.read(compound, registries, clientPacket);
@@ -394,7 +420,7 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
             // Fade the local source on break / chunk unload — the server-side
             // deactivation only reaches the client via BE sync or the shared
             // in-JVM callback (single player only).
-            MistSync.notifyClientSync(worldPosition, FluidStack.EMPTY, 0);
+            MistSync.notifyClientSync(level, worldPosition, FluidStack.EMPTY, 0);
         }
     }
 
@@ -514,7 +540,7 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
     protected AllayBurnerBlock.HeatLevel getHeatLevel() {
         if (getHeatLevelFromBlock() == AllayBurnerBlock.HeatLevel.NONE)
             return AllayBurnerBlock.HeatLevel.NONE;
-        if (isCreative)
+        if (stormBound() || isCreative)
             return AllayBurnerBlock.HeatLevel.ALLAYHEATED;
         return remainingBurnTime > 0 ? AllayBurnerBlock.HeatLevel.ALLAYHEATED : AllayBurnerBlock.HeatLevel.IDLE;
     }

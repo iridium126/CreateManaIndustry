@@ -291,7 +291,7 @@ void main() {
         // behind the frustum test, so an off-screen carrier drops its sword
         // with its body. Overflow clamps the command's instanceCount back to
         // CARRIER_CAP (silent drop, see ParticleBuffers.CARRIER_CAP).
-        bool carrier=cmiModelCarrier(storm,p3.y,p3.z,p0.w,emitters.u[hb+17u].z,pool.data[base+1u].w);
+        bool carrier=cmiModelCarrier(storm,p3.y,p3.z,p0.w,emitters.u[hb+17u].z,pool.data[base+1u].w,centreDistance<32.);
         if (carrier) {
             uint cpos = atomicAdd(indirect.cmd[IDX_CNT_CARRIER], 1u);
             if (cpos < (uCarrierLimit==0u?uint(CARRIER_CAP):uCarrierLimit)) {

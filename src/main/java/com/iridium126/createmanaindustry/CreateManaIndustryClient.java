@@ -105,6 +105,11 @@ public class CreateManaIndustryClient {
         ClientboundStormRingPacket.installClientHandler(com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE::applyRings);
         ClientboundStormBlastPacket.installClientHandler(StormCollisionRuntime::acceptBlast);
         ClientboundStormBlastImpulsePacket.installClientHandler(AllayFeatherGpu.INSTANCE::acceptBlast);
+        if (CreateManaIndustry.SABLE_ACTIVE)
+            com.iridium126.createmanaindustry.content.allaystorm.StormConstruction.install(
+                    com.iridium126.createmanaindustry.client.render.amethystthruster.StormLocalLights::construction);
+        com.iridium126.createmanaindustry.content.allaystorm.StormCargo.install(
+                com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE::cargo);
         com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.install(
                 com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.INSTANCE::accept);
         com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket.installClientHandler(com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE::completeAttack);
@@ -151,8 +156,11 @@ public class CreateManaIndustryClient {
                 return Boolean.TRUE;
             });
 
-        ClientboundMistSyncPacket.installClientHandler(packet ->
-                MistClientHandler.setActive(packet.pos(), packet.fluid(), packet.radius()));
+        ClientboundMistSyncPacket.installClientHandler(packet -> {
+            var level = net.minecraft.client.Minecraft.getInstance().level;
+            if (level != null && level.dimension().location().equals(packet.dimension()))
+                MistClientHandler.setActive(packet.pos(), packet.fluid(), packet.radius(), packet.owner());
+        });
         MistClientHandler.init();
         com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactIrisHook.init();
         com.iridium126.createmanaindustry.client.allaystorm.visual.StormVisualProbe.init();

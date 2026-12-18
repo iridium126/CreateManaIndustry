@@ -2,6 +2,7 @@ package com.iridium126.createmanaindustry.mixin.hexcasting;
 
 import at.petrak.hexcasting.common.particles.ConjureParticleOptions;
 import com.iridium126.createmanaindustry.client.hex.particles.HexAmethystAmbient;
+import com.iridium126.createmanaindustry.client.render.amethystthruster.StormLocalLights;
 import com.iridium126.createmanaindustry.content.kinetics.amethystthruster.AmethystThrusterBlock;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -62,11 +63,19 @@ abstract class HexAmbientBlockParticleMixin {
             ClientLevel level = (ClientLevel) (Object) this;
             // The sampled block owns the emission even when the point is just outside the plot.
             if (Sable.HELPER.getContaining(level, cmi$ambientSample) instanceof ClientSubLevel sub && !sub.isRemoved()) {
+                var point = new Vec3(x,y,z);
+                if (StormLocalLights.ambient(level,sub,point)) return;
                 var pose = sub.logicalPose();
                 Vec3 position = pose.transformPosition(new Vec3(x, y, z));
                 Vec3 velocity = vx == 0 && vy == 0 && vz == 0 ? Vec3.ZERO : pose.transformNormal(new Vec3(vx, vy, vz));
-                original.call(renderer, options, overrideLimiter, position.x, position.y, position.z,
-                        velocity.x, velocity.y, velocity.z);
+                var previous = StormLocalLights.nativeBinding;
+                StormLocalLights.nativeBinding = new StormLocalLights.Binding(sub,point);
+                try {
+                    original.call(renderer, options, overrideLimiter, position.x, position.y, position.z,
+                            velocity.x, velocity.y, velocity.z);
+                } finally {
+                    StormLocalLights.nativeBinding = previous;
+                }
                 return;
             }
         }

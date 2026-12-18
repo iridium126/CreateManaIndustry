@@ -10,6 +10,9 @@ gradle.projectsEvaluated {
             structure: 'storm_combat_test', size: 8, trickster: false,
             runDir: withoutHex ? 'build/gametest/allaystorm-without-hex' : null)
     p.neoForge.runs.gameTestServer.logLevel = org.slf4j.event.Level.INFO
+    if (p.hasProperty('stormFactoryOnly')) {
+        p.sourceSets.gameTest.java.include '**/StormFactoryGameTests.java', '**/StormWarehouseGameTests.java'
+    }
     def unverified = p.providers.gradleProperty('geodeUnverifiedSableJar')
     def legacy = p.hasProperty('geodeLegacySable')
     def disabled = p.hasProperty('geodeDisableTerrainFilter')

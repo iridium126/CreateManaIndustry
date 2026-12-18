@@ -21,6 +21,7 @@ int cmiAllayNearestVisible(vec3 position,vec3 eye){
 }
 uniform vec3 uAnimationOriginDelta,uAnimationEffectDelta,uPlayersToPool;
 void cmiUpdateAllayAnimation(uint src,uint dst,vec4 p0,vec4 p1,vec4 p3,vec3 position,vec3 velocity,float age,bool storm,bool corpse,int animation,float carry,bool overrideBody,float bodyYaw){
+ if(storm&&!corpse&&cmiCargoItem(p0.w)>.5)carry=1.;
  cmiPlayerOffset=storm?vec3(0):uPlayersToPool;
  if(!uAllayAnimationWriteEnabled||dst*4u+3u>=uint(imageSize(cmi_AllayAnimationWrite)))return;
  uvec4 a=cmiAnimationReadRow(src*4u),b=cmiAnimationReadRow(src*4u+1u),c=cmiAnimationReadRow(src*4u+2u),anchor=cmiAnimationReadRow(src*4u+3u);

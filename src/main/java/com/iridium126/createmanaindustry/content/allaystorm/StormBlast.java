@@ -104,7 +104,14 @@ public final class StormBlast {
 
     static void enqueueBeam(ServerLevel level, BlockHitResult hit, Predicate<BlockPos> mask,
                             boolean requireTerrain, Consumer<Result> result) {
-        queue(level).work.addLast(new BeamJob(level, hit.getLocation(), 5, mask, requireTerrain, hit, result));
+        enqueueBeam(level,hit,mask,requireTerrain,null,result);
+    }
+
+    static void enqueueBeam(ServerLevel level, BlockHitResult hit, Predicate<BlockPos> mask,
+                            boolean requireTerrain, StormDrillLoot drill, Consumer<Result> result) {
+        var job = new BeamJob(level,hit.getLocation(),5,mask,requireTerrain,hit,result);
+        job.drill = drill;
+        queue(level).work.addLast(job);
     }
 
     static boolean refillGeode(ServerLevel level, LongSet footprint, Runnable finished) {
@@ -349,6 +356,7 @@ public final class StormBlast {
         final BlockPos obsidian;
         Explosion context;
         BlastShape shape;
+        StormDrillLoot drill;
         BlastCommit commit;
         boolean started, finished;
 
@@ -405,6 +413,7 @@ public final class StormBlast {
             if (requireTerrain && plan.candidates() > 0 && plan.approved() == 0) return false;
             affectEntities(level, context, point, power, entities);
             commit = new BlastCommit(level, context, shape, plan, mask, obsidian, expected, result);
+            commit.drops.drill = drill;
             return true;
         }
 
@@ -431,7 +440,8 @@ public final class StormBlast {
 
         @Override
         public void cancel() {
-            if (!finished) result.accept(new Result(false, List.of()));
+            if (!finished && commit != null) commit.cancel();
+            else if (!finished) result.accept(new Result(false, List.of()));
         }
     }
 

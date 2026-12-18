@@ -48,6 +48,29 @@ public final class MistFieldStore {
      */
     public static final class MistFieldData {
         /** Persistent (atomizer / burner) sources keyed by position. */
+        final MistSpace.Index<AtomizerField> machines = new MistSpace.Index<>();
+        final MistSpace.Index<TimedMistEntry> emissions = new MistSpace.Index<>();
+        final java.util.Set<BlockPos> moving = new java.util.HashSet<>();
+        long indexedAt = Long.MIN_VALUE;
+
+        void update(Level level, BlockPos pos) {
+            var src = spaces.get(pos);
+            if (src == null) return;
+            var a = active.get(pos);
+            var t = timed.get(pos);
+            machines.update(level,src,a,a == null ? 0 : a.radius);
+            emissions.update(level,src,t,t == null ? 0 : t.radius);
+        }
+
+        MistSpace.Query query(Level level, BlockPos p) {
+            if (!moving.isEmpty() && level.getGameTime() != indexedAt) {
+                indexedAt = level.getGameTime();
+                for (var pos : moving) update(level,pos);
+            }
+            return new MistSpace.Query(level,p);
+        }
+
+        final Map<BlockPos, MistSpace.Source> spaces = new HashMap<>();
         final Map<BlockPos, AtomizerField> active = new ConcurrentHashMap<>();
         /** Timed (recipe byproduct) sources keyed by position. */
         final Map<BlockPos, TimedMistEntry> timed = new ConcurrentHashMap<>();
@@ -58,6 +81,17 @@ public final class MistFieldStore {
     }
 
     private MistFieldStore() {}
+
+    static void replay(ServerLevel level, net.minecraft.server.level.ServerPlayer player, net.minecraft.world.level.ChunkPos chunk) {
+        if (!level.hasData(CMIAttachments.MIST_FIELD)) return;
+        var data = data(level);
+        data.timed.forEach((p, field) -> {
+            if (chunk.equals(new net.minecraft.world.level.ChunkPos(p)) && data.spaces.get(p).refresh(level))
+                net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
+                    new com.iridium126.createmanaindustry.content.fluids.mist.network.ClientboundMistSyncPacket(
+                        p, field.fluid(), field.radius(), data.spaces.get(p).owner, level.dimension().location()));
+        });
+    }
 
     private static MistFieldData data(Level level) {
         return level.getData(CMIAttachments.MIST_FIELD);
@@ -81,10 +115,14 @@ public final class MistFieldStore {
         if (level == null || level.isClientSide)
             return;
 
-        if (active)
+        if (active) {
+            register(level, pos);
             data(level).active.put(pos.immutable(), new AtomizerField(radius, fluid));
-        else
+            data(level).update(level,pos);
+        } else {
             data(level).active.remove(pos);
+            clean(data(level), pos);
+        }
     }
 
     /**
@@ -113,10 +151,12 @@ public final class MistFieldStore {
             return false;
 
         MistFieldData data = data(level);
-        if (!data.active.isEmpty() && hasMatchingAtomizerMist(data.active, pos, fluidId, minConcentration))
+        if (data.active.isEmpty() && data.timed.isEmpty()) return false;
+        var query = data.query(level, pos);
+        if (!data.active.isEmpty() && hasMatchingAtomizerMist(data, query, data.machines.near(query,data.active), fluidId, minConcentration))
             return true;
 
-        return !data.timed.isEmpty() && hasMatchingTimedMist(data.timed, pos, fluidId, minConcentration);
+        return !data.timed.isEmpty() && hasMatchingTimedMist(data, query, data.emissions.near(query,data.timed), fluidId, minConcentration);
     }
 
     /**
@@ -138,8 +178,9 @@ public final class MistFieldStore {
         net.minecraft.resources.ResourceLocation bestFluid = null;
         MistFieldData data = data(level);
 
-        for (var entry : data.active.entrySet()) {
-            float conc = calcConcentration(pos, entry.getKey(), entry.getValue().radius());
+        var query = data.query(level, pos);
+        for (var entry : data.machines.near(query,data.active).entrySet()) {
+            float conc = calcConcentration(data, query, entry.getKey(), entry.getValue().radius());
             if (conc > maxConc) {
                 maxConc = conc;
                 var fluid = entry.getValue().fluid();
@@ -149,8 +190,8 @@ public final class MistFieldStore {
             }
         }
 
-        for (var entry : data.timed.entrySet()) {
-            float conc = calcConcentration(pos, entry.getKey(), entry.getValue().radius());
+        for (var entry : data.emissions.near(query,data.timed).entrySet()) {
+            float conc = calcConcentration(data, query, entry.getKey(), entry.getValue().radius());
             if (conc > maxConc) {
                 maxConc = conc;
                 var fluid = entry.getValue().fluid();
@@ -168,21 +209,46 @@ public final class MistFieldStore {
         static final DominantResult NONE = new DominantResult(0f, null);
     }
 
-    private static float calcConcentration(BlockPos queryPos, BlockPos sourcePos, int radius) {
-        if (radius <= 0)
-            return 0f; // radius 0 would make dist/radius a 0/0 NaN at the source block
-        double dx = queryPos.getX() - sourcePos.getX();
-        double dy = queryPos.getY() - sourcePos.getY();
-        double dz = queryPos.getZ() - sourcePos.getZ();
-        double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    private static void register(Level level, BlockPos pos) {
+        var data = data(level);
+        var source = data.spaces.get(pos);
+        if (source != null && !java.util.Objects.equals(source.owner, MistSpace.owner(level, pos))) {
+            data.active.remove(pos);
+            data.timed.remove(pos);
+            clean(data, pos);
+        }
+        var src = data.spaces.computeIfAbsent(pos.immutable(), key -> new MistSpace.Source(level, key));
+        if (src.owner != null) data.moving.add(src.pos);
+    }
 
+    private static void clean(MistFieldData data, BlockPos pos) {
+        if (!data.active.containsKey(pos)) data.machines.remove(pos);
+        if (!data.timed.containsKey(pos)) data.emissions.remove(pos);
+        if (data.active.containsKey(pos) || data.timed.containsKey(pos)) return;
+        data.moving.remove(pos);
+        data.spaces.remove(pos);
+        if (data.reservedBySource.containsKey(pos)) data.reservations.entrySet().removeIf(entry -> {
+            if (!entry.getValue().split.containsKey(pos)) return false;
+            applySplitToReservedBySource(data, entry.getValue().split, -1);
+            return true;
+        });
+    }
+
+    private static float calcConcentration(MistFieldData data, MistSpace.Query query, BlockPos sourcePos, int radius) {
+        var source = data.spaces.get(sourcePos);
+        if (radius <= 0 || source == null) return 0;
+        return concentration(query.distance(source, radius), radius);
+    }
+
+    public static float concentration(double dist, int radius) {
+        if (radius <= 0) return 0;
         if (dist <= radius) {
             return (float) (ServerConfig.mistBaseConcentration * (1.0 - dist / radius));
         }
         return 0f;
     }
 
-    private static boolean hasMatchingAtomizerMist(Map<BlockPos, AtomizerField> fields, BlockPos pos,
+    private static boolean hasMatchingAtomizerMist(MistFieldData data, MistSpace.Query query, Map<BlockPos, AtomizerField> fields,
             net.minecraft.resources.ResourceLocation fluidId, double minConcentration) {
         for (var entry : fields.entrySet()) {
             var fluid = entry.getValue().fluid();
@@ -190,13 +256,13 @@ public final class MistFieldStore {
                 continue;
             if (!fluidId.equals(net.minecraft.core.registries.BuiltInRegistries.FLUID.getKey(fluid.getFluid())))
                 continue;
-            if (calcConcentration(pos, entry.getKey(), entry.getValue().radius()) >= minConcentration)
+            if (calcConcentration(data, query, entry.getKey(), entry.getValue().radius()) >= minConcentration)
                 return true;
         }
         return false;
     }
 
-    private static boolean hasMatchingTimedMist(Map<BlockPos, TimedMistEntry> timedEntries, BlockPos pos,
+    private static boolean hasMatchingTimedMist(MistFieldData data, MistSpace.Query query, Map<BlockPos, TimedMistEntry> timedEntries,
             net.minecraft.resources.ResourceLocation fluidId, double minConcentration) {
         for (var entry : timedEntries.entrySet()) {
             var fluid = entry.getValue().fluid();
@@ -204,7 +270,7 @@ public final class MistFieldStore {
                 continue;
             if (!fluidId.equals(net.minecraft.core.registries.BuiltInRegistries.FLUID.getKey(fluid.getFluid())))
                 continue;
-            if (calcConcentration(pos, entry.getKey(), entry.getValue().radius()) >= minConcentration)
+            if (calcConcentration(data, query, entry.getKey(), entry.getValue().radius()) >= minConcentration)
                 return true;
         }
         return false;
@@ -224,7 +290,9 @@ public final class MistFieldStore {
         if (level == null || level.isClientSide || pos == null)
             return;
 
+        register(level, pos);
         data(level).timed.put(pos.immutable(), new TimedMistEntry(fluid, radius, expiryTick));
+        data(level).update(level,pos);
     }
 
     /** Removes a timed mist entry early (e.g. when a recipe source is removed). */
@@ -233,6 +301,7 @@ public final class MistFieldStore {
             return;
 
         data(level).timed.remove(pos);
+        clean(data(level), pos);
     }
 
     // ---- capacity tracking -------------------------------------------------
@@ -265,6 +334,7 @@ public final class MistFieldStore {
             f.radius = newRadius;
             return f;
         });
+        data(level).update(level,pos);
     }
 
     /**
@@ -304,6 +374,7 @@ public final class MistFieldStore {
         if (level == null || level.isClientSide)
             return;
 
+        register(level, pos);
         data(level).timed.compute(pos.immutable(), (p, existing) -> {
             // Same fluid → extend: refresh expiry, adopt the new radius, add capacity.
             // Different fluid (basin switched to another mist recipe at this pos) →
@@ -316,6 +387,7 @@ public final class MistFieldStore {
             }
             return new TimedMistEntry(fluid, radius, expiryTick, capacityAmount);
         });
+        data(level).update(level,pos);
     }
 
     /**
@@ -346,24 +418,25 @@ public final class MistFieldStore {
         record SourcedEntry(BlockPos srcPos, boolean isTimed, long capacity, float conc) {}
         List<SourcedEntry> sources = new ArrayList<>();
 
-        for (var e : data.active.entrySet()) {
+        var query = data.query(level, queryPos);
+        for (var e : data.machines.near(query,data.active).entrySet()) {
             AtomizerField f = e.getValue();
             if (f.fluidCapacity <= 0 || f.fluid == null || f.fluid.isEmpty())
                 continue;
             if (!fluidId.equals(net.minecraft.core.registries.BuiltInRegistries.FLUID.getKey(f.fluid.getFluid())))
                 continue;
-            float conc = calcConcentration(queryPos, e.getKey(), f.radius());
+            float conc = calcConcentration(data, query, e.getKey(), f.radius());
             if (conc > 0)
                 sources.add(new SourcedEntry(e.getKey(), false, f.fluidCapacity, conc));
         }
 
-        for (var e : data.timed.entrySet()) {
+        for (var e : data.emissions.near(query,data.timed).entrySet()) {
             TimedMistEntry t = e.getValue();
             if (t.fluidCapacity <= 0)
                 continue;
             if (!fluidId.equals(net.minecraft.core.registries.BuiltInRegistries.FLUID.getKey(t.fluid.getFluid())))
                 continue;
-            float conc = calcConcentration(queryPos, e.getKey(), t.radius());
+            float conc = calcConcentration(data, query, e.getKey(), t.radius());
             if (conc > 0)
                 sources.add(new SourcedEntry(e.getKey(), true, t.fluidCapacity, conc));
         }
@@ -426,23 +499,24 @@ public final class MistFieldStore {
         long total = 0L;
         MistFieldData data = data(level);
 
-        for (var e : data.active.entrySet()) {
+        var query = data.query(level, pos);
+        for (var e : data.machines.near(query,data.active).entrySet()) {
             AtomizerField f = e.getValue();
             if (f.fluidCapacity <= 0 || f.fluid == null || f.fluid.isEmpty())
                 continue;
             if (!fluidId.equals(net.minecraft.core.registries.BuiltInRegistries.FLUID.getKey(f.fluid.getFluid())))
                 continue;
-            if (calcConcentration(pos, e.getKey(), f.radius()) > 0)
+            if (calcConcentration(data, query, e.getKey(), f.radius()) > 0)
                 total += reservedAdjusted(f.fluidCapacity, excludeReserved ? reservedOn(data, e.getKey()) : 0L);
         }
 
-        for (var e : data.timed.entrySet()) {
+        for (var e : data.emissions.near(query,data.timed).entrySet()) {
             TimedMistEntry t = e.getValue();
             if (t.fluidCapacity <= 0)
                 continue;
             if (!fluidId.equals(net.minecraft.core.registries.BuiltInRegistries.FLUID.getKey(t.fluid.getFluid())))
                 continue;
-            if (calcConcentration(pos, e.getKey(), t.radius()) > 0)
+            if (calcConcentration(data, query, e.getKey(), t.radius()) > 0)
                 total += reservedAdjusted(t.fluidCapacity, excludeReserved ? reservedOn(data, e.getKey()) : 0L);
         }
 
@@ -487,11 +561,11 @@ public final class MistFieldStore {
         if (old != null)
             applySplitToReservedBySource(data, old.split, -1);
 
-        Map<BlockPos, Long> split = computeGreedySplit(data, basinPos, fluidId, amount);
+        Map<BlockPos, Long> split = computeGreedySplit(level, data, basinPos, fluidId, amount);
         if (split.isEmpty())
             return false;
 
-        data.reservations.put(key, new MistReservation(fluidId, amount,
+        data.reservations.put(key, new MistReservation(MistSpace.owner(level,basinPos),fluidId, amount,
                 level.getGameTime() + RESERVATION_TTL, split));
         applySplitToReservedBySource(data, split, 1);
         return true;
@@ -513,7 +587,8 @@ public final class MistFieldStore {
             return false;
         MistFieldData data = data(level);
         MistReservation r = data.reservations.get(basinPos);
-        return r != null && r.expiryTick > level.getGameTime();
+        return r != null && r.expiryTick > level.getGameTime()
+                && java.util.Objects.equals(r.owner, MistSpace.owner(level,basinPos));
     }
 
     /**
@@ -523,27 +598,28 @@ public final class MistFieldStore {
      * virtually on the strongest source, so even a freshly-activated (capacity 0)
      * field is protected from the condenser while it accumulates.
      */
-    private static Map<BlockPos, Long> computeGreedySplit(MistFieldData data, BlockPos basinPos,
+    private static Map<BlockPos, Long> computeGreedySplit(Level level, MistFieldData data, BlockPos basinPos,
             ResourceLocation fluidId, long amount) {
         record Src(BlockPos pos, long capacity, float conc) {}
         List<Src> sources = new ArrayList<>();
 
-        for (var e : data.active.entrySet()) {
+        var query = data.query(level, basinPos);
+        for (var e : data.machines.near(query,data.active).entrySet()) {
             AtomizerField f = e.getValue();
             if (f.fluid == null || f.fluid.isEmpty())
                 continue;
             if (!fluidId.equals(net.minecraft.core.registries.BuiltInRegistries.FLUID.getKey(f.fluid.getFluid())))
                 continue;
-            float conc = calcConcentration(basinPos, e.getKey(), f.radius());
+            float conc = calcConcentration(data, query, e.getKey(), f.radius());
             if (conc > 0)
                 sources.add(new Src(e.getKey(), f.fluidCapacity, conc));
         }
 
-        for (var e : data.timed.entrySet()) {
+        for (var e : data.emissions.near(query,data.timed).entrySet()) {
             TimedMistEntry t = e.getValue();
             if (!fluidId.equals(net.minecraft.core.registries.BuiltInRegistries.FLUID.getKey(t.fluid.getFluid())))
                 continue;
-            float conc = calcConcentration(basinPos, e.getKey(), t.radius());
+            float conc = calcConcentration(data, query, e.getKey(), t.radius());
             if (conc > 0)
                 sources.add(new Src(e.getKey(), t.fluidCapacity, conc));
         }
@@ -603,21 +679,24 @@ public final class MistFieldStore {
      */
     public static void tick(ServerLevel level, java.util.function.Consumer<BlockPos> onExpired) {
         MistFieldData data = data(level);
+        if (data.active.isEmpty() && data.timed.isEmpty() && data.reservations.isEmpty()) return;
 
         // Clean up persistent entries for unloaded chunks
-        if (!data.active.isEmpty())
-            data.active.entrySet().removeIf(entry -> !level.isLoaded(entry.getKey()));
-
-        // Expire timed entries — notify callback for each removed position
-        if (!data.timed.isEmpty()) {
-            long currentTick = level.getGameTime();
-            data.timed.entrySet().removeIf(entry -> {
-                if (entry.getValue().expiryTick <= currentTick) {
-                    onExpired.accept(entry.getKey());
-                    return true;
-                }
-                return false;
-            });
+        for (var it = data.active.keySet().iterator(); it.hasNext();) {
+            var p = it.next();
+            if (!level.isLoaded(p) || !data.spaces.get(p).refresh(level)) {
+                it.remove();
+                clean(data,p);
+            }
+        }
+        for (var it = data.timed.entrySet().iterator(); it.hasNext();) {
+            var entry = it.next();
+            var p = entry.getKey();
+            if (entry.getValue().expiryTick <= level.getGameTime() || !data.spaces.get(p).refresh(level)) {
+                it.remove();
+                clean(data,p);
+                onExpired.accept(p);
+            }
         }
 
         // Release expired or unloaded reservations (leak backstop: a machine
@@ -626,7 +705,8 @@ public final class MistFieldStore {
         if (!data.reservations.isEmpty()) {
             long currentTick = level.getGameTime();
             data.reservations.entrySet().removeIf(entry -> {
-                if (!level.isLoaded(entry.getKey()) || entry.getValue().expiryTick <= currentTick) {
+                if (!level.isLoaded(entry.getKey()) || entry.getValue().expiryTick <= currentTick
+                        || !java.util.Objects.equals(entry.getValue().owner, MistSpace.owner(level,entry.getKey()))) {
                     applySplitToReservedBySource(data, entry.getValue().split, -1);
                     return true;
                 }
@@ -676,7 +756,10 @@ public final class MistFieldStore {
         long expiryTick;
         final Map<BlockPos, Long> split;
 
-        MistReservation(ResourceLocation fluidId, int amount, long expiryTick, Map<BlockPos, Long> split) {
+        final java.util.UUID owner;
+
+        MistReservation(java.util.UUID owner, ResourceLocation fluidId, int amount, long expiryTick, Map<BlockPos, Long> split) {
+            this.owner = owner;
             this.fluidId = fluidId;
             this.amount = amount;
             this.expiryTick = expiryTick;

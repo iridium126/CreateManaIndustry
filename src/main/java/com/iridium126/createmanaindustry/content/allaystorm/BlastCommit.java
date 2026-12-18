@@ -55,7 +55,7 @@ final class BlastCommit implements StormBlast.Work {
     private final LongOpenHashSet reported = new LongOpenHashSet();
     private final LongOpenHashSet columns = new LongOpenHashSet();
     private final ArrayList<BlastWater.Contact> contacts = new ArrayList<>();
-    private final DropBuffer drops;
+    final DropBuffer drops;
     private final Map<BlockState, Integer> counts = new HashMap<>();
     private final Map<BlockState, BlockPos> samples = new HashMap<>();
     private Consumer<BlockPos> report;
@@ -141,6 +141,7 @@ final class BlastCommit implements StormBlast.Work {
 
     @Override
     public void cancel() {
+        phase = PHASE_DONE;
         drops.flush();
         if (result != null) result.accept(new StormBlast.Result(false, List.copyOf(removed)));
     }
@@ -383,9 +384,17 @@ final class BlastCommit implements StormBlast.Work {
             else extra.add(new Entry(at.immutable(), stack.copy()));
         }
 
+        StormDrillLoot drill;
+
+        private void drop(Entry entry) {
+            if (entry.stack.isEmpty()) return;
+            if (drill != null) drill.offer(entry.pos,entry.stack);
+            if (!entry.stack.isEmpty()) Block.popResource(level,entry.pos,entry.stack);
+        }
+
         void flush() {
-            for (Entry entry : merged.values()) if (!entry.stack.isEmpty()) Block.popResource(level, entry.pos, entry.stack);
-            for (Entry entry : extra) Block.popResource(level, entry.pos, entry.stack);
+            for (Entry entry : merged.values()) drop(entry);
+            for (Entry entry : extra) drop(entry);
             merged.clear();
             extra.clear();
         }

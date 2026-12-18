@@ -854,7 +854,7 @@ public final class ShaderPackProgramCompiler {
         sb.append("const mat4 CMI_HELD_DISPLAY = ").append(com.iridium126.createmanaindustry.client.particles.engine.HeldItemGeometry.displayMatrixGLSL()).append(";\n");
         sb.append("""
                 uniform float uWaveTier[4];  // held-sword material id per slot (0 = none)
-                uniform vec4 uHeldItemUV[7]; // per-tier atlas rects {uvMin.xy, uvMax.xy}, slot 0 unused
+                uniform vec4 uHeldItemUV[15]; // per-tier atlas rects {uvMin.xy, uvMax.xy}, slot 0 unused
                 """);
         sb.append("""
                 uniform vec3 cmi_CameraPos;
@@ -1110,7 +1110,7 @@ public final class ShaderPackProgramCompiler {
                             if (k >= 0) {
                                 carryRamp = uStarfallEnabled?cmiAttackCarry(p0.w,uTimeSec,p1.w):cmiStormCarryRamp(uTimeSec, uWave[k].z, uWave[k].w);
                                 waveTier = uStarfallEnabled?cmiStarTier(k):uWaveTier[k];
-                            }
+                            } else waveTier = cmiCargoItem(p0.w);
                         }
                         // held-item id: a wave claim overrides the header slot
                         // (storm specs keep 17.z = 0, so the paths never stack)
@@ -1119,7 +1119,7 @@ public final class ShaderPackProgramCompiler {
                         }
                         // defensive only: keygen guarantees an item for every
                         // carrier instance; a mismatch means upstream corruption
-                        gone = itemId <= 0.5;
+                        gone = itemId <= 0.5 || (itemId > 6.5) != (geoA.w < 0.);
                     }
                     if (stormA.x > 0.5 && !gone && !cmiAllayCachedPose) {
                         anim = cmiStormAnimOverride(
@@ -1136,7 +1136,9 @@ public final class ShaderPackProgramCompiler {
                     vec2 uv=gone?vec2(.5):vec2(geoA.w,geoB.x);
                     if (pid == 7 && !gone) {
                         // canonical sprite UV -> the carrier tier's atlas frame
-                        int tier = clamp(int(itemId + 0.5), 0, 6);
+                        int tier = clamp(int(itemId + 0.5), 0, 14);
+                        if (tier > 6) uv.x += 2.;
+                        if (tier > 11) local.z = .5;
                         uv = mix(uHeldItemUV[tier].xy, uHeldItemUV[tier].zw, uv);
                     }
                     vec3 pm = (M * vec4(local, 1.0)).xyz / 16.0;

@@ -10,7 +10,7 @@ public final class ParticleAtlasLayout {
         }
     }
     public static final int SPRITE_WIDTH=32,SPRITE_HEIGHT=27,SPRITE_FRAMES=23;
-    public static final int ALLAY_WIDTH=64,ALLAY_HEIGHT=64,ALLAY_FRAMES=8,ALLAY_MAX_MIP=4;
+    public static final int ALLAY_WIDTH=96,ALLAY_HEIGHT=64,ALLAY_FRAMES=16,ALLAY_MAX_MIP=4;
     public static final int ALLAY_LOD1_BODY=7;
     public static final int FEATHER_FRAMES=36;
     private static final Rect[] SPRITES=new Rect[SPRITE_FRAMES],MODELS=new Rect[ALLAY_FRAMES],FEATHERS=new Rect[FEATHER_FRAMES];
@@ -22,6 +22,7 @@ public final class ParticleAtlasLayout {
         for(int tier=1;tier<=4;tier++)MODELS[tier]=new Rect(32+((tier-1)%2)*16,((tier-1)/2)*16,16,16);
         MODELS[5]=new Rect(0,32,16,16);MODELS[6]=new Rect(16,32,16,16);
         MODELS[ALLAY_LOD1_BODY]=new Rect(0,48,16,16);
+        for (int i=0;i<8;i++) MODELS[8+i]=new Rect(64+(i%2)*16,(i/2)*16,16,16);
         // Six columns x six rows: three palettes, native 3x3 sources and one-pixel gutters.
         for(int i=0;i<FEATHER_FRAMES;i++)FEATHERS[i]=new Rect(33+(i%6)*5,33+(i/6)*5,3,3);
     }

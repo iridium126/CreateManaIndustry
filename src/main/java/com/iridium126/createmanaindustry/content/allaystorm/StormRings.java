@@ -32,6 +32,8 @@ final class StormRings {
     private static final java.util.concurrent.Executor WORKERS = Executors.newFixedThreadPool(2,
             Thread.ofPlatform().daemon().name("cmi-storm-drill-", 0).factory());
     private final Ring[] rings = new Ring[CAPACITY];
+    StormWarehouse inventory;
+    boolean collecting;
     private int ringCursor;
     private long blastRevision;
     private long terrainRevision, stationRevision;
@@ -76,6 +78,7 @@ final class StormRings {
         StormRingBeam beam;
         boolean submitted, ended;
         StormBlast.Result drillResult;
+        StormDrillLoot loot;
 
         Ring(int slot, int id, int[] roster, UUID target, long start, long assemble,
              Vec3 center, Vec3 axis, Vec3 right, StormRingDrill drill, StormRingDrill.Approach approach) {
@@ -107,6 +110,7 @@ final class StormRings {
     }
 
     void clear() {
+        for (var ring : rings) if (ring != null && ring.loot != null) ring.loot.cancel();
         java.util.Arrays.fill(rings, null);
         for (DrillQueue queue : drills.values()) if (queue.work != null) queue.work.task.cancel(false);
         drills.clear();
@@ -201,7 +205,8 @@ final class StormRings {
                 else if (ring.drill != null && (!ring.submitted || ring.drillResult != null))
                     ring.drill.completion().accept(ring.drillResult);
                 StormAttackMembers.releaseUnfinished(reserved, ring.roster, ring.released);
-                for (int rank = 0; !ring.logical && rank < MEMBERS; rank++) if (!ring.released.get(rank))
+                if (ring.loot != null) ring.loot.release(ring.roster,ring.released,ring.center,released);
+                else for (int rank = 0; !ring.logical && rank < MEMBERS; rank++) if (!ring.released.get(rank))
                     released.accept(ring.roster[rank], ring.center, 2);
                 rings[ring.slot] = null;
                 if (ring.drill != null) stationRevision++;
@@ -238,8 +243,11 @@ final class StormRings {
     private void blast(ServerLevel level, Ring ring, BlockHitResult hit) {
         ring.submitted = true;
         StormRingDrill drill = ring.drill;
+        if (drill != null && !ring.logical && collecting && inventory != null)
+            ring.loot = new StormDrillLoot(level,inventory,ring.id,ring.roster.length,() -> collecting);
         StormBlast.enqueueBeam(level, hit, drill == null ? unused -> true
-                : pos -> drill.valid().getAsBoolean() && drill.mask().test(pos), drill != null, result -> {
+                : pos -> drill.valid().getAsBoolean() && drill.mask().test(pos), drill != null, ring.loot, result -> {
+            if (ring.loot != null) ring.loot.complete(result.accepted());
             if (drill != null) {
                 ring.drillResult = result;
                 if (ring.ended) drill.completion().accept(result);

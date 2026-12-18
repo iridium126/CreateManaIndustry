@@ -63,6 +63,7 @@ enum MixinGroups {
 
     private static final Map<String, MixinGroups> EXCEPTIONS = Map.ofEntries(
             Map.entry("hexcasting.HexAmbientBlockParticleMixin", HEX_SABLE),
+            Map.entry("hexcasting.HexLocalConjureMixin", HEX_SABLE),
             Map.entry("packages.sable.PackageSableCollisionPlotMixin", SABLE_COLLISION_CLIENT),
             Map.entry("packages.ChainPackageIdentityMixin", PACKAGE_SHARED),
             Map.entry("packages.ChainIdentityLifecycleMixin", PACKAGE_SHARED),

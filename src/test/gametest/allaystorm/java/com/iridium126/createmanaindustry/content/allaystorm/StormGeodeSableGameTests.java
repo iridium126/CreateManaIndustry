@@ -161,7 +161,7 @@ public final class StormGeodeSableGameTests {
         }
     }
 
-    @GameTest(template = "storm_combat_test", timeoutTicks = 120)
+    @GameTest(template = "storm_combat_test", batch = "storm_geode_impulse", timeoutTicks = 120)
     public static void geodeSableImpulseReachesLockedTargetAndReportsWorldContact(GameTestHelper helper) {
         if (!CreateManaIndustry.SABLE_ACTIVE) {
             helper.assertFalse(new StormGeodeAttack(helper.getLevel()).available(),
@@ -780,9 +780,11 @@ public final class StormGeodeSableGameTests {
         helper.assertTrue(geodes.admit(candidate(pos, LongSet.of(added.asLong())), ids.incrementAndGet(),
                 level.getGameTime()), "Could not reserve test geode");
         long[] changed = {-1, -1};
+        UUID alternate = new UUID(0, 2);
         helper.succeedWhen(() -> {
             long now = level.getGameTime();
-            geodes.tick(storm, center, List.of(), java.util.Set.of(SEAT_OBSERVER), slots, (member, point, margin) -> {}, rings, ids::incrementAndGet,
+            UUID viewer = changed[1] >= 0 && now == changed[1] + 5 ? alternate : SEAT_OBSERVER;
+            geodes.tick(storm, center, List.of(), java.util.Set.of(viewer), slots, (member, point, margin) -> {}, rings, ids::incrementAndGet,
                     frame -> {
                         if (frame.phase() == StormGeodePackets.GATHER && !frame.seats().isEmpty()) gatherings.add(frame);
                         if (frame.phase() == StormGeodePackets.LIFT) lifts.add(frame);
@@ -808,8 +810,22 @@ public final class StormGeodeSableGameTests {
                 helper.assertTrue(lifts.isEmpty(), "Two of three seats passed the 90 percent gate");
                 confirmSeats(geodes, gatherings.getLast(), 3);
             }
-            helper.assertTrue(!lifts.isEmpty() && changed[1] >= 0 && now > changed[1] + 4,
-                    "The revised geode is not lifted");
+            // A -> B -> A with the same three members. Replaying the old A report,
+            // sending the current revision as B or setting an invalid bit must all fail.
+            if (changed[1] >= 0 && now == changed[1] + 6) {
+                var fresh = gatherings.getLast();
+                confirmSeats(geodes, gatherings.get(1), 3);
+                geodes.ready(alternate, List.of(new StormGeodePackets.Arrival(fresh.id(), fresh.revision(), new long[]{7})));
+                geodes.ready(SEAT_OBSERVER, List.of(new StormGeodePackets.Arrival(fresh.id(), fresh.revision(), new long[]{15})));
+            }
+            if (changed[1] >= 0 && now == changed[1] + 8) {
+                helper.assertTrue(lifts.isEmpty() && gatherings.size() >= 4
+                        && gatherings.getLast().revision() > gatherings.get(1).revision()
+                        && gatherings.getLast().seats().size() == 3, "Stale election report or missing full roster");
+                confirmSeats(geodes, gatherings.getLast(), 3);
+            }
+            helper.assertTrue(!lifts.isEmpty() && changed[1] >= 0 && now > changed[1] + 8
+                    && gatherings.size() >= 4, "The revised geode is not lifted");
             storm.active = false;
             geodes.tick(storm, center, List.of(), java.util.Set.of(), slots, (member, point, margin) -> {}, rings, ids::incrementAndGet,
                     frame -> {});
@@ -950,7 +966,8 @@ public final class StormGeodeSableGameTests {
         helper.assertTrue(StormGeodeSable.ready(level), "Expected a Sable Rapier body");
         // GameTestServer picks a random site up to ten million blocks away.
         // Rapier's single-precision translations lose substep movement at those coordinates.
-        BlockPos pos = new BlockPos(192, 193, 208);
+        // Keep the launch body and target clear of terrain-section seams.
+        BlockPos pos = new BlockPos(194, 193, 216);
         var forced = new java.util.ArrayList<net.minecraft.world.level.ChunkPos>();
         for (int x = 11; x <= 13; x++) for (int z = 12; z <= 13; z++) {
             if (level.setChunkForced(x, z, true)) forced.add(new net.minecraft.world.level.ChunkPos(x, z));

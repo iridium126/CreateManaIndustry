@@ -37,10 +37,22 @@ public class KineticAtomizerBlockEntity extends KineticBlockEntity {
         protected void onContentsChanged() {
             if (hasLevel() && !level.isClientSide) {
                 setChanged();
-                sendData();
+                tankDirty = true;
+                if (tank.isEmpty() || tank.getFluid().getFluid() != lastSyncedFluid
+                        || level.getGameTime() - lastTankSync >= 10) syncTank();
             }
         }
     };
+
+    private boolean tankDirty;
+    private long lastTankSync;
+    private Fluid lastSyncedFluid;
+    private void syncTank() {
+        tankDirty = false;
+        lastTankSync = level.getGameTime();
+        lastSyncedFluid = tank.getFluid().getFluid();
+        sendData();
+    }
 
     private boolean wasActive = false;
     private int currentRadius = 0;
@@ -94,7 +106,7 @@ public class KineticAtomizerBlockEntity extends KineticBlockEntity {
             wasActive = tag.getBoolean("MistActive");
             int radius = tag.getInt("MistRadius");
             currentRadius = radius;
-            MistSync.notifyClientSync(worldPosition,
+            MistSync.notifyClientSync(level, worldPosition,
                     wasActive ? tank.getFluid() : FluidStack.EMPTY, radius);
         }
     }
@@ -133,6 +145,8 @@ public class KineticAtomizerBlockEntity extends KineticBlockEntity {
         boolean hasFluid = !tank.isEmpty();
         boolean isActive = absSpeed > 0 && hasFluid;
 
+        int oldRadius = currentRadius;
+        Fluid oldFluid = lastAtomizedFluid;
         if (isActive) {
             int newRadius = computeRadius(absSpeed);
 
@@ -168,11 +182,12 @@ public class KineticAtomizerBlockEntity extends KineticBlockEntity {
             lastAtomizedFluid = null;
             currentRadius = 0;
         }
+        boolean changed = wasActive != isActive || currentRadius != oldRadius || oldFluid != lastAtomizedFluid;
         wasActive = isActive;
-        sendData();
+        if (changed || tankDirty && level.getGameTime() - lastTankSync >= 10) syncTank();
     }
 
-    private int computeRadius(float absSpeed) {
+    public static int computeRadius(float absSpeed) {
         return Math.max(1, Math.round(absSpeed * ServerConfig.mistMaxRadius / 256f));
     }
 
@@ -186,7 +201,7 @@ public class KineticAtomizerBlockEntity extends KineticBlockEntity {
             // deactivation only reaches the client via BE sync (which never
             // fires for a removed BE) or the shared in-JVM callback (single
             // player only) — dedicated-server clients need an explicit fade.
-            MistSync.notifyClientSync(worldPosition, FluidStack.EMPTY, 0);
+            MistSync.notifyClientSync(level, worldPosition, FluidStack.EMPTY, 0);
         }
     }
 }

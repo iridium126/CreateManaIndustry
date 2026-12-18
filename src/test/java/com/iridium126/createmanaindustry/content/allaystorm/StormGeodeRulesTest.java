@@ -60,7 +60,7 @@ class StormGeodeRulesTest {
     }
 
     @Test void ninetyPercentOfReachableSeatsMustBeReadyRoundedUp() {
-        assertTrue(StormGeodeAttack.crewReady(0, 0));
+        assertFalse(StormGeodeAttack.crewReady(0, 0));
         assertFalse(StormGeodeAttack.crewReady(8, 10));
         assertTrue(StormGeodeAttack.crewReady(9, 10));
         assertFalse(StormGeodeAttack.crewReady(9, 11));
@@ -69,14 +69,56 @@ class StormGeodeRulesTest {
         assertTrue(StormGeodeAttack.clearOfMouth(81.000001, 80));
     }
 
-    @Test void observerAgreementIsTheIntersectionOfSeatIdentities() {
-        var first = new UUID(0, 1);
-        var second = new UUID(0, 2);
-        var a = BitSet.valueOf(new long[]{0b1111});
-        var b = BitSet.valueOf(new long[]{0b0110});
-        assertEquals(b, StormGeodeAttack.commonArrivals(Set.of(first, second), Map.of(first, a, second, b)));
-        assertEquals(a, StormGeodeAttack.commonArrivals(Set.of(first), Map.of(first, a, second, b)));
-        assertTrue(StormGeodeAttack.commonArrivals(Set.of(first, second), Map.of(first, a)).isEmpty());
+    @Test void nearestObserverAloneConfirmsLiveReachableSeats() {
+        var a = new UUID(0, 1);
+        var b = new UUID(0, 2);
+        var positions = Map.of(a, Vec3.ZERO, b, new Vec3(10, 0, 0));
+        var reports = Map.of(a, BitSet.valueOf(new long[]{511}), b, new BitSet());
+        var seats = BitSet.valueOf(new long[]{1023});
+        int[] members = java.util.stream.IntStream.range(0, 10).toArray();
+        for (int x : new int[]{0, 5, 10}) {
+            var elected = StormArrival.nearest(Set.of(b, a), new Vec3(x, 0, 0), positions::get);
+            var live = StormArrival.live(reports.get(elected), seats, members, new BitSet());
+            assertEquals(x <= 5, StormGeodeAttack.crewReady(live.cardinality(), 10));
+        }
+        members[1] = -1;
+        assertEquals(7, StormArrival.live(reports.get(a), seats, members, BitSet.valueOf(new long[]{4})).cardinality());
+    }
+
+    @Test void taskAuthorityAndTimeoutUseActiveTicks() {
+        var a = new UUID(0, 1);
+        var b = new UUID(0, 2);
+        var work = new StormArrival.Work() {
+            public boolean valid() { return true; }
+            public int replacement(int expired) { return expired + 1; }
+            public void finish(StormArrival.Result result, int member, Vec3 seat, Vec3 port) {}
+        };
+        var job = new StormArrival.Dispatch(3, StormArrival.Role.CRANK, Vec3.ZERO, Vec3.ZERO, work);
+        job.elect(a);
+        job.report(a, true);
+        job.elect(null);
+        for (int i = 0; i < 700; i++)
+            assertEquals(StormArrival.Result.WAITING, job.advance(true, Vec3.ZERO, Vec3.ZERO));
+        job.elect(b);
+        job.report(a, true);
+        for (int i = 0; i < 599; i++)
+            assertEquals(StormArrival.Result.WAITING, job.advance(true, Vec3.ZERO, Vec3.ZERO));
+        job.elect(a);
+        job.report(a, true);
+        assertEquals(StormArrival.Result.TIMEOUT, job.advance(true, new Vec3(1.01, 0, 0), Vec3.ZERO));
+        assertTrue(job.retry(42));
+        assertEquals(4, job.member);
+        assertEquals(0, job.ticks);
+        assertFalse(job.seated);
+        for (var role : StormArrival.Role.values()) {
+            var test = new StormArrival.Dispatch(4, role, Vec3.ZERO, Vec3.ZERO, work);
+            test.elect(a);
+            test.report(a, true);
+            var reach = role == StormArrival.Role.CRANK || role == StormArrival.Role.BURNER ? 1 : 8;
+            assertEquals(StormArrival.Result.WAITING, test.advance(true, new Vec3(reach+.01,0,0), Vec3.ZERO));
+            assertEquals(StormArrival.Result.ARRIVED, test.advance(true, new Vec3(reach,0,0), Vec3.ZERO));
+            assertEquals(StormArrival.Result.INVALID, test.advance(false, Vec3.ZERO, Vec3.ZERO));
+        }
     }
 
     @Test void thousandsOfCandidatesAcrossSitesShareOneChaseBudget() {
@@ -242,9 +284,12 @@ class StormGeodeRulesTest {
         assertFalse(StormGeodeSeed.complete(baseline, new int[]{0, 50, 125, 200}));
     }
 
-    @Test void shellSizeControlsBlastPower() {
-        assertEquals(12, StormGeodeSeed.power(481), .0001);
-        assertEquals(16, StormGeodeSeed.power(2304), .0001);
+    @Test void amethystCountControlsBlastPower() {
+        assertEquals(10, StormGeodeSeed.power(0), .0001);
+        assertEquals(10, StormGeodeSeed.power(128), .0001);
+        assertEquals(11.439732, StormGeodeSeed.power(257), .0001);
+        assertEquals(15, StormGeodeSeed.power(576), .0001);
+        assertEquals(20, StormGeodeSeed.power(1024), .0001);
         assertEquals(20, StormGeodeSeed.power(4096), .0001);
     }
 

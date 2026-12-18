@@ -83,40 +83,43 @@ public class AllayBurnerRenderer extends SafeBlockEntityRenderer<AllayBurnerBloc
 
         Level level = be.getLevel();
 
-        // Per-burner dance state: syncs the dancing flag every frame (so an
-        // extinguished burner stops dancing immediately) and advances the
-        // vanilla counters at most once per client tick.
-        int tick = (int) AnimationTickHolder.getTicks(level);
-        RenderedAllay allay = allays.computeIfAbsent(be, b -> new RenderedAllay(level));
-        allay.updateDance(heat == AllayBurnerBlock.HeatLevel.ALLAYHEATED, tick);
+        // A bound storm member occupies the cage through its existing GPU seat.
+        if (!be.stormBound()) {
+            // Per-burner dance state: syncs the dancing flag every frame (so an
+            // extinguished burner stops dancing immediately) and advances the
+            // vanilla counters at most once per client tick.
+            int tick = (int) AnimationTickHolder.getTicks(level);
+            RenderedAllay allay = allays.computeIfAbsent(be, b -> new RenderedAllay(level));
+            allay.updateDance(heat == AllayBurnerBlock.HeatLevel.ALLAYHEATED, tick);
 
-        float ageInTicks = AnimationTickHolder.getTicks(level) + partialTicks;
+            float ageInTicks = AnimationTickHolder.getTicks(level) + partialTicks;
 
-        ms.pushPose();
-        // Anchor the vanilla entity render chain so the allay's feet land low
-        // in the cage (blaze_cage.obj spans y 0..0.9375; the chain below puts
-        // the feet ≈0.2 below and the head ≈0.53 above this anchor at 0.9
-        // scale), then drop the allay a further 0.2 blocks.
-        ms.translate(0.5, 0.5, 0.5);
-        ms.translate(0, -0.2F, 0);
-        ms.scale(0.9F, 0.9F, 0.9F);
+            ms.pushPose();
+            // Anchor the vanilla entity render chain so the allay's feet land low
+            // in the cage (blaze_cage.obj spans y 0..0.9375; the chain below puts
+            // the feet ≈0.2 below and the head ≈0.53 above this anchor at 0.9
+            // scale), then drop the allay a further 0.2 blocks.
+            ms.translate(0.5, 0.5, 0.5);
+            ms.translate(0, -0.2F, 0);
+            ms.scale(0.9F, 0.9F, 0.9F);
 
-        // Face the allay via the burner's headAngle (mirrors Create's blaze):
-        // idle burners smoothly chase the nearest player, burning burners hold
-        // FACING. The vanilla entity convention maps the angle as 180 - angle.
-        ms.mulPose(Axis.YP.rotationDegrees(be.headAngle.getValue(partialTicks)));
+            // Face the allay via the burner's headAngle (mirrors Create's blaze):
+            // idle burners smoothly chase the nearest player, burning burners hold
+            // FACING. The vanilla entity convention maps the angle as 180 - angle.
+            ms.mulPose(Axis.YP.rotationDegrees(be.headAngle.getValue(partialTicks)));
 
-        // Entity models render with a flipped Y axis — these two transforms
-        // replicate LivingEntityRenderer.render verbatim (scale(-1,-1,1) then
-        // translate(0,-1.501,0)); without them the model renders upside down.
-        ms.scale(-1.0F, -1.0F, 1.0F);
-        ms.translate(0, -1.501F, 0);
+            // Entity models render with a flipped Y axis — these two transforms
+            // replicate LivingEntityRenderer.render verbatim (scale(-1,-1,1) then
+            // translate(0,-1.501,0)); without them the model renders upside down.
+            ms.scale(-1.0F, -1.0F, 1.0F);
+            ms.translate(0, -1.501F, 0);
 
-        if (be.isVirtual() || !BurnerAllayGpu.submit(ms.last().pose(), allay, ageInTicks, partialTicks, overlay)) {
-            drawVanilla(ms, bufferSource.getBuffer(ALLAY_RENDER_TYPE), allay, ageInTicks, overlay);
+            if (be.isVirtual() || !BurnerAllayGpu.submit(ms.last().pose(), allay, ageInTicks, partialTicks, overlay)) {
+                drawVanilla(ms, bufferSource.getBuffer(ALLAY_RENDER_TYPE), allay, ageInTicks, overlay);
+            }
+
+            ms.popPose();
         }
-
-        ms.popPose();
 
         // Rods and flame use absolute block coordinates (obj models) — render
         // them in their own transform chains, outside the allay's pose.

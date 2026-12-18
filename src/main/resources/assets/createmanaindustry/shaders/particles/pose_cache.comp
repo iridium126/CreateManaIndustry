@@ -37,7 +37,7 @@ bool publishPose(uint rank){
  if(!corpse&&storm.x>.5){int claim=cmiStormWaveClaim(p3.z,p0.w);if(claim>=0){
   carry=uStarfallEnabled?cmiAttackCarry(p0.w,uTimeSec,p1.w):cmiStormCarryRamp(uTimeSec,uWave[claim].z,uWave[claim].w);
   tier=uStarfallEnabled?cmiStarTier(claim):uWaveTier[claim];
- }}
+ }else tier=cmiCargoItem(p0.w);}
  float item=tier>.5?tier:poseEmitters.rows[hb+17u].z;
  float bodyCarry=uStarfallEnabled&&!corpse&&storm.x>.5?carry:0.,yaw=0.;
  for(int part=0;part<8;part++){

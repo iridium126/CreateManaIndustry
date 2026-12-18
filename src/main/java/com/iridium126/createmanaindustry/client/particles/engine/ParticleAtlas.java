@@ -42,8 +42,8 @@ public final class ParticleAtlas {
     /** Shared ALPHA-sprite + OPAQUE-combat atlas (see class doc). */
     public static final ParticleAtlas SPRITE = new ParticleAtlas(SPRITE_FILES, false);
     /**
-     * The vanilla allay, six sword tiers, LOD1 body and baked feathers share
-     * one 64x64 texture. Mips stop before the aligned 16px regions mix.
+     * The vanilla allay, six sword tiers, LOD1 body, cargo and baked feathers share
+     * one 96x64 texture. Mips stop before the aligned 16px regions mix.
      */
     public static final ParticleAtlas ALLAY = new ParticleAtlas(new String[] {
             "allay_0",
@@ -116,7 +116,10 @@ public final class ParticleAtlas {
                     ParticleAtlasLayout.copy(canvas,imgs[i],this==ALLAY?ParticleAtlasLayout.model(i):ParticleAtlasLayout.sprite(i));
                 }
 
-                if (this == ALLAY) AllayFeatherAppearance.bake(canvas, rm);
+                if (this == ALLAY) {
+                    AllayFeatherAppearance.bake(canvas, rm);
+                    bakeCargo(canvas, rm);
+                }
                 int[] rgba = canvas.getPixelsRGBA();
                 int texelCount = rgba.length;
                 ByteBuffer pixels = ByteBuffer.allocateDirect(texelCount * 4)
@@ -167,6 +170,24 @@ public final class ParticleAtlas {
         } catch (RuntimeException | LinkageError failure) {
             GL11.glDeleteTextures(texture);
             throw failure;
+        }
+    }
+
+    private static void bakeCargo(NativeImage canvas, net.minecraft.server.packs.resources.ResourceManager rm) {
+        String[] files = {"block/cobblestone", "block/gravel", "block/sand", "block/glass",
+                "block/amethyst_block", "item/iron_nugget", "item/flint", "item/clay_ball"};
+        for (int i = 0; i < files.length; i++) {
+            var id = ResourceLocation.withDefaultNamespace("textures/" + files[i] + ".png");
+            var rect = ParticleAtlasLayout.model(8 + i);
+            try (InputStream in = rm.open(id); NativeImage image = NativeImage.read(in)) {
+                // Sample the first square frame of animated or high resolution packs.
+                int size = Math.min(image.getWidth(), image.getHeight());
+                for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++)
+                    canvas.setPixelRGBA(rect.x() + x, rect.y() + y,
+                            image.getPixelRGBA(x * size / 16, y * size / 16));
+            } catch (Exception ex) {
+                CreateManaIndustry.LOGGER.warn(CMILog.PARTICLES + "cannot bake cargo {}", id, ex);
+            }
         }
     }
 

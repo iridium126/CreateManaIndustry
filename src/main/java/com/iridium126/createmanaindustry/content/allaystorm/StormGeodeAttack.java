@@ -3,6 +3,7 @@ package com.iridium126.createmanaindustry.content.allaystorm;
 import static com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.*;
 
 import com.iridium126.createmanaindustry.CreateManaIndustry;
+import com.iridium126.createmanaindustry.content.allaystorm.StormGeodeFlight.Round;
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -45,6 +46,7 @@ final class StormGeodeAttack {
     private StormGeodeSeed replay;
     private boolean resolved;
     private int siteCursor;
+    StormWarehouse inventory;
     private CompletableFuture<Map<Long, StormGeodeSeed.Candidate>> scan;
     final StormAttackStats stats = new StormAttackStats();
 
@@ -77,26 +79,16 @@ final class StormGeodeAttack {
     }
 
     private static final class Work {
-        int tickets, reserved;
+        int tickets, reserved, building;
+        final Set<StormGeodeAttack> producers = new HashSet<>();
         final ChaseBudget chase = new ChaseBudget();
     }
     record CarrySeat(Vec3 local, int sector) {}
     private record CrewLayout(List<BlockPos> blocks, List<BlockPos> basalt) {}
 
-    static boolean crewReady(int ready, int seats) { return ready * 10 >= seats * 9; }
+    static boolean crewReady(int ready, int seats) { return seats > 0 && ready * 10 >= seats * 9; }
     static boolean clearOfMouth(double bottom, double mouth) { return bottom > mouth + 1; }
     static boolean withinOrbit(Vec3 at, Vec3 goal) { return at.distanceToSqr(goal) < 144; }
-
-    static BitSet commonArrivals(Set<UUID> observers, Map<UUID, BitSet> reports) {
-        BitSet common = null;
-        for (UUID observer : observers) {
-            var report = reports.get(observer);
-            if (report == null || report.isEmpty()) return new BitSet();
-            if (common == null) common = (BitSet) report.clone();
-            else common.and(report);
-        }
-        return common == null ? new BitSet() : common;
-    }
 
     static boolean orbitExpired(long now, long orbitStarted, long lastReadyTick) {
         return lastReadyTick < 0 ? now - orbitStarted > ORBIT_ACQUISITION_TIMEOUT
@@ -157,6 +149,109 @@ final class StormGeodeAttack {
     private Work work() { return SERVER_WORK.computeIfAbsent(level.getServer(), unused -> new Work()); }
     private StormGeodeData data() { return StormGeodeData.get(level.getServer()); }
 
+    StormChase navigation;
+    StormTerrainHeight terrain;
+    private long retryMountain;
+    private BlastCommit carving;
+
+    private int naturalSlots() {
+        int free = data().free(ServerConfig.stormGeodeMaxSublevels,work().reserved);
+        return work().producers.isEmpty() || work().building > 0 ? free : Math.max(0,free-1);
+    }
+
+    private boolean producing() {
+        if (inventory.total(net.minecraft.world.item.Items.AMETHYST_BLOCK)>=StormSphere.CELLS.size()) return true;
+        var installed = EnumSet.noneOf(StormMachine.Kind.class);
+        boolean paired = false;
+        for (var site : active) if (site.phase==CARRY && site.factory!=null) {
+            boolean mix=false, mist=false;
+            for (var machine : site.factory.machines) {
+                installed.add(machine.kind);
+                mix |= machine.kind == StormMachine.Kind.MIX;
+                mist |= machine.kind == StormMachine.Kind.MIST;
+            }
+            paired |= mix && mist;
+        }
+        return paired && installed.size()==StormMachine.Kind.values().length;
+    }
+
+    private boolean canBuild(AllayStormData storm) {
+        return inventory != null && storm.active && !synced.isEmpty()
+                && storm.aliveCount() >= StormAttackKind.GEODE.minMembers();
+    }
+
+    private void requestSphere(AllayStormData storm, Vec3 center, ServerPlayer player, BlockPos mountain,
+                               BitSet reserved, IntSupplier ids, StormIdentity identity, Consumer<Frame> send) {
+        if (player != null) {
+            for (var site : active) if (site.phase == GATHER && site.round == Round.MOUNTAIN) {
+                site.round = Round.PLAYER;
+                site.target = player.getUUID();
+                site.mountain = null;
+                return;
+            }
+        }
+        if (data().free(ServerConfig.stormGeodeMaxSublevels,work().reserved) <= 0
+                || inventory.available(net.minecraft.world.item.Items.AMETHYST_BLOCK) < StormSphere.CELLS.size()) return;
+        Vec3 feet = player != null ? player.position() : Vec3.atBottomCenterOf(mountain.above());
+        int height = Math.min(level.getMaxBuildHeight()-6, Mth.floor(center.y+AllayStormData.vortexRadius(storm.count)+7));
+        if (height<center.y+6) return;
+        BlockPos origin = BlockPos.containing(center.x,height,center.z);
+        for (int i=0; i<8; i++, origin=origin.above(12)) {
+            if (origin.getY()+5 >= level.getMaxBuildHeight()) break;
+            boolean overlaps = false;
+            for (var other : active) if (other.sphere != null && other.phase == GATHER
+                    && other.origin.distSqr(origin)<144) { overlaps=true; break; }
+            if (overlaps || !StormGeodeSable.space(level,origin)) continue;
+            Vec3 at = Vec3.atCenterOf(origin);
+            if (StormGeodeSable.trajectory(level,at,feet) == null) return;
+            var shape = new Long2ByteOpenHashMap();
+            for (var offset : StormSphere.CELLS) shape.put(origin.offset(offset).asLong(),(byte)3);
+            var site = new Site(ids.getAsInt(),origin,at,shape,new int[]{0,0,0,shape.size()},LongSet.of());
+            site.sphere = new StormSphere(inventory);
+            site.round = player == null ? Round.MOUNTAIN : Round.PLAYER;
+            site.target = player == null ? null : player.getUUID();
+            site.mountain = mountain;
+            site.radius = 4.5;
+            site.shaftRadius = 7;
+            site.approach = at.add(0,-5,0);
+            site.phase = GATHER;
+            site.seats = StormSphere.SEATS;
+            if (!site.staffSphere(storm,reserved)) return;
+            active.add(site);
+            work().building++;
+            work().reserved++;
+            site.reservation = true;
+            site.elect(synced);
+            site.publishRoster(identity,send);
+            return;
+        }
+    }
+
+    private void spheres(AllayStormData storm, Vec3 center, BitSet reserved, StormMemberReturns.Release release,
+                         IntSupplier ids, StormIdentity identity, Consumer<Frame> send) {
+        if (storm.hands.mountainCooldown > 0) storm.hands.mountainCooldown--;
+        if (carving != null && carving.done()) {
+            carving = null;
+            if (terrain != null) terrain.clear();
+            if (navigation != null) navigation.replan();
+        }
+        boolean occupied = false;
+        for (var it = active.iterator(); it.hasNext();) {
+            var site = it.next();
+            if (site.sphere != null && site.phase == GATHER && !site.gatherSphere(storm,center,reserved,release,identity,send)) {
+                it.remove();
+                site.end(identity,reserved,release,send);
+                continue;
+            }
+            if (site.round == Round.MOUNTAIN) occupied = true;
+        }
+        if (!occupied && storm.hands.mountainCooldown == 0 && carving == null
+                && navigation != null && navigation.mountain()!=null && inventory.production.ticks >= retryMountain) {
+            retryMountain = inventory.production.ticks + 10;
+            requestSphere(storm,center,null,navigation.mountain(),reserved,ids,identity,send);
+        }
+    }
+
     boolean available() {
         return CreateManaIndustry.SABLE_ACTIVE && ServerConfig.stormGeodeMaxSublevels > 0
                 && StormBlast.permitsTerrain(level) && StormGeodeSable.ready(level);
@@ -166,7 +261,15 @@ final class StormGeodeAttack {
               StormMemberReturns.Release release, StormRings rings, IntSupplier ids, Consumer<Frame> send) {
         long now = level.getGameTime();
         var identity = StormIdentity.of(level, storm);
+        if (observers != synced) {
+            synced.clear();
+            synced.addAll(observers);
+        }
         boolean enabled = available();
+        if (navigation != null && (!enabled || !canBuild(storm))) navigation.evidence(null);
+        if (!enabled || !storm.active) work().producers.remove(this);
+        else if (inventory != null && producing()) work().producers.add(this);
+        else work().producers.remove(this);
         if (!identity.equals(wellIdentity) || !storm.active) {
             wells.clear();
             visibleWells.clear();
@@ -180,7 +283,7 @@ final class StormGeodeAttack {
             boolean recruiting = storm.active
                     && storm.aliveCount() >= StormAttackKind.GEODE.minMembers();
             if (lastRestore != now) restore(center, now, ids, recruiting, storm, reserved, send);
-            if (recruiting && data().free(ServerConfig.stormGeodeMaxSublevels, work().reserved) > 0) {
+            if (recruiting && naturalSlots() > 0) {
                 search(center);
                 openSites(center, now, ids);
             }
@@ -209,7 +312,77 @@ final class StormGeodeAttack {
                             && candidate.target == null && candidate.body.impact == null)
                     .min(Comparator.comparingDouble(candidate -> candidate.center().distanceToSqr(player.position()))).orElse(null);
             if (site != null) site.target = player.getUUID();
+            else if (enabled && canBuild(storm)) requestSphere(storm,center,player,null,reserved,ids,identity,send);
         }
+        if (!enabled || !canBuild(storm)) return;
+        spheres(storm,center,reserved,release,ids,identity,send);
+        inventory.production.ticks++;
+        inventory.washer = false;
+        inventory.basinIron = inventory.basinGlass = 0;
+        for (var s : active) if (s.phase == CARRY && s.orbitReady && s.target==null && s.factory!=null) {
+            for (var machine : s.factory.machines) {
+                if (machine.kind == StormMachine.Kind.WASH) inventory.washer = true;
+                if (machine.kind == StormMachine.Kind.MIX) {
+                    inventory.basinIron += machine.nuggets;
+                    inventory.basinGlass += machine.glass;
+                }
+            }
+        }
+        int slices = 2;
+        // Lock launches before spending a construction slice. Rotate first choice across bodies.
+        for (int offset = 0; offset < sites.size(); offset++) {
+            Site site = sites.get((first + offset) % sites.size());
+            if (site.closed || site.phase != CARRY || !site.orbitReady || site.target != null
+                    || site.body.impact != null || site.body.removed() || !level.isLoaded(site.anchor())) continue;
+            if (site.factory != null && now % 20 == 0)
+                for (var machine : site.factory.machines) machine.sample(level);
+            if (slices-- > 0) site.produce(storm,reserved,release,identity,send,demand(site));
+            else if (now % 5 == 0 && site.factory != null) {
+                site.factory.recruit(storm,reserved,release,task -> dispatch(site.body.id(),task));
+            }
+            if (site.factory != null) {
+                site.factory.logistics.tick(storm,inventory,reserved,release,task -> dispatch(site.body.id(),task));
+                site.publishRoster(identity,send);
+            }
+        }
+    }
+
+    private List<StormMachine.Kind> demand(Site site) {
+        var kinds = StormMachine.Kind.values();
+        int[] counts = new int[kinds.length], recent = new int[kinds.length];
+        boolean[] stalled = new boolean[kinds.length];
+        var local = EnumSet.noneOf(StormMachine.Kind.class);
+        for (var s : active) if (s.phase == CARRY && s.factory != null && s.target == null) {
+            for (var m : s.factory.machines) {
+                int k = m.kind.ordinal();
+                counts[k]++;
+                recent[k] += m.throughput;
+                stalled[k] |= m.overloaded || m.idle > 40 || m.previousOutput >= 64;
+                if (s == site) local.add(m.kind);
+            }
+        }
+        var result = new ArrayList<StormMachine.Kind>();
+        for (var k : kinds) {
+            if (local.contains(k)) continue;
+            int backlog = inventory == null ? 0 : inventory.total(switch (k) {
+                case CRUSH -> net.minecraft.world.item.Items.COBBLESTONE;
+                case SMELT -> net.minecraft.world.item.Items.SAND;
+                case WASH -> net.minecraft.world.item.Items.GRAVEL;
+                default -> net.minecraft.world.item.Items.GLASS;
+            });
+            int i = (k == StormMachine.Kind.MIST ? StormMachine.Kind.MIX : k).ordinal();
+            if (counts[k.ordinal()] == 0 || !stalled[i] && backlog >= counts[i]*64 + recent[i]) result.add(k);
+        }
+        var mix = StormMachine.Kind.MIX;
+        var mist = StormMachine.Kind.MIST;
+        if (local.contains(mix) != local.contains(mist)) {
+            var missing = local.contains(mix) ? mist : mix;
+            if (!result.contains(missing)) result.addFirst(missing);
+        } else if (result.contains(mix) != result.contains(mist)) {
+            result.remove(mix);
+            result.remove(mist);
+        }
+        return result;
     }
 
     // Keep completed sites for re-entry while this storm is alive. Only changes
@@ -243,6 +416,8 @@ final class StormGeodeAttack {
     // Detach the old crew before its reservation table is reused. Already
     // launched projectiles and queued impacts finish independently.
     void stopStorm(StormIdentity identity, BitSet reserved, Consumer<Frame> send) {
+        work().producers.remove(this);
+        retryMountain = 0;
         active.removeIf(site -> {
             if (site.phase == LAUNCH || site.phase == IMPACT
                     || site.phase == CARRY && site.body.impact != null) {
@@ -256,10 +431,13 @@ final class StormGeodeAttack {
     }
 
     void unload() {
+        work().producers.remove(this);
         if (scan != null) scan.cancel(false);
         for (Site site : active) {
             if (site.surfaceTask != null) site.surfaceTask.cancel(false);
             if (site.routeTask != null) site.routeTask.cancel(false);
+            if (site.sphere != null) site.sphere.cancel();
+            site.cancelWorkers();
             site.closeChases();
             if (site.body != null) {
                 site.body.ignoreStaticTerrain(false);
@@ -279,6 +457,8 @@ final class StormGeodeAttack {
 
     void terrainChanged(BlockPos pos) {
         for (Site site : active) {
+            if (site.body == null && !site.assembling && site.footprint.contains(pos.asLong())) site.modified.add(pos.immutable());
+            if (site.factory != null && site.body.owns(pos)) site.factory.changed(pos);
             boolean shellChanged = site.phase == GATHER
                     && (site.body == null ? site.footprint.contains(pos.asLong()) : site.body.owns(pos));
             if (shellChanged) site.crewDirty = true;
@@ -296,17 +476,59 @@ final class StormGeodeAttack {
         if (CreateManaIndustry.SABLE_ACTIVE) StormGeodeSable.stop(server);
     }
 
+    private final Set<UUID> synced = new HashSet<>();
+    Set<UUID> observers(List<ServerPlayer> active) {
+        synced.clear();
+        for (var player : active) synced.add(player.getUUID());
+        return synced;
+    }
+
+    private UUID nearest(Set<UUID> observers, Vec3 goal) {
+        if (observers.size() == 1) return observers.iterator().next();
+        return StormArrival.nearest(observers, goal, id -> {
+            var player = level.getPlayerByUUID(id);
+            return player == null ? null : player.position();
+        });
+    }
+
+    // Offsets are relative to the plot anchor. Use a clear, exactly encodable
+    // air seat: both native and GL report CHASE only after rigid attachment.
+    boolean dispatch(UUID body, StormArrival.Dispatch task) {
+        if (synced.isEmpty() || task.generation != 0 || task.member < 0 || task.member >= 131072) return false;
+        Vec3 p = task.localSeat;
+        for (double v : new double[]{p.x, p.y, p.z})
+            if (v < -512 || v >= 512 || v * 64 != Math.rint(v * 64)) return false;
+        for (var site : active) if (site.phase == CARRY && site.orbitReady && site.target == null && site.body.id().equals(body)) {
+            for (var other : active) for (var job : other.workers.values())
+                if (job.member == task.member) return false;
+            int rank = site.members.length;
+            while (site.workers.containsKey(rank)) rank++;
+            if (rank >= MAX_SEATS) return false;
+            task.elect(nearest(synced, site.body.transform(Vec3.atLowerCornerOf(site.body.plotAnchor()).add(task.localPort))));
+            task.generation = ++site.workerGeneration;
+            site.workers.put(rank, task);
+            site.workerChange(rank, task, CHASE);
+            return true;
+        }
+        return false;
+    }
+
     void ready(UUID observer, List<Arrival> arrivals) {
         for (Arrival arrival : arrivals) for (Site site : active) {
             if (site.id != arrival.id() || site.revision != arrival.revision() || site.members == null
                     || site.phase != GATHER && site.phase != CARRY) continue;
+            if (!observer.equals(site.elected) && site.workers.isEmpty()) continue;
             var bits = BitSet.valueOf(arrival.seats());
-            if (bits.length() <= site.members.length) {
-                if (site.phase == CARRY) bits.and(site.chasing);
+            if (bits.length() <= site.members.length || site.phase == CARRY && site.validWorkerBits(bits)) {
+                if (site.phase == CARRY) {
+                    for (var entry : site.workers.entrySet())
+                        entry.getValue().report(observer, bits.get(entry.getKey()));
+                    bits.and(site.chasing);
+                }
                 else for (int rank = bits.nextSetBit(0); rank >= 0; rank = bits.nextSetBit(rank + 1)) {
                     if (site.members[rank] < 0) bits.clear(rank);
                 }
-                site.reports.put(observer, bits);
+                if (observer.equals(site.elected)) site.report = bits;
             }
             break;
         }
@@ -382,6 +604,7 @@ final class StormGeodeAttack {
         lastRestore = now;
         var saved = data();
         StormGeodeSable.reconcile(level, saved);
+        if (inventory != null) inventory.receipts().values().removeIf(id -> !saved.bodies.containsKey(id));
         var inUse = new HashSet<UUID>();
         for (Site site : active) if (site.body != null) inUse.add(site.body.id());
         for (var entry : List.copyOf(saved.bodies.entrySet())) {
@@ -390,6 +613,13 @@ final class StormGeodeAttack {
             if (body == null) continue;
             var tag = body.data();
             if (tag.isEmpty()) continue;
+            var round = Round.read(tag);
+            if (round != Round.NATURAL && inventory != null && storm.active
+                    && !inventory.reconcile(tag.getCompound("Build"),body.id(),StormIdentity.of(level,storm).epoch())) {
+                body.remove();
+                saved.remove(entry.getKey());
+                continue;
+            }
             long expires = tag.getLong("FlightUntil");
             if (expires > now) {
                 // A loaded flight or its queued impact already has a controller.
@@ -397,7 +627,15 @@ final class StormGeodeAttack {
                 var site = recovered(entry.getValue().origin(), body, tag, ids);
                 site.phase = LAUNCH;
                 site.launched = expires - FLIGHT_TIMEOUT;
-                body.armed = true;
+                if (round == Round.NATURAL) body.armed = true;
+                else {
+                    site.round = round;
+                    site.radius = 4.5;
+                    if (round == Round.MOUNTAIN) {
+                        site.mountain = BlockPos.of(tag.getLong("Mountain"));
+                    }
+                    site.armSphere();
+                }
                 active.add(site);
                 continue;
             }
@@ -406,6 +644,7 @@ final class StormGeodeAttack {
                 body.persist(tag);
                 body.retain(false);
             }
+            if (round != Round.NATURAL) continue;
             if (tag.contains(StormGeodeFlight.KEY)) {
                 if (body.control != null || body.impact != null) continue;
                 var identity = StormIdentity.of(level, storm);
@@ -444,7 +683,7 @@ final class StormGeodeAttack {
 
     private void openSites(Vec3 center, long now, IntSupplier ids) {
         var saved = data();
-        int free = saved.free(ServerConfig.stormGeodeMaxSublevels, work().reserved);
+        int free = naturalSlots();
         if (free <= 0) return;
         var present = new HashSet<Long>();
         for (Site site : active) present.add(site.origin.asLong());
@@ -461,7 +700,7 @@ final class StormGeodeAttack {
     }
 
     boolean admit(StormGeodeSeed.Candidate candidate, int id, long now) {
-        if (data().free(ServerConfig.stormGeodeMaxSublevels, work().reserved) == 0) return false;
+        if (naturalSlots() == 0) return false;
         var footprint = new LongOpenHashSet(candidate.shape().keySet());
         footprint.addAll(candidate.interior());
         Site site = new Site(id, candidate.origin(), candidate.center(), candidate.shape(), candidate.counts(), footprint);
@@ -480,6 +719,160 @@ final class StormGeodeAttack {
     }
 
     private final class Site {
+        StormFactory factory;
+        final BitSet factorySeats = new BitSet();
+        final Set<BlockPos> modified = new HashSet<>();
+        boolean assembling, seatsChecked;
+
+        void initFactory(boolean fresh) {
+            var shell = new ArrayList<BlockPos>(shape.size());
+            for (long key : shape.keySet()) shell.add(plotPos(BlockPos.of(key)));
+            factory = new StormFactory(level, body, shell);
+            if (fresh) {
+                for (var p : shell) {
+                    var source = origin.offset(p.subtract(anchor()));
+                    if (!modified.contains(source) && StormGeodeSeed.material(level.getBlockState(p)) == shape.get(source.asLong()))
+                        factory.natural.add(p);
+                }
+                factory.save();
+            }
+        }
+
+        void blockSeats(Set<BlockPos> blocked, BitSet reserved, StormMemberReturns.Release release) {
+            for (int i = 0; i < members.length; i++) {
+                var pos = anchor().offset(BlockPos.containing(seats.get(i).local()));
+                if (blocked.contains(pos)) {
+                    factorySeats.set(i);
+                    if (members[i] >= 0) {
+                        int member = members[i];
+                        vacate(i,reserved);
+                        release.accept(member,body.transform(Vec3.atCenterOf(pos)),2);
+                    }
+                } else if (factorySeats.get(i) && level.getBlockState(pos).isAir()) {
+                    factorySeats.clear(i);
+                    if (members[i] < 0 && !vacancies.contains(i)) vacancies.add(i);
+                }
+            }
+            seatsChecked = true;
+            vacancies.removeIf(factorySeats::get);
+        }
+
+        void produce(AllayStormData storm, BitSet reserved, StormMemberReturns.Release release,
+                     StormIdentity identity, Consumer<Frame> send, List<StormMachine.Kind> wanted) {
+            if (factory == null) initFactory(false);
+            var plan = factory.plan(wanted);
+            if (!plan.isEmpty()) {
+                var blocked = new HashSet<>(factory.locked);
+                for (var machine : plan) blocked.addAll(machine.occupied());
+                if (factory.build(plan, () -> {
+                    blockSeats(blocked,reserved,release);
+                    publishRoster(identity,send);
+                })) {
+                    for (var machine : plan) StormConstruction.send(level,synced,body,machine);
+                }
+                blockSeats(factory.locked,reserved,release);
+            }
+            if (level.getGameTime() % 5 == 0)
+                factory.recruit(storm,reserved,release,task -> dispatch(body.id(),task));
+        }
+
+        Round round = Round.NATURAL;
+        StormSphere sphere;
+        BlockPos mountain;
+        int waiting;
+
+        boolean staffSphere(AllayStormData storm, BitSet reserved) {
+            if (!sphere.reserve()) return false;
+            int n = seats.size(), loaded = sphere.materials.size();
+            var ordinary = StormAttackMembers.selectExact(storm.count,storm.dead,reserved,n-loaded,id+revision);
+            if (ordinary.length != n-loaded) { sphere.cancel(); return false; }
+            members = new int[n];
+            generations = new int[n];
+            removedMembers = new int[n];
+            Arrays.fill(removedMembers,-1);
+            reachable.set(0,n);
+            for (int i=0;i<n;i++) assign(i,i<loaded ? sphere.materials.get(i).member() : ordinary[i-loaded],reserved);
+            return true;
+        }
+
+        private boolean gatherSphere(AllayStormData storm, Vec3 core, BitSet reserved, StormMemberReturns.Release release,
+                                     StormIdentity identity, Consumer<Frame> send) {
+            if (++waiting > GATHER_TIMEOUT) return false;
+            Vec3 feet;
+            if (round == Round.PLAYER) {
+                var p = level.getPlayerByUUID(target);
+                if (!(p instanceof ServerPlayer) || !p.isAlive() || p.isSpectator() || p.isCreative()
+                        || !level.canSeeSky(p.blockPosition()) || !StormAttackKind.GEODE.withinRange(
+                                p.getX(),p.getZ(),core.x,core.z,storm.count)) return false;
+                feet = p.position();
+            } else {
+                if (navigation == null || !mountain.equals(navigation.mountain()) || !level.hasChunkAt(mountain)
+                        || level.getBlockState(mountain).getCollisionShape(level,mountain).isEmpty()) return false;
+                feet = Vec3.atBottomCenterOf(mountain.above());
+            }
+            elect(synced);
+            if (!sphere.valid() || Arrays.stream(members).anyMatch(id -> id<0 || storm.dead.get(id))) {
+                releaseCrew(reserved,(id,point,margin) -> {});
+                if (!staffSphere(storm,reserved)) return false;
+            }
+            publishRoster(identity,send);
+            if (elected == null || !crewReady(StormArrival.live(report,reachable,members,storm.dead).cardinality(),seats.size()))
+                return true;
+            if (data().bodies.size()+work().reserved > ServerConfig.stormGeodeMaxSublevels
+                    || !StormGeodeSable.space(level,origin)) return false;
+            var shot = StormGeodeSable.trajectory(level,naturalCenter,feet);
+            if (shot == null) return false;
+            var ledger = sphere.manifest(identity.epoch());
+            launched = level.getGameTime();
+            try {
+                body = StormGeodeSable.sphere(level,naturalCenter);
+                var tag = body.data();
+                tag.put("Build",ledger);
+                tag.putLong("Origin",origin.asLong());
+                tag.putInt("Round",round.ordinal());
+                if (mountain != null) tag.putLong("Mountain",mountain.asLong());
+                if (target != null) tag.putUUID("Player",target);
+                var v = shot.velocity();
+                tag.putDouble("VX",v.x);
+                tag.putDouble("VY",v.y);
+                tag.putDouble("VZ",v.z);
+                tag.putBoolean("PendingImpulse",true);
+                body.persist(tag);
+                sphere.charge();
+                saveBody(launched+FLIGHT_TIMEOUT);
+                data().add(body.id(),level.dimension().location(),origin);
+                sphere.commit(body.id());
+            } catch (RuntimeException failure) {
+                sphere.cancel();
+                if (body != null) {
+                    data().remove(body.id());
+                    if (!body.removed()) body.remove();
+                    body = null;
+                }
+                CreateManaIndustry.LOGGER.warn("Failed to assemble storm sphere {}",sphere.operation,failure);
+                return false;
+            }
+            releaseReservation();
+            phase = LAUNCH;
+            if (round == Round.MOUNTAIN) storm.hands.mountainCooldown = 200;
+            armSphere();
+            releaseCrew(reserved,release);
+            send.accept(frame(identity,LAUNCH,center(),0,false));
+            stats.count(StormAttackStats.Reason.LAUNCHED);
+            return true;
+        }
+
+        void armSphere() {
+            var tag = body.data();
+            if (tag.getBoolean("PendingImpulse")) {
+                var v = new Vec3(tag.getDouble("VX"),tag.getDouble("VY"),tag.getDouble("VZ"));
+                body.launchWhenReady(v,() -> {
+                    tag.remove("PendingImpulse");
+                    body.persist(tag);
+                });
+            } else body.armed = true;
+        }
+
         int id;
         final int shaftId; // Crew replacements can change id without moving the shaft.
         final BlockPos origin;
@@ -501,7 +894,69 @@ final class StormGeodeAttack {
         final BitSet occupied = new BitSet(), reachable = new BitSet(), chasing = new BitSet();
         final BitSet changedRanks = new BitSet();
         final ArrayDeque<Integer> vacancies = new ArrayDeque<>();
-        final Map<UUID, BitSet> reports = new HashMap<>();
+        UUID elected;
+        final Map<Integer, StormArrival.Dispatch> workers = new HashMap<>();
+        final Map<Integer, Seat> workerChanges = new HashMap<>();
+        int workerGeneration;
+        boolean fullRoster;
+
+        boolean validWorkerBits(BitSet bits) {
+            for (int i = bits.nextSetBit(members.length); i >= 0; i = bits.nextSetBit(i + 1))
+                if (!workers.containsKey(i)) return false;
+            return true;
+        }
+
+        private void elect(Set<UUID> observers) {
+            UUID next = nearest(observers, center());
+            if (Objects.equals(elected, next)) return;
+            elected = next;
+            report.clear();
+            fullRoster = rosterDirty = true; // new revision even on A -> B -> A
+        }
+
+        void workerChange(int rank, StormArrival.Dispatch task, int state) {
+            workerChanges.put(rank, new Seat(task.member, task.displaySeat(), 0, rank, task.generation, state, List.of()));
+            rosterDirty = true;
+        }
+
+        void cancelWorkers() {
+            if (workers.isEmpty()) return;
+            var pending = List.copyOf(workers.values());
+            workers.clear();
+            for (var task : pending) task.work.finish(StormArrival.Result.INVALID, task.member, null, null);
+        }
+
+        void advanceWorkers(AllayStormData storm) {
+            if (workers.isEmpty()) return;
+            var origin = Vec3.atLowerCornerOf(body.plotAnchor());
+            for (var it = workers.entrySet().iterator(); it.hasNext();) {
+                var entry = it.next();
+                var task = entry.getValue();
+                boolean live = (task.attached || target == null && orbitReady) && task.member < storm.count && !storm.dead.get(task.member);
+                if (task.attached && live && task.work.valid()) continue;
+                Vec3 port = synced.isEmpty() ? null : body.transform(origin.add(task.localPort));
+                if (task.elect(port == null ? null : nearest(synced, port))) fullRoster = rosterDirty = true;
+                // A seated bit identifies an exact rigid position. Only transform that
+                // second point for a pending commit, never for every approaching worker.
+                Vec3 seat = task.seated ? body.transform(origin.add(task.localSeat)) : null;
+                var result = task.advance(live, seat, port);
+                if (result == StormArrival.Result.WAITING) continue;
+                if (result == StormArrival.Result.ARRIVED && task.work.attach(task.member)) {
+                    task.attached = true;
+                    workerChange(entry.getKey(), task, OCCUPIED);
+                    continue;
+                }
+                if (result == StormArrival.Result.TIMEOUT && task.retry(++workerGeneration)) {
+                    workerChange(entry.getKey(), task, CHASE);
+                    continue;
+                }
+                workerChange(entry.getKey(), task, RELEASED);
+                it.remove();
+                task.work.finish(result, task.member, seat, port);
+            }
+        }
+
+        BitSet report = new BitSet();
         List<CarrySeat> seats;
         CrewLayout crew;
         CompletableFuture<List<CarrySeat>> surfaceTask;
@@ -558,8 +1013,12 @@ final class StormGeodeAttack {
                 impact(identity, send);
                 return true;
             }
+            if (sphere != null && phase == GATHER) {
+                elect(observers);
+                return storm.aliveCount() >= StormAttackKind.GEODE.minMembers();
+            }
             if (phase == 0) return excavate(storm, now, identity, reserved, rings, send);
-            reports.keySet().retainAll(observers);
+            if (phase == GATHER || phase == CARRY) elect(observers);
             if (phase == GATHER) {
                 if (now - gatherStarted > GATHER_TIMEOUT) return false;
                 if (waitingForCrew) {
@@ -606,8 +1065,7 @@ final class StormGeodeAttack {
                     }
                     fillGather(storm, reserved, now);
                     publishRoster(identity, send);
-                    var reported = commonArrivals(observers, reports);
-                    reported.and(reachable);
+                    var reported = StormArrival.live(report, reachable, members, storm.dead);
                     if (!crewReady(reported.cardinality(), reachable.cardinality())) return true;
                     for (int rank = 0; rank < members.length; rank++) {
                         if (members[rank] < 0) continue;
@@ -616,9 +1074,15 @@ final class StormGeodeAttack {
                     }
                 }
                 if (body == null) {
-                    body = StormGeodeSable.assemble(level, origin, latest.blocks());
+                    assembling = true;
+                    try {
+                        body = StormGeodeSable.assemble(level, origin, latest.blocks());
+                    } finally {
+                        assembling = false;
+                    }
                     data().add(body.id(), level.dimension().location(), origin);
                     saveBody(0);
+                    initFactory(true);
                     releaseReservation();
                     refilling = StormBlast.refillGeode(level, footprint, () -> {
                         refilling = false;
@@ -633,6 +1097,14 @@ final class StormGeodeAttack {
                 rosterDirty = true;
                 publishRoster(identity, send);
                 return true;
+            }
+            if (factory == null && body != null && body.data().contains("Machines")) initFactory(false);
+            if (factory != null) {
+                int previous = factory.machines.size();
+                factory.validate();
+                if (members != null && (previous != factory.machines.size()
+                        || !seatsChecked && !factory.locked.isEmpty()))
+                    blockSeats(factory.locked,reserved,release);
             }
             if (phase == LIFT && observers.isEmpty()) fillUnobserved(storm, reserved);
             publishRoster(identity, send);
@@ -654,13 +1126,16 @@ final class StormGeodeAttack {
                         Math.signum(AllayStormData.vortexOmega(stormRadius, storm.stormSeed)));
                 motionStarted = now;
                 phase = CARRY;
+                elect(observers);
                 body.armed = true;
-                for (int rank = 0; rank < members.length; rank++) if (members[rank] < 0) vacancies.addLast(rank);
+                for (int rank = 0; rank < members.length; rank++) if (members[rank] < 0 && !factorySeats.get(rank)) vacancies.addLast(rank);
                 rosterDirty = true;
                 publishRoster(identity, send);
             }
             if (observers.isEmpty()) fillUnobserved(storm, reserved);
-            else fillCarry(storm, reserved, observers, now, identity, send);
+            else fillCarry(storm, reserved, now, identity, send);
+            advanceWorkers(storm);
+            if (factory != null) factory.power();
             publishRoster(identity, send);
             if (orbitReady) {
                 if (lastOrbitReadyTick < 0 || now % 20 == 0)
@@ -771,7 +1246,7 @@ final class StormGeodeAttack {
                             reachable.set(rank);
                             if (members[rank] >= 0 && (previous == null || !Objects.equals(previous.get(rank), routes.get(rank)))) {
                                 generations[rank]++;
-                                for (var report : reports.values()) report.clear(rank);
+                                report.clear(rank);
                                 rosterDirty = true;
                             }
                         } else if (members[rank] >= 0) vacate(rank, reserved);
@@ -833,10 +1308,11 @@ final class StormGeodeAttack {
         }
 
         private void fillUnobserved(AllayStormData storm, BitSet reserved) {
-            if (occupied.cardinality() == members.length) return;
+            if (occupied.cardinality() + factorySeats.cardinality() == members.length) return;
             closeChases();
             int missing = 0;
             for (int rank = 0; rank < members.length; rank++) {
+                if (factorySeats.get(rank)) continue;
                 if (members[rank] < 0) missing++;
                 else if (!occupied.get(rank)) {
                     occupied.set(rank);
@@ -850,17 +1326,17 @@ final class StormGeodeAttack {
             var fresh = StormAttackMembers.selectExact(storm.count, storm.dead, reserved, missing, id ^ storm.stormSeed);
             int index = 0;
             for (int rank = 0; rank < members.length && index < fresh.length; rank++) {
-                if (members[rank] >= 0) continue;
+                if (members[rank] >= 0 || factorySeats.get(rank)) continue;
                 assign(rank, fresh[index++], reserved);
                 occupied.set(rank);
             }
             vacancies.removeIf(rank -> members[rank] >= 0);
         }
 
-        private void fillCarry(AllayStormData storm, BitSet reserved, Set<UUID> observers,
+        private void fillCarry(AllayStormData storm, BitSet reserved,
                                long now, StormIdentity identity, Consumer<Frame> send) {
             if (chasing.isEmpty() && vacancies.isEmpty()) return;
-            var confirmed = commonArrivals(observers, reports);
+            var confirmed = StormArrival.live(report, chasing, members, storm.dead);
             for (int rank = chasing.nextSetBit(0); rank >= 0; rank = chasing.nextSetBit(rank + 1)) {
                 if (confirmed.get(rank)) {
                     finishChase(rank);
@@ -894,7 +1370,7 @@ final class StormGeodeAttack {
             reserved.set(member);
             generations[rank]++;
             changedRanks.set(rank);
-            for (var report : reports.values()) report.clear(rank);
+            report.clear(rank);
             rosterDirty = true;
         }
 
@@ -915,7 +1391,7 @@ final class StormGeodeAttack {
             }
             members[rank] = -1;
             occupied.clear(rank);
-            for (var report : reports.values()) report.clear(rank);
+            report.clear(rank);
             if (phase == CARRY) vacancies.addLast(rank);
             rosterDirty = true;
         }
@@ -931,13 +1407,17 @@ final class StormGeodeAttack {
         private void publishRoster(StormIdentity identity, Consumer<Frame> send) {
             if (!rosterDirty) return;
             rosterDirty = false;
-            if (phase == LIFT || phase == CARRY) saveFlight(identity);
+            if (phase == LIFT || phase == CARRY && (publishedPhase != CARRY || !changedRanks.isEmpty())) saveFlight(identity);
             revision++;
-            boolean delta = phase == CARRY && publishedPhase == CARRY;
+            boolean delta = phase == CARRY && publishedPhase == CARRY && !fullRoster;
+            fullRoster = false;
+            report.clear();
+            for (var task : workers.values()) task.seated = false;
             send.accept(frame(identity, phase, center(), 0, false, delta));
             for (int rank = changedRanks.nextSetBit(0); rank >= 0; rank = changedRanks.nextSetBit(rank + 1))
                 removedMembers[rank] = -1;
             changedRanks.clear();
+            workerChanges.clear();
             publishedPhase = phase;
         }
 
@@ -948,17 +1428,19 @@ final class StormGeodeAttack {
             var landing = body.impact;
             var blocks = liveBlocks();
             impactBlocks = blocks;
-            int solid = 0;
-            for (long key : shape.keySet())
-                if (StormGeodeSeed.material(level.getBlockState(plotPos(BlockPos.of(key)))) != 0) solid++;
-            float power = StormGeodeSeed.power(solid);
+            int amethyst = 0;
+            for (long key : shape.keySet()) {
+                if (StormGeodeSeed.material(level.getBlockState(plotPos(BlockPos.of(key)))) != 3) continue;
+                if (++amethyst == StormGeodeSeed.MAX_POWER_BLOCKS) break;
+            }
+            float power = StormGeodeSeed.power(amethyst);
             var impact = new StormBlast.BodyPlan(blocks, this::finishImpactBody, () -> {
                 send.accept(frame(identity, IMPACT, landing, power, false));
                 finishing = false;
                 closed = true;
             });
             boolean[] accepted = new boolean[1];
-            StormBlast.impactNow(level, landing, power,
+            var commit = StormBlast.impactNow(level, landing, power,
                     pos -> !StormGeodeSable.inPlot(level, pos) && !naturalBlock(pos), impact, result -> {
                         accepted[0] = result.accepted();
                         if (closed) return;
@@ -966,6 +1448,7 @@ final class StormGeodeAttack {
                         finishing = false;
                         closed = true;
                     });
+            if (round == Round.MOUNTAIN) carving = commit;
             if (accepted[0]) impactBodyHandled = true;
         }
 
@@ -1246,6 +1729,12 @@ final class StormGeodeAttack {
                             generations[rank], RELEASED, List.of()));
                 }
             }
+            if (phase == CARRY && delta) assignments.addAll(workerChanges.values());
+            if (phase == CARRY && !delta) for (var entry : workers.entrySet()) {
+                var task = entry.getValue();
+                assignments.add(new Seat(task.member, task.displaySeat(), 0, entry.getKey(),
+                        task.generation, task.attached ? OCCUPIED : CHASE, List.of()));
+            }
             // Terminal frames after CARRY release directly into normal storm flight.
             float guideRadius = (phase == END && this.phase >= CARRY) || phase >= LAUNCH ? 0 : (float) shaftRadius;
             return new Frame(identity, id, phase, body == null ? null : body.id(), point,
@@ -1255,15 +1744,18 @@ final class StormGeodeAttack {
         }
 
         private void releaseCrew(BitSet reserved, StormMemberReturns.Release release) {
+            cancelWorkers();
+            if (sphere != null) sphere.cancel();
             closeChases();
             if (members == null) return;
             Vec3 from = center();
             for (int member : members) if (member >= 0) {
+                if (sphere != null && sphere.stock.holds(member)) continue;
                 reserved.clear(member);
                 release.accept(member, from, 2);
             }
             members = null;
-            reports.clear();
+            report.clear();
             vacancies.clear();
             occupied.clear();
         }
@@ -1299,6 +1791,7 @@ final class StormGeodeAttack {
 
         private void releaseReservation() {
             if (!reservation) return;
+            if (sphere != null) work().building--;
             work().reserved--;
             reservation = false;
         }

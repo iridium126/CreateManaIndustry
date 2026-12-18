@@ -26,7 +26,7 @@ public final class MistSync {
      * Sync payload sent to registered client callbacks whenever mist state
      * changes. An empty fluid signals deactivation; radius is 0 when deactivated.
      */
-    public record MistSyncData(BlockPos pos, FluidStack fluid, int radius) {}
+    public record MistSyncData(BlockPos pos, FluidStack fluid, int radius, java.util.UUID owner) {}
 
     /** Shared client-sync callbacks. Thread-safe for concurrent registration. */
     private static final List<Consumer<MistSyncData>> syncCallbacks = new CopyOnWriteArrayList<>();
@@ -48,18 +48,22 @@ public final class MistSync {
      * {@code read(clientPacket=true)} handlers).
      */
     public static void notifyClientSync(BlockPos pos, FluidStack fluid, int radius) {
-        notifyCallbacks(pos, fluid, radius);
+        notifyCallbacks(pos, fluid, radius, null);
     }
 
     /** Backward-compatible overload — defaults radius to {@code ServerConfig.mistMaxRadius}. */
     public static void notifyClientSync(BlockPos pos, FluidStack fluid) {
-        notifyCallbacks(pos, fluid, ServerConfig.mistMaxRadius);
+        notifyCallbacks(pos, fluid, ServerConfig.mistMaxRadius, null);
     }
 
-    private static void notifyCallbacks(BlockPos pos, FluidStack fluid, int radius) {
+    public static void notifyClientSync(net.minecraft.world.level.Level level, BlockPos pos, FluidStack fluid, int radius) {
+        notifyCallbacks(pos, fluid, radius, MistSpace.owner(level, pos));
+    }
+
+    private static void notifyCallbacks(BlockPos pos, FluidStack fluid, int radius, java.util.UUID owner) {
         if (syncCallbacks.isEmpty())
             return;
-        MistSyncData data = new MistSyncData(pos, fluid, radius);
+        MistSyncData data = new MistSyncData(pos, fluid, radius, owner);
         for (Consumer<MistSyncData> cb : syncCallbacks)
             cb.accept(data);
     }

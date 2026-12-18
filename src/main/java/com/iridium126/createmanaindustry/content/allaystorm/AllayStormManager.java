@@ -224,6 +224,15 @@ public final class AllayStormManager {
         final List<Wave> waves = new ArrayList<>();
         final StormAttackDraw draw=new StormAttackDraw();
         final BitSet waveReserved=new BitSet();
+        StormWarehouse warehouse;
+
+        StormWarehouse warehouse(AllayStormData data) {
+            if (warehouse == null || !warehouse.owns(data)) {
+                if (warehouse != null) warehouse.close();
+                warehouse = new StormWarehouse(data, waveReserved);
+            }
+            return warehouse;
+        }
         final StormOuterLoop outer=new StormOuterLoop();
         final StormMemberReturns returns=new StormMemberReturns();
         final StarfallColumns columns=new StarfallColumns();
@@ -339,6 +348,7 @@ public final class AllayStormManager {
                 deactivateAll(level, rt);
             return;
         }
+        rt.geodes.inventory = rt.warehouse(data); // Restore cargo exclusions before any attack can recruit.
         rt.interactions.reset(StormIdentity.of(level, data));
         if (data.readyToDisperse()) {
             disperse(level, rt, data);
@@ -377,6 +387,11 @@ public final class AllayStormManager {
         }
         targetable.sort(java.util.Comparator.comparing(ServerPlayer::getUUID));
         eligible.sort(java.util.Comparator.comparing(ServerPlayer::getUUID));
+        var activeObservers = rt.geodes.observers(columnPlayers);
+        rt.geodes.navigation = rt.navigation;
+        rt.geodes.terrain = rt.terrain;
+        rt.rings.inventory = rt.warehouse;
+        rt.rings.collecting = !activeObservers.isEmpty() && rt.geodes.available();
         tickColumnSnapshots(level,rt,data,columnPlayers);
         UUID authority = null;
         var gpuClients = new java.util.HashSet<UUID>();
@@ -422,11 +437,15 @@ public final class AllayStormManager {
                 case DOME -> drawMajor(level,rt,data,domeCandidates,kind);
                 case GEODE -> rt.geodes.tick(data,stormCenter,
                         rt.draw.due(kind,geodeCandidates,ServerPlayer::getUUID,now,level.random::nextDouble,rt.geodes.stats),
-                        geodeObservers(level, rt, data, columnPlayers),rt.waveReserved,
-                        (member, point, margin) -> offerOrReturn(rt,data,now,member,point,margin),rt.rings,
+                        activeObservers,rt.waveReserved,
+                        (member, point, margin) -> offerOrReturn(rt,data,level.getGameTime(),member,point,margin),rt.rings,
                         () -> nextAttackId(rt),frame -> broadcastGeode(level,frame));
             }
         }
+        if (rt.warehouse.hasChanges()) rt.warehouse.appearances(StormIdentity.of(level, data), false,
+                packet -> {
+                    for (var player : columnPlayers) PacketDistributor.sendToPlayer(player, packet);
+                });
         if (++rt.scanCounter >= SCAN_INTERVAL_TICKS) {
             rt.scanCounter = 0;
             scan(level, rt, data);
@@ -506,20 +525,6 @@ public final class AllayStormManager {
         var track = rt.tracks.get(player.getUUID());
         if (data.active && track != null && track.active
                 && StormIdentity.of(level, data).equals(packet.identity())) rt.geodes.ready(player.getUUID(), packet.arrivals());
-    }
-
-    private static Set<UUID> geodeObservers(ServerLevel level, Runtime rt, AllayStormData data,
-                                            List<ServerPlayer> active) {
-        var observers = new java.util.HashSet<UUID>();
-        for (var player : active) observers.add(player.getUUID());
-        if (observers.isEmpty()) {
-            for (var player : level.players()) {
-                if (player.distanceToSqr(data.anchor.getX() + .5, data.anchor.getY(), data.anchor.getZ() + .5)
-                        <= ACTIVATE_RANGE * ACTIVATE_RANGE || regionalActivationDistance(rt, player) <= 120 * 120)
-                    observers.add(player.getUUID());
-            }
-        }
-        return observers;
     }
 
     /** Shared-clock seconds — the SAME domain every client derives: (gameTime mod 2^21)/20. */
@@ -701,7 +706,7 @@ public final class AllayStormManager {
 
     /** Transfers a finished member to the outer loop, or registers its return when the loop is closed. */
     private static void offerOrReturn(Runtime rt,AllayStormData data,long now,int member,Vec3 point,double margin){
-        if(data.dead.get(member))return;
+        if(data.dead.get(member) || rt.warehouse!=null && rt.warehouse.holds(member))return;
         if(!rt.outer.offer(member,rt.waveReserved))rt.returns.released(member,now,point,margin);
     }
     private static void markReturn(Runtime rt,AllayStormData data,long now,int member,Vec3 point,double margin){
@@ -981,6 +986,8 @@ public final class AllayStormManager {
         var rings=rt.rings.snapshot(StormIdentity.of(level,data),level.getGameTime());
         if(rings!=null)PacketDistributor.sendToPlayer(player,rings);
         t.geodeDelivery.clear();
+        rt.warehouse(data).appearances(StormIdentity.of(level, data), true,
+                packet -> PacketDistributor.sendToPlayer(player, packet));
         rt.geodes.snapshot(StormIdentity.of(level,data),
                 frame -> t.geodeDelivery.offer(frame, part -> PacketDistributor.sendToPlayer(player,part)));
         // seed the joining client's center stream immediately — without this
@@ -1119,7 +1126,7 @@ public final class AllayStormManager {
         }
         if (died) {
             rt.interactions.death(member);
-            retireDeadMember(level, rt, member);
+            retireDeadMember(level, rt, member, hit);
         }
     }
 
@@ -1489,7 +1496,7 @@ public final class AllayStormManager {
         data.dead.set(index);
         data.paused.set(index, paused);
         data.hp.remove(index);
-        retireDeadMember(level, rt, index);
+        retireDeadMember(level, rt, index, proxy.position());
         long revision = rt.interactions.deactivate(index);
         var sample = new StormInteractionPackets.Sample(index, proxy.position(), Vec3.ZERO);
         broadcastInteractionMotion(level, rt, new StormInteractionPackets.Motion(member.storm(), revision,
@@ -1584,7 +1591,8 @@ public final class AllayStormManager {
         rt.pendingCompletions.clear();
     }
 
-    private static void retireDeadMember(ServerLevel level,Runtime rt,int member){
+    private static void retireDeadMember(ServerLevel level, Runtime rt, int member, Vec3 position) {
+        dropCargo(level, rt.warehouse(level.getData(CMIAttachments.STORM_DATA.get())), member, position);
         rt.spellMembers.remove(member);
         rt.memberTraits.remove(member);
         rt.recentRestores.remove(member);
@@ -1600,6 +1608,15 @@ public final class AllayStormManager {
             CMIAdvancementTriggers.awardAll(level, CMIAdvancementTriggers.STORM_NEARLY_DISPERSED);
         }
     }
+    static void dropCargo(ServerLevel level, StormWarehouse warehouse, int member, Vec3 position) {
+        var held = warehouse.retire(member);
+        if (!held.isEmpty()) {
+            var drop = new net.minecraft.world.entity.item.ItemEntity(level, position.x, position.y, position.z, held);
+            drop.setDefaultPickUpDelay();
+            level.addFreshEntity(drop);
+        }
+    }
+
     private static void releaseInteractionMember(ServerLevel level, Runtime rt, int member) {
         rt.returns.dead(member);
         var flight=rt.outer.dead(member,rt.waveReserved);
@@ -1929,7 +1946,8 @@ public final class AllayStormManager {
     }
 
     /** Structured attack telemetry lines for /cmi particle allaystorm status. */
-    public static List<String> attackStatus(ServerLevel level){var rt=runtime(level);return List.of("attack major : "+rt.stats, "attack columns : "+rt.columns.stats,"attack rings : "+rt.rings.active()+" active, "+rt.rings.stats);}
+    public static List<String> attackStatus(ServerLevel level){var rt=runtime(level);return List.of("attack major : "+rt.stats, "attack columns : "+rt.columns.stats,"attack rings : "+rt.rings.active()+" active, "+rt.rings.stats,
+                "factory "+(rt.warehouse==null ? "inactive" : rt.warehouse.production));}
 
     // ---- command surface -------------------------------------------------------
 
@@ -2068,6 +2086,7 @@ public final class AllayStormManager {
             var state = saved == null ? new net.minecraft.nbt.CompoundTag() : stripBrainswept(saved.copy());
             state.putFloat("Health", data.hpOf(i));
             var position = rt.dispersalPositions.getOrDefault(i, center);
+            dropCargo(level, rt.warehouse(data), i, position);
             storage.enqueue(member, new StormMaterialization.Pending(
                     data.originalAllays.getOrDefault(i, member), position, center, state));
         }
@@ -2090,6 +2109,8 @@ public final class AllayStormManager {
             level.setData(CMIAttachments.STORM_DATA.get(), data);
         }
         Runtime rt = runtime(level);
+        rt.warehouse(data).close();
+        rt.warehouse = null;
         rt.geodes.stopStorm(identity, rt.waveReserved, frame -> broadcastGeode(level, frame));
         rt.relay.clear();
         rt.interactions.reset(null);

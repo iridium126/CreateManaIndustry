@@ -23,6 +23,11 @@ public final class MistFieldTicker {
     private MistFieldTicker() {}
 
     @SubscribeEvent
+    public static void watch(net.neoforged.neoforge.event.level.ChunkWatchEvent.Sent event) {
+        MistFieldStore.replay(event.getLevel(), event.getPlayer(), event.getPos());
+    }
+
+    @SubscribeEvent
     public static void onLevelTick(LevelTickEvent.Post event) {
         if (event.getLevel() instanceof ServerLevel serverLevel) {
             MistFieldStore.tick(serverLevel, expiredPos -> {

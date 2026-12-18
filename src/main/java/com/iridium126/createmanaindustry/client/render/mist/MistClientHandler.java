@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.render.mist;
 
+import com.iridium126.createmanaindustry.content.fluids.mist.MistSpace;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -58,6 +60,8 @@ public final class MistClientHandler {
 
     /** Per-source client data with animation state for smooth radius transitions. */
     private static final class MistSourceData {
+        java.util.UUID owner;
+        int missingFrames;
         FluidStack fluid;          // mutable: follows a recipe/machine fluid switch in place
         float displayRadius;   // current rendered radius, lerps toward target each frame
         float targetRadius;    // desired radius from server
@@ -115,7 +119,7 @@ public final class MistClientHandler {
         // Bridge: register for client sync notifications from atomizer BEs
         // and other mist sources (e.g. timed recipe byproducts).
         MistSync.registerSyncCallback(data ->
-                MistClientHandler.setActive(data.pos(), data.fluid(), data.radius()));
+                MistClientHandler.setActive(data.pos(), data.fluid(), data.radius(), data.owner()));
 
         MistIrisHook.init();
     }
@@ -126,20 +130,24 @@ public final class MistClientHandler {
      * displayed radius reaches zero.
      */
     public static void setActive(BlockPos pos, FluidStack fluid, int radius) {
+        setActive(pos, fluid, radius, MistSpace.owner(Minecraft.getInstance().level, pos));
+    }
+
+    public static void setActive(BlockPos pos, FluidStack fluid, int radius, java.util.UUID owner) {
         var minecraft = Minecraft.getInstance();
         if (!minecraft.isSameThread()) {
             var level = minecraft.level;
             var copy = fluid.copy();
             var source = pos.immutable();
             minecraft.execute(() -> {
-                if (minecraft.level == level) setActive(source, copy, radius);
+                if (minecraft.level == level) setActive(source, copy, radius, owner);
             });
             return;
         }
         if (fluid.isEmpty()) {
             // Start fade-out instead of immediate removal
             MistSourceData existing = activeSources.get(pos);
-            if (existing != null) {
+            if (existing != null && java.util.Objects.equals(existing.owner, owner)) {
                 existing.targetRadius = 0f;
                 existing.fading = true;
             }
@@ -158,6 +166,7 @@ public final class MistClientHandler {
                 // New source — display starts at 0, lerps to target (fade-in)
                 activeSources.put(pos.immutable(), new MistSourceData(fluid, radius));
             }
+            activeSources.get(pos).owner = owner;
         }
         dirty = true;
 
@@ -193,6 +202,7 @@ public final class MistClientHandler {
             var entry = it.next();
             MistSourceData data = entry.getValue();
 
+            if (data.owner != null) anyAnimating = true;
             // Lerp display toward target
             float diff = data.targetRadius - data.displayRadius;
             if (Math.abs(diff) <= 0.01f) {
@@ -206,6 +216,7 @@ public final class MistClientHandler {
             // Remove fully-faded sources (fade-out completed)
             if (data.fading && data.displayRadius <= 0.01f) {
                 it.remove();
+                anyAnimating = true;
             }
         }
 
@@ -366,7 +377,13 @@ public final class MistClientHandler {
         for (var entry : activeSources.entrySet()) {
             MistSourceData data = entry.getValue();
             BlockPos pos = entry.getKey();
-            sources.add(new SourceEntry(pos.getX() + 0.5f, pos.getY() + 0.5f, pos.getZ() + 0.5f,
+            var center = MistSpace.render(Minecraft.getInstance().level, pos, data.owner);
+            if (center == null) {
+                if (++data.missingFrames > 120) activeSources.remove(pos,data);
+                continue;
+            }
+            data.missingFrames = 0;
+            sources.add(new SourceEntry((float) center.x, (float) center.y, (float) center.z,
                     data.displayRadius, data.fluid, data.fading, data.targetRadius));
         }
         sources.sort((a, b) -> Float.compare(b.radius, a.radius));

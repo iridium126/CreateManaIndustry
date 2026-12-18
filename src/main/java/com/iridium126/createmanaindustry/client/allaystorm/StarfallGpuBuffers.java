@@ -15,7 +15,7 @@ import java.util.Arrays;
 public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContactTarget {
  public static final StarfallGpuBuffers INSTANCE=new StarfallGpuBuffers();
  public static final int DATA_BINDING=26, STATE_READ=27, STATE_WRITE=28, HEADER=16, WAVE_WORDS=312, ROSTER=131072;
- public static final int GAUSSIAN=HEADER+ROSTER+68*WAVE_WORDS, GAUSSIAN_WORDS=4*4096*3, HOME_ACK=GAUSSIAN+GAUSSIAN_WORDS, DOME_DATA=HOME_ACK+ROSTER/32, GATHER_SOURCE=DOME_DATA+com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.WORDS, GATHER_SOURCE_WORDS=16+2*1536, DOME_FLOW_MAP=GATHER_SOURCE+GATHER_SOURCE_WORDS, DOME_FLOW_SOURCE=DOME_FLOW_MAP+12288, HELIX_GATHER_FRAMES=DOME_FLOW_SOURCE+4*66*2, HELIX_FRAME_WORDS=4+9*32, NAV_MEMBER_BY_RANK=HELIX_GATHER_FRAMES+4*HELIX_FRAME_WORDS, HELIX_RECOVERY=NAV_MEMBER_BY_RANK+4*12288, OUTER_DATA=HELIX_RECOVERY+4*20, DATA_WORDS=OUTER_DATA+ROSTER*4, COLUMN_STATE=ROSTER*2+256+128+64, COLUMN_ARC=COLUMN_STATE+64*64*16, COLUMN_ARC_WORDS=ColumnGpuLayout.WORDS, COMPLETIONS=COLUMN_ARC+64*64*COLUMN_ARC_WORDS, COMPLETION_WORDS=4*384+64*2, GATHER_STREAK=COMPLETIONS+COMPLETION_WORDS, GATHER_COUNTS=GATHER_STREAK+ROSTER, GATHER_READY=GATHER_COUNTS+16, GATHER_ELIGIBLE=GATHER_READY+4*384, GATHER_BLOCKED=GATHER_ELIGIBLE+4*384, HELIX_BLOCK_WINDOW=GATHER_BLOCKED+ROSTER, HELIX_BLOCK_WORDS=4*4096*4, DOME_JOIN=HELIX_BLOCK_WINDOW+HELIX_BLOCK_WORDS, DOME_POSE_FADE=DOME_JOIN+4*12288*8, DOME_AUDIT_ARGS=DOME_POSE_FADE+ROSTER*4, STATE_CORE_WORDS=DOME_AUDIT_ARGS+4;
+ public static final int GAUSSIAN=HEADER+ROSTER+68*WAVE_WORDS, GAUSSIAN_WORDS=4*4096*3, HOME_ACK=GAUSSIAN+GAUSSIAN_WORDS, DOME_DATA=HOME_ACK+ROSTER/32, GATHER_SOURCE=DOME_DATA+com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.WORDS, GATHER_SOURCE_WORDS=16+2*1536, DOME_FLOW_MAP=GATHER_SOURCE+GATHER_SOURCE_WORDS, DOME_FLOW_SOURCE=DOME_FLOW_MAP+12288, HELIX_GATHER_FRAMES=DOME_FLOW_SOURCE+4*66*2, HELIX_FRAME_WORDS=4+9*32, NAV_MEMBER_BY_RANK=HELIX_GATHER_FRAMES+4*HELIX_FRAME_WORDS, HELIX_RECOVERY=NAV_MEMBER_BY_RANK+4*12288, OUTER_DATA=HELIX_RECOVERY+4*20, CARGO=OUTER_DATA+ROSTER*4, DATA_WORDS=CARGO+ROSTER/8, COLUMN_STATE=ROSTER*2+256+128+64, COLUMN_ARC=COLUMN_STATE+64*64*16, COLUMN_ARC_WORDS=ColumnGpuLayout.WORDS, COMPLETIONS=COLUMN_ARC+64*64*COLUMN_ARC_WORDS, COMPLETION_WORDS=4*384+64*2, GATHER_STREAK=COMPLETIONS+COMPLETION_WORDS, GATHER_COUNTS=GATHER_STREAK+ROSTER, GATHER_READY=GATHER_COUNTS+16, GATHER_ELIGIBLE=GATHER_READY+4*384, GATHER_BLOCKED=GATHER_ELIGIBLE+4*384, HELIX_BLOCK_WINDOW=GATHER_BLOCKED+ROSTER, HELIX_BLOCK_WORDS=4*4096*4, DOME_JOIN=HELIX_BLOCK_WINDOW+HELIX_BLOCK_WORDS, DOME_POSE_FADE=DOME_JOIN+4*12288*8, DOME_AUDIT_ARGS=DOME_POSE_FADE+ROSTER*4, STATE_CORE_WORDS=DOME_AUDIT_ARGS+4;
  /** Two packed words per stable member, per bank: yaw/pitch direction and arm blend/speed/flags.
   * Gather windows reuse the join record with a high-bit identity tag; LOCK initializes a fresh join. */
  public static final int DOME_POSE=STATE_CORE_WORDS, DOME_POSE_WORDS=ROSTER*2, DOME_FLOW_STATE=DOME_POSE+DOME_POSE_WORDS, DOME_FLOW_WORDS=4*66*2, DOME_GATHER_WINDOW=DOME_JOIN;
@@ -50,6 +50,60 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
    upload.clear();upload.put(words,at,count).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,at*4L,upload);uploadedBytes+=count*4L;first=dirty.nextSetBit(end);
   }dirty.clear();
  }
+ // Appearance is presentation-only. Both native projection and GL keygen read
+ // the same published bank. Eight members share a word separate from combat ranks.
+ private final java.util.BitSet[] cargoDirty = {new java.util.BitSet(), new java.util.BitSet()};
+ private int cargoCount;
+ int cargoCount() { return cargoCount; }
+
+ public void cargo(com.iridium126.createmanaindustry.content.allaystorm.StormCargo packet) {
+  if (!packet.identity().equals(AllayStormRuntime.INSTANCE.identity())) return;
+  if (packet.reset()) clearCargo();
+  for (int entry : packet.entries()) {
+   int word = entry >>> 7, shift = (entry >>> 4 & 7) * 4, next = entry & 15;
+   int previous = words[CARGO + word] >>> shift & 15;
+   if (previous == next) continue;
+   if (previous == 0) cargoCount++;
+   if (next == 0) cargoCount--;
+   words[CARGO + word] = (words[CARGO + word] & ~(15 << shift)) | next << shift;
+   for (var dirty : cargoDirty) dirty.set(word);
+  }
+ }
+
+ void clearCargo() {
+  if (cargoCount == 0) return;
+  cargoCount = 0;
+  Arrays.fill(words, CARGO, DATA_WORDS, 0);
+  for (var dirty : cargoDirty) dirty.set(0, ROSTER / 8);
+ }
+
+ private void uploadCargo(int bank) {
+  var dirty = cargoDirty[bank];
+  int pointer = cargoCount == 0 ? 0 : CARGO;
+  if (words[4] != pointer) {
+   words[4] = pointer;
+   readyVersion++;
+  }
+  if (dirty.isEmpty() || pointer == 0) return;
+  GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER, data[bank]);
+  for (int start = dirty.nextSetBit(0); start >= 0;) {
+   int end = dirty.nextClearBit(start);
+   // Coalesce short gaps rather than issuing one driver call per scattered member.
+   int next = dirty.nextSetBit(end);
+   while (next >= 0 && next - end <= 64) {
+    end = dirty.nextClearBit(next);
+    next = dirty.nextSetBit(end);
+   }
+   upload.clear();
+   upload.put(words, CARGO + start, end - start).flip();
+   com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,
+           (CARGO + start) * 4L, upload);
+   uploadedBytes += (end - start) * 4L;
+   start = next;
+  }
+  dirty.clear();
+ }
+
  private int domePathDispatch;
  public int domePathDispatchBuffer(){return domePathDispatch;}
  public static final long DOME_POSE_BYTES=2L*DOME_POSE_WORDS*Integer.BYTES;
@@ -250,7 +304,7 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
  }
  public void helixReady(int slot,boolean ready){int b=HEADER+ROSTER+slot*WAVE_WORDS;if(words[b+20]!=Float.floatToRawIntBits(2f))return;int mask=ready?words[1]|(1<<slot):words[1]&~(1<<slot);if(mask!=words[1]){words[1]=mask;readyVersion++;}}
  private void put(int b,float a,float c,float d,float e){words[b]=Float.floatToRawIntBits(a);words[b+1]=Float.floatToRawIntBits(c);words[b+2]=Float.floatToRawIntBits(d);words[b+3]=Float.floatToRawIntBits(e);}
- private void ensure(){if(data[0]!=0)return;allocatedStateWords=STATE_WORDS;Arrays.fill(domeUploaded,false);upload=MemoryUtil.memAllocInt(DATA_WORDS);for(int i=0;i<2;i++){
+ private void ensure(){if(data[0]!=0)return;allocatedStateWords=STATE_WORDS;for(var dirty:cargoDirty)dirty.set(0,ROSTER/8);Arrays.fill(domeUploaded,false);upload=MemoryUtil.memAllocInt(DATA_WORDS);for(int i=0;i<2;i++){
   data[i]=GL15.glGenBuffers();GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,data[i]);com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.allocate(GL43.GL_SHADER_STORAGE_BUFFER,DATA_WORDS*4L,GL15.GL_DYNAMIC_DRAW);
   state[i]=GL15.glGenBuffers();GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,state[i]);com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.allocate(GL43.GL_SHADER_STORAGE_BUFFER,allocatedStateWords*4L,GL15.GL_DYNAMIC_DRAW);
   com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.clearBufferData(GL43.GL_SHADER_STORAGE_BUFFER,GL30.GL_R32UI,GL30.GL_RED_INTEGER,GL11.GL_UNSIGNED_INT,(IntBuffer)null);
@@ -273,7 +327,7 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
  private long copiedStateBytes;
  private final long[] nativeDisplayGameTimes={-1,-1};
  public void prepare(long generation){prepare(generation,false);}
- public void prepare(long generation,boolean nativeProjection){if(data[0]==0&&!hasWaves&&!hasOuter()&&!StormCollisionRuntime.active()&&!com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.keysReady())return;
+ public void prepare(long generation,boolean nativeProjection){if(data[0]==0&&cargoCount==0&&!hasWaves&&!hasOuter()&&!StormCollisionRuntime.active()&&!com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.keysReady())return;
   com.iridium126.createmanaindustry.client.particles.engine.ParticleFrameStages.draw("starfall.prepare.ensure",generation,()->{
   // Rejected frames may not reach the publication barrier. Buffer clears and
   // bank copies must wait for their earlier shader-storage writes as well.
@@ -292,7 +346,7 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
    upload.clear();upload.put(words,HEADER+ROSTER,GAUSSIAN-HEADER-ROSTER).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,4L*(HEADER+ROSTER),upload);uploadedBytes+=4L*(GAUSSIAN-HEADER-ROSTER);
    upload.clear();upload.put(words,GATHER_SOURCE,GATHER_SOURCE_WORDS).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,GATHER_SOURCE*4L,upload);uploadedBytes+=4L*GATHER_SOURCE_WORDS;
    upload.clear();upload.put(words,DOME_FLOW_SOURCE,DOME_FLOW_WORDS).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,DOME_FLOW_SOURCE*4L,upload);uploadedBytes+=4L*DOME_FLOW_WORDS;upload.clear();upload.put(words,HELIX_GATHER_FRAMES,4*HELIX_FRAME_WORDS).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,HELIX_GATHER_FRAMES*4L,upload);uploadedBytes+=16L*HELIX_FRAME_WORDS;versions[write]=version;
-  }if(!nativeProjection)uploadOuter(write);prepareRecovery(write);if(readyVersions[write]!=readyVersion){GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,data[write]);upload.clear();upload.put(words,1,3).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,4,upload);uploadedBytes+=12;readyVersions[write]=readyVersion;}
+  }uploadCargo(write);if(!nativeProjection)uploadOuter(write);prepareRecovery(write);if(readyVersions[write]!=readyVersion){GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,data[write]);upload.clear();upload.put(words,1,4).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,4,upload);uploadedBytes+=16;readyVersions[write]=readyVersion;}
   if(domeLoaded&&!domeUploaded[write]){GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,data[write]);upload.clear();upload.put(words,DOME_DATA,GATHER_SOURCE-DOME_DATA).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,DOME_DATA*4L,upload);uploadedBytes+=4L*(GATHER_SOURCE-DOME_DATA);upload.clear();upload.put(words,DOME_FLOW_MAP,12288).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,DOME_FLOW_MAP*4L,upload);uploadedBytes+=4L*12288;domeUploaded[write]=true;}
   if(ackVersions[write]!=ackVersion){GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,data[write]);upload.clear();upload.put(words,HOME_ACK,ROSTER/32).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,HOME_ACK*4L,upload);ackVersions[write]=ackVersion;uploadedBytes+=ROSTER/8;}
   });
@@ -329,7 +383,7 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
   }
   rejectedCandidate=false;
   domeClockValid[write]=Double.isFinite(preciseDomeClock);if(domeClockValid[write])for(int slot=0;slot<4;slot++){int base=HEADER+ROSTER+slot*WAVE_WORDS;double elapsed=preciseDomeClock-Float.intBitsToFloat(words[base+4]);if(elapsed< -52428.8)elapsed+=104857.6;else if(elapsed>52428.8)elapsed-=104857.6;domeElapsed[write][slot]=(float)elapsed;}
-  generations[write]=generation;combatEnabled[write]=hasWaves||StormCollisionRuntime.returning();enabled[write]=combatEnabled[write]||hasOuter()||navigationBanks[write];pending=true;
+  generations[write]=generation;combatEnabled[write]=cargoCount!=0||hasWaves||StormCollisionRuntime.returning();enabled[write]=combatEnabled[write]||hasOuter()||navigationBanks[write];pending=true;
   com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT|GL43.GL_SHADER_STORAGE_BARRIER_BIT|GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
  }
  private void copyState(int start,int words){

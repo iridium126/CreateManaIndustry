@@ -127,6 +127,7 @@ public final class AllayStormData {
 
     /** Dead members; alive population = count - cardinality. */
     public final BitSet dead = new BitSet();
+    final StormWarehouse.Hands hands = new StormWarehouse.Hands();
     /** Occupied by a sealed item. The unavailable bitmap also contains these indices. */
     final BitSet paused = new BitSet();
     /** Saved vanilla state of members touched by a spell. */
@@ -238,7 +239,9 @@ public final class AllayStormData {
     public static final class Serializer implements IAttachmentSerializer<CompoundTag, AllayStormData> {
         @Override
         public AllayStormData read(IAttachmentHolder holder, CompoundTag tag, HolderLookup.Provider provider) {
-            return readAt(tag, holder instanceof net.minecraft.world.level.Level level ? level.getGameTime() : 0);
+            var data = readAt(tag, holder instanceof net.minecraft.world.level.Level level ? level.getGameTime() : 0);
+            if (data.active) data.hands.read(tag, provider, data.count, data.dead);
+            return data;
         }
 
         public AllayStormData readAt(CompoundTag tag, long loadTime) {
@@ -332,6 +335,7 @@ public final class AllayStormData {
             if (!d.active) return null;
             CompoundTag tag = new CompoundTag();
             tag.putBoolean("Active", true);
+            d.hands.write(tag, provider);
             tag.putLong("Anchor", d.anchor.asLong());
             tag.putInt("Count", d.count);
             tag.putInt("Seed", d.stormSeed);

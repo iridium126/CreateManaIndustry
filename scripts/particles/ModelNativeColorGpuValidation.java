@@ -30,6 +30,63 @@ public class ModelNativeColorGpuValidation {
         GL30.glBeginTransformFeedback(GL11.GL_POINTS);GL11.glDrawArrays(GL11.GL_POINTS,0,vertices);GL30.glEndTransformFeedback();
         GL15.glBindBuffer(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,output);int[] result=new int[vertices*11];GL15.glGetBufferSubData(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,0,result);return result;
     }
+    static void cargo() throws Exception {
+        var field=AllayModelGeometry.class.getDeclaredField("VERTICES");
+        field.setAccessible(true);
+        float[] mesh=(float[])field.get(null);
+        int vertices=mesh.length/AllayModelGeometry.VERTEX_FLOATS;
+        int vao=GL30.glGenVertexArrays(), p=program(false);
+        GL30.glBindVertexArray(vao);
+        int[] buffers=new int[6];
+        GL15.glGenBuffers(buffers);
+        try {
+            float[] header=new float[80];
+            header[22]=header[23]=.3f;
+            header[24]=header[72]=1;
+            upload(buffers[0],new float[]{0,0,0,1,1,0,0,0,1,1,1,0,1,1,.6f,0});
+            upload(buffers[1],header);
+            upload(buffers[2],new float[4]);
+            upload(buffers[3],mesh);
+            int[] bindings={ParticleBuffers.PARTICLE_BB_WRITE,ParticleBuffers.EMITTER_BB,
+                    ParticleBuffers.SORTWRITE_BINDING,ParticleBuffers.MODELGEO_BINDING};
+            for(int i=0;i<4;i++)GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,bindings[i],buffers[i]);
+            GL15.glBindBuffer(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,buffers[4]);
+            GL15.glBufferData(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,vertices*44L,GL15.GL_STREAM_READ);
+            GL11.glEnable(GL30.GL_RASTERIZER_DISCARD);
+            GL20.glUseProgram(p);
+            GL20.glUniform1i(GL20.glGetUniformLocation(p,"uStarfallEnabled"),1);
+            float[] roster=new float[131089];
+            roster[4]=Float.intBitsToFloat(131088);
+            for(int item : new int[]{1,5,6,8,0,-1}){
+                roster[131088]=Float.intBitsToFloat(Math.max(item,0));
+                upload(buffers[5],roster);
+                GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,26,buffers[5]);
+                if(item<0){
+                    header[72]=0;
+                    header[70]=3;
+                    upload(buffers[1],header);
+                }
+                int[] result=capture(p,buffers[4],vertices);
+                int drawn=0;
+                for(int i=0;i<vertices;i++){
+                    int at=i*AllayModelGeometry.VERTEX_FLOATS;
+                    if(mesh[at+5]!=7)continue;
+                    boolean cargo=mesh[at+3]<0;
+                    boolean clipped=result[i*11+2]==Float.floatToRawIntBits(2);
+                    if(!clipped)drawn++;
+                    if(!clipped!=(cargo?item>0:item<0))throw new AssertionError("Wrong held mesh for "+item);
+                }
+                if(item>0&&drawn!=24)throw new AssertionError("Missing cargo faces");
+            }
+        } finally {
+            GL11.glDisable(GL30.GL_RASTERIZER_DISCARD);
+            GL20.glUseProgram(0);
+            GL20.glDeleteProgram(p);
+            GL15.glDeleteBuffers(buffers);
+            GL30.glDeleteVertexArrays(vao);
+        }
+    }
+
     public static void main(String[] args)throws Exception{
         long window=GpuValidationSupport.open("Native MODEL color");if(window==0)throw new AssertionError("GL context");
         try{

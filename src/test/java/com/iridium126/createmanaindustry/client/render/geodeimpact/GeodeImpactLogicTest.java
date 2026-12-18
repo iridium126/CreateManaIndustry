@@ -98,8 +98,8 @@ class GeodeImpactLogicTest {
 
     @Test
     void authoredBlastTargetsGrowFasterNearFullPower() {
-        assertBlast(12, 3.5f, 6, 9, 5);
-        assertBlast(16, 5, 9, 13, 7.5f);
+        assertBlast(10, 3.5f, 6, 9, 5);
+        assertBlast(15, 5, 9, 13, 7.5f);
         assertBlast(20, 8.5f, 16, 20, 11);
         var low = GeodeImpactLook.of(14, GeodeImpactMode.LAND);
         var high = GeodeImpactLook.of(18, GeodeImpactMode.LAND);

@@ -12,6 +12,12 @@ import net.minecraft.world.phys.Vec3;
 /** Durable controller state. Sable owns the rigid pose and velocities. */
 record StormGeodeFlight(int phase, long started, Vec3 shaft, Vec3 mouth, double shaftRadius, double radius,
                          StormGeodeMotion.Orbit orbit, List<StormGeodeAttack.CarrySeat> seats, int[] crew) {
+    enum Round { NATURAL, PLAYER, MOUNTAIN;
+        static Round read(CompoundTag tag) {
+            int id = tag.getInt("Round");
+            return id > 0 && id < values().length ? values()[id] : NATURAL;
+        }
+    }
     static final String KEY = "Airborne";
 
     CompoundTag save(long epoch) {

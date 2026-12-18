@@ -320,26 +320,26 @@ public final class ParticleEngineGpuValidation {
         };
         var type=Class.forName("com.iridium126.createmanaindustry.client.particles.engine.StormProjectionGpu");
         var ctor=type.getDeclaredConstructor(String.class);ctor.setAccessible(true);
-        var stage=type.getDeclaredMethod("stage",ParticleBuffers.class,int.class,int.class,int.class,NativeStormSimulation.FrozenDisplay.class);stage.setAccessible(true);
+        var stage=type.getDeclaredMethod("stage",ParticleBuffers.class,int.class,int.class,int.class,NativeStormSimulation.FrozenDisplay.class,int.class);stage.setAccessible(true);
         try(var projection=(AutoCloseable)ctor.newInstance(source("storm_projection.comp"))){
             gpu.ensureStormIdentities();
             GL45.glNamedBufferSubData(gpu.dispatchBufferId(),ParticleBuffers.STORM_DISPATCH*12L,new int[]{1,1,1});
-            stage.invoke(projection,gpu,0,1,1,lease);
+            stage.invoke(projection,gpu,0,1,1,lease,0);
         }finally{GL15.glDeleteBuffers(nativeBuffer);}
     }
     static void featherPixels(List<Object> cases)throws Exception{
         int p=GpuShaderCompiler.graphics("feather pixels","#version 450 core\n"+ParticlePrograms.commonPrelude()+source("feather.vsh"),"#version 450 core\n"+ParticlePrograms.commonPrelude()+source("textured.fsh"));
         int pool=buffer(bytes(64)),list=buffer(bytes(com.iridium126.createmanaindustry.client.particles.emitter.AllayFeatherLayout.BYTES));
         int vao=GL30.glGenVertexArrays(),fbo=GL30.glGenFramebuffers(),color=GL11.glGenTextures(),atlas=GL11.glGenTextures();
-        try(var image=new com.mojang.blaze3d.platform.NativeImage(64,64,true)){
-            image.fillRect(0,0,64,64,0);int[] opaque=new int[12];
+        try(var image=new com.mojang.blaze3d.platform.NativeImage(ParticleAtlasLayout.ALLAY_WIDTH,ParticleAtlasLayout.ALLAY_HEIGHT,true)){
+            image.fillRect(0,0,image.getWidth(),image.getHeight(),0);int[] opaque=new int[12];
             for(int frame=0;frame<12;frame++)try(var stream=Files.newInputStream(Path.of("src/main/resources/assets/createmanaindustry/textures/particle/cherry_"+frame+".png"));var original=com.mojang.blaze3d.platform.NativeImage.read(stream)){
                 AllayFeatherAppearance.bakeFrame(image,original,frame);
                 for(int y=0;y<3;y++)for(int x=0;x<3;x++)if((original.getPixelRGBA(x,y)>>>24)>=26)opaque[frame]++;
             }
             GL13.glActiveTexture(GL13.GL_TEXTURE0+1);GL11.glBindTexture(GL11.GL_TEXTURE_2D,atlas);
-            var texels=bytes(64*64*4);for(int value:image.getPixelsRGBA())texels.putInt(value);texels.flip();
-            GL11.glTexImage2D(GL11.GL_TEXTURE_2D,0,GL11.GL_RGBA8,64,64,0,GL11.GL_RGBA,GL11.GL_UNSIGNED_BYTE,texels);GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_MIN_FILTER,GL11.GL_NEAREST);GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_MAG_FILTER,GL11.GL_NEAREST);
+            var texels=bytes(image.getWidth()*image.getHeight()*4);for(int value:image.getPixelsRGBA())texels.putInt(value);texels.flip();
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D,0,GL11.GL_RGBA8,image.getWidth(),image.getHeight(),0,GL11.GL_RGBA,GL11.GL_UNSIGNED_BYTE,texels);GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_MIN_FILTER,GL11.GL_NEAREST);GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_MAG_FILTER,GL11.GL_NEAREST);
             GL13.glActiveTexture(GL13.GL_TEXTURE0);GL11.glBindTexture(GL11.GL_TEXTURE_2D,color);GL11.glTexImage2D(GL11.GL_TEXTURE_2D,0,GL11.GL_RGBA8,64,64,0,GL11.GL_RGBA,GL11.GL_UNSIGNED_BYTE,(ByteBuffer)null);
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER,fbo);GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER,GL30.GL_COLOR_ATTACHMENT0,GL11.GL_TEXTURE_2D,color,0);check(GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER)==GL30.GL_FRAMEBUFFER_COMPLETE,"feather FBO");
             GL11.glViewport(0,0,64,64);GL11.glDisable(GL11.GL_CULL_FACE);GL11.glDisable(GL11.GL_BLEND);GL11.glDisable(GL11.GL_DEPTH_TEST);GL30.glBindVertexArray(vao);GL20.glUseProgram(p);bind(1,pool);bind(20,list);
@@ -939,7 +939,12 @@ public final class ParticleEngineGpuValidation {
             if(modelDisplay){
                 com.mojang.blaze3d.systems.RenderSystem.initRenderThread();
                 System.out.println(GL11.glGetString(GL11.GL_RENDERER)+" / "+GL11.glGetString(GL11.GL_VERSION));
-                if(!publicationOnly)modelEmission(cases);
+                if(!publicationOnly){
+                    modelEmission(cases);
+                    GL20.glDeleteProgram(program("pose_cache.comp"));
+                    ModelNativeColorGpuValidation.cargo();
+                    cases.add("MODEL cargo and sword vertex isolation");
+                }
                 displayPublication(cases);
             }else{
             compactPoses(cases);

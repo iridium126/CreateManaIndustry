@@ -36,7 +36,29 @@ final class StormChase {
     private Vec3 routeGoal;
     private boolean directRoute;
 
+    private BlockPos obstacle;
+    private int obstruction;
+    private final BlockPos.MutableBlockPos witness = new BlockPos.MutableBlockPos();
+
+    BlockPos mountain() { return obstruction >= 60 ? obstacle : null; }
+
+    void evidence(BlockPos contact) {
+        if (contact == null) obstruction = 0;
+        else obstruction = contact.equals(obstacle) ? Math.min(60,obstruction+1) : 1;
+        obstacle = contact;
+    }
+
+    void replan() {
+        evidence(null);
+        tiles.clear();
+        route.clear();
+        search = null;
+        routeGoal = null;
+        nextPlan = Long.MIN_VALUE;
+    }
+
     void reset() {
+        evidence(null);
         target = null;
         nextTarget = nextPlan = Long.MIN_VALUE;
         route.clear();
@@ -50,6 +72,7 @@ final class StormChase {
             var selected = pick(level.players(), target, center);
             UUID id = selected == null ? null : selected.getUUID();
             if (!java.util.Objects.equals(id, target)) {
+                evidence(null);
                 route.clear();
                 search = null;
                 routeGoal = null;
@@ -58,13 +81,36 @@ final class StormChase {
             player = selected;
             nextTarget = now + RETARGET;
         }
-        if (!eligible(player)) return center;
+        if (!eligible(player)) { evidence(null); return center; }
         Vec3 goal = new Vec3(player.getX(), center.y, player.getZ());
-        return pursue(center, goal, radius, now, terrain::height, level.getWorldBorder(), level.getMinBuildHeight());
+        Vec3 next = pursue(center, goal, radius, now, terrain::height, level.getWorldBorder(), level.getMinBuildHeight());
+        evidence(witness.getY() == 0 ? null : surface(level,witness.getX(),witness.getZ(),center.y-8));
+        return next;
+    }
+
+    // Use exactly the live samples behind the median. A cold estimate cannot authorize a shot.
+    private static BlockPos surface(ServerLevel level,int x,int z,double floor) {
+        var chunk = level.getChunkSource().getChunkNow(x>>4,z>>4);
+        if (chunk == null) return null;
+        BlockPos hit = null;
+        int tall = 0;
+        for (int i=0;i<3;i++) {
+            int sx=x+(i==0 ? 0 : i==1 ? 3 : 2), sz=z+(i==2 ? 3 : 0);
+            int y=chunk.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,sx&15,sz&15);
+            if (y+1<=floor) continue;
+            var pos = new BlockPos(sx,y,sz);
+            var state = chunk.getBlockState(pos);
+            if (state.isAir() || !state.getFluidState().isEmpty() || state.getDestroySpeed(level,pos)<0
+                    || state.getCollisionShape(level,pos).isEmpty()) continue;
+            tall++;
+            if (hit == null || hit.getY()>y) hit=pos;
+        }
+        return tall >= 2 ? hit : null;
     }
 
     Vec3 pursue(Vec3 center, Vec3 goal, float radius, long now, IntBinaryOperator heights,
                 WorldBorder border, int minHeight) {
+        witness.set(0,0,0);
         if (horizontalSquared(center, goal) < 1) {
             search = null;
             route.clear();
@@ -72,7 +118,7 @@ final class StormChase {
         }
         tiles.clear();
         var footprint = new Footprint(heights, tiles, border.getMinX(), border.getMaxX(), border.getMinZ(),
-                border.getMaxZ(), minHeight, center.y - 8, radius * 1.15 + 1.5);
+                border.getMaxZ(), minHeight, center.y - 8, radius * 1.15 + 1.5,witness);
         while (!route.isEmpty() && horizontalSquared(center, route.getFirst()) < 1e-8) route.removeFirst();
         if (routeGoal != null && routeGoal.y != center.y) route.clear();
         // Keep a moving player's current plan alive across slices. A new target resets it in step().
@@ -132,7 +178,7 @@ final class StormChase {
 
     /** World-aligned 4-block tiles. At most seven strides per radius, hence <= 15x15 tiles per footprint. */
     private record Footprint(IntBinaryOperator heights, Long2IntOpenHashMap tiles, double minX, double maxX,
-                             double minZ, double maxZ, int minY, double floor, double reach) implements Clearance {
+                             double minZ, double maxZ, int minY, double floor, double reach, BlockPos.MutableBlockPos witness) implements Clearance {
         @Override public int at(double x, double z) { return check(x, z, false); }
 
         int check(double x, double z, boolean move) {
@@ -156,7 +202,10 @@ final class StormChase {
                         state = height == StormTerrainHeight.UNKNOWN ? UNKNOWN : height > floor ? BLOCKED : OPEN;
                         tiles.put(key, state);
                     }
-                    if (state == BLOCKED) return BLOCKED;
+                    if (state == BLOCKED) {
+                        if (move) witness.set(sx,1,sz);
+                        return BLOCKED;
+                    }
                     if (state == UNKNOWN) missing = true;
                 }
             }

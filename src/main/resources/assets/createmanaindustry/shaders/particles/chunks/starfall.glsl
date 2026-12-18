@@ -43,6 +43,15 @@ int cmiStarClaim(float identity,float time){
  time=cmiStarTime(b,time);vec4 meta=cmiStarVec(b),times=cmiStarVec(b+4u);return meta.x>.5&&meta.y<2.5&&time>=times.x&&time<=times.w?int(slot):-1;
 }
 float cmiStarCarry(int slot,float time){uint b=cmiStarBase(uint(slot));time=cmiStarTime(b,time);vec4 t=cmiStarVec(b+4u);return min(clamp((time-t.x)/.25,0.,1.),clamp((t.w-time)/.25,0.,1.));}
+// Cargo has no combat assignment. Header word 4 locates the packed display strip.
+float cmiCargoItem(float identity){
+ uint member=cmiStarMember(identity);
+ if(!uStarfallEnabled||member>=131072u)return 0.;
+ uint base=cmiStarWord(4u);
+ if(base==0u)return 0.;
+ uint item=(cmiStarWord(base+(member>>3u))>>((member&7u)*4u))&15u;
+ return item==0u?0.:float(item+6u);
+}
 float cmiStarTier(int slot){return cmiStarVec(cmiStarBase(uint(slot))+16u).x;}
 bool cmiDome(uint b){float kind=cmiStarVec(b+20u).x;return kind>.5&&kind<1.5;}
 #pragma cmi_include chunks/helix_rules.glsl

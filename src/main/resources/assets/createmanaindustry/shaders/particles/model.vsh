@@ -47,7 +47,7 @@ uniform float uFadeDist;
 // steering pass and keygen's carrier sweep consume, so the sword can never
 // disagree with the motion or with the carrier partition.
 uniform float uWaveTier[4];  // held-sword material id per slot (0 = none)
-uniform vec4 uHeldItemUV[7]; // per-tier atlas rects {uvMin.xy, uvMax.xy}, slot 0 unused
+uniform vec4 uHeldItemUV[15]; // per-tier atlas rects {uvMin.xy, uvMax.xy}, slot 0 unused
 // fixed base of the held-item CARRIER region inside the sort buffer
 // (= the pool capacity; keygen appends carrier instances there)
 uniform uint uCarrierBase;
@@ -201,16 +201,14 @@ void main() {
             if (k >= 0) {
                 carryRamp = uStarfallEnabled?cmiAttackCarry(p0.w,uTimeSec,p1.w):cmiStormCarryRamp(uTimeSec, uWave[k].z, uWave[k].w);
                 waveTier = uStarfallEnabled?cmiStarTier(k):uWaveTier[k];
-            }
+            } else waveTier = cmiCargoItem(p0.w);
         }
         // held-item id: a wave claim OVERRIDES the emitter header slot (storm
         // specs keep 17.z = 0, so the two paths can never stack)
         itemId = waveTier > 0.5 ? waveTier : emitters.u[hb + 17u].z;
         }
-        if (itemId <= 0.5) {
-            // defensive only: keygen guarantees an item for every carrier
-            // instance, so a mismatch means upstream corruption — clip instead
-            // of rendering a mis-UV'd item
+        if (itemId <= 0.5 || (itemId > 6.5) != (geo.v[vb + 3u] < 0.)) {
+            // Sword and cargo share the indirect draw. Negative U tags the cargo mesh.
             gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
             return;
         }
@@ -231,9 +229,10 @@ void main() {
     vec3 local = vec3(geo.v[vb], geo.v[vb + 1u], geo.v[vb + 2u]);
     vUv = vec2(geo.v[vb + 3u], geo.v[vb + 4u]);
     if (pid == 7) {
-        // canonical sprite UV -> the carrier tier's atlas frame (slot 0 is
-        // unused; the id is 1..6 from the wire or the spec)
-        int tier = clamp(int(itemId + 0.5), 0, 6);
+        // Slots 1..6 are swords, 7..14 are the eight warehouse appearances.
+        int tier = clamp(int(itemId + 0.5), 0, 14);
+        if (tier > 6) vUv.x += 2.;
+        if (tier > 11) local.z = .5;
         vUv = mix(uHeldItemUV[tier].xy, uHeldItemUV[tier].zw, vUv);
     }
     vec3 pm = (M * vec4(local, 1.0)).xyz / 16.0;   // vanilla per-part /16

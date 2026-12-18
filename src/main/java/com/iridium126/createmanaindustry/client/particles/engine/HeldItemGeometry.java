@@ -99,9 +99,27 @@ public final class HeldItemGeometry {
                         { 1f, 1f, Z_BACK, 1f, 0f },
                 }, AllayModelGeometry.AXIS_NORTH);
         appendSideShells(out, idx);
+        appendCargo(out, idx);
     }
 
     // ------------------------------------------------------------------
+    // Negative U distinguishes cargo from sword faces within the same indirect
+    // carrier draw. Flat items collapse Z, leaving only the two opposing faces.
+    private static void appendCargo(java.util.List<Float> out, java.util.List<Integer> idx) {
+        int[][] faces = {{5,1,3,7},{0,4,6,2},{6,7,3,2},{0,1,5,4},{4,5,7,6},{1,0,2,3}};
+        for (int axis = 0; axis < faces.length; axis++) {
+            float[][] vertices = new float[4][5];
+            for (int i = 0; i < 4; i++) {
+                int corner = faces[axis][i];
+                for (int k = 0; k < 3; k++)
+                    vertices[i][k] = ((corner >> k) & 1) == 0 ? .24f : .76f;
+                vertices[i][3] = i == 1 || i == 2 ? -1 : -2;
+                vertices[i][4] = i < 2 ? 1 : 0;
+            }
+            quad(out, idx, vertices, axis);
+        }
+    }
+
     // Vanilla silhouette side shells (ItemModelGenerator port)
     // ------------------------------------------------------------------
 
@@ -418,9 +436,9 @@ public final class HeldItemGeometry {
     }
 
     private static float[] buildUvTable() {
-        float[] t = new float[7 * 4];
-        for (int tier = 1; tier <= 6; tier++) {
-            System.arraycopy(ParticleAtlasLayout.model(tier).uv(ParticleAtlasLayout.ALLAY_WIDTH,ParticleAtlasLayout.ALLAY_HEIGHT),0,t,tier*4,4);
+        float[] t = new float[15 * 4];
+        for (int tier = 1; tier <= 14; tier++) {
+            System.arraycopy(ParticleAtlasLayout.model(tier <= 6 ? tier : tier + 1).uv(ParticleAtlasLayout.ALLAY_WIDTH,ParticleAtlasLayout.ALLAY_HEIGHT),0,t,tier*4,4);
         }
         return t;
     }

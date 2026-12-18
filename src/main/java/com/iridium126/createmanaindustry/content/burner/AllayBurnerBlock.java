@@ -127,6 +127,8 @@ public class AllayBurnerBlock extends HorizontalDirectionalBlock
     @Override
     public ItemStack getCloneItemStack(BlockState state, HitResult target, LevelReader level, BlockPos pos,
             Player player) {
+        if (level.getBlockEntity(pos) instanceof AllayBurnerBlockEntity burner && burner.stormBound())
+            return new ItemStack(CMIBlocks.EMPTY_ALLAY_BURNER.get());
         return getEmptyOrCapturedStack(state);
     }
 
@@ -141,6 +143,8 @@ public class AllayBurnerBlock extends HorizontalDirectionalBlock
     protected List<ItemStack> getDrops(BlockState state, LootParams.Builder params) {
         var drops = super.getDrops(state, params);
         if (params.getOptionalParameter(LootContextParams.BLOCK_ENTITY) instanceof AllayBurnerBlockEntity burner) {
+            if (burner.stormBound()) return drops.stream().map(stack -> stack.is(CMIBlocks.ALLAY_BURNER.asItem())
+                    ? new ItemStack(CMIBlocks.EMPTY_ALLAY_BURNER.get()) : stack).toList();
             for (var stack : drops)
                 if (stack.is(CMIBlocks.ALLAY_BURNER.asItem())) BurnerCaptures.attach(stack, burner.capturedAllay());
         }
@@ -171,6 +175,8 @@ public class AllayBurnerBlock extends HorizontalDirectionalBlock
         if (state.getValue(HEAT_LEVEL) == HeatLevel.NONE)
             return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;
 
+        if (level.getBlockEntity(pos) instanceof AllayBurnerBlockEntity burner && burner.stormBound())
+            return ItemInteractionResult.FAIL;
         // In 1.21.1 an empty hand always enters useItemOn(ItemStack.EMPTY)
         // first — useWithoutItem is only reached as the PASS fallback (main
         // hand). Pass through so an empty-hand click pops the record (vanilla

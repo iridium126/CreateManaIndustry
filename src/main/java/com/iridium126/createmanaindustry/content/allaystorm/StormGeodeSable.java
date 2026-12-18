@@ -62,6 +62,61 @@ public final class StormGeodeSable {
         return container != null && container.inBounds(pos);
     }
 
+    static boolean space(ServerLevel level, BlockPos anchor) {
+        var container = SubLevelContainer.getContainer(level);
+        if (container == null || container.getOccupancy().nextClearBit(0) >= (1 << (2*container.getLogSideLength())))
+            return false;
+        var box = new AABB(anchor).inflate(5);
+        for (var sub : container.getAllSubLevels()) {
+            var b = sub.boundingBox();
+            if (box.intersects(b.minX(),b.minY(),b.minZ(),b.maxX(),b.maxY(),b.maxZ())) return false;
+        }
+        for (var offset : StormSphere.CELLS) if (!air(level,anchor.offset(offset))) return false;
+        for (var seat : StormSphere.SEATS) if (!air(level,anchor.offset(BlockPos.containing(seat.local())))) return false;
+        return true;
+    }
+
+    private static boolean air(ServerLevel level, BlockPos p) {
+        return !level.isOutsideBuildHeight(p) && level.getWorldBorder().isWithinBounds(p)
+                && level.hasChunkAt(p) && level.getBlockState(p).isAir();
+    }
+
+    static StormGeodeMotion.Shot trajectory(ServerLevel level, Vec3 at, Vec3 feet) {
+        var physics = SubLevelContainer.getContainer(level).physicsSystem();
+        var bounds = new AABB(BlockPos.containing(at)).inflate(4);
+        var terrain = new StormGeodeBallistics(level,at,bounds,feet,15);
+        return StormGeodeBallistics.select(at,feet.add(0,4.75,0),feet,vec(DimensionPhysicsData.getGravity(level)),
+                DimensionPhysicsData.getUniversalDrag(level),.05/physics.getConfig().substepsPerTick,terrain::firstContact);
+    }
+
+    static Body sphere(ServerLevel level, Vec3 at) {
+        var container = SubLevelContainer.getContainer(level);
+        var pose = new dev.ryanhcode.sable.companion.math.Pose3d();
+        pose.position().set(at.x,at.y,at.z);
+        var sub = (ServerSubLevel)container.allocateNewSubLevel(pose);
+        var body = wrap(level,sub);
+        try {
+            var plot = sub.getPlot();
+            plot.newEmptyChunk(plot.getCenterChunk());
+            var embedded = plot.getEmbeddedLevelAccessor();
+            var block = net.minecraft.world.level.block.Blocks.AMETHYST_BLOCK;
+            for (var p : StormSphere.CELLS)
+                if (!embedded.setBlock(p,block.defaultBlockState(),3) || !level.getBlockState(body.plotAnchor().offset(p)).is(block))
+                    throw new IllegalStateException("Sphere placement rejected");
+            var mass = sub.getMassTracker();
+            if (mass.getCenterOfMass() == null || !(mass.getMass()>0) || body.blocks().size()!=StormSphere.CELLS.size())
+                throw new IllegalStateException("Incomplete sphere");
+            sub.logicalPose().position().set(at.x,at.y,at.z);
+            container.physicsSystem().getPipeline().teleport(sub,sub.logicalPose().position(),sub.logicalPose().orientation());
+            sub.updateLastPose();
+            body.retain(true);
+            return body;
+        } catch (RuntimeException failure) {
+            body.remove();
+            throw failure;
+        }
+    }
+
     static Body assemble(ServerLevel level, BlockPos anchor, java.util.List<BlockPos> blocks) {
         var min = new BlockPos.MutableBlockPos(anchor.getX(), anchor.getY(), anchor.getZ());
         var max = new BlockPos.MutableBlockPos(anchor.getX(), anchor.getY(), anchor.getZ());
@@ -178,6 +233,20 @@ public final class StormGeodeSable {
         Body(ServerLevel level, ServerSubLevel sub) {
             this.level = level;
             this.sub = sub;
+        }
+
+        // Rapier installs the mass properties during the first native step.
+        void launchWhenReady(Vec3 velocity, Runnable fired) {
+            control = new Consumer<>() {
+                int steps;
+                public void accept(Step step) {
+                    if (++steps <= 2) return;
+                    step.impulse(velocity.subtract(Body.this.velocity()));
+                    control = null;
+                    armed = true;
+                    fired.run();
+                }
+            };
         }
 
         UUID id() { return sub.getUniqueId(); }

@@ -76,6 +76,34 @@ public class ModelShadowGpuValidation {
                 check(read(gpu.commands(),commandBytes()).getInt(ParticleBuffers.IDX_CNT_CARRIER*4)==2,"storm active wave carrier list");
                 particle(data,0,0,0,5,1,-1);put(pool,data);gpu.prepare(pool,emit,count,c,0,0,0,.35f,.6f,1,0,wave,target,tier);
                 check(read(gpu.commands(),commandBytes()).getInt(ParticleBuffers.IDX_CNT_CARRIER*4)==1,"storm corpse retained held item");
+                // The same packed display header is consumed for projected native and GL particles.
+                int base=131088;
+                var cargo=bytes((base+1)*4).putInt(16,base).putInt(base*4,5);
+                int roster=buffer(cargo);
+                try {
+                    gpu.starfall(roster);
+                    particle(data,0,0,0,5,1,1);
+                    particle(data,1,34,0,5,1,1); // same appearance beyond the cargo cutoff
+                    particle(data,3,0,0,5,4,1);
+                    put(pool,data);
+                    prepare(gpu,pool,emit,count,c);
+                    check(read(gpu.commands(),commandBytes()).getInt(ParticleBuffers.IDX_CNT_CARRIER*4)==1,"cargo missing or duplicated");
+                    particle(data,0,0,0,5,1,-1);
+                    put(pool,data);
+                    prepare(gpu,pool,emit,count,c);
+                    check(read(gpu.commands(),commandBytes()).getInt(ParticleBuffers.IDX_CNT_CARRIER*4)==0,"dead cargo");
+                    cargo.putInt(base*4,0);
+                    put(roster,cargo);
+                    particle(data,0,0,0,5,1,1);
+                    put(pool,data);
+                    prepare(gpu,pool,emit,count,c);
+                    check(read(gpu.commands(),commandBytes()).getInt(ParticleBuffers.IDX_CNT_CARRIER*4)==0,"empty cargo");
+                } finally {
+                    particle(data,1,50,0,5,1,1);
+                    particle(data,3,0,0,5,1,1);
+                    gpu.starfall(0);
+                    GL15.glDeleteBuffers(roster);
+                }
                 put(emit,headers(2,.3f,true,false));particle(data,0,0,0,5,1,-1);put(pool,data);prepare(gpu,pool,emit,count,c);check(models(gpu)==3,"corpse size semantics diverged");
             }finally{for(int id:new int[]{pool,emit,count})GL15.glDeleteBuffers(id);}
         }

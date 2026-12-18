@@ -285,19 +285,19 @@ public final class StormMajorAttackGameTests {
         h.assertTrue(Arrays.equals(frozen,((AllayHelix.Flight)field(wave,"helix")).controls()),"Launched route followed a moving target");h.succeed();
     }
 
-    @GameTest(template="storm_combat_test",timeoutTicks=40) public static void deadHelixMemberDoesNotHoldReservation(GameTestHelper h){var scene=launch(h,StormAttack.HELIX,16384);int member=((int[])field(scene.wave(),"members"))[0];scene.data().dead.set(member);call("retireDeadMember",h.getLevel(),scene.runtime(),member);h.assertTrue(((BitSet)field(scene.wave(),"completed")).get(0),"Dead member blocked completion");h.assertTrue(!((BitSet)field(scene.runtime(),"waveReserved")).get(member),"Dead member stayed reserved");h.succeed();}
+    @GameTest(template="storm_combat_test",timeoutTicks=40) public static void deadHelixMemberDoesNotHoldReservation(GameTestHelper h){var scene=launch(h,StormAttack.HELIX,16384);int member=((int[])field(scene.wave(),"members"))[0];scene.data().dead.set(member);call("retireDeadMember",h.getLevel(),scene.runtime(),member,Vec3.ZERO);h.assertTrue(((BitSet)field(scene.wave(),"completed")).get(0),"Dead member blocked completion");h.assertTrue(!((BitSet)field(scene.runtime(),"waveReserved")).get(member),"Dead member stayed reserved");h.succeed();}
 
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void domeDeathsRetireDuringGatherAndAfterLock(GameTestHelper h){
         for(boolean gathering:new boolean[]{true,false}){
             var scene=launch(h,StormAttack.DOME,16384);var wave=scene.wave();var runtime=scene.runtime();
             set(wave,"locked",!gathering);set(wave,"gathered",false);
             int member=((int[])field(wave,"members"))[0];scene.data().dead.set(member);
-            call("retireDeadMember",h.getLevel(),runtime,member);
+            call("retireDeadMember",h.getLevel(),runtime,member,Vec3.ZERO);
             var completed=(BitSet)field(wave,"completed");var reserved=(BitSet)field(runtime,"waveReserved");
             h.assertTrue(completed.get(0)&&!reserved.get(member)&&!((BitSet)field(wave,"membership")).get(member),"Dome death retained rank or reservation");
             var snapshot=(ClientboundStormWavePacket)call("wavePacket",wave,0,true,scene.player().getId());
             h.assertTrue(BitSet.valueOf(snapshot.completedRanks()).get(0),"Observer snapshot revived a dead rank");
-            reserved.set(member);call("retireDeadMember",h.getLevel(),runtime,member);
+            reserved.set(member);call("retireDeadMember",h.getLevel(),runtime,member,Vec3.ZERO);
             h.assertTrue(reserved.get(member),"Duplicate death released a reassigned member");reserved.clear(member);
             completed.set(0,((int[])field(wave,"members")).length);
             call("tickWaves",h.getLevel(),runtime,scene.data(),List.of());
@@ -317,9 +317,9 @@ public final class StormMajorAttackGameTests {
 
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void domeFixed12288AndFrozenCenter(GameTestHelper h){
         var scene=launch(h,StormAttack.DOME,16384);var w=scene.wave();h.assertTrue(((int[])field(w,"members")).length==12288,"Dome did not select exactly 12288");
-        float x=(float)field(w,"centerX"),y=(float)field(w,"centerY"),z=(float)field(w,"centerZ");h.assertTrue(Math.abs(y-scene.player().getBoundingBox().getCenter().y)<.001,"Dome center is not player body center");
+        double x=(double)field(w,"centerX"),y=(double)field(w,"centerY"),z=(double)field(w,"centerZ");h.assertTrue(Math.abs(y-scene.player().getBoundingBox().getCenter().y)<.001,"Dome center is not player body center");
         set(w,"locked",false);set(w,"gathered",false);scene.player().setPos(x+100,y+20,z-100);call("advanceDome",h.getLevel(),scene.runtime(),w,null,h.getLevel().getGameTime()+5,(float)field(w,"start")+.3f);
-        h.assertTrue((float)field(w,"centerX")==x&&(float)field(w,"centerY")==y&&(float)field(w,"centerZ")==z,"Dome followed original target");h.succeed();
+        h.assertTrue((double)field(w,"centerX")==x&&(double)field(w,"centerY")==y&&(double)field(w,"centerZ")==z,"Dome followed original target");h.succeed();
     }
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void livingThreshold16383Rejected(GameTestHelper h){launch(h,StormAttack.DOME,16383);launch(h,StormAttack.HELIX,16383);h.succeed();}
     @SuppressWarnings("unchecked")
@@ -361,7 +361,7 @@ public final class StormMajorAttackGameTests {
     @GameTest(template="storm_combat_test",timeoutTicks=100) public static void domeTemplateCrossesStationaryCenterAndSettlesOnce(GameTestHelper h){
         var scene=launch(h,StormAttack.DOME,16384);var wave=scene.wave();var victim=new FakePlayer(h.getLevel(),new GameProfile(UUID.randomUUID(),"DomeCenter")){@Override public boolean isInvulnerableTo(net.minecraft.world.damagesource.DamageSource source){return false;}};
         try{var f=net.minecraft.server.level.ServerPlayer.class.getDeclaredField("spawnInvulnerableTime");f.setAccessible(true);f.setInt(victim,0);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}
-        double cx=(float)field(wave,"centerX"),cy=(float)field(wave,"centerY"),cz=(float)field(wave,"centerZ");victim.setGameMode(GameType.SURVIVAL);victim.setPos(cx,cy-.9,cz);
+        double cx=(double)field(wave,"centerX"),cy=(double)field(wave,"centerY"),cz=(double)field(wave,"centerZ");victim.setGameMode(GameType.SURVIVAL);victim.setPos(cx,cy-.9,cz);
         @SuppressWarnings("unchecked") var tracks=(Map<UUID,Object>)field(scene.runtime(),"tracks");tracks.put(victim.getUUID(),tracks.get(scene.player().getUUID()));
         Vec3 hit=null;double best=100;float elapsed=0;
         for(double t=0;t<DomeTemplate.duration(0);t+=.025){var point=DomeTemplate.point(0,t*6).add(cx,cy-.3,cz);double distance=point.distanceTo(victim.position().add(0,.5,0));if(distance<best){best=distance;hit=point;elapsed=(float)t;}}

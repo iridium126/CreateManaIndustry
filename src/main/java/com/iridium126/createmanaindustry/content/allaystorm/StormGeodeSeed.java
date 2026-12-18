@@ -184,8 +184,10 @@ final class StormGeodeSeed {
         return true;
     }
 
+    static final int MAX_POWER_BLOCKS = 1024;
+
     static float power(int blocks) {
-        return 12 + 8 * Math.clamp((blocks - 512f) / (4096 - 512), 0, 1);
+        return 10 + 10 * Math.clamp((blocks - 128f) / (MAX_POWER_BLOCKS - 128), 0, 1);
     }
 
     private record Point(BlockPos pos, int offset) {}

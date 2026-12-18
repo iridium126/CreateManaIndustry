@@ -61,7 +61,7 @@ public final class StormGeodeEffects {
         syncWorld();
         if (level == null) return false;
         BlockPos water = waterAt(point);
-        float strength = net.minecraft.util.Mth.clamp(power, 12f, 20f) - 12f;
+        float strength = (net.minecraft.util.Mth.clamp(power, 10f, 20f) - 10f) * .8f;
         float volume = 3.5f + strength * .12f;
         float pitch = .52f + strength * .012f;
         level.playLocalSound(point.x, point.y, point.z, SoundEvents.AMETHYST_CLUSTER_BREAK, SoundSource.BLOCKS, volume, pitch, true);

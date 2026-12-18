@@ -42,7 +42,7 @@ public final class AmethystThrusterPlumes implements AutoCloseable {
             if (sources == null) sources = new AmethystPlumeSources();
             sources.collect(level, event.getCamera().getPosition(), partial, viewProjection, batch);
             int count = batch.size();
-            if (count == 0) return;
+            if (count == 0 && StormLocalLights.capacity() == 0) return;
 
             var amount = mc.options.particles().get();
             int steps = switch (amount) {
@@ -59,7 +59,12 @@ public final class AmethystThrusterPlumes implements AutoCloseable {
                 if (gpu == null) {
                     gpu = new AmethystPlumeGpu(GpuShaderResources.loader(CreateManaIndustry.MODID, "shaders/amethystthruster/"));
                 }
-                gpu.upload(batch.write(stack.mallocFloat(count * AmethystPlumeGpu.WORDS_PER_PLUME), steps, sparks), count);
+                var rows = batch.write(stack.mallocFloat((count + StormLocalLights.capacity())
+                        * AmethystPlumeGpu.WORDS_PER_PLUME), steps, sparks);
+                rows.position(rows.limit()).limit(rows.capacity());
+                int extra = StormLocalLights.append(rows,level,event.getCamera().getPosition(),partial,sparks);
+                if (count + extra == 0) return;
+                gpu.upload(rows.flip(), count + extra);
                 target.bindWrite(true);
                 RenderSystem.disableDepthTest();
                 RenderSystem.depthMask(false);
@@ -70,7 +75,7 @@ public final class AmethystThrusterPlumes implements AutoCloseable {
                 GL20.glBlendEquationSeparate(GL14.GL_FUNC_ADD, GL14.GL_FUNC_ADD);
                 // This pass only writes color. Publish the completed depth attachment for sampling.
                 org.lwjgl.opengl.GL45.glTextureBarrier();
-                gpu.draw(viewProjection, elapsed(level, partial), count, sceneDepth);
+                gpu.draw(viewProjection, elapsed(level, partial), count, sceneDepth, extra);
             }
         } catch (RuntimeException | LinkageError failure) {
             close();
@@ -91,6 +96,7 @@ public final class AmethystThrusterPlumes implements AutoCloseable {
 
     public void resetWorld() {
         batch.clear();
+        StormLocalLights.clear();
         clockLevel = null;
         if (gpu != null) gpu.releaseDepth();
     }

@@ -131,7 +131,7 @@ public final class AmethystPlumeGpu implements AutoCloseable {
     }
 
     public void upload(FloatBuffer batch, int count) {
-        if (count < 1 || count > MAX_PLUMES || batch.remaining() != count * WORDS_PER_PLUME) {
+        if (count < 1 || count > MAX_PLUMES + 256 || batch.remaining() != count * WORDS_PER_PLUME) {
             throw new IllegalArgumentException("Invalid amethyst plume batch");
         }
         GL45.glNamedBufferData(emitters, batch, GL31.GL_STREAM_DRAW);
@@ -143,7 +143,11 @@ public final class AmethystPlumeGpu implements AutoCloseable {
     }
 
     public void draw(Matrix4fc viewProjection, float elapsed, int count, int sceneDepth) {
-        if (count == 0) return;
+        draw(viewProjection,elapsed,count,sceneDepth,0);
+    }
+
+    public void draw(Matrix4fc viewProjection, float elapsed, int count, int sceneDepth, int extra) {
+        if (count + extra == 0) return;
         if (sceneDepth == 0) throw new IllegalStateException("Missing plume scene depth");
         try (MemoryStack stack = MemoryStack.stackPush()) {
             FloatBuffer vp = viewProjection.get(stack.mallocFloat(16));
@@ -154,7 +158,7 @@ public final class AmethystPlumeGpu implements AutoCloseable {
             // Multibind leaves the generic SSBO target untouched.
             GL44.glBindBuffersBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, stack.ints(emitters));
             try {
-                drawBound(vp, inverse, elapsed, count, sceneDepth);
+                drawBound(vp, inverse, elapsed, count, sceneDepth, extra);
             } finally {
                 if (size > 0) {
                     GL44.glBindBuffersRange(GL43.GL_SHADER_STORAGE_BUFFER, 0,
@@ -166,7 +170,7 @@ public final class AmethystPlumeGpu implements AutoCloseable {
         }
     }
 
-    private void drawBound(FloatBuffer vp, FloatBuffer inverse, float elapsed, int count, int sceneDepth) {
+    private void drawBound(FloatBuffer vp, FloatBuffer inverse, float elapsed, int count, int sceneDepth, int extra) {
         GL45.glBindTextureUnit(0, sceneDepth);
         GL33.glBindSampler(0, 0);
         GL30.glBindVertexArray(vao);
@@ -178,7 +182,7 @@ public final class AmethystPlumeGpu implements AutoCloseable {
         RenderSystem.blendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE, GL11.GL_ZERO, GL11.GL_ONE);
         sparks.uniforms(vp, inverse, elapsed);
         GpuBindings.program(sparks.id);
-        GL31.glDrawArraysInstanced(GL11.GL_TRIANGLES, 0, 6, count * SPARKS_PER_PLUME);
+        GL31.glDrawArraysInstanced(GL11.GL_TRIANGLES, 0, 6, (count + extra) * SPARKS_PER_PLUME);
     }
 
     public void releaseDepth() {

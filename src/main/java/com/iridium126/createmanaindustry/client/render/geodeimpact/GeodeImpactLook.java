@@ -13,7 +13,7 @@ record GeodeImpactLook(float fireRadius, float flameHeight, float smokeHeight, f
     static final double SPARK_END = 2.4;
 
     static GeodeImpactLook of(float power, GeodeImpactMode mode) {
-        float t = Math.clamp((power - 12f) / 8f, 0f, 1f);
+        float t = Math.clamp((power - 10f) / 10f, 0f, 1f);
         float radius = curve(t, 3.5f, 5f, 8.5f);
         float flame = curve(t, 6f, 9f, 16f);
         float smoke = curve(t, 9f, 13f, 20f);
