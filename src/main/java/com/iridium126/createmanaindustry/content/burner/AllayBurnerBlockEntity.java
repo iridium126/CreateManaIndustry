@@ -84,6 +84,23 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
     protected boolean isCreative;
     private UUID capturedAllay;
     private int stormMember = -1;
+    private UUID pausedMember;
+    private boolean issuedDrop;
+
+    public void bindCapture(UUID member, UUID token) {
+        pausedMember = member;
+        setCapturedAllay(token);
+    }
+
+    public void markCaptureDrop() { issuedDrop = true; }
+
+    public void returnCapture(net.minecraft.world.phys.Vec3 at) {
+        if (pausedMember == null || !(level instanceof net.minecraft.server.level.ServerLevel server)) return;
+        com.iridium126.createmanaindustry.content.allaystorm.AllayStormManager.leaveBurner(
+                server,pausedMember,capturedAllay,at,issuedDrop && isRemoved());
+        pausedMember = null;
+        capturedAllay = null;
+    }
     private boolean staleStormHeat;
 
     public boolean stormBound() { return stormMember >= 0 || staleStormHeat; }
@@ -96,6 +113,10 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
 
     public void releaseStorm() {
         if (!stormBound() || level == null || level.isClientSide || isRemoved()) return;
+        if (pausedMember != null) {
+            var owner = com.iridium126.createmanaindustry.content.fluids.mist.MistSpace.owner(level,worldPosition);
+            returnCapture(com.iridium126.createmanaindustry.content.fluids.mist.MistSpace.render(level,worldPosition,owner));
+        }
         finishStormExtraction();
         setBlockHeat(AllayBurnerBlock.HeatLevel.NONE);
         stormMember = -1;
@@ -287,6 +308,7 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
 
     @Override
     public void write(CompoundTag compound, HolderLookup.Provider registries, boolean clientPacket) {
+        if (!clientPacket && pausedMember != null) compound.putUUID("StormPaused",pausedMember);
         if (stormBound()) compound.putBoolean("StormTemporary", true);
         if (!clientPacket && capturedAllay != null) compound.putUUID(BurnerCaptures.KEY, capturedAllay);
         if (!isCreative) {
@@ -310,6 +332,7 @@ public class AllayBurnerBlockEntity extends SmartBlockEntity
     @Override
     protected void read(CompoundTag compound, HolderLookup.Provider registries, boolean clientPacket) {
         staleStormHeat = compound.getBoolean("StormTemporary");
+        if (!clientPacket && compound.hasUUID("StormPaused")) pausedMember = compound.getUUID("StormPaused");
         if (!clientPacket) capturedAllay = BurnerCaptures.token(compound);
         activeFuel = FuelType.values()[compound.getInt("fuelLevel")];
         remainingBurnTime = compound.getInt("burnTimeRemaining");

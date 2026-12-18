@@ -491,11 +491,10 @@ final class StormGeodeAttack {
         });
     }
 
-    // Offsets are relative to the plot anchor. Use a clear, exactly encodable
-    // air seat: both native and GL report CHASE only after rigid attachment.
+    // Encode the actual container centre or the rigid air seat relative to the plot anchor.
     boolean dispatch(UUID body, StormArrival.Dispatch task) {
         if (synced.isEmpty() || task.generation != 0 || task.member < 0 || task.member >= 131072) return false;
-        Vec3 p = task.localSeat;
+        Vec3 p = task.target();
         for (double v : new double[]{p.x, p.y, p.z})
             if (v < -512 || v >= 512 || v * 64 != Math.rint(v * 64)) return false;
         for (var site : active) if (site.phase == CARRY && site.orbitReady && site.target == null && site.body.id().equals(body)) {
@@ -613,6 +612,13 @@ final class StormGeodeAttack {
             if (body == null) continue;
             var tag = body.data();
             if (tag.isEmpty()) continue;
+            if (tag.getBoolean("ImpactRetired")) {
+                if (body.impact == null && !settled.containsKey(body.id())) {
+                    body.retain(false);
+                    settled.put(body.id(),now);
+                }
+                continue;
+            }
             var round = Round.read(tag);
             if (round != Round.NATURAL && inventory != null && storm.active
                     && !inventory.reconcile(tag.getCompound("Build"),body.id(),StormIdentity.of(level,storm).epoch())) {
@@ -764,12 +770,10 @@ final class StormGeodeAttack {
             if (!plan.isEmpty()) {
                 var blocked = new HashSet<>(factory.locked);
                 for (var machine : plan) blocked.addAll(machine.occupied());
-                if (factory.build(plan, () -> {
+                factory.build(plan, () -> {
                     blockSeats(blocked,reserved,release);
                     publishRoster(identity,send);
-                })) {
-                    for (var machine : plan) StormConstruction.send(level,synced,body,machine);
-                }
+                });
                 blockSeats(factory.locked,reserved,release);
             }
             if (level.getGameTime() % 5 == 0)
@@ -915,7 +919,7 @@ final class StormGeodeAttack {
         }
 
         void workerChange(int rank, StormArrival.Dispatch task, int state) {
-            workerChanges.put(rank, new Seat(task.member, task.displaySeat(), 0, rank, task.generation, state, List.of()));
+            workerChanges.put(rank, task.assignment(rank, state));
             rosterDirty = true;
         }
 
@@ -932,25 +936,26 @@ final class StormGeodeAttack {
             for (var it = workers.entrySet().iterator(); it.hasNext();) {
                 var entry = it.next();
                 var task = entry.getValue();
-                boolean live = (task.attached || target == null && orbitReady) && task.member < storm.count && !storm.dead.get(task.member);
+                boolean live = (task.attached || target == null && orbitReady) && task.member < storm.count && (!storm.dead.get(task.member)
+                        || task.hidden() && storm.paused.get(task.member));
                 if (task.attached && live && task.work.valid()) continue;
                 Vec3 port = synced.isEmpty() ? null : body.transform(origin.add(task.localPort));
                 if (task.elect(port == null ? null : nearest(synced, port))) fullRoster = rosterDirty = true;
-                // A seated bit identifies an exact rigid position. Only transform that
-                // second point for a pending commit, never for every approaching worker.
+                // Storage bits certify range at the post-collision position. Independently
+                // check that the authored access point still belongs to this port.
                 Vec3 seat = task.seated ? body.transform(origin.add(task.localSeat)) : null;
                 var result = task.advance(live, seat, port);
                 if (result == StormArrival.Result.WAITING) continue;
                 if (result == StormArrival.Result.ARRIVED && task.work.attach(task.member)) {
                     task.attached = true;
-                    workerChange(entry.getKey(), task, OCCUPIED);
+                    workerChange(entry.getKey(), task, task.hidden() ? RELEASED : OCCUPIED);
                     continue;
                 }
                 if (result == StormArrival.Result.TIMEOUT && task.retry(++workerGeneration)) {
                     workerChange(entry.getKey(), task, CHASE);
                     continue;
                 }
-                workerChange(entry.getKey(), task, RELEASED);
+                if (!task.hidden()) workerChange(entry.getKey(), task, RELEASED);
                 it.remove();
                 task.work.finish(result, task.member, seat, port);
             }
@@ -970,7 +975,6 @@ final class StormGeodeAttack {
         boolean reservation, verified, excavated, closed, orbitReady, fired, finishing, crewDirty, refilling, rosterDirty;
         boolean waitingForCrew;
         boolean impactBodyHandled;
-        List<BlockPos> impactBlocks = List.of();
 
         Site(int id, BlockPos origin, Vec3 naturalCenter, Long2ByteOpenHashMap shape, int[] baseline, LongSet footprint) {
             this.id = id;
@@ -1412,7 +1416,9 @@ final class StormGeodeAttack {
             boolean delta = phase == CARRY && publishedPhase == CARRY && !fullRoster;
             fullRoster = false;
             report.clear();
-            for (var task : workers.values()) task.seated = false;
+            // An already accepted worker receipt belongs to its Dispatch. A carrier
+            // landing earlier this tick must not erase it before advanceWorkers.
+            // Reassignment and observer changes invalidate it in retry/elect.
             send.accept(frame(identity, phase, center(), 0, false, delta));
             for (int rank = changedRanks.nextSetBit(0); rank >= 0; rank = changedRanks.nextSetBit(rank + 1))
                 removedMembers[rank] = -1;
@@ -1423,22 +1429,26 @@ final class StormGeodeAttack {
 
         private void impact(StormIdentity identity, Consumer<Frame> send) {
             finishing = true;
-            body.data().remove(StormGeodeFlight.KEY);
+            var retired = body.data();
+            retired.remove(StormGeodeFlight.KEY);
+            retired.remove("FlightUntil");
+            retired.putBoolean("ImpactRetired",true);
+            body.persist(retired);
             body.armed = false;
             var landing = body.impact;
-            var blocks = liveBlocks();
-            impactBlocks = blocks;
+            body.control = null;
+            var blocks = body.blocks(true);
             int amethyst = 0;
             for (long key : shape.keySet()) {
                 if (StormGeodeSeed.material(level.getBlockState(plotPos(BlockPos.of(key)))) != 3) continue;
                 if (++amethyst == StormGeodeSeed.MAX_POWER_BLOCKS) break;
             }
             float power = StormGeodeSeed.power(amethyst);
-            var impact = new StormBlast.BodyPlan(blocks, this::finishImpactBody, () -> {
+            var impact = new StormBlast.BodyPlan(blocks, java.util.concurrent.ThreadLocalRandom.current().nextLong(), this::finishImpactBody, () -> {
                 send.accept(frame(identity, IMPACT, landing, power, false));
                 finishing = false;
                 closed = true;
-            });
+            }, round == Round.NATURAL, body::owns);
             boolean[] accepted = new boolean[1];
             var commit = StormBlast.impactNow(level, landing, power,
                     pos -> !StormGeodeSable.inPlot(level, pos) && !naturalBlock(pos), impact, result -> {
@@ -1453,7 +1463,7 @@ final class StormGeodeAttack {
         }
 
         private void finishImpactBody() {
-            if (body.removed() || impactBlocks.isEmpty()) {
+            if (body.removed() || body.blocks(true).isEmpty()) {
                 forgetImpactBody();
             } else {
                 settleBody();
@@ -1732,8 +1742,21 @@ final class StormGeodeAttack {
             if (phase == CARRY && delta) assignments.addAll(workerChanges.values());
             if (phase == CARRY && !delta) for (var entry : workers.entrySet()) {
                 var task = entry.getValue();
-                assignments.add(new Seat(task.member, task.displaySeat(), 0, entry.getKey(),
-                        task.generation, task.attached ? OCCUPIED : CHASE, List.of()));
+                if (task.hidden()) continue;
+                assignments.add(task.assignment(entry.getKey(), task.attached ? OCCUPIED : CHASE));
+            }
+            if (phase == CARRY && !uniqueCrew(assignments)) {
+                if (delta) return frame(identity,phase,point,power,initial,false);
+                // A full snapshot must never advertise two owners. Keep the first
+                // (carrying lanes precede jobs), then reconcile on the next revision.
+                var seen = new BitSet();
+                assignments.removeIf(seat -> {
+                    if (seen.get(seat.member())) return true;
+                    seen.set(seat.member());
+                    return false;
+                });
+                fullRoster = true;
+                CreateManaIndustry.LOGGER.warn("Conflicting geode seats id={} revision={}",id,revision);
             }
             // Terminal frames after CARRY release directly into normal storm flight.
             float guideRadius = (phase == END && this.phase >= CARRY) || phase >= LAUNCH ? 0 : (float) shaftRadius;

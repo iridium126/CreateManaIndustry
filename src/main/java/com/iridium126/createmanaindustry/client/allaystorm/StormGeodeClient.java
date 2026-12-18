@@ -69,11 +69,23 @@ public final class StormGeodeClient {
         List<Seat> seats;
         final java.util.Set<Seat> initialSeats;
         int sentRevision;
-        BitSet sentArrivals;
+        final BitSet sentArrivals = new BitSet(), scratch = new BitSet();
+        final ArrayList<Seat> pending = new ArrayList<>();
+
         Site(Frame frame) {
-            this.frame = frame;
-            seats = frame.seats();
             initialSeats = frame.initialOccupants();
+            update(frame);
+        }
+
+        void update(Frame next) {
+            if (frame == null || frame.phase() != next.phase() || seats != next.seats()) {
+                pending.clear();
+                if (next.phase() == GATHER) pending.addAll(next.seats());
+                else if (next.phase() == CARRY) for (var seat : next.seats())
+                    if (seat.state() == CHASE || seat.state() == APPROACH) pending.add(seat);
+            }
+            frame = next;
+            seats = next.seats();
         }
     }
 
@@ -124,10 +136,9 @@ public final class StormGeodeClient {
                 var seats = frame.delta() ? applyDelta(site.seats, frame.seats()) : frame.seats();
                 if (!seats.equals(site.seats)) {
                     if (seats.size() < site.seats.size()) StormCollisionRuntime.crewReleased();
-                    site.seats = seats;
                     dirty = true;
-                }
-                site.frame = frame.withSeats(false, 0, 1, site.seats);
+                } else seats = site.seats;
+                site.update(frame.withSeats(false, 0, 1, seats));
             }
             return;
         }
@@ -151,8 +162,8 @@ public final class StormGeodeClient {
     void detach(int member) {
         for (var site : sites) {
             if (site == null || site.seats.stream().noneMatch(seat -> seat.member() == member)) continue;
-            site.seats = site.seats.stream().filter(seat -> seat.member() != member).toList();
-            site.frame = site.frame.withSeats(false, 0, 1, site.seats);
+            var retained = site.seats.stream().filter(seat -> seat.member() != member).toList();
+            site.update(site.frame.withSeats(false, 0, 1, retained));
             dirty = true;
         }
     }
@@ -263,7 +274,7 @@ public final class StormGeodeClient {
             }
             Frame frame = site.frame;
             var pose = sampleBody(frame, game, partial);
-            gather |= (frame.phase() == GATHER || frame.phase() == CARRY) && pose != null && !site.seats.isEmpty();
+            gather |= pose != null && !site.pending.isEmpty();
             vector(ParticleSpace.storm().local(pose == null ? frame.center() : pose.center), frame.radius());
             vector(ParticleSpace.storm().local(frame.entrance()), pose == null ? 0 : frame.phase());
             Vec3 anchor = ParticleSpace.storm().local(pose == null ? frame.center() : pose.anchor);
@@ -375,16 +386,17 @@ public final class StormGeodeClient {
         for (int i = 0; i < SITES; i++) {
             var site = sites[i];
             if (site == null || site.frame.id() != captureIds[i] || site.frame.revision() != revisions[i]
-                    || site.frame.phase() != GATHER && site.frame.phase() != CARRY) continue;
-            var seated = new BitSet();
-            for (var seat : site.seats) {
-                if ((site.frame.phase() == GATHER || seat.state() == CHASE)
-                        && (members.get(seat.member() / 32) & (1 << (seat.member() & 31))) != 0)
+                    || site.pending.isEmpty()) continue;
+            var seated = site.scratch;
+            seated.clear();
+            for (var seat : site.pending) {
+                if ((members.get(seat.member() / 32) & (1 << (seat.member() & 31))) != 0)
                     seated.set(seat.lane());
             }
             if (site.sentRevision != revisions[i] || !seated.equals(site.sentArrivals)) {
                 site.sentRevision = revisions[i];
-                site.sentArrivals = seated;
+                site.sentArrivals.clear();
+                site.sentArrivals.or(seated);
                 arrivals.add(new Arrival(captureIds[i], revisions[i], seated.toLongArray()));
             }
         }

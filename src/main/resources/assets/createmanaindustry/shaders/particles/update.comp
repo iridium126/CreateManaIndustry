@@ -471,13 +471,16 @@ void main() {
 #endif
 
 #ifdef CMI_RING_REPORT
+    if(cmiGeodeStorage&&cmiStormVoxel&&!commanded&&!cmiStormEmbedded&&!cmiStormMissing
+            &&cmiGeodeInReach(pos,cmiCarryingSeat))cmiGeodeReport(cmiOuterMember);
     if(cmiGeodeChaseCapture&&cmiStormVoxel&&!commanded&&!cmiStormEmbedded
             &&cmiGeodeSweptArrival(p0.xyz,pos,cmiCarryingSeat,cmiCarryingVelocity,uDt)
             &&cmiDomePathSegment(pos,cmiCarryingSeat)==0){
         CmiStormBody body=cmiStormBody(cmiCarryingSeat);
         bool clear=body.complete&&!body.occupied;
 #if !defined(CMI_UPDATE_DOMAIN) || CMI_UPDATE_DOMAIN == 3
-        if(clear&&uStormPartitions!=0)clear=distance(cmiPartitionMove(pos,cmiCarryingSeat,memberTraits.x,uStormPartitions),cmiCarryingSeat)<.0001;
+        if(clear&&uStormPartitions!=0)clear=distance(cmiPartitionMove(pos,cmiCarryingSeat,memberTraits.x,uStormPartitions),cmiCarryingSeat)<.0001
+            &&distance(cmiPartitionMove(p0.xyz,cmiCarryingSeat,memberTraits.x,uStormPartitions),cmiCarryingSeat)<.0001;
 #endif
         if(clear){
             uint member=cmiOuterMember,stage=CMI_GEODE_STAGE_BASE+member*4u,seatId=cmiGeodeIdentity(member);

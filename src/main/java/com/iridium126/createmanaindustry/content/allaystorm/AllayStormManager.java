@@ -1486,6 +1486,40 @@ public final class AllayStormManager {
         }
     }
 
+    // Same single-use record as a hand capture, with Trickster's reversible removal.
+    static boolean enterBurner(ServerLevel level, int index, Vec3 at,
+                               com.iridium126.createmanaindustry.content.burner.AllayBurnerBlockEntity burner) {
+        var proxy = interactionProxy(level, new StormInteractionPackets.Sample(index,at,Vec3.ZERO), false);
+        if (proxy == null || burner.stormBound() || burner.capturedAllay() != null) return false;
+        var original = interactionData(level).originalAllays.getOrDefault(index,proxy.getUUID());
+        var state = proxy.capturedState();
+        burner.bindStorm(index);
+        if (!burner.stormBound()) return false;
+        if (!removeInteractionMember(proxy,true)) {
+            burner.releaseStorm();
+            return false;
+        }
+        burner.bindCapture(proxy.getUUID(),BurnerCaptures.get(level).add(original,state));
+        return true;
+    }
+
+    public static void leaveBurner(ServerLevel level, UUID id, UUID token, Vec3 at, boolean taken) {
+        var captures = BurnerCaptures.get(level);
+        var saved = captures.find(token);
+        if (saved == null) return;
+        if (taken) {
+            if (pausedInteractionMember(level,id)) {
+                var data = interactionData(level);
+                var member = StormInteractionSamples.Member.decode(StormIdentity.of(level,data),id);
+                data.originalAllays.remove(member.index());
+                finishStorageTransfer(level,id);
+            }
+        } else {
+            restoreInteractionMember(level,id,at,saved.state());
+            captures.consume(token);
+        }
+    }
+
     static boolean removeInteractionMember(StormMemberProxy proxy, boolean paused) {
         var level = (ServerLevel) proxy.level();
         var member = proxy.member();

@@ -5,10 +5,10 @@ import com.iridium126.createmanaindustry.content.burner.AllayBurnerBlock;
 import com.iridium126.createmanaindustry.content.burner.AllayBurnerBlockEntity;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.kinetics.crank.HandCrankBlockEntity;
-import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
-import com.simibubi.create.foundation.blockEntity.behaviour.fluid.SmartFluidTankBehaviour;
 import com.simibubi.create.infrastructure.config.AllConfigs;
 import java.util.*;
+import com.simibubi.create.api.connectivity.ConnectivityHandler;
+import com.simibubi.create.content.fluids.tank.FluidTankBlockEntity;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -140,6 +140,7 @@ final class StormFactory {
             }
             for (var e : placed.entrySet()) level.updateNeighborsAt(e.getKey(), e.getValue().getBlock());
             for (var m : plan) if (!m.intact(level)) return false;
+            for (var m : plan) if (m.kind == Kind.MIST && !primeTank(level,m)) return false;
             for (var m : plan) {
                 m.generation = ++generation;
                 machines.add(m);
@@ -153,7 +154,7 @@ final class StormFactory {
             if (!committed) {
                 for (var p : before.reversed().keySet()) {
                     var actual = level.getBlockState(p);
-                    if (actual == placed.get(p) || !placed.containsKey(p) && AllBlocks.CRUSHING_WHEEL_CONTROLLER.has(actual))
+                    if (actual == placed.get(p) || placed.containsKey(p) && actual.is(placed.get(p).getBlock()) || !placed.containsKey(p) && AllBlocks.CRUSHING_WHEEL_CONTROLLER.has(actual))
                         level.setBlockAndUpdate(p,before.get(p));
                 }
                 nextSearch = level.getGameTime()+40;
@@ -162,20 +163,17 @@ final class StormFactory {
         }
     }
 
-    static boolean bucket(ServerLevel level, BlockPos p, boolean execute) {
-        if (!(level.getBlockEntity(p) instanceof SmartBlockEntity be) || !AllBlocks.ITEM_DRAIN.has(be.getBlockState())) return false;
-        var tank = be.getBehaviour(SmartFluidTankBehaviour.TYPE);
-        if (tank == null) return false;
+    static boolean primeTank(ServerLevel level, StormMachine machine) {
+        var base = machine.p(-3,-5,0);
+        var opposite = machine.p(-1,-5,2);
+        var origin = new BlockPos(Math.min(base.getX(),opposite.getX()),base.getY(),Math.min(base.getZ(),opposite.getZ()));
+        if (!(level.getBlockEntity(origin) instanceof FluidTankBlockEntity controller)) return false;
+        ConnectivityHandler.formMulti(controller);
+        var tank = controller.getTankInventory();
+        int capacity = 72 * FluidTankBlockEntity.getCapacityMultiplier();
+        if (tank.getCapacity() != capacity || !tank.isEmpty()) return false;
         net.minecraft.world.level.material.Fluid fluid = CMIFluids.LIQUID_MEDIA.getSource();
-        var stack = new FluidStack(fluid,1000);
-        tank.allowInsertion();
-        try {
-            var port = tank.getPrimaryHandler();
-            return port.fill(stack,IFluidHandler.FluidAction.SIMULATE) == 1000
-                    && (!execute || port.fill(stack,IFluidHandler.FluidAction.EXECUTE) == 1000);
-        } finally {
-            tank.forbidInsertion();
-        }
+        return tank.fill(new FluidStack(fluid,capacity),IFluidHandler.FluidAction.EXECUTE) == capacity;
     }
 
     void recruit(AllayStormData storm, BitSet reserved, StormMemberReturns.Release release,
@@ -183,7 +181,6 @@ final class StormFactory {
         for (var machine : machines) for (var station : machine.stations) {
             var port = station.port();
             if (jobs.containsKey(port)) continue;
-            if (station.role() == StormArrival.Role.MEDIA && !bucket(level,port,false)) continue;
             if (station.role() == StormArrival.Role.BURNER && !emptyBurner(port)) continue;
             var op = new Operator(machine,station,storm,reserved,release);
             int id = op.choose();
@@ -269,7 +266,6 @@ final class StormFactory {
             var p = station.port();
             if (!machine.intact(level)) return false;
             switch (station.role()) {
-                case MEDIA -> bucket(level,p,true);
                 case CRANK -> {
                     if (level.getBlockEntity(p) instanceof HandCrankBlockEntity be) {
                         crank = be;
@@ -280,9 +276,13 @@ final class StormFactory {
                     if (emptyBurner(p) && level.setBlockAndUpdate(p,level.getBlockState(p)
                             .setValue(AllayBurnerBlock.HEAT_LEVEL,AllayBurnerBlock.HeatLevel.IDLE))
                             && level.getBlockEntity(p) instanceof AllayBurnerBlockEntity be) {
-                        be.bindStorm(member);
-                        burner = be;
-                        return be.stormBound();
+                        if (AllayStormManager.enterBurner(level,member,body.transform(Vec3.atCenterOf(p)),be)) {
+                            burner = be;
+                            return true;
+                        }
+                        if (!be.isRemoved() && be.capturedAllay() == null)
+                            level.setBlockAndUpdate(p,level.getBlockState(p)
+                                    .setValue(AllayBurnerBlock.HEAT_LEVEL,AllayBurnerBlock.HeatLevel.NONE));
                     }
                 }
                 default -> {}
@@ -292,6 +292,7 @@ final class StormFactory {
 
         @Override public void finish(StormArrival.Result result, int member, Vec3 seat, Vec3 port) {
             if (!jobs.remove(station.port(),this)) return;
+            if (burner != null) burner.returnCapture(body.removed() ? Vec3.atCenterOf(storm.anchor) : body.transform(Vec3.atCenterOf(station.port())));
             if (!body.removed()) {
                 if (crank != null && !crank.isRemoved()) StormCrank.drive(crank,0);
                 if (burner != null && !burner.isRemoved()) burner.releaseStorm();

@@ -17,6 +17,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class StormNavigationTerrainMixin {
     @Shadow @Final private Level level;
 
+    @Inject(method = "setBlockState", at = @At("HEAD"), cancellable = true)
+    private void cmi$impactLock(BlockPos pos, BlockState state, boolean moving,
+                                CallbackInfoReturnable<BlockState> result) {
+        if (com.iridium126.createmanaindustry.content.allaystorm.StormImpactGuard.blocked(level,pos))
+            result.setReturnValue(null);
+    }
+
     @Inject(method = "setBlockState", at = @At("RETURN"))
     private void cmi$terrainChanged(BlockPos pos, BlockState state, boolean moving,
                                    CallbackInfoReturnable<BlockState> result) {

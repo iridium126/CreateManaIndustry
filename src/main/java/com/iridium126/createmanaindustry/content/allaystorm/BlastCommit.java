@@ -62,6 +62,7 @@ final class BlastCommit implements StormBlast.Work {
     private BlastWater.Ground water;
     private Iterator<Map.Entry<BlockPos, FluidState>> refill;
     private BlastRim rim;
+    boolean decorate = true;
     private int sectionIndex, cellIndex, waterIndex;
     private int phase = PHASE_CARVE;
     private int lastCells;
@@ -246,7 +247,7 @@ final class BlastCommit implements StormBlast.Work {
         if (ground) {
             water = BlastWater.prepare(columns, contacts);
             phase = water.isEmpty() ? PHASE_RIM : PHASE_WATER;
-            rim = new BlastRim(level, (BlastShape.GroundShape) shape, mask, plan, openings);
+            rim = new BlastRim(level, (BlastShape.GroundShape) shape, mask, plan, openings, decorate);
         } else {
             refill = BlastWater.breadthFirst(level, removed, reported, mask).entrySet().iterator();
             phase = PHASE_WATER;

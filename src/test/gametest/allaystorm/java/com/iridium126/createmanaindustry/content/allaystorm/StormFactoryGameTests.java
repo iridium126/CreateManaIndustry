@@ -38,6 +38,72 @@ import org.joml.Vector3d;
 @GameTestHolder("createmanaindustry")
 @PrefixGameTestTemplate(false)
 public final class StormFactoryGameTests {
+    @GameTest(template = "storm_combat_test", batch = "factory_capture")
+    public static void reversibleBurner(GameTestHelper h) {
+        var level = h.getLevel();
+        var key = com.iridium126.createmanaindustry.CMIAttachments.STORM_DATA.get();
+        var old = level.getData(key);
+        var pos = h.absolutePos(new BlockPos(2,3,2));
+        var storm = AllayStormData.create(pos,16384,1,5);
+        storm.active = true;
+        level.setData(key,storm);
+        try {
+            var captures = com.iridium126.createmanaindustry.content.burner.BurnerCaptures.get(level);
+            for (int id=1;id<=2;id++) {
+                level.setBlockAndUpdate(pos,com.iridium126.createmanaindustry.CMIBlocks.ALLAY_BURNER.getDefaultState()
+                        .setValue(AllayBurnerBlock.HEAT_LEVEL,AllayBurnerBlock.HeatLevel.IDLE));
+                var be = (AllayBurnerBlockEntity)level.getBlockEntity(pos);
+                h.assertTrue(AllayStormManager.enterBurner(level,id,Vec3.atCenterOf(pos),be)
+                        && storm.paused.get(id) && storm.dead.get(id),"not paused");
+                var token = be.capturedAllay();
+                if (id==1) {
+                    be.releaseStorm();
+                    h.assertTrue(!storm.dead.get(id) && !storm.paused.get(id) && captures.find(token)==null,"restore");
+                } else {
+                    var drops = net.minecraft.world.level.block.Block.getDrops(level.getBlockState(pos),level,pos,be);
+                    h.assertTrue(drops.stream().anyMatch(s -> token.equals(
+                            com.iridium126.createmanaindustry.content.burner.BurnerCaptures.token(s))),"missing capture drop");
+                    level.removeBlock(pos,false);
+                    be.returnCapture(Vec3.atCenterOf(pos));
+                    h.assertTrue(storm.dead.get(id) && !storm.paused.get(id) && captures.find(token)!=null,"duplicate restore");
+                    captures.consume(token);
+                }
+            }
+            h.succeed();
+        } finally { level.setData(key,old); }
+    }
+
+    @GameTest(template = "storm_combat_test", batch = "factory_protect")
+    public static void impactProtection(GameTestHelper h) {
+        var level = h.getLevel();
+        var p = h.absolutePos(new BlockPos(2,3,2));
+        var barrel = p.above();
+        level.setBlockAndUpdate(p,Blocks.AMETHYST_BLOCK.defaultBlockState());
+        level.setBlockAndUpdate(barrel,Blocks.BARREL.defaultBlockState());
+        var inv = (net.minecraft.world.Container)level.getBlockEntity(barrel);
+        inv.setItem(0,new ItemStack(Items.DIAMOND,4));
+        var point = Vec3.atCenterOf(p.above(24));
+        var plan = new StormBlast.BodyPlan(java.util.List.of(p,barrel),42,()->{},()->{},false,
+                pos -> pos.equals(p) || pos.equals(barrel));
+        java.util.function.Consumer<net.neoforged.neoforge.event.level.ExplosionEvent.Start> veto =
+                e -> { if (e.getExplosion().center().equals(point)) e.setCanceled(true); };
+        var bus = net.neoforged.neoforge.common.NeoForge.EVENT_BUS;
+        bus.addListener(veto);
+        try {
+            StormBlast.impactNow(level,point,1,x->false,plan,r->h.assertTrue(!r.accepted(),"cancel ignored"));
+        } finally { bus.unregister(veto); }
+        h.assertTrue(!level.isEmptyBlock(p),"veto lost body");
+        java.util.function.Consumer<net.neoforged.neoforge.event.level.ExplosionEvent.Detonate> protect =
+                e -> e.getAffectedBlocks().remove(barrel);
+        bus.addListener(protect);
+        try {
+            StormBlast.impactNow(level,point,1,x->false,plan,r->h.assertTrue(r.accepted(),"not accepted"));
+        } finally { bus.unregister(protect); }
+        h.assertTrue(level.isEmptyBlock(p) && level.getBlockEntity(barrel)==inv && inv.getItem(0).getCount()==4,
+                "protected inventory lost");
+        h.succeed();
+    }
+
     private enum Mode { WORLD, FIXED, MOVING, ROTATING }
 
     @GameTest(template = "storm_combat_test", timeoutTicks = 500, batch = "factory")
@@ -327,15 +393,34 @@ public final class StormFactoryGameTests {
         h.assertTrue(StormGeodeFlight.Round.read(body.data())==(preempt ? StormGeodeFlight.Round.PLAYER
                 : StormGeodeFlight.Round.MOUNTAIN),"priority");
         h.runAfterDelay(6,()->{
-            try {
                 h.assertTrue(body.armed && body.blocks().size()==257 && !body.data().getBoolean("PendingImpulse")
                         && body.position().distanceTo(launch.center())>.2,"launch did not move");
-                h.succeed();
-            } finally {
-                if (!body.removed()) body.remove();
-                storm.active=false;
-                tick.run();
-            }
+                var extension = body.plotAnchor().offset(5,0,0);
+                level.setBlock(extension,Blocks.BARREL.defaultBlockState(),2);
+                level.setBlock(extension.above(),Blocks.WATER.defaultBlockState(),2);
+                level.setBlock(extension.east(),Blocks.OBSIDIAN.defaultBlockState(),2);
+                h.assertTrue(body.blocks(true).size()==260,"plot extension missing");
+                body.impact = body.position();
+                int cells = StormBlastImpact.bodyCells;
+                try {
+                    StormBlastImpact.bodyCells = 0;
+                    tick.run();
+                    h.assertTrue(StormImpactGuard.blocked(level,extension) && !level.setBlock(extension.above(2),
+                            Blocks.STONE.defaultBlockState(),2),"deferred plot unlocked");
+                } finally { StormBlastImpact.bodyCells = cells; }
+                h.runAfterDelay(8,()->{
+                    try {
+                        StormBlast.drain(level.getServer(),()->0);
+                        h.assertTrue(body.removed() && StormGeodeSable.find(level,launch.body())==null,
+                                body.removed() ? "plot registered" : "residual="+body.blocks(true).size()
+                                +" loaded="+StormBlast.loaded(level,extension)+" pos="+extension+" guarded="+StormImpactGuard.blocked(level,extension));
+                        h.succeed();
+                    } finally {
+                        if (!body.removed()) body.remove();
+                        storm.active=false;
+                        tick.run();
+                    }
+                });
         });
     }
 
@@ -389,6 +474,7 @@ public final class StormFactoryGameTests {
             for (int y = 1; y <= 4; y++) supports.add(p(4,y,2));
             for (int y = 3; y <= 4; y++) supports.add(p(5,y,2));
             for (int x : new int[]{0,2,5,7}) supports.add(p(x,1,5));
+            for (int x=5;x<=6;x++) for(int z=-3;z<=-1;z++) supports.add(p(x,0,z));
             for (var pos : supports) level.setBlockAndUpdate(pos, Blocks.AMETHYST_BLOCK.defaultBlockState());
             if (mode != Mode.WORLD) {
                 body = StormGeodeSable.assemble(level, origin, supports);
@@ -437,7 +523,6 @@ public final class StormFactoryGameTests {
         void reference() {
             // Saturate each real stage independently. No intermediate scarcity or worker latency.
             ticks++;
-            StormFactory.bucket(level,p(3,1,4),true);
             var input=items(1,5,1);
             var output=items(1,1,1);
             for (int i=0;i<output.getSlots();i++) {
@@ -482,7 +567,6 @@ public final class StormFactoryGameTests {
 
         void supply() {
             ticks++;
-            StormFactory.bucket(level,p(3,1,4),true);
             stock.washer = true;
             stock.production.ticks++;
             if (ticks%4==0) {
@@ -515,7 +599,7 @@ public final class StormFactoryGameTests {
             if (mode == Mode.FIXED) checkSearch();
             layout(StormMachine.Kind.CRUSH, 1,3,2);
             layout(StormMachine.Kind.MIX, 4,1,2);
-            layout(StormMachine.Kind.MIST, 3,0,3);
+            layout(StormMachine.Kind.MIST, 5,0,-3);
             layout(StormMachine.Kind.SMELT, 1,0,4);
             layout(StormMachine.Kind.WASH, 6,0,4);
             h.assertTrue(level.getBlockEntity(p(4,1,1)) == null, "Empty burner already occupied");
@@ -535,6 +619,9 @@ public final class StormFactoryGameTests {
             var machine = new StormMachine(kind, p(x,y,z), turn);
             if (auto) factory.machines.add(machine);
             machine.targets.forEach(level::setBlockAndUpdate);
+            if (kind == StormMachine.Kind.MIST)
+                h.assertTrue(machine.support.size()==4 && machine.targets.size()==77 && StormFactory.primeTank(level,machine),
+                        "Mist tank did not form and fill");
             for (var station : machine.stations) if (station.sign() != 0)
                 StormCrank.drive((HandCrankBlockEntity) level.getBlockEntity(station.port()),
                         station.sign() * AllConfigs.server().kinetics.maxRotationSpeed.get());
@@ -586,8 +673,7 @@ public final class StormFactoryGameTests {
                 var turn = new Quaterniond().rotationY(mode == Mode.ROTATING ? ticks * .04 : 0);
                 container.physicsSystem().getPipeline().teleport(sub, point, turn);
             }
-            StormFactory.bucket(level,p(3,1,4),true);
-            if (!mist && ((KineticAtomizerBlockEntity) level.getBlockEntity(p(5,1,4))).isMistActive()) {
+            if (!mist && ((KineticAtomizerBlockEntity) level.getBlockEntity(p(6,1,-2))).isMistActive()) {
                 mist = true;
                 feedMixer();
             }
@@ -620,7 +706,7 @@ public final class StormFactoryGameTests {
             }
             if (ticks >= 440) {
                 var speeds = new ArrayList<Float>();
-                for (var pos : new BlockPos[]{p(0,3,1),p(2,3,1),p(4,1,4),p(5,1,4),p(4,4,1),p(1,1,6)})
+                for (var pos : new BlockPos[]{p(0,3,1),p(2,3,1),p(5,1,-2),p(6,1,-2),p(4,4,1),p(1,1,6)})
                     speeds.add(((KineticBlockEntity) level.getBlockEntity(pos)).getSpeed());
                 if (body != null) body.remove();
                 h.fail(mode + " speeds=" + speeds + " gravel/sand/glass/unwashed/amethyst=" +

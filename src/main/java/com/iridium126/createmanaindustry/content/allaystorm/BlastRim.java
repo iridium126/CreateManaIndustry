@@ -35,7 +35,8 @@ final class BlastRim {
     private boolean lifting, done;
 
     BlastRim(ServerLevel level, BlastShape.GroundShape shape, Predicate<BlockPos> mask,
-             BlastSections.Plan plan, List<BlockPos> openings) {
+             BlastSections.Plan plan, List<BlockPos> openings, boolean decorate) {
+        lifting = !decorate;
         this.level = level;
         this.shape = shape;
         this.mask = mask;

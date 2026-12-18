@@ -62,7 +62,7 @@ public final class AmethystThrusterPlumes implements AutoCloseable {
                 var rows = batch.write(stack.mallocFloat((count + StormLocalLights.capacity())
                         * AmethystPlumeGpu.WORDS_PER_PLUME), steps, sparks);
                 rows.position(rows.limit()).limit(rows.capacity());
-                int extra = StormLocalLights.append(rows,level,event.getCamera().getPosition(),partial,sparks);
+                int extra = StormLocalLights.append(rows,level,event.getCamera().getPosition(),partial);
                 if (count + extra == 0) return;
                 gpu.upload(rows.flip(), count + extra);
                 target.bindWrite(true);

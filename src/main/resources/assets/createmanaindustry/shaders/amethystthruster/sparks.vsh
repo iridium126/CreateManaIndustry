@@ -14,56 +14,20 @@ vec3 sparkPosition(float travel, float angle, float spread, float phase) {
 
 flat out int shape;
 
-vec3 spiral(float t, float seed, float arm) {
-    float angle = arm * (8.6 * t + seed * 1.4) + arm * 1.57;
-    float radius = .64 + (1. - t) * (1.6 + seed * .65);
-    return vec3(cos(angle) * radius, sin(angle) * radius, (1. - t) * (seed * 3. - 1.5));
-}
-
 void localLight(Plume source, int particle) {
     float t = source.drift.x;
     float seed = hash11(source.sideSeed.w * 71. + float(particle));
     vec3 center = source.originSteps.xyz;
-    mat3 basis = plumeBasis(source);
     vec2 uv = vertexCorner();
     sparkUv = uv;
-    if (source.originSteps.w < -1.5) {
-        shape = 1;
-        float radius = (.085 + .1 * seed) * pow(.96, floor(source.drift.y));
-        vec3 right = normalize(vec3(uViewProjection[0].x, uViewProjection[1].x, uViewProjection[2].x));
-        vec3 up = normalize(vec3(uViewProjection[0].y, uViewProjection[1].y, uViewProjection[2].y));
-        float a = seed * 6.283;
-        vec2 v = mat2(cos(a),sin(a),-sin(a),cos(a)) * (2.*uv-1.);
-        gl_Position = uViewProjection * vec4(center + radius * (right*v.x + up*v.y),1.);
-        sparkLight = vec3(.537,.196,.722) * (.3 * (1.-t));
-        return;
-    }
-    float arm = (particle & 1) == 0 ? 1. : -1.;
-    float travel = clamp((t - seed * .14) * 2.4, 0., 1.);
-    float pulse = exp(-pow(abs(t-.46)*10.,2.));
-    vec3 head, tail;
-    float width;
-    vec3 color = particle % 4 == 0 ? vec3(1.,.57,.12) :
-                 (arm > 0. ? vec3(.13,.68,1.) : vec3(.5,.26,1.));
-    if (t < .46 && particle % 3 != 2) {
-        head = spiral(travel,seed,arm);
-        tail = spiral(max(0.,travel-.056),seed,arm);
-        width = .014 + .026*travel;
-    } else {
-        float phase = 6.2831853 * float(particle) / source.axisSparks.w + source.sideSeed.w;
-        float fade = max(0.,t-.4);
-        vec3 dir = normalize(vec3(cos(phase),sin(phase),seed*2.-1.));
-        float radius = .64 + fade*(particle % 3 == 2 ? 3.2 : 1.1+seed*1.5);
-        head = dir * radius + vec3(0,0,fade*fade*1.7);
-        tail = head - dir * (.08 + .37*pulse);
-        width = .018 + .045*pulse;
-    }
-    head = center + basis*head;
-    tail = center + basis*tail;
-    vec3 lateral = cross(head-tail,-head);
-    vec3 side = length(lateral) > 1e-6 ? normalize(lateral) : basis[0];
-    gl_Position = uViewProjection * vec4(mix(tail,head,uv.x)+side*(2.*uv.y-1.)*width,1.);
-    sparkLight = mix(color,vec3(.73,.96,1.),pulse*.8) * (.85+1.65*pulse) * (1.-smoothstep(.52,1.,t));
+    shape = 1;
+    float radius = (.085 + .1 * seed) * pow(.96, floor(source.drift.y));
+    vec3 right = normalize(vec3(uViewProjection[0].x, uViewProjection[1].x, uViewProjection[2].x));
+    vec3 up = normalize(vec3(uViewProjection[0].y, uViewProjection[1].y, uViewProjection[2].y));
+    float a = seed * 6.283;
+    vec2 v = mat2(cos(a),sin(a),-sin(a),cos(a)) * (2.*uv-1.);
+    gl_Position = uViewProjection * vec4(center + radius * (right*v.x + up*v.y),1.);
+    sparkLight = vec3(.537,.196,.722) * (.3 * (1.-t));
 }
 
 void main() {

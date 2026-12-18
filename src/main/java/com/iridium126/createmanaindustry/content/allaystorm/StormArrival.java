@@ -33,7 +33,7 @@ final class StormArrival {
         return result;
     }
 
-    enum Role { CRANK, BURNER, STORAGE, MEDIA }
+    enum Role { CRANK, BURNER, STORAGE }
     enum Result { WAITING, ARRIVED, TIMEOUT, INVALID }
 
     /** The owner holds the reservation until completion/cancel, and excludes the
@@ -63,9 +63,16 @@ final class StormArrival {
             this.work = work;
         }
 
-        Vec3 displaySeat() {
-            return attached && role == Role.BURNER ? localPort : localSeat;
+        // APPROACH during CARRY names a range target. CHASE always needs a rigid seat.
+        Vec3 target() { return role == Role.STORAGE ? localPort : localSeat; }
+
+        StormGeodePackets.Seat assignment(int rank, int state) {
+            if (role == Role.STORAGE && state == StormGeodePackets.CHASE) state = StormGeodePackets.APPROACH;
+            return new StormGeodePackets.Seat(member, target(), 0, rank, generation, state, java.util.List.of());
         }
+
+        boolean hidden() { return attached && role == Role.BURNER; }
+
 
         boolean retry(int generation) {
             int next = work.replacement(member);

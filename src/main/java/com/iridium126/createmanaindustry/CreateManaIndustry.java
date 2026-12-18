@@ -6,7 +6,6 @@ import com.iridium126.createmanaindustry.content.allaystorm.network.StormTraffic
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets;
 import com.iridium126.createmanaindustry.content.allaystorm.StormCargo;
-import com.iridium126.createmanaindustry.content.allaystorm.StormConstruction;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormBlastImpulsePacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormBlastPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormRingReadyPacket;
@@ -186,7 +185,6 @@ public class CreateManaIndustry {
         registrar.optional().playToClient(ClientboundStormBlastImpulsePacket.TYPE,
                 StormTraffic.measure(ClientboundStormBlastImpulsePacket.STREAM_CODEC), ClientboundStormBlastImpulsePacket::handle);
         registrar.playToServer(ServerboundStormRingReadyPacket.TYPE,StormTraffic.measure(ServerboundStormRingReadyPacket.STREAM_CODEC),ServerboundStormRingReadyPacket::handle);
-        registrar.versioned("36").playToClient(StormConstruction.TYPE, StormTraffic.measure(StormConstruction.CODEC), StormConstruction::handle);
         registrar.versioned("35").playToClient(StormCargo.TYPE, StormTraffic.measure(StormCargo.CODEC), StormCargo::handle);
         registrar.versioned("34").playToClient(StormGeodePackets.Frame.TYPE, StormTraffic.measure(StormGeodePackets.Frame.CODEC), StormGeodePackets.Frame::handle);
         registrar.versioned("34").playToServer(StormGeodePackets.Ready.TYPE, StormTraffic.measure(StormGeodePackets.Ready.CODEC), StormGeodePackets.Ready::handle);

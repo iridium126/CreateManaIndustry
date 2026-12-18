@@ -22,6 +22,15 @@ import net.neoforged.neoforge.network.connection.ConnectionType;
 import org.junit.jupiter.api.Test;
 
 class StormGeodeRulesTest {
+    @org.junit.jupiter.api.Test void releasedWorkerReusedInSameRevisionNeedsSnapshot() {
+        var delta = new ArrayList<StormGeodePackets.Seat>();
+        delta.add(new StormGeodePackets.Seat(65535, Vec3.ZERO,0,1,2,StormGeodePackets.RELEASED,List.of()));
+        for (int i=2;i<=480;i++) delta.add(new StormGeodePackets.Seat(i,Vec3.ZERO,0,i));
+        assertTrue(StormGeodePackets.uniqueCrew(delta));
+        delta.add(new StormGeodePackets.Seat(65535, Vec3.ZERO,0,481,3,StormGeodePackets.CHASE,List.of()));
+        assertFalse(StormGeodePackets.uniqueCrew(delta));
+    }
+
     @Test void initialSnapshotSeedsOnlyTheSameOccupiedAssignment() {
         var occupied = new StormGeodePackets.Seat(7, Vec3.ZERO, 0, 3, 1, StormGeodePackets.OCCUPIED, List.of());
         var chase = new StormGeodePackets.Seat(9, Vec3.ZERO, 0, 4, 1, StormGeodePackets.CHASE, List.of());
@@ -111,7 +120,13 @@ class StormGeodeRulesTest {
         assertEquals(0, job.ticks);
         assertFalse(job.seated);
         for (var role : StormArrival.Role.values()) {
-            var test = new StormArrival.Dispatch(4, role, Vec3.ZERO, Vec3.ZERO, work);
+            var point = new Vec3(1,0,0);
+            var test = new StormArrival.Dispatch(4, role, Vec3.ZERO, point, work);
+            var assignment = test.assignment(7, StormGeodePackets.CHASE);
+            boolean range = role == StormArrival.Role.STORAGE;
+            assertEquals(range ? Vec3.ZERO : point, assignment.local());
+            assertEquals(range ? StormGeodePackets.APPROACH : StormGeodePackets.CHASE, assignment.state());
+            assertEquals(StormGeodePackets.RELEASED, test.assignment(7, StormGeodePackets.RELEASED).state());
             test.elect(a);
             test.report(a, true);
             var reach = role == StormArrival.Role.CRANK || role == StormArrival.Role.BURNER ? 1 : 8;

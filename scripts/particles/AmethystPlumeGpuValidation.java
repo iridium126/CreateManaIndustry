@@ -127,21 +127,19 @@ public final class AmethystPlumeGpuValidation implements AutoCloseable {
         var rotation = new Matrix3f().rotationYXZ(0.49f, 0.38f, -0.32f);
         clear(1.0);
         ByteBuffer blank = read();
-        for (int type : new int[]{-1,-2}) {
-            for (float age : new float[]{.21f,.46f,.68f}) {
-                clear(1.);
-                var origin = new Vector3f(camera.eye).negate();
-                upload.clear().put(origin.x).put(origin.y).put(origin.z).put(type)
-                        .put(0).put(1).put(0).put(type == -1 ? 24 : 1)
-                        .put(1).put(0).put(0).put(.52f)
-                        .put(age).put(age * (type == -1 ? 14 : 64)).put(0).put(0).flip();
-                gpu.upload(upload,1);
-                GL11.glDisable(GL11.GL_DEPTH_TEST);
-                GL11.glDepthMask(false);
-                GL11.glEnable(GL11.GL_BLEND);
-                gpu.draw(camera.viewProjection,0,0,depth,1);
-                check(changed(blank,read()) > 0,"missing local light " + type + " at " + age);
-            }
+        for (float age : new float[]{.21f,.46f,.68f}) {
+            clear(1.);
+            var origin = new Vector3f(camera.eye).negate();
+            upload.clear().put(origin.x).put(origin.y).put(origin.z).put(-2)
+                    .put(0).put(1).put(0).put(1)
+                    .put(1).put(0).put(0).put(.52f)
+                    .put(age).put(age * 64).put(0).put(0).flip();
+            gpu.upload(upload,1);
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
+            GL11.glDepthMask(false);
+            GL11.glEnable(GL11.GL_BLEND);
+            gpu.draw(camera.viewProjection,0,0,depth,1);
+            check(changed(blank,read()) > 0, "missing ambient light at " + age);
         }
         for (boolean rotated : new boolean[]{false, true}) {
             for (int i = 0; i < 6; i++) {

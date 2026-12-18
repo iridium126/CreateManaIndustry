@@ -18,6 +18,26 @@ CMI_GEODE_FN bool cmiGeodeCanAttach(vec3 position,vec3 velocity,vec3 seat,vec3 r
     return dot(gap,gap)<=.08f*.08f&&dot(relative,relative)<=1.f;
 }
 
+// CARRY + APPROACH addresses a container centre, never a rigid seat.
+// Both inputs are feet coordinates, so the common centre offset cancels.
+CMI_GEODE_FN bool cmiGeodeInReach(vec3 position,vec3 port) {
+    vec3 gap=position-port;
+    return dot(gap,gap)<=64.f;
+}
+
+// Brake outside the machine while the asynchronous receipt is in flight.
+CMI_GEODE_FN vec3 cmiGeodeStandOff(vec3 position,vec3 port) {
+    vec3 delta=port-position;
+    return port-delta*min(1.f,3.5f/max(length(delta),.000001f));
+}
+
+// The sampled transform is already the END pose of this tick. Correct the
+// previous relative error, not the displacement the seat has already made.
+CMI_GEODE_FN vec3 cmiGeodeIntercept(vec3 position,vec3 seat,vec3 reference,float dt) {
+    vec3 error=seat-position-reference*dt;
+    return reference+error*min(10.f,1.f/max(dt,.000001f));
+}
+
 CMI_GEODE_FN bool cmiGeodeSweptArrival(vec3 before,vec3 after,vec3 seat,vec3 reference,float dt) {
     vec3 start=before-seat+reference*dt;
     vec3 delta=after-seat-start;
@@ -26,7 +46,10 @@ CMI_GEODE_FN bool cmiGeodeSweptArrival(vec3 before,vec3 after,vec3 seat,vec3 ref
     // A moving seat can cross between ticks. Keep the final snap local even
     // when the sweep began inside the capture radius.
     vec3 end=after-seat;
-    return dot(gap,gap)<=.16f*.16f&&dot(end,end)<=.65f*.65f;
+    // A slide along the shell can miss the sweep indefinitely. Accept a
+    // short final correction only after the caller verifies the whole path.
+    float distance2=dot(end,end);
+    return distance2<=.5f*.5f||(dot(gap,gap)<=.16f*.16f&&distance2<=.65f*.65f);
 }
 
 // Admission is evaluated only on a release edge. A latched waypoint never

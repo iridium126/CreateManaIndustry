@@ -206,7 +206,11 @@ public final class StormBlast {
     record Result(boolean accepted, List<BlockPos> removed) {}
 
     /** Body blocks plus the completion and announcement callbacks for one geode impact. */
-    record BodyPlan(List<BlockPos> blocks, long seed, Runnable finishBody, Runnable announce) {
+    record BodyPlan(List<BlockPos> blocks, long seed, Runnable finishBody, Runnable announce,
+                    boolean decorate, Predicate<BlockPos> plot) {
+        BodyPlan(List<BlockPos> blocks, long seed, Runnable finishBody, Runnable announce) {
+            this(blocks,seed,finishBody,announce,true,null);
+        }
         BodyPlan(List<BlockPos> blocks, Runnable finishBody, Runnable announce) {
             this(blocks, ThreadLocalRandom.current().nextLong(), finishBody, announce);
         }

@@ -83,8 +83,7 @@ public class AllayBurnerRenderer extends SafeBlockEntityRenderer<AllayBurnerBloc
 
         Level level = be.getLevel();
 
-        // A bound storm member occupies the cage through its existing GPU seat.
-        if (!be.stormBound()) {
+        {
             // Per-burner dance state: syncs the dancing flag every frame (so an
             // extinguished burner stops dancing immediately) and advances the
             // vanilla counters at most once per client tick.

@@ -24,6 +24,15 @@ public final class StormGeodePackets {
     private static final ClientPayloadHandler<Frame> CLIENT = new ClientPayloadHandler<>();
     private StormGeodePackets() {}
 
+    // Before fragmentation: a timeout can reassign the member just returned by
+    // another lane. A RELEASED + CHASE pair is represented by a full snapshot.
+    static boolean uniqueCrew(List<Seat> seats) {
+        if (seats.size() < 2) return true;
+        var seen = new it.unimi.dsi.fastutil.ints.IntOpenHashSet(seats.size());
+        for (var seat : seats) if (!seen.add(seat.member())) return false;
+        return true;
+    }
+
     public record Shaft(Vec3 mouth, float radius) {}
 
     public record Seat(int member, Vec3 local, int sector, int lane, int generation, int state, List<Integer> route) {
@@ -184,7 +193,10 @@ public final class StormGeodePackets {
                     || lane >= MAX_SEATS || lanes.get(lane) || generation <= 0 || state > RELEASED
                     || state == RELEASED && !delta
                     || points > MAX_WAYPOINTS || points != 0 && phase != GATHER)
-                throw new DecoderException("Invalid geode crew");
+                throw new DecoderException("Invalid geode crew id=" + id + " rev=" + revision + " phase=" + phase
+                        + " delta=" + delta + " member=" + member + " duplicateMember=" + (member>=0 && members.get(member))
+                        + " lane=" + lane + " duplicateLane=" + lanes.get(lane) + " generation=" + generation
+                        + " flags=" + flags + " points=" + points);
             members.set(member);
             lanes.set(lane);
             var route = new ArrayList<Integer>(points);

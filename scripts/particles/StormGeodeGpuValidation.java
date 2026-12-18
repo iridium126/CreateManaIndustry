@@ -531,7 +531,13 @@ public final class StormGeodeGpuValidation {
                     imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+5u),uvec4(pursuit?1u:0u));
                     vec3 translating=vec3(10.,0.,0.);
                     bool capture=cmiGeodeSweptArrival(vec3(-.9,0.,0.),vec3(.4,0.,0.),vec3(0.),translating,.05)
-                        &&!cmiGeodeSweptArrival(vec3(-.9,.2,0.),vec3(.4,.2,0.),vec3(0.),translating,.05)
+                        &&cmiGeodeSweptArrival(vec3(-.9,.2,0.),vec3(.4,.2,0.),vec3(0.),translating,.05)
+                        &&!cmiGeodeSweptArrival(vec3(-.9,.2,0.),vec3(.55,.2,0.),vec3(0.),translating,.05)
+                        &&cmiGeodeSweptArrival(vec3(-.9,0.,0.),vec3(.55,0.,0.),vec3(0.),translating,.05)
+                        &&cmiGeodeInReach(vec3(8.,0.,0.),vec3(0.))
+                        &&!cmiGeodeInReach(vec3(8.01,0.,0.),vec3(0.))
+                        &&distance(cmiGeodeStandOff(vec3(9.,0.,0.),vec3(0.)),vec3(3.5,0.,0.))<.001
+                        &&distance(cmiGeodeIntercept(vec3(-.5,0.,0.),vec3(0.),translating,.05),translating)<.001
                         &&!cmiGeodeSweptArrival(vec3(-.9,0.,0.),vec3(.8,0.,0.),vec3(0.),translating,.05);
                     imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+6u),uvec4(capture?1u:0u));
                     vec3 shaft=vec3(12.,30.,8.),p=vec3(13.,18.,9.);

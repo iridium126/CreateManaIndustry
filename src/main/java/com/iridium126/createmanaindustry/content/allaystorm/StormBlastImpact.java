@@ -61,15 +61,20 @@ final class StormBlastImpact {
             long key = pos.asLong();
             int section = plan.cellSection.get(key);
             if (section >= 0) plan.sections.get(section).approved.set(BlastSections.bit(pos));
-            else if (bodyKeys.contains(key)) approvedBody.add(pos.immutable());
+            else if (bodyKeys.remove(key)) approvedBody.add(pos.immutable());
         }
         context.getToBlow().clear();
 
-        var bodyWork = new BodyWork(level, context, approvedBody);
-        bodyWork.plan();
-        bodyWork.clear(bodyCells, bodyNanos);
-        bodyWork.spawnDrops();
-        if (bodyWork.done()) body.finishBody().run();
+        var bodyWork = new BodyWork(level, context, approvedBody, body.plot());
+        try {
+            bodyWork.plan();
+            bodyWork.clear(bodyCells, bodyNanos);
+            bodyWork.spawnDrops();
+        } catch (RuntimeException | Error failure) {
+            bodyWork.guard.close();
+            throw failure;
+        }
+        if (bodyWork.done()) bodyWork.finish(body.finishBody());
         else StormBlast.enqueue(level, new BodyJob(bodyWork, body.finishBody()));
 
         StormBlast.affectEntities(level, context, point, power, entities,
@@ -79,6 +84,7 @@ final class StormBlastImpact {
         BlastCommit commit = null;
         if (terrain && plan.approved() > 0) {
             commit = new BlastCommit(level, context, shape, plan, mask, null, null, null);
+            commit.decorate = body.decorate();
             StormBlast.enqueue(level, commit);
         }
         result.accept(new StormBlast.Result(true, List.of()));
@@ -96,7 +102,12 @@ final class StormBlastImpact {
         private final BlastCommit.DropBuffer drops;
         private int clearIndex, specialIndex;
 
-        BodyWork(ServerLevel level, Explosion context, List<BlockPos> approved) {
+        private final StormImpactGuard guard;
+        private final boolean plot;
+
+        BodyWork(ServerLevel level, Explosion context, List<BlockPos> approved, Predicate<BlockPos> owns) {
+            guard = new StormImpactGuard(level,owns);
+            plot = owns != null;
             this.level = level;
             this.context = context;
             this.approved = approved;
@@ -107,9 +118,13 @@ final class StormBlastImpact {
             for (var pos : approved) {
                 if (!StormBlast.loaded(level, pos)) continue;
                 var state = level.getBlockState(pos);
-                if (state.isAir() || state.liquid()) continue;
-                float resistance = state.getExplosionResistance(level, pos, context);
-                if (resistance >= BlastShape.RESISTANCE_CUTOFF || state.getDestroySpeed(level, pos) < 0) continue;
+                if (state.isAir()) continue;
+                if (state.liquid()) {
+                    if (plot) clear.add(pos);
+                    continue;
+                }
+                if (!plot && (state.getExplosionResistance(level,pos,context) >= BlastShape.RESISTANCE_CUTOFF
+                        || state.getDestroySpeed(level,pos) < 0)) continue;
                 if (fastBody(state)) {
                     clear.add(pos);
                     counts.merge(state, 1, Integer::sum);
@@ -126,8 +141,10 @@ final class StormBlastImpact {
             int stride = StormBlast.CLOCK_STRIDE;
             while (clearIndex < clear.size() && budget-- > 0) {
                 BlockPos pos = clear.get(clearIndex++);
-                level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
-                StormBlast.pending(level, pos);
+                guard.removing = pos;
+                level.setBlock(pos, Blocks.AIR.defaultBlockState(), plot ? 2 | 16 | 32 : 2);
+                guard.removing = null;
+                if (!plot) StormBlast.pending(level, pos);
                 if (--stride <= 0) {
                     stride = StormBlast.CLOCK_STRIDE;
                     if (System.nanoTime() - started >= nanos) break;
@@ -137,10 +154,14 @@ final class StormBlastImpact {
             while (specialIndex < special.size() && budget-- > 0) {
                 BlockPos pos = special.get(specialIndex++);
                 var state = level.getBlockState(pos);
-                if (state.isAir() || state.liquid()) continue;
+                if (state.isAir()) continue;
+                guard.removing = pos;
                 state.onExplosionHit(level, pos, context, drops::accept);
-                if (level.isEmptyBlock(pos)) StormBlast.pending(level, pos);
-                for (var direction : Direction.values()) {
+                if (plot && !level.isEmptyBlock(pos))
+                    level.setBlock(pos,Blocks.AIR.defaultBlockState(),2 | 16 | 32);
+                guard.removing = null;
+                if (!plot && level.isEmptyBlock(pos)) StormBlast.pending(level, pos);
+                if (!plot) for (var direction : Direction.values()) {
                     BlockPos neighbor = pos.relative(direction);
                     if (StormBlast.loaded(level, neighbor) && level.isEmptyBlock(neighbor))
                         StormBlast.pending(level, neighbor);
@@ -159,6 +180,11 @@ final class StormBlastImpact {
 
         boolean done() {
             return clearIndex >= clear.size() && specialIndex >= special.size();
+        }
+
+        void finish(Runnable callback) {
+            guard.close();
+            callback.run();
         }
 
         void force() {
@@ -186,15 +212,21 @@ final class StormBlastImpact {
         }
 
         boolean drain(BooleanSupplier timeLeft) {
-            work.clear(bodyCells, bodyNanos);
+            try {
+                work.clear(bodyCells, bodyNanos);
+            } catch (RuntimeException | Error failure) {
+                work.guard.close();
+                throw failure;
+            }
             if (!work.done()) return false;
-            finishBody.run();
+            work.finish(finishBody);
             return true;
         }
 
         @Override
         public void cancel() {
-            work.force();
+            try { work.force(); }
+            finally { work.guard.close(); }
             finishBody.run();
         }
     }

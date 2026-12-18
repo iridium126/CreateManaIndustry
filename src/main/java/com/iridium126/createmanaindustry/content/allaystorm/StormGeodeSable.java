@@ -255,7 +255,8 @@ public final class StormGeodeSable {
         Vec3 rotationPoint() { return vec(sub.logicalPose().rotationPoint()); }
         BlockPos plotAnchor() { return sub.getPlot().getCenterBlock(); }
         boolean owns(BlockPos pos) { return sub.getPlot().contains(new net.minecraft.world.level.ChunkPos(pos)); }
-        List<BlockPos> blocks() {
+        List<BlockPos> blocks() { return blocks(false); }
+        List<BlockPos> blocks(boolean includeLiquids) {
             var blocks = new ArrayList<BlockPos>();
             for (var holder : sub.getPlot().getLoadedChunks()) {
                 var chunk = holder.getChunk();
@@ -267,7 +268,7 @@ public final class StormGeodeSable {
                     int y0 = chunk.getSectionYFromSectionIndex(index) << 4;
                     for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
                         var state = section.getBlockState(x, y, z);
-                        if (!state.isAir() && !state.liquid()) blocks.add(new BlockPos(x0 + x, y0 + y, z0 + z));
+                        if (!state.isAir() && (includeLiquids || !state.liquid())) blocks.add(new BlockPos(x0 + x, y0 + y, z0 + z));
                     }
                 }
             }

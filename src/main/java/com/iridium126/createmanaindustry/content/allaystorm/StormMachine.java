@@ -93,16 +93,17 @@ final class StormMachine {
                 station(StormArrival.Role.BURNER, burner, burner.relative(north), 0);
             }
             case MIST -> {
-                for (int x = 0; x < 3; x++) for (int z = 0; z < 2; z++) support.add(p(x,0,z));
-                input = p(0,1,1);
-                nozzle = p(2,1,1);
-                targets.put(input, AllBlocks.ITEM_DRAIN.getDefaultState());
-                targets.put(p(1,1,1), AllBlocks.MECHANICAL_PUMP.getDefaultState().setValue(FACING, east));
+                // mist.nbt relative to (3,5,0). Only the tank may pierce the original shell.
+                for (int x=0; x<2; x++) for (int z=0; z<2; z++) support.add(p(x,0,z));
+                for (int y=-5; y<=2; y++) for (int x=-3; x<0; x++) for (int z=0; z<3; z++)
+                    targets.put(p(x,y,z), AllBlocks.FLUID_TANK.getDefaultState());
+                input = p(-1,1,1);
+                nozzle = p(1,1,1);
+                targets.put(p(0,1,1), AllBlocks.MECHANICAL_PUMP.getDefaultState().setValue(FACING, east));
                 targets.put(nozzle, CMIBlocks.KINETIC_ATOMIZER.getDefaultState().setValue(FACING, east));
-                for (int x = 1; x <= 2; x++)
+                for (int x=0; x<2; x++)
                     targets.put(p(x,1,0), AllBlocks.COGWHEEL.getDefaultState().setValue(AXIS, east.getAxis()));
-                crank(0,1,0,WEST,1);
-                station(StormArrival.Role.MEDIA, input, input.above(), 0);
+                crank(2,1,0,EAST,1);
             }
             case SMELT, WASH -> {
                 for (int z = 0; z < 4; z++) support.add(p(0,0,z));
@@ -141,6 +142,15 @@ final class StormMachine {
         for (var p : occupied()) {
             if (!body.owns(p) || !level.isLoaded(p) || locked.contains(p)) return false;
             var state = level.getBlockState(p);
+            if (kind == Kind.MIST && targets.containsKey(p) && AllBlocks.FLUID_TANK.has(targets.get(p))) {
+                if (!state.isAir() && (!natural.contains(p) || state.hasBlockEntity())) return false;
+                for (var dir : Direction.values()) {
+                    var adjacent = p.relative(dir);
+                    if (!targets.containsKey(adjacent) && body.owns(adjacent) && level.isLoaded(adjacent)
+                            && AllBlocks.FLUID_TANK.has(level.getBlockState(adjacent))) return false;
+                }
+                continue;
+            }
             if (!state.isAir()) {
                 if (!fan() || !targets.containsKey(p) || !natural.contains(p) || state.hasBlockEntity()
                         || !state.isSolidRender(level,p) || !outside.contains(p.above())) return false;

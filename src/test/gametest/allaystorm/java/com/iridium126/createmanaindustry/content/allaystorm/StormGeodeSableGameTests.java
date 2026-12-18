@@ -757,7 +757,8 @@ public final class StormGeodeSableGameTests {
         }
     }
 
-    @GameTest(template = "storm_combat_test", timeoutTicks = 160)
+    // Keep the timed observer handoff and live terrain edits isolated from concurrent fixtures.
+    @GameTest(template = "storm_combat_test", timeoutTicks = 160, batch = "geode_edited_roster")
     public static void editedSeatsRequireFreshThreeQuarterCrewReadiness(GameTestHelper helper) {
         if (!CreateManaIndustry.SABLE_ACTIVE) {
             helper.succeed();
@@ -825,7 +826,7 @@ public final class StormGeodeSableGameTests {
                 confirmSeats(geodes, gatherings.getLast(), 3);
             }
             helper.assertTrue(!lifts.isEmpty() && changed[1] >= 0 && now > changed[1] + 8
-                    && gatherings.size() >= 4, "The revised geode is not lifted");
+                    && gatherings.size() >= 4, "The revised geode is not lifted, rosters=" + gatherings.size() + ", revision tick=" + changed[1]);
             storm.active = false;
             geodes.tick(storm, center, List.of(), java.util.Set.of(), slots, (member, point, margin) -> {}, rings, ids::incrementAndGet,
                     frame -> {});

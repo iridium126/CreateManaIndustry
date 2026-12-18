@@ -19,7 +19,7 @@
     float cmiStormFrameCap=max(stormA.w,.5);
     uint cmiManaRing=0u,cmiManaPhase=0u;
     bool cmiCarryingGeode=false;
-    bool cmiGeodeChaseCapture=false;
+    bool cmiGeodeChaseCapture=false,cmiGeodeStorage=false,cmiGeodeTracking=false;
     bool cmiShaftReturning=false;
     bool cmiWaveReleased=false;
     uint cmiFreeReturn=0u;
@@ -324,7 +324,9 @@
                 CMI_STATE(starStateWrite,stage+3u)=lane|0x10000000u;
                 uint next=same?CMI_STATE(starStateRead,stage):0u;
                 bool gather=phase==uint(CMI_RESOURCE_STORM_GEODE_GATHER);
-                bool chase=phase==uint(CMI_RESOURCE_STORM_GEODE_CARRY)&&role==2u;
+                bool carryPhase=phase==uint(CMI_RESOURCE_STORM_GEODE_CARRY);
+                cmiGeodeStorage=carryPhase&&role==0u;
+                bool chase=carryPhase&&!cmiGeodeStorage;
                 if(phase==0u&&attached){
                     cmiCarryingGeode=true;cmiCarryingSeat=pos;cmiCarryingVelocity=vec3(0);cmiGeodeCarryBlend=p1.w;
                     CMI_STATE(starStateWrite,stage+3u)=lane|0x80000000u;
@@ -333,7 +335,7 @@
                     cmiGeodeSeatCenterOf(geodeMember,seatCenter,cmiCarryingVelocity);
                     cmiCarryingSeat=cmiGeodeFeet(seatCenter);
                     bool initial=!same&&role==1u&&(assignment&0x2000u)!=0u;
-                    bool approaching=gather&&role==0u||chase;
+                    bool approaching=gather&&role==0u||carryPhase;
                     bool entering=false;
                     vec3 target=cmiCarryingSeat,reference=cmiCarryingVelocity;
                     if(gather&&approaching&&!attached)target=cmiGeodeStaticTarget(geodeMember,at,pos,cmiCarryingSeat,next,entering);
@@ -354,19 +356,22 @@
                         if(length(inward.xz)>.05)
                             CMI_STATE(starStateWrite,stage+2u)=floatBitsToUint(atan(-inward.x,inward.z));
                         cmiGeodeCarryBlend=initial?1.:min(1.,(same&&CMI_STATE(starStateRead,marker)==(seatId|0x80000000u)?p1.w:0.)+4.*uDt);
-                        if(gather||chase)cmiGeodeReport(geodeMember);
+                        if(gather||role==2u)cmiGeodeReport(geodeMember);
                     }else if(approaching){
                         cmiNavigationIdentity(geodeMember,seatId,3u);
-                        bool directSeat=false;
+                        cmiGeodeTracking=true;
+                        bool directSeat=false,terminal=false;
+                        if(cmiGeodeStorage)target=cmiGeodeStandOff(pos,cmiCarryingSeat);
                         if(chase){
                             vec3 delta=pos-cmiCarryingSeat;
-                            if(next<3u&&cmiStormVoxel&&dot(delta,delta)<=64.){
+                            terminal=dot(delta,delta)<=1.5625;
+                            if((terminal||next<3u)&&cmiStormVoxel&&cmiGeodeInReach(pos,cmiCarryingSeat)){
                                 int direct=cmiDomePathSegment(pos,cmiCarryingSeat);
                                 directSeat=direct==0;
                                 if(directSeat)next=3u;
-                                else if(direct==1&&next==0u)next=1u;
+                                else if(direct==1&&next==0u&&!terminal)next=1u;
                             }
-                            if(next>=1u&&next<=2u){
+                            if(!terminal&&next>=1u&&next<=2u){
                                 vec4 center=cmiGeodeRow(at);
                                 vec3 waypoint;
                                 if(!cmiGeodeDockWaypoint(lane,next,pos,cmiCarryingSeat,center.xyz,center.w,waypoint)){
@@ -381,12 +386,17 @@
                             }
                             cmiGeodeChaseCapture=!entering;
                         }
-                        float cap;
-                        vec3 desired;
-                        if(chase)desired=cmiGeodePursuit(pos,target,reference,entering,cap);
-                        else desired=cmiGeodeDesired(pos,target,reference,entering,cap);
-                        if(cmiStormVoxel)desired=cmiNavigationSteer(geodeMember,pos,target,desired,cap,chase,directSeat);
-                        vel=chase?cmiGeodePursuitVelocity(cmiManaPrior,desired,uDt):cmiGeodeVelocity(cmiManaPrior,desired,uDt);
+                        float cap=0.;
+                        if(terminal&&directSeat){
+                            vel=cmiGeodeIntercept(pos,cmiCarryingSeat,cmiCarryingVelocity,uDt);
+                        }else{
+                            vec3 desired;
+                            if(carryPhase)desired=cmiGeodePursuit(pos,target,reference,entering,cap);
+                            else desired=cmiGeodeDesired(pos,target,reference,entering,cap);
+                            if(cmiStormVoxel&&(!cmiGeodeStorage||!cmiGeodeInReach(pos,cmiCarryingSeat)))
+                                desired=cmiNavigationSteer(geodeMember,pos,target,desired,cap,carryPhase,directSeat);
+                            vel=carryPhase?cmiGeodePursuitVelocity(cmiManaPrior,desired,uDt):cmiGeodeVelocity(cmiManaPrior,desired,uDt);
+                        }
                         spMaxV=max(cap,length(vel));
                     }else if(CMI_STATE(starStateWrite,geodeExtra)==3u){
                         cmiNavigationCancel(geodeMember);
@@ -429,7 +439,7 @@
                 spMaxV=cap;
             }
         }
-        cmiPlanSteering=waveEngaged||columnEngaged||domeGather;
+        cmiPlanSteering=waveEngaged||columnEngaged||domeGather||cmiGeodeTracking;
         cmiStormFrameCap=spMaxV;
         float spdV = length(vel);
         if (spdV > spMaxV)

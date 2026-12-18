@@ -106,8 +106,6 @@ public class CreateManaIndustryClient {
         ClientboundStormBlastPacket.installClientHandler(StormCollisionRuntime::acceptBlast);
         ClientboundStormBlastImpulsePacket.installClientHandler(AllayFeatherGpu.INSTANCE::acceptBlast);
         if (CreateManaIndustry.SABLE_ACTIVE)
-            com.iridium126.createmanaindustry.content.allaystorm.StormConstruction.install(
-                    com.iridium126.createmanaindustry.client.render.amethystthruster.StormLocalLights::construction);
         com.iridium126.createmanaindustry.content.allaystorm.StormCargo.install(
                 com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE::cargo);
         com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.install(

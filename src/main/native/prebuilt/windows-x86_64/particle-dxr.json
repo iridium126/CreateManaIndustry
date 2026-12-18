@@ -1,8 +1,8 @@
 {
   "dll": "CmiParticleDxr.dll",
   "platform": "windows-x86_64",
-  "version": "21.0.0.2",
+  "version": "21.0.0.3",
   "abi": 21,
-  "dll_sha256": "b809bbbc88a6302ac25040c21448a396fe4eaaeb36868479bb6fa343d9b438d7",
+  "dll_sha256": "ea3332a63577f9be322127995382ba9024d1328168e1d768de4bab4c78cd4a04",
   "embedded_device_programs": true
 }

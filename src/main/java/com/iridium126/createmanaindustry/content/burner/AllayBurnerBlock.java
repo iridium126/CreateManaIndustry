@@ -143,8 +143,8 @@ public class AllayBurnerBlock extends HorizontalDirectionalBlock
     protected List<ItemStack> getDrops(BlockState state, LootParams.Builder params) {
         var drops = super.getDrops(state, params);
         if (params.getOptionalParameter(LootContextParams.BLOCK_ENTITY) instanceof AllayBurnerBlockEntity burner) {
-            if (burner.stormBound()) return drops.stream().map(stack -> stack.is(CMIBlocks.ALLAY_BURNER.asItem())
-                    ? new ItemStack(CMIBlocks.EMPTY_ALLAY_BURNER.get()) : stack).toList();
+            if (burner.stormBound() && drops.stream().anyMatch(stack -> stack.is(CMIBlocks.ALLAY_BURNER.asItem())))
+                burner.markCaptureDrop();
             for (var stack : drops)
                 if (stack.is(CMIBlocks.ALLAY_BURNER.asItem())) BurnerCaptures.attach(stack, burner.capturedAllay());
         }

@@ -1032,6 +1032,9 @@ public final class StormDisplayTransferGpuValidation {
 
     private static void benchmarkGeodePursuit(StormControlNative api,String device) throws Exception {
         int population=4096,sites=4;
+        // Spawn clear of the capture volume so even first-tick docking cannot
+        // reduce the measured full-population peak. Keep all four moving sites.
+        int stormX=22;
         int[] geometry=StormMovingTerrainFixture.box(-1,-2,-2,1,2,2,0);
         for(int limit:new int[]{population,64})try(var stage=new StormStagedDisplay(population)){
             long worker=api.dxr()?StormDxrNative.create(population,device,stage.mappings,2,0,0):
@@ -1042,13 +1045,15 @@ public final class StormDisplayTransferGpuValidation {
             int peak=0,firstHalf=-1,first90=-1,last=0;
             long pursuitSteps=0;
             try{
-                var initial=new StormControlJournal.Parameters(1,true,population,19,0,64,0,16,0,0,0,1,1,6,false);
+                var initial=new StormControlJournal.Parameters(1,true,population,19,stormX,64,0,16,0,0,0,1,1,6,false);
                 journal.append(1,initial,List.of(StormControlJournal.Command.lifecycle(true),
                         StormControlJournal.Command.spawn(0,population,false)),movingTerrainPages());
                 submitMovingTick(api,worker,journal,null,deadline,false);
                 StormMovingTerrain.Snapshot prior=null;
                 double[] times=new double[100];
-                for(int i=0;i<times.length+12;i++){
+                // Time the same 100 steps, then watch stragglers until the server timeout.
+                int completion=-1;
+                for(int i=0;i<600;i++){
                     float sway=(float)Math.sin(i*.15)*.7f;
                     var commands=new ArrayList<StormControlJournal.Command>();
                     var zero=StormControlJournal.Float4.ZERO;
@@ -1071,7 +1076,7 @@ public final class StormDisplayTransferGpuValidation {
                     }
                     var scene=new StormMovingTerrain.Snapshot(
                             StormMovingTerrainFixture.pair(STORM_MOVING_POSE_WORDS,sway,64,0,.07f,i+1),geometry);
-                    var p=new StormControlJournal.Parameters(1,true,population,19,0,64,0,16,0,0,0,1,1+i*.05f,6,false);
+                    var p=new StormControlJournal.Parameters(1,true,population,19,stormX,64,0,16,0,0,0,1,1+i*.05f,6,false);
                     journal.appendWorldSample(journal.nextLogicalTick(),p,commands,null,StormControlJournal.Target.ABSENT,
                             0,List.of(),false,null,List.of(),false,null,true,scene.changesFrom(prior));
                     double ms=java.util.Arrays.stream(submitMovingTick(api,worker,journal,batch,deadline,true),0,7).sum();
@@ -1084,13 +1089,16 @@ public final class StormDisplayTransferGpuValidation {
                     if(firstHalf<0&&seated*2>=limit)firstHalf=i+1;
                     if(first90<0&&seated*10>=limit*9)first90=i+1;
                     last=seated;
-                    if(i>=12)times[i-12]=ms;
+                    if(i>=12&&i<times.length+12)times[i-12]=ms;
+                    if(seated==limit&&completion<0)completion=i+1;
+                    if(i>=times.length+11&&seated==limit)break;
                     prior=scene;
                 }
                 java.util.Arrays.sort(times);
                 check(peak==limit,"Pressure test did not exercise the assigned pursuit population");
-                System.out.printf(java.util.Locale.ROOT,"%s geode candidates=%d sites=%d pursuitPeak=%d halfTick=%d readyTick=%d seated=%d pursuitSteps=%d meanMs=%.3f p95Ms=%.3f p99Ms=%.3f%n",
-                        api.dxr()?"DXR":"OptiX",population,sites,peak,firstHalf,first90,last,pursuitSteps,java.util.Arrays.stream(times).average().orElseThrow(),times[94],times[98]);
+                check(last==limit,"Pursuit timed out with "+(limit-last)+" undocked members");
+                System.out.printf(java.util.Locale.ROOT,"%s geode candidates=%d sites=%d pursuitPeak=%d halfTick=%d readyTick=%d seated=%d completeTick=%d pursuitSteps=%d meanMs=%.3f p95Ms=%.3f p99Ms=%.3f%n",
+                        api.dxr()?"DXR":"OptiX",population,sites,peak,firstHalf,first90,last,completion,pursuitSteps,java.util.Arrays.stream(times).average().orElseThrow(),times[94],times[98]);
             }finally{
                 while(!api.closeStormControl(worker)){
                     check(System.nanoTime()<deadline,"Geode benchmark worker retirement");Thread.sleep(1);
@@ -1101,6 +1109,8 @@ public final class StormDisplayTransferGpuValidation {
 
     private static void verifyGeodeCrew(StormControlNative api,long worker,StormControlJournal journal,
                                         long deadline) throws Exception {
+        final int crewCount=4;
+        boolean serviced=false,followed=false;
         var pages=new java.util.HashMap<StormCollisionPages.Section,StormCollisionPages.Page>();
         for(int x=-1;x<=1;x++)for(int y=2;y<=6;y++)for(int z=-1;z<=1;z++){
             var solid=new int[StormCollisionPages.WORDS];
@@ -1129,7 +1139,7 @@ public final class StormDisplayTransferGpuValidation {
         var shell=StormMovingTerrainFixture.box(1,-2.5f,-.8f,3,.5f,.8f,0);
         StormMovingTerrain.Snapshot previousShell=null;
         float oldX=1,oldY=46,oldZ=0;
-        var positions=new Vec3[MEMBERS];
+        var positions=new Vec3[crewCount];
         for(int i=0;i<900;i++){
             var commands=new ArrayList<StormControlJournal.Command>();
             float y=lift<0?46:Math.min(85,46+Math.max(0,i-lift)*.4f);
@@ -1140,7 +1150,7 @@ public final class StormDisplayTransferGpuValidation {
             int revision=phase==STORM_GEODE_GATHER?1:phase==STORM_GEODE_LIFT?2:3;
             if(i==0){
                 commands.add(StormControlJournal.Command.lifecycle(true));
-                commands.add(StormControlJournal.Command.spawn(0,MEMBERS,false));
+                commands.add(StormControlJournal.Command.spawn(0,crewCount,false));
             }else{
                 commands.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_STATE,0,1,phase,scope,
                         new StormControlJournal.Float4(x,y,z,5),new StormControlJournal.Float4(0,81,0,4)));
@@ -1162,6 +1172,13 @@ public final class StormDisplayTransferGpuValidation {
                 if(i==carry)commands.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_SEAT,1,1,32,scope,underside,
                         new StormControlJournal.Float4(2,0,0,0)));
             }
+            if(i==carry){
+                // A solid port and a remote OCCUPIED lane with no local attachment yet.
+                commands.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_SEAT,2,1,0,scope,
+                        new StormControlJournal.Float4(2,-1,0,2),new StormControlJournal.Float4(3,0,0,0)));
+                commands.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_SEAT,3,1,16,scope,
+                        new StormControlJournal.Float4(2,2,0,3),new StormControlJournal.Float4(4,0,0,0)));
+            }
             var scene=StormMovingTerrain.EMPTY;
             if(carry>=0){
                 int[] poses=StormMovingTerrainFixture.scene(STORM_MOVING_POSE_WORDS,oldX,y,oldZ,x,0,i);
@@ -1174,7 +1191,7 @@ public final class StormDisplayTransferGpuValidation {
             var players=List.of(new StormControlJournal.Float4(0,82,0,81),new StormControlJournal.Float4(.5f,77.2f,-1.5f,77),
                     new StormControlJournal.Float4(x,y+2,z,y),new StormControlJournal.Float4(x,y-3.3f,z-2,y-4),
                     new StormControlJournal.Float4(stormX,stormY,0,stormY));
-            journal.appendWorldSample(20+i,new StormControlJournal.Parameters(1,true,MEMBERS,19,stormX,stormY,0,2,
+            journal.appendWorldSample(20+i,new StormControlJournal.Parameters(1,true,crewCount,19,stormX,stormY,0,2,
                     0,0,0,1,1+i*.05f,6,false),commands,i==0?StormControlTerrain.capture(pages):null,
                     StormControlJournal.Target.ABSENT,0,players,true,null,List.of(),false,null,scene.active(),scene.changesFrom(previousShell));
             if(scene.active())previousShell=scene;
@@ -1190,7 +1207,7 @@ public final class StormDisplayTransferGpuValidation {
             check(api.copyStormDomeBatch(worker,tick.sequence(),batch),"Geode gameplay receipt");
             check(api.consumeStormTick(worker,tick.sequence())==2,"Geode control receipt");
             journal.receive(tick.sequence(),true);
-            positions[0]=positions[1]=null;
+            java.util.Arrays.fill(positions,null);
             int count=batch.getInt(STORM_POSITION_BATCH_OFFSET);
             for(int n=0,row=STORM_POSITION_BATCH_OFFSET+16;n<count;n++,row+=STORM_POSITION_ROW_BYTES){
                 int member=(int)batch.getFloat(row);
@@ -1212,14 +1229,21 @@ public final class StormDisplayTransferGpuValidation {
                 check(positions[0].distanceTo(new Vec3(x,y+1,z-2))<.08,"Stationary seat was lost during LIFT");
             }else if(phase==STORM_GEODE_CARRY){
                 if(positions[0]!=null)check(positions[0].distanceTo(new Vec3(x,y+1,z-2))<.08,"Top seat was lost during CARRY");
+                if((seated&4)!=0&&positions[2]!=null){
+                    double gap=positions[2].distanceTo(new Vec3(x,y-1.3,z-2));
+                    check(gap<=8.01&&gap>.5,"Container receipt outside reach or snapped inside machine: "+gap);
+                    serviced=true;
+                }
+                check((seated&8)==0,"Remote OCCUPIED sent a new readiness receipt");
+                if(positions[3]!=null&&positions[3].distanceTo(new Vec3(x,y+1.7,z-2))<.08)followed=true;
                 if((seated&2)!=0&&docked<0)docked=i;
                 if(docked>=0&&positions[1]!=null){
                     check(positions[1].distanceTo(new Vec3(x,y-3.3,z-2))<.08,"Bottom seat did not follow the rigid body");
-                    if(i-docked==12)released=i;
+                    if(i-docked>=12&&serviced&&followed)released=i;
                 }
             }else if(released>=0&&i-released>8&&positions[0]!=null
                     &&positions[0].distanceTo(new Vec3(x,y+1,z-2))>.3){
-                System.out.println("Geode slot 64: mouth, static detour, pre-lift seating, CARRY pursuit and release passed");
+                System.out.println("Geode slot 64: mouth, static detour, pre-lift seating, CARRY pursuit, solid port, remote occupancy and release passed");
                 return;
             }
         }
