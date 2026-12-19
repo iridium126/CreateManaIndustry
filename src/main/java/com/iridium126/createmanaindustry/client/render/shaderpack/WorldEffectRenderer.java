@@ -10,8 +10,10 @@ import com.iridium126.createmanaindustry.client.gpu.shader.GpuShaderResources;
 import com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms;
 import com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactRuntime;
 import com.iridium126.createmanaindustry.client.render.mist.MistClientHandler;
+import com.iridium126.createmanaindustry.client.render.mist.MistOcclusion;
 import com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene;
 import net.minecraft.client.Minecraft;
+import com.iridium126.createmanaindustry.infrastructure.config.ClientConfig;
 import org.lwjgl.opengl.*;
 
 /** CMI-owned compositor for native HDR and display-space targets. */
@@ -99,9 +101,10 @@ public final class WorldEffectRenderer {
         boolean profile=GpuTimingObserver.active();
         var timer=profile?timers.computeIfAbsent(pass.id(),id->new GpuTimestampRing(4,null,(frame,generation,ms)->GpuTimingObserver.sample("world.effect."+id,frame,generation,Double.NaN,ms))):null;
         long sourceFrame=profile?ClientGpuScene.INSTANCE.renderFrameToken():0;long cpuBegan=profile?System.nanoTime():0;
-        try(var state=new WorldEffectState(true,half?10:8,half,pass.mist())) {
+        try(var state=new WorldEffectState(true,pass.mist()?13:8,half,pass.mist())) {
             WorldEffectProgram shader=program(pass.shader());
             WorldEffectProgram bloom=!iris && impact?program("geode_impact_bloom"):null;
+            if (pass.mist()) MistOcclusion.prepare(coverage,sourceFrame);
             int target=bindColorTarget(color);
             timed=timer!=null&&timer.begin(true,sourceFrame,-1);
             int exposure=-1;
@@ -130,7 +133,9 @@ public final class WorldEffectRenderer {
             if(coordinates!=null)coordinates.setVector(scaleX,scaleY,jitterX,jitterY);
             var sceneGamma=shader.getUniform("CmiSceneGamma");if(sceneGamma!=null)sceneGamma.setFloat(path==PackCapabilities.WorldPath.SCENE?ShaderPackSession.current().nativeGamma():1);
             int warp=packLinear&&pass.mist()?ShaderPackSession.current().rtwWarp():0;
-            boolean shadow=iris&&path!=PackCapabilities.WorldPath.BASELINE&&pass.mist()&&(warp!=0||ShadowDistortionRegistry.recognized())
+            boolean shadow=iris&&path!=PackCapabilities.WorldPath.BASELINE&&pass.mist()
+                    &&(ClientConfig.mistTyndallStrength>0 || ClientConfig.mistDebugShadow)
+                    &&(warp!=0||ShadowDistortionRegistry.recognized())
                     &&GL11.glIsTexture(IrisShadowTextures.getShadowDepthTextureId());
             setInt(shader,"ShadowMapBound",shadow?1:0);setInt(shader,"ShadowMap1Bound",0);setInt(shader,"ColoredShadows",0);
             if(shadow){
@@ -148,6 +153,7 @@ public final class WorldEffectRenderer {
             }
             pass.uniforms().accept(shader);
             if(pass.mist()){
+                MistOcclusion.bind(shader);
                 if(!half)setInt(shader,"CmiMistPass",0);
                 GpuUniforms.uniform2i(shader.id(),GpuUniforms.loc(shader.id(),"CmiMistExtent"),rasterWidth,rasterHeight);
                 shader.getUniform("CmiMistEmissionScale").setFloat(packLinear?IterationRpRadiance.MIST_EMISSION_RATIO:1f);
@@ -273,6 +279,7 @@ public final class WorldEffectRenderer {
     public static void close(){
         sceneCopy.close();
         mistTargets.close();
+        MistOcclusion.close();
         programs.values().forEach(WorldEffectProgram::close);
         programs.clear();
         if(vao!=0)GL30.glDeleteVertexArrays(vao);

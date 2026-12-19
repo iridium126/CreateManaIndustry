@@ -15,14 +15,28 @@ public final class ShadowDistortionRegistry {
         if(next.equals(signature))return params;
         signature=next;params=PackShadowParams.NONE;recognized=false;
         try {
-            PackShaderSource source=()->ShaderPackSession.current().inventory().sources().entrySet().stream()
-                    .filter(e->e.getKey().endsWith(".properties")||e.getKey().toLowerCase(java.util.Locale.ROOT).contains("shadow")||e.getKey().toLowerCase(java.util.Locale.ROOT).contains("setting"))
-                    .map(java.util.Map.Entry::getValue).toList();
-            int matches=0;
-            for(var c:CONVENTIONS){var p=c.tryResolve(source);if(p!=null){params=p;matches++;}}
-            recognized=matches==1;if(!recognized)params=PackShadowParams.NONE;
+            params=resolve(ShaderPackSession.current().inventory());
+            recognized=params!=PackShadowParams.NONE;
         }catch(RuntimeException|LinkageError failure){CreateManaIndustry.LOGGER.warn(CMILog.SHADOW + "contract resolution failed",failure);params=PackShadowParams.NONE;}
         return params;
     }
+    static PackShadowParams resolve(ShaderPackInventory inventory) {
+        // Inventory holds individual, unexpanded files. Complementary defines
+        // shadowMapBias in lib/common.glsl and uses it in program/shadow.glsl.
+        var candidates=inventory.sources().entrySet().stream().filter(e -> {
+            String path=e.getKey().toLowerCase(java.util.Locale.ROOT);
+            return path.endsWith(".properties") || path.contains("shadow") || path.contains("setting")
+                    || path.equals("lib/common.glsl");
+        }).map(java.util.Map.Entry::getValue).toList();
+        PackShadowParams result=PackShadowParams.NONE;
+        for (var convention:CONVENTIONS) {
+            var match=convention.tryResolve(() -> candidates);
+            if (match==null) continue;
+            if (result!=PackShadowParams.NONE) return PackShadowParams.NONE;
+            result=match;
+        }
+        return result;
+    }
+
     public static boolean recognized(){resolveForCurrentPack();return recognized;}
 }

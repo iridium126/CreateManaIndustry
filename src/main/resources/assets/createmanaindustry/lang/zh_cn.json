@@ -334,6 +334,8 @@
   "createmanaindustry.configuration.lod.tooltip": "为悦灵维度中的远处地形启用细节层次渲染。",
   "createmanaindustry.configuration.maxParticles": "最大活动粒子数",
   "createmanaindustry.configuration.maxParticles.tooltip": "GPU 粒子引擎允许分配的活动粒子数量上限。",
+  "createmanaindustry.configuration.mistTyndallStrength": "雾场丁达尔效应强度",
+  "createmanaindustry.configuration.mistTyndallStrength.tooltip": "调节兼容 Iris 光影包下的雾中阳光束。默认 1，设为 0 关闭，阴影调试除外。",
   "createmanaindustry.configuration.mistDebugShadow": "雾场调试阴影",
   "createmanaindustry.configuration.mistDebugShadow.tooltip": "以雾色可视化 Tyndall 阴影采样（绿 = 受光，红 = 遮挡）。仅在使用光影包（Iris）雾渲染路径时生效；原生雾着色器没有阴影采样。",
   "createmanaindustry.configuration.mistGlowStrength": "雾场发光强度",

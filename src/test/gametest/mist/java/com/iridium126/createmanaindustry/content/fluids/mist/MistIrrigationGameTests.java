@@ -137,6 +137,32 @@ public final class MistIrrigationGameTests {
         });
     }
 
+    @GameTest(template = "mist_irrigation_test")
+    public static void sealedMistStillSuppliesRecipes(GameTestHelper helper) {
+        withFarmland(helper, (level, basin) -> {
+            var source = basin.east(4);
+            var water = BuiltInRegistries.FLUID.getKey(Fluids.WATER);
+            try {
+                MistFieldStore.setActive(level, source, true, 8, new FluidStack(Fluids.WATER, 1000));
+                MistFieldStore.addCapacity(level, source, 250);
+                float before = MistFieldStore.getConcentration(level, basin);
+                for (var side : net.minecraft.core.Direction.values())
+                    level.setBlockAndUpdate(source.relative(side), Blocks.STONE.defaultBlockState());
+                helper.assertTrue(before == 0.5f && MistFieldStore.getConcentration(level, basin) == before,
+                        "A sealed source must retain distance-based concentration");
+                helper.assertTrue(MistFieldStore.hasMatchingMist(level, basin, water, 0.5),
+                        "Recipe fluid and threshold must still match");
+                helper.assertTrue(MistFieldStore.availableCapacity(level, basin, water, false) == 250
+                        && MistFieldStore.consumeCapacity(level, basin, water, 100, false) == 100
+                        && MistFieldStore.availableCapacity(level, basin, water, false) == 150,
+                        "Recipe must still be able to consume mist across the wall");
+            } finally {
+                MistFieldStore.setActive(level, source, false, 0);
+            }
+            helper.succeed();
+        });
+    }
+
     private static void withFarmland(GameTestHelper helper, BiConsumer<ServerLevel, BlockPos> test) {
         ServerLevel level = helper.getLevel();
         BlockPos pos = helper.absolutePos(new BlockPos(10, 2, 10));

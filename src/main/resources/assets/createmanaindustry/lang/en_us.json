@@ -334,6 +334,8 @@
   "createmanaindustry.configuration.lod.tooltip": "Enable level-of-detail rendering for distant terrain in the Allay dimension.",
   "createmanaindustry.configuration.maxParticles": "Maximum Live Particles",
   "createmanaindustry.configuration.maxParticles.tooltip": "Maximum number of live particles allocated by the GPU particle engine.",
+  "createmanaindustry.configuration.mistTyndallStrength": "Mist Sun Shaft Strength",
+  "createmanaindustry.configuration.mistTyndallStrength.tooltip": "Adjust sunlight shafts in mist with compatible Iris shader packs. Defaults to 1. Set to 0 to disable except during shadow debugging.",
   "createmanaindustry.configuration.mistDebugShadow": "Mist Debug Shadow",
   "createmanaindustry.configuration.mistDebugShadow.tooltip": "Color mist by the Tyndall shadow sample (green = lit, red = occluded). Requires the shaderpack (Iris) mist path; the native mist shader has no shadow sampling.",
   "createmanaindustry.configuration.mistGlowStrength": "Mist Glow Strength",

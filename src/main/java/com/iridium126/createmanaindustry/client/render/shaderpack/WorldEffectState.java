@@ -18,7 +18,8 @@ public final class WorldEffectState implements AutoCloseable {
     private final boolean[] indexedBlend;
     private final int[][] indexedState;
     private final boolean indexedZeroOnly,captureTile;
-    private int tileTexture;
+    private int tileTexture, mistField;
+    private final int[] cubeArrays = new int[2];
     public WorldEffectState(){this(false,8);}
     public WorldEffectState(boolean indexedZeroOnly,int textureUnits){this(indexedZeroOnly,textureUnits,false,false);}
     public WorldEffectState(boolean indexedZeroOnly,int textureUnits,boolean secondTarget,boolean captureTile){
@@ -43,6 +44,8 @@ public final class WorldEffectState implements AutoCloseable {
         }
         for(int i=0;i<textures.length;i++){GL13.glActiveTexture(GL13.GL_TEXTURE0+i);textures[i]=GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);samplers[i]=GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING,i);
             if(i>=5&&i<7)volumeFields[i-5]=GL11.glGetInteger(GL12.GL_TEXTURE_BINDING_3D);
+            if(captureTile && (i==10 || i==11)) cubeArrays[i-10]=GL11.glGetInteger(GL40.GL_TEXTURE_BINDING_CUBE_MAP_ARRAY);
+            if(i==12&&captureTile)mistField=GL11.glGetInteger(GL12.GL_TEXTURE_BINDING_3D);
             if(i==6&&captureTile)tileTexture=GL11.glGetInteger(GL31.GL_TEXTURE_BINDING_BUFFER);}
         GL13.glActiveTexture(active);
     }
@@ -53,6 +56,8 @@ public final class WorldEffectState implements AutoCloseable {
         GL11.glScissor(scissorBox[0],scissorBox[1],scissorBox[2],scissorBox[3]);
         for(int i=0;i<textures.length;i++){RenderSystem.activeTexture(GL13.GL_TEXTURE0+i);GL13.glActiveTexture(GL13.GL_TEXTURE0+i);GlStateManager._bindTexture(textures[i]);GL11.glBindTexture(GL11.GL_TEXTURE_2D,textures[i]);GL33.glBindSampler(i,samplers[i]);
             if(i>=5&&i<7)GL11.glBindTexture(GL12.GL_TEXTURE_3D,volumeFields[i-5]);
+            if(captureTile && (i==10 || i==11)) GL11.glBindTexture(GL40.GL_TEXTURE_CUBE_MAP_ARRAY,cubeArrays[i-10]);
+            if(i==12&&captureTile)GL11.glBindTexture(GL12.GL_TEXTURE_3D,mistField);
             if(i==6&&captureTile)GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER,tileTexture);}
         RenderSystem.activeTexture(active);GL13.glActiveTexture(active);
         com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(program);GL30.glBindVertexArray(vao);

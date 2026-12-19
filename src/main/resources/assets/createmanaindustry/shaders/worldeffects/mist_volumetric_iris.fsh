@@ -19,7 +19,7 @@ uniform sampler2D DiffuseSampler0;
 uniform sampler2D DiffuseDepthSampler;
 
 uniform int AtomizerCount;
-uniform float AtomizerData[192]; // packed: x,y,z,invRadiusSq,colorIndex,absorptionScale per source, max 32
+uniform float AtomizerData[192]; // packed: camera-relative x,y,z,invRadiusSq,colorIndex,absorptionScale per source, max 32
 uniform int PaletteCount;
 
 uniform vec4 MistPalette[32]; // packed: r,g,b,emission per distinct fluid color
@@ -33,6 +33,13 @@ uniform float CmiMistDaylight = 1.0;
 uniform float CmiMistTime;
 uniform float CmiMistEmissionScale = 1.0;
 uniform usamplerBuffer CmiMistTiles;
+uniform samplerCubeArray CmiMistBlockers;
+uniform samplerCubeArray CmiMistFineDepth;
+// Cube layer (-1 pending, -2 empty), mip, fine pool, source has local rotation.
+uniform vec4 CmiMistOcclusion[32];
+uniform vec4 CmiMistRotation[32];
+uniform sampler3D CmiMistField;
+uniform vec4 CmiMistGrid[32]; // side, samples per block, elapsed seconds, atlas slot
 uniform sampler2D CmiMistHalfVolume;
 uniform sampler2D CmiMistHalfDepth;
 uniform ivec2 CmiMistExtent;
@@ -93,6 +100,7 @@ uniform vec4 ExposureParams;
 
 // DEBUG: when 1, mist is colored by the shadow sample (green = lit, red =
 // occluded) so the Tyndall occlusion can be verified visually.
+uniform float CmiMistTyndallStrength = 1.0;
 uniform int DebugShadowVisualization;
 
 in vec2 texCoord;
@@ -224,7 +232,7 @@ vec3 distort_shadow_space(vec3 shadowClipPos) {
 }
 
 /**
- * Sun transmission at a world-space position: 1 where lit, 0 where blocked,
+ * Sun transmission at a camera-relative offset rotated into light space: 1 where lit, 0 where blocked,
  * and — when the pack's TRANSLUCENT_COLORED_SHADOWS option is active — the
  * caster's shadowcolor0 colour where ONLY translucent geometry blocks the sun
  * (mirrors the pack's own three-sample fog stage). Built on the iris shadow
@@ -234,19 +242,17 @@ vec3 distort_shadow_space(vec3 shadowClipPos) {
  * shadow texels are treated as lit, so geometry outside the shadow frustum
  * never darkens the mist.
  */
-vec3 sampleSunTransmission(vec3 worldPos) {
+vec3 sampleSunTransmission(vec3 lightOffset) {
     if (ShadowMapBound == 0 || ShadowMapResolution < 1.0)
         return vec3(1.0);
 
-    vec3 shadowViewPos = mat3(ShadowModelView) * (worldPos - CmiWorldCamera.CameraPosition)
-                       + ShadowModelView[3].xyz;
+    vec3 shadowViewPos = lightOffset + ShadowModelView[3].xyz;
     vec3 shadowClipPos = vec3(ShadowProjection[0].x, ShadowProjection[1].y, ShadowProjection[2].z)
                        * shadowViewPos + ShadowProjection[3].xyz;
     vec3 shadowScreen;
     if (ShadowDistortionMode == 6) {
         float scale = ShadowProjection[0].x;
-        vec3 position = mat3(ShadowModelView) * (worldPos - CmiWorldCamera.CameraPosition);
-        shadowScreen = position * vec3(scale, scale, -scale * 0.5) * 0.5 + 0.5;
+        shadowScreen = lightOffset * vec3(scale, scale, -scale * 0.5) * 0.5 + 0.5;
         float size = float(textureSize(CmiRtwWarp, 0).x);
         vec2 p = shadowScreen.xy * size - 0.5;
         ivec2 i = clamp(ivec2(p), ivec2(0), ivec2(int(size)-2));
@@ -259,7 +265,7 @@ vec3 sampleSunTransmission(vec3 worldPos) {
         shadowScreen = distort_shadow_space(shadowClipPos) * 0.5 + 0.5;
     }
     vec2 inBounds = step(vec2(0.0), shadowScreen.xy) * step(shadowScreen.xy, vec2(1.0));
-    if (inBounds.x * inBounds.y < 0.5)
+    if (inBounds.x * inBounds.y < 0.5 || shadowScreen.z < 0.0 || shadowScreen.z > 1.0)
         return vec3(1.0);
     ivec2 texel = ivec2(clamp(shadowScreen.xy * ShadowMapResolution,
             0.0, ShadowMapResolution - 1.0));
@@ -299,6 +305,59 @@ float linearDepth(float depth) {
     return min(abs(view.z / view.w), 64.0);
 }
 
+bool mistVisible(int index, vec3 delta, float distance2) {
+    vec4 info = CmiMistOcclusion[index];
+    if (info.x < 0.0) return info.x < -1.5;
+    if (distance2 < 1e-9) return true;
+    if (info.w > 0.5) {
+        vec4 q = CmiMistRotation[index];
+        delta += 2.0 * cross(q.xyz, cross(q.xyz, delta) + q.w * delta);
+    }
+    vec4 coord = vec4(delta, info.x);
+    float depth = info.z > 0.5 ? textureLod(CmiMistFineDepth, coord, 0.0).r
+                               : textureLod(CmiMistBlockers, coord, info.y).r;
+    return depth >= 1.0 || distance2 < depth * 65536.0;
+}
+
+float visibleDensity(int index, vec3 delta, float invR2) {
+    float worldD2 = dot(delta, delta);
+    float d2 = worldD2 * invR2;
+    if (d2 >= 1.0) return 0.0;
+    vec4 grid = CmiMistGrid[index];
+    float weight = 1.0;
+    float detour = 0.0;
+    if (grid.x > 0.0) {
+        vec3 local = delta;
+        if (CmiMistOcclusion[index].w > 0.5) {
+            vec4 q = CmiMistRotation[index];
+            local += 2.0 * cross(q.xyz, cross(q.xyz, local) + q.w * local);
+        }
+        vec3 cell = clamp(local * grid.y + grid.x * 0.5, vec3(0.5), vec3(grid.x - 0.5));
+        int slot = int(grid.w);
+        vec3 origin = 66.0 * vec3(slot & 3, (slot >> 2) & 3, slot >> 4);
+        vec4 field = textureLod(CmiMistField, (origin + cell) / vec3(264,264,132), 0.0);
+        if (field.r < 0.001) return 0.0;
+        // Never interpolate across a closed face into a disconnected cell.
+        if (field.r < 0.999 && texelFetch(CmiMistField, ivec3(origin + cell), 0).r == 0.0) return 0.0;
+        field.gba /= field.r;
+        detour = field.g * (grid.x - 1.0) * 0.5 / grid.y;
+        float front = smoothstep(0.0, 0.30, grid.z - field.a * 1.15);
+        weight = field.r * mix(1.0,front,field.b);
+        if (weight <= 0.0) return 0.0;
+    }
+    // A cube centered on the emitter only represents direct paths reliably.
+    if (!mistVisible(index,delta,worldD2)) weight *= smoothstep(0.0,1.5,detour);
+    return weight * max(0.0,1.0 - (sqrt(worldD2)+detour)*sqrt(invR2));
+}
+
+// Stratify along the view ray, never blur depth across a wall. Only the cheap
+// visibility and radial falloff are supersampled, not lighting or FBM.
+float segmentDensity(int index, vec3 delta, vec3 stride, float invR2) {
+    return (visibleDensity(index, delta - stride, invR2)
+          + visibleDensity(index, delta, invR2)
+          + visibleDensity(index, delta + stride, invR2)) / 3.0;
+}
+
 struct MistMaterial {
     vec3 color;
     float concentration;
@@ -307,19 +366,21 @@ struct MistMaterial {
     vec2 localLight;
 };
 
-MistMaterial materialAt(int index, float distanceSquared) {
+MistMaterial materialAt(int index, float distanceSquared, uint outside) {
     int offset = 6 * index;
     int palette = clamp(int(AtomizerData[offset + 4] + 0.5), 0, max(PaletteCount - 1, 0));
     float concentration = 1.0 - sqrt(distanceSquared);
     vec4 material = MistPalette[palette];
     vec2 light = vec2(1.0, 0.0);
     if (CmiMistLocalLight != 0) light = vec2(CmiMistLight[index * 2], CmiMistLight[index * 2 + 1]);
-    return MistMaterial(material.rgb, concentration, AtomizerData[offset + 5], material.a, light);
+    float absorption = (outside & (1u << uint(index))) != 0u ? 0.25 : AtomizerData[offset + 5];
+    return MistMaterial(material.rgb, concentration, absorption, material.a, light);
 }
 
 vec4 integrateMist(vec2 uv, float sceneDepth, uint tiles) {
     vec3 camera = CmiWorldCamera.CameraPosition;
-    vec3 end = sceneDepth >= 1.0 ? viewDirFromUv(uv) * 48.0 : screenToWorldSpace(uv, sceneDepth).xyz - camera;
+    vec4 view = CmiWorldCamera.IProjMat * (vec4(uv - CmiSceneRaster.zw, sceneDepth, 1.0) * 2.0 - 1.0);
+    vec3 end = sceneDepth >= 1.0 ? viewDirFromUv(uv) * 48.0 : (CmiWorldCamera.IViewMat * (view / view.w)).xyz;
     float distance = length(end);
     if (distance < 1e-4) return vec4(0.0);
     vec3 ray = end / distance;
@@ -327,12 +388,13 @@ vec4 integrateMist(vec2 uv, float sceneDepth, uint tiles) {
     float nearT = limit;
     float farT = 0.0;
     uint candidates = 0u;
+    uint outside = 0u;
     for (uint bits = tiles; bits != 0u; bits &= bits - 1u) {
         int index = findLSB(bits);
         int o = index * 6;
         float inverseRadiusSquared = AtomizerData[o + 3];
-        if (inverseRadiusSquared <= 0.0) continue;
-        vec3 offset = vec3(AtomizerData[o], AtomizerData[o + 1], AtomizerData[o + 2]) - camera;
+        if (inverseRadiusSquared <= 0.0 || CmiMistOcclusion[index].x == -1.0) continue;
+        vec3 offset = vec3(AtomizerData[o], AtomizerData[o + 1], AtomizerData[o + 2]);
         float centerT = dot(offset, ray);
         float perpendicular2 = max(0.0, dot(offset, offset) - centerT * centerT);
         float span2 = 1.0 / inverseRadiusSquared - perpendicular2;
@@ -344,6 +406,8 @@ vec4 integrateMist(vec2 uv, float sceneDepth, uint tiles) {
         nearT = min(nearT, first);
         farT = max(farT, last);
         candidates |= 1u << uint(index);
+        if (AtomizerData[o+5] > 0.25 && visibleDensity(index,-offset,inverseRadiusSquared) <= 0.0)
+            outside |= 1u << uint(index);
     }
     if (candidates == 0u) return vec4(0.0);
 
@@ -351,7 +415,9 @@ vec4 integrateMist(vec2 uv, float sceneDepth, uint tiles) {
     int stepCount = clamp(int(ceil((farT - nearT) / max(0.32, MistStepScale * 2.7))), 3, MAX_STEPS);
     float segmentLength = (farT - nearT) / float(stepCount);
     vec2 pixel = CmiMistExtent.x > 0 ? uv * vec2(CmiMistExtent) : gl_FragCoord.xy;
-    float dither = mix(0.30, 0.70, hash1(vec3(floor(pixel), 0.0)));
+    float phaseNoise = fract(52.9829189 * fract(dot(floor(pixel), vec2(0.06711056, 0.00583715))));
+    float dither = (1.0 + phaseNoise) / 3.0;
+    vec3 stride = ray * (segmentLength / 3.0);
     float t = nearT + segmentLength * dither;
     float viewToLight = dot(ray, SunDirection);
     float phase = 0.78 * henyey_greenstein_phase(viewToLight, 0.57)
@@ -361,7 +427,10 @@ vec4 integrateMist(vec2 uv, float sceneDepth, uint tiles) {
     vec3 radiance = vec3(0.0);
     float transmission = 1.0;
     vec3 visibility = vec3(1.0);
-    bool shadowSampled = false;
+    bool debugShadow = DebugShadowVisualization == 1 && ShadowMapBound != 0;
+    bool shafts = ShadowMapBound != 0 && sun > 0.001 && CmiMistTyndallStrength > 0.0;
+    vec3 lightRay = (shafts || debugShadow) ? mat3(ShadowModelView) * ray : vec3(0.0);
+    float lastShadowT = -1000.0;
     float cycle = CmiMistTime * (2.0 * PI);
     vec3 wind = vec3(sin(cycle)*3.2, sin(cycle*2.0)*-0.95, (cos(cycle)-1.0)*2.0);
 
@@ -373,8 +442,15 @@ vec4 integrateMist(vec2 uv, float sceneDepth, uint tiles) {
         for (uint bits = candidates; bits != 0u; bits &= bits - 1u) {
             int i = findLSB(bits);
             int o = i * 6;
-            vec3 offset = position - vec3(AtomizerData[o], AtomizerData[o + 1], AtomizerData[o + 2]);
-            float d2 = dot(offset, offset) * AtomizerData[o + 3];
+            vec3 offset = ray * t - vec3(AtomizerData[o], AtomizerData[o + 1], AtomizerData[o + 2]);
+            float invR2 = AtomizerData[o + 3];
+            float d2 = dot(offset, offset) * invR2;
+            if (CmiMistOcclusion[i].x >= 0.0 || CmiMistGrid[i].x > 0.0) {
+                float falloff = 1.0 - (segmentLength > 0.5 ? segmentDensity(i, offset, stride, invR2)
+                                                          : visibleDensity(i, offset, invR2));
+                d2 = falloff * falloff;
+            } else if (d2 < best.y && !mistVisible(i, offset, dot(offset,offset))) continue;
+            if (d2 >= best.y) continue;
             if (d2 < best.x) {
                 best = vec2(d2, best.x);
                 index = ivec2(i, index.x);
@@ -384,9 +460,9 @@ vec4 integrateMist(vec2 uv, float sceneDepth, uint tiles) {
             }
         }
         if (index.x < 0) continue;
-        MistMaterial material = materialAt(index.x, best.x);
+        MistMaterial material = materialAt(index.x, best.x, outside);
         if (index.y >= 0) {
-            MistMaterial next = materialAt(index.y, best.y);
+            MistMaterial next = materialAt(index.y, best.y, outside);
             float w = 0.5 * (1.0 - smoothstep(0.0, 0.22, material.concentration - next.concentration));
             material.color = mix(material.color, next.color, w);
             material.absorption = mix(material.absorption, next.absorption, w);
@@ -401,23 +477,29 @@ vec4 integrateMist(vec2 uv, float sceneDepth, uint tiles) {
         // Exact homogeneous integral, including the zero-extinction limit.
         float integral = extinction > 1e-4 ? (1.0 - segmentT) / extinction : segmentLength;
 
-        if (ShadowMapBound != 0 && (sun > 0.001 || DebugShadowVisualization == 1)) {
-            if (!shadowSampled || (stepIndex & 1) == 0 || DebugShadowVisualization == 1) {
-                visibility = sampleSunTransmission(position);
-                shadowSampled = true;
-            }
+        // Reuse only adjacent short samples. Long steps and gaps between
+        // volumes need independent visibility to keep narrow beams distinct.
+        if (debugShadow || (shafts && t - lastShadowT >= 0.75)) {
+            visibility = sampleSunTransmission(lightRay * t);
+            lastShadowT = t;
         }
         float sky = material.localLight.x;
         float block = material.localLight.y;
         float ambient = 0.15 + 0.41 * sky + 0.40 * block;
         // Native shadow maps already encode outdoor occlusion and translucent tint.
-        float direct = sun * (0.38 + phase * 3.1) * (ShadowMapBound != 0 ? 1.0 : sky * sky);
-        vec3 scatter = material.color * (ambient + direct * sunlight * visibility);
         float core = smoothstep(0.27, 0.92, material.concentration);
+        float direct = sun * (0.38 + phase * 3.1);
+        if (shafts) {
+            float glow = clamp(material.emission * CmiMistEmissionScale, 0.0, 1.0);
+            direct *= CmiMistTyndallStrength * (1.0 - 0.35 * core) * (1.0 - 0.30 * glow);
+        } else {
+            direct *= sky * sky;
+        }
+        vec3 scatter = material.color * (ambient + direct * sunlight * visibility);
         vec3 emission = material.color * material.emission * mix(0.32, 1.40, core) * (0.80 + 0.52 * noise);
         emission /= 1.0 + 0.26 * max(emission.r, max(emission.g, emission.b));
         vec3 lit = scatter + emission * CmiMistEmissionScale;
-        if (DebugShadowVisualization == 1 && ShadowMapBound != 0) {
+        if (debugShadow) {
             lit = max(visibility.r, max(visibility.g, visibility.b)) > 0.5
                     ? vec3(0.2, 1.0, 0.2) : vec3(1.0, 0.1, 0.1);
         }
@@ -436,6 +518,7 @@ vec4 resolveMist(vec2 uv, float depth, uint tiles) {
     vec2 ratio = fract(pixel);
     float z = linearDepth(depth);
     vec4 result = vec4(0.0);
+    vec2 alphaRange = vec2(1.0, 0.0);
     for (int i = 0; i < 4; i++) {
         ivec2 offset = ivec2(i & 1, i >> 1);
         ivec2 p = clamp(origin + offset, ivec2(0), size - 1);
@@ -443,7 +526,11 @@ vec4 resolveMist(vec2 uv, float depth, uint tiles) {
         if (abs(sampleDepth - z) > max(0.08, 0.025 * z))
             return integrateMist(uv, depth, tiles);
         vec2 weight = mix(1.0 - ratio, ratio, vec2(offset));
-        result += texelFetch(CmiMistHalfVolume, p, 0) * (weight.x * weight.y);
+        vec4 fog = texelFetch(CmiMistHalfVolume, p, 0);
+        alphaRange = vec2(min(alphaRange.x, fog.a), max(alphaRange.y, fog.a));
+        if (alphaRange.y - alphaRange.x > 0.08 || (alphaRange.x == 0.0 && alphaRange.y > 0.002))
+            return integrateMist(uv, depth, tiles);
+        result += fog * (weight.x * weight.y);
     }
     return result;
 }

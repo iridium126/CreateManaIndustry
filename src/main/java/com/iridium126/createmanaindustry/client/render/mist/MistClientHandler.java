@@ -51,8 +51,8 @@ public final class MistClientHandler {
     private static final net.minecraft.core.Direction[] LIGHT_DIRECTIONS = net.minecraft.core.Direction.values();
     /** Radius units per render frame during appear/disappear/change transitions. */
     private static final float RADIUS_LERP_SPEED = 0.5f;
-    /** Below this radius a source is considered vanished and not mergeable. */
-    private static final float MIN_MERGE_RADIUS = 0.01f;
+    /** Below this radius a source is considered vanished. */
+    private static final float MIN_RADIUS = 0.01f;
     /** Absorption multiplier when the camera is outside every mist volume. */
     private static final float OUTSIDE_ABSORPTION = 0.25f;
     /** Mist concentration at which absorption reaches its full value. */
@@ -63,6 +63,7 @@ public final class MistClientHandler {
         java.util.UUID owner;
         int missingFrames;
         FluidStack fluid;          // mutable: follows a recipe/machine fluid switch in place
+        float cachedExtent;
         float displayRadius;   // current rendered radius, lerps toward target each frame
         float targetRadius;    // desired radius from server
         boolean fading;        // true = target is 0, remove when display reaches 0
@@ -74,15 +75,14 @@ public final class MistClientHandler {
             this.fading = false;
         }
 
-        /*boolean isAnimating() {
-            return Math.abs(displayRadius - targetRadius) > 0.01f;
-        }*/
+        boolean checkSeal = true;
+        boolean sealed;
     }
 
     /** Client-side registry of active atomizer positions and their per-source data. */
     private static final Map<BlockPos, MistSourceData> activeSources = new ConcurrentHashMap<>();
 
-    // Per-source layout: x, y, z, invRadiusSq, colorIndex, absorptionScale (6 floats).
+    // Per-source layout: camera-relative x, y, z, invRadiusSq, colorIndex, absorptionScale (6 floats).
     // invRadiusSq (0 for vanished sources) lets the shader test d2 * invR2 <= 1
     // with a multiply instead of a division in the hot loop.
     private static final float[] atomizerData = new float[MAX_ATOMIZERS * 6];
@@ -93,6 +93,41 @@ public final class MistClientHandler {
     private static final Vector4f projectedCorner = new Vector4f();
     private static int[] tileMasks = new int[0];
     private static long lightTick = Long.MIN_VALUE;
+    private static final Source[] packed = new Source[MAX_ATOMIZERS];
+    private static BlockPos lastSelection;
+    record Source(BlockPos pos, java.util.UUID owner, Vec3 center, float radius, float extent,
+                         FluidStack fluid, double priority) {}
+    static Source source(int index) { return packed[index]; }
+
+    public static void blockChanged(net.minecraft.client.multiplayer.ClientLevel level, BlockPos pos) {
+        if (activeSources.isEmpty() || Minecraft.getInstance().level != level) return;
+        var mc = Minecraft.getInstance();
+        if (!mc.isSameThread()) {
+            var copy = pos.immutable();
+            mc.execute(() -> blockChanged(level,copy));
+            return;
+        }
+        MistOcclusion.invalidate(pos);
+        for (var face : LIGHT_DIRECTIONS) {
+            var nearby = activeSources.get(pos.relative(face));
+            if (nearby != null) {
+                nearby.checkSeal = true;
+                dirty = true;
+            }
+        }
+    }
+
+    static void chunkChanged(int x, int z) {
+        for (var entry : activeSources.entrySet()) {
+            var p = entry.getKey();
+            if (Math.abs((p.getX() >> 4) - x) <= 1 && Math.abs((p.getZ() >> 4) - z) <= 1) {
+                entry.getValue().checkSeal = true;
+                dirty = true;
+            }
+        }
+        MistOcclusion.invalidateChunk(x, z);
+    }
+
     private static int atomizerCount = 0;
     private static int paletteCount = 0;
     private static boolean initialized = false;
@@ -105,6 +140,8 @@ public final class MistClientHandler {
 
     public static void refreshPalette() {
         fluidColorCache.clear();
+        activeSources.values().forEach(source -> source.checkSeal = true);
+        MistOcclusion.release();
         dirty = true;
     }
 
@@ -167,6 +204,7 @@ public final class MistClientHandler {
                 activeSources.put(pos.immutable(), new MistSourceData(fluid, radius));
             }
             activeSources.get(pos).owner = owner;
+            activeSources.get(pos).checkSeal = true;
         }
         dirty = true;
 
@@ -179,6 +217,8 @@ public final class MistClientHandler {
      */
     public static void clearAll() {
         activeSources.clear();
+        Arrays.fill(packed, null);
+        MistOcclusion.release();
         dirty = true;
         lightTick = Long.MIN_VALUE;
         atomizerCount = 0;
@@ -226,10 +266,16 @@ public final class MistClientHandler {
     /** Updates animations and camera-dependent absorption once per main-view frame. */
     static void tickMist() {
         boolean animating = updateAnimations();
+        if (activeSources.size() > MAX_ATOMIZERS) {
+            var camera = Minecraft.getInstance().gameRenderer.getMainCamera().getBlockPosition();
+            if (!camera.equals(lastSelection)) dirty = true;
+            lastSelection = camera.immutable();
+        }
         if (dirty || animating) {
             lightTick = Long.MIN_VALUE;
             packAtomizerData();
             dirty = false;
+            if (atomizerCount == 0) MistOcclusion.release();
         }
         // Camera-dependent per-source absorption — refresh every frame
         updateAbsorptionScales();
@@ -289,6 +335,8 @@ public final class MistClientHandler {
 
         // Tyndall debug visualization: color the mist by the shadow sample. The branch only
         // exists in the iris mist program, and the config reloads live.
+        var strength = shader.getUniform("CmiMistTyndallStrength");
+        if (strength != null) strength.setFloat((float) ClientConfig.mistTyndallStrength);
         var debugShadowUniform = shader.getUniform("DebugShadowVisualization");
         if (debugShadowUniform != null)
             debugShadowUniform.setInt(ClientConfig.mistDebugShadow ? 1 : 0);
@@ -305,7 +353,7 @@ public final class MistClientHandler {
      */
     static Vector3f getSunDirectionWorld() {
         Minecraft mc = Minecraft.getInstance();
-        float skyAngle = mc.level.getTimeOfDay(mc.getTimer().getGameTimeDeltaTicks());
+        float skyAngle = mc.level.getTimeOfDay(mc.getTimer().getGameTimeDeltaPartialTick(true));
         Matrix4f celestial = new Matrix4f();
         celestial.rotate(Axis.YP.rotationDegrees(-90.0F));
         celestial.rotate(Axis.ZP.rotationDegrees(IrisShadowTextures.getSunPathRotation()));
@@ -319,10 +367,10 @@ public final class MistClientHandler {
         lightTick = level.getGameTime() / 4;
         var sample=new BlockPos.MutableBlockPos();
         for(int i=0;i<atomizerCount;i++){
-            int offset = i * 6;
-            int x=net.minecraft.util.Mth.floor(atomizerData[offset]);
-            int y=net.minecraft.util.Mth.floor(atomizerData[offset+1]);
-            int z=net.minecraft.util.Mth.floor(atomizerData[offset+2]);
+            var center = packed[i].center;
+            int x=net.minecraft.util.Mth.floor(center.x);
+            int y=net.minecraft.util.Mth.floor(center.y);
+            int z=net.minecraft.util.Mth.floor(center.z);
             // Sample the air immediately around the nozzle, avoiding the solid emitter block.
             int sky = 0, block = 0;
             for(var direction : LIGHT_DIRECTIONS){
@@ -349,7 +397,8 @@ public final class MistClientHandler {
             double inv=atomizerData[o+3];
             if(inv <= 0)continue;
             double radius=1/Math.sqrt(inv);
-            double x=atomizerData[o]-camera.x,y=atomizerData[o+1]-camera.y,z=atomizerData[o+2]-camera.z;
+            var center=packed[i].center;
+            double x=center.x-camera.x,y=center.y-camera.y,z=center.z-camera.z;
             double extent=64+radius;
             if(x*x+y*y+z*z>extent*extent)continue;
             var rect=ScreenEffectBounds.project(clip,projectedCorner,width,height,
@@ -372,42 +421,44 @@ public final class MistClientHandler {
     }
 
     private static void packAtomizerData() {
-        // Collect sources in a deterministic order (largest radius first).
-        List<SourceEntry> sources = new ArrayList<>();
+        var mc = Minecraft.getInstance();
+        var camera = mc.gameRenderer.getMainCamera().getPosition();
+        List<Source> sources = new ArrayList<>();
         for (var entry : activeSources.entrySet()) {
-            MistSourceData data = entry.getValue();
-            BlockPos pos = entry.getKey();
-            var center = MistSpace.render(Minecraft.getInstance().level, pos, data.owner);
+            var data = entry.getValue();
+            var pos = entry.getKey();
+            var center = MistSpace.render(mc.level, pos, data.owner);
             if (center == null) {
+                data.checkSeal = true;
                 if (++data.missingFrames > 120) activeSources.remove(pos,data);
                 continue;
             }
             data.missingFrames = 0;
-            sources.add(new SourceEntry((float) center.x, (float) center.y, (float) center.z,
-                    data.displayRadius, data.fluid, data.fading, data.targetRadius));
-        }
-        sources.sort((a, b) -> Float.compare(b.radius, a.radius));
-
-        // Merge adjacent same-fluid sources only when over the slot budget.
-        List<PackedSource> packed = new ArrayList<>();
-        if (sources.size() > MAX_ATOMIZERS) {
-            packed = mergeSources(sources);
-            // Deterministic fallback: if merging cannot fit everything, keep the
-            // largest-radius sources instead of dropping arbitrary ones.
-            if (packed.size() > MAX_ATOMIZERS) {
-                packed.sort((a, b) -> Float.compare(b.radius, a.radius));
-                packed = packed.subList(0, MAX_ATOMIZERS);
+            if (data.checkSeal) {
+                data.sealed = MistGeometry.sealed(mc.level, pos);
+                if (data.sealed) MistFields.sealed(pos);
+                data.checkSeal = false;
             }
-        } else {
-            for (SourceEntry s : sources)
-                packed.add(s.asPacked());
+            if (data.displayRadius <= MIN_RADIUS || data.sealed) continue;
+            // Keep the larger grid through a shrinking animation instead of rebuilding every block.
+            if (data.displayRadius <= data.targetRadius) data.cachedExtent = data.targetRadius;
+            float extent = Math.max(data.cachedExtent, Math.max(data.displayRadius, data.targetRadius));
+            double priority = extent * extent / (1 + center.distanceToSqr(camera));
+            sources.add(new Source(pos, data.owner, center, data.displayRadius, extent, data.fluid, priority));
         }
+        // A synthetic midpoint could lie across a wall or inside another plot.
+        if (sources.size() > MAX_ATOMIZERS)
+            sources.sort(java.util.Comparator.comparingDouble(Source::priority).reversed()
+                    .thenComparingLong(source -> source.pos.asLong()));
+        Arrays.fill(packed, null);
 
         // Build the color palette (one entry per distinct fluid) and pack.
         Map<Fluid, Integer> paletteIndex = new HashMap<>();
         paletteCount = 0;
         int count = 0;
-        for (PackedSource s : packed) {
+        for (Source s : sources) {
+            if (count == MAX_ATOMIZERS) break;
+            packed[count] = s;
             int idx = paletteIndex.computeIfAbsent(s.fluid.getFluid(), fluid -> {
                 float[] color = getCachedFluidColor(s.fluid);
                 int i = paletteCount;
@@ -423,10 +474,7 @@ public final class MistClientHandler {
                 return i;
             });
             int base = count * 6;
-            atomizerData[base] = s.x;
-            atomizerData[base + 1] = s.y;
-            atomizerData[base + 2] = s.z;
-            atomizerData[base + 3] = s.radius <= MIN_MERGE_RADIUS ? 0f : 1f / (s.radius * s.radius);
+            atomizerData[base + 3] = s.radius <= MIN_RADIUS ? 0f : 1f / (s.radius * s.radius);
             atomizerData[base + 4] = idx;
             atomizerData[base + 5] = 1.0f; // overwritten every frame by updateAbsorptionScales
             count++;
@@ -446,9 +494,11 @@ public final class MistClientHandler {
         Vec3 cam = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
         for (int i = 0; i < atomizerCount; i++) {
             int base = i * 6;
-            float dx = atomizerData[base] - (float) cam.x;
-            float dy = atomizerData[base + 1] - (float) cam.y;
-            float dz = atomizerData[base + 2] - (float) cam.z;
+            // Subtract in double precision before packing, especially on distant moving plots.
+            var center = packed[i].center;
+            float dx = atomizerData[base] = (float)(center.x - cam.x);
+            float dy = atomizerData[base+1] = (float)(center.y - cam.y);
+            float dz = atomizerData[base+2] = (float)(center.z - cam.z);
             float invR2 = atomizerData[base + 3];
             float conc = 0.0f;
             if (invR2 > 0.0f) {
@@ -459,112 +509,6 @@ public final class MistClientHandler {
             }
             float t = Math.min(1.0f, conc / FULL_ABSORPTION_CONC);
             atomizerData[base + 5] = OUTSIDE_ABSORPTION + (1.0f - OUTSIDE_ABSORPTION) * t;
-        }
-    }
-
-    /**
-     * Merges adjacent same-fluid sources when the active count exceeds the slot
-     * budget, so no source silently vanishes. Render-only (the server-side
-     * field is untouched) and stateless per frame.
-     * <p>
-     * Fading sources are never merged — they must keep their shrinking radius
-     * so fade-outs stay smooth. A pair (a, b) of the same fluid merges when the
-     * centers are close ({@code d <= 0.5 * min(r)} — small visual error: halo
-     * up to ~19% extra area, peak dip up to 20%) or when one disk fully
-     * contains the other (support-exact). The merged source sits at the
-     * midpoint with radius {@code max(rA, rB) + d / 2}, which covers both
-     * original supports. The pair with the smallest {@code d / min(r)} error is
-     * merged first; merging stops when the budget is met or no valid pair
-     * remains.
-     */
-    private static List<PackedSource> mergeSources(List<SourceEntry> sources) {
-        List<PackedSource> result = new ArrayList<>();
-        List<PackedSource> pool = new ArrayList<>();
-        for (SourceEntry s : sources) {
-            if (s.fading || s.targetRadius <= MIN_MERGE_RADIUS)
-                result.add(s.asPacked());
-            else
-                pool.add(s.asPacked());
-        }
-
-        while (result.size() + pool.size() > MAX_ATOMIZERS) {
-            int bestA = -1;
-            int bestB = -1;
-            float bestScore = Float.MAX_VALUE;
-            for (int i = 0; i < pool.size(); i++) {
-                for (int j = i + 1; j < pool.size(); j++) {
-                    PackedSource a = pool.get(i);
-                    PackedSource b = pool.get(j);
-                    if (a.fluid.getFluid() != b.fluid.getFluid())
-                        continue;
-                    float d = (float) Math.sqrt(sq(a.x - b.x) + sq(a.y - b.y) + sq(a.z - b.z));
-                    float minR = Math.min(a.radius, b.radius);
-                    if (d <= 0.5f * minR || d + minR <= Math.max(a.radius, b.radius)) {
-                        float score = d / minR;
-                        if (score < bestScore) {
-                            bestScore = score;
-                            bestA = i;
-                            bestB = j;
-                        }
-                    }
-                }
-            }
-            if (bestA < 0)
-                break; // no mergeable pair remains — the budget cannot be met
-
-            PackedSource a = pool.remove(bestB); // remove the higher index first
-            PackedSource b = pool.remove(bestA);
-            float d = (float) Math.sqrt(sq(a.x - b.x) + sq(a.y - b.y) + sq(a.z - b.z));
-            float cx = (a.x + b.x) * 0.5f;
-            float cy = (a.y + b.y) * 0.5f;
-            float cz = (a.z + b.z) * 0.5f;
-            float radius = Math.max(a.radius, b.radius) + d * 0.5f;
-            pool.add(new PackedSource(cx, cy, cz, radius, a.fluid));
-        }
-
-        result.addAll(pool);
-        return result;
-    }
-
-    private static float sq(float v) {
-        return v * v;
-    }
-
-    /** A live source snapshot for packing. */
-    private static final class SourceEntry {
-        final float x, y, z;
-        final float radius;
-        final FluidStack fluid;
-        final boolean fading;
-        final float targetRadius;
-
-        SourceEntry(float x, float y, float z, float radius, FluidStack fluid, boolean fading, float targetRadius) {
-            this.x = x;
-            this.y = y;
-            this.z = z;
-            this.radius = radius;
-            this.fluid = fluid;
-            this.fading = fading;
-            this.targetRadius = targetRadius;
-        }
-
-        PackedSource asPacked() {
-            return new PackedSource(x, y, z, radius, fluid);
-        }
-    }
-
-    /** A source ready for the uniform arrays: a single source or a merged cluster. */
-    private static final class PackedSource {
-        final float x, y, z;
-        final float radius;
-        final FluidStack fluid;
-
-        PackedSource(float x, float y, float z, float radius, FluidStack fluid) {
-            this.x = x;
-            this.y = y;
-            this.z = z;
-            this.radius = radius;
-            this.fluid = fluid;
         }
     }
 

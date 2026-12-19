@@ -52,6 +52,7 @@ public final class ClientConfig {
 
     // Definition order matches the generated TOML and the configuration screen.
     private static ModConfigSpec.DoubleValue MIST_GLOW_STRENGTH;
+    private static ModConfigSpec.DoubleValue MIST_TYNDALL_STRENGTH;
     private static ModConfigSpec.BooleanValue MIST_DEBUG_SHADOW;
     private static ModConfigSpec.BooleanValue ALLVR_LOD;
     private static ModConfigSpec.BooleanValue PARTICLE_ENABLED, PARTICLE_AUTO_THROTTLE, PARTICLE_SHADER_PACK_INTEGRATION;
@@ -89,6 +90,9 @@ public final class ClientConfig {
         MIST_GLOW_STRENGTH = BUILDER
                 .comment("Global multiplier for mist glow.")
                 .defineInRange("mistGlowStrength", DEFAULT_MIST_GLOW_STRENGTH, 0.0, 100.0);
+        MIST_TYNDALL_STRENGTH = BUILDER
+                .comment("Sun shafts in volumetric mist with compatible Iris shadows. Set to 0 to skip shadow sampling.")
+                .defineInRange("mistTyndallStrength", 1.0, 0.0, 2.0);
         MIST_DEBUG_SHADOW = BUILDER
                 .comment("Color mist by the Tyndall shadow sample (green = lit, red = occluded). Requires the shaderpack (Iris) mist path; the native mist shader has no shadow sampling.")
                 .define("mistDebugShadow", DEFAULT_MIST_DEBUG_SHADOW);
@@ -215,6 +219,7 @@ public final class ClientConfig {
     public static final ModConfigSpec SPEC = BUILDER.build();
 
     public static double mistGlowStrength = DEFAULT_MIST_GLOW_STRENGTH;
+    public static double mistTyndallStrength = 1.0;
     public static boolean mistDebugShadow = DEFAULT_MIST_DEBUG_SHADOW;
     public static boolean allvrLod = DEFAULT_ALLVR_LOD;
     public static boolean particleEnabled = DEFAULT_PARTICLE_ENABLED;
@@ -270,6 +275,7 @@ public final class ClientConfig {
                     XESS_FG_MULTIPLIER.get());
             allvrLod = ALLVR_LOD.get();
             mistGlowStrength = MIST_GLOW_STRENGTH.get();
+            mistTyndallStrength = MIST_TYNDALL_STRENGTH.get();
             mistDebugShadow = MIST_DEBUG_SHADOW.get();
             particleEnabled = PARTICLE_ENABLED.get();
             stormGeodeImpactEnabled = STORM_GEODE_IMPACT_ENABLED.get();

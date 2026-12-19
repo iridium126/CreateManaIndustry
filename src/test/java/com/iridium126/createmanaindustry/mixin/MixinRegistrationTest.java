@@ -26,6 +26,12 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.tree.ClassNode;
 
 class MixinRegistrationTest {
+    @Test void mistHooksStayEnabledWithoutPackageSimulation() {
+        var off = new Settings(false, false, HexJitMode.OFF);
+        for (var hook : List.of("render.MistChunkMixin", "render.MistContraptionMixin", "render.MistControllerAccessor"))
+            assertTrue(MixinGroups.of(MixinGroups.ROOT + hook).enabled(true,off,id -> null));
+    }
+
     @Test
     void everyMixinHasOneRegistrationAndGroup() throws Exception {
         var manifestEntries = new HashSet<String>();

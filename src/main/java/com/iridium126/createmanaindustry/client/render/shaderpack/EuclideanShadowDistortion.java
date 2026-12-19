@@ -16,7 +16,7 @@ import net.irisshaders.iris.shadows.ShadowRenderer;
 final class EuclideanShadowDistortion implements ShadowDistortionConvention {
 
     private static final Pattern BIAS = Pattern.compile(
-            "(?:#define|const float)\\s+shadowMapBias\\s*[:=]?\\s*([^;]+)");
+            "(?m)^\\s*(?:#define|const float)\\s+shadowMapBias\\s*[:=]?\\s*([^;\\r\\n]+)");
     private static final Pattern BIAS_EXPR = Pattern.compile(
             "([-+]?[0-9]*\\.?[0-9]+)\\s*[-+]\\s*([-+]?[0-9]*\\.?[0-9]+)\\s*/\\s*shadowDistance");
 
@@ -37,7 +37,8 @@ final class EuclideanShadowDistortion implements ShadowDistortionConvention {
             if (expr == null)
                 continue;
             Float bias = evaluateBias(expr);
-            return PackShadowParams.radial(glslMode(), bias != null ? bias : 1.0F, 0.2F);
+            if (bias!=null && bias>=0 && bias<1)
+                return PackShadowParams.radial(glslMode(), bias, 0.2F);
         }
         return null;
     }
