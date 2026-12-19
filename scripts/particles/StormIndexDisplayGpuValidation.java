@@ -90,11 +90,24 @@ public class StormIndexDisplayGpuValidation extends StormCollisionGpuValidation 
                 };
                 receive.invoke(projection,1L,lease); // All three completions, without running a single GL simulation tick.
             }
-            int bank=(int)field(projection,"playbackBank");int[] history=(int[])field(projection,"playback");
-            var result=read(history[bank],64);
+            int history=(int)field(projection,"playback");
+            var result=read(history,96);
             check(result.getFloat(0)==10&&result.getFloat(16)==20&&result.getFloat(32)==30,"per-frame ingestion retains every intermediate GPU sample");
             var display=(NativeStormDisplayClock.View)view.invoke(projection,3.5,false);
-            check(Math.abs(display.weights().oldest()-.5)<1e-6&&Math.abs(display.weights().previous()-.5)<1e-6,"100ms playback delay remains unchanged");
+            check(display.weights().equals(new NativeStormDisplayClock.Weights(0,1,.5f,0)),"100ms playback delay remains unchanged");
+            for(int flag:new int[]{STORM_DISPLAY_DISCONTINUITY,STORM_DISPLAY_BIRTH}){
+                long seq=flag==STORM_DISPLAY_DISCONTINUITY?4:5;
+                var reset=bytes(size).putInt(0,STORM_DISPLAY_MAGIC).putInt(4,ABI).putInt(8,1).putInt(12,1)
+                        .putLong(16,seq).putLong(24,seq).putLong(32,1).putInt(40,1)
+                        .putFloat(STORM_DISPLAY_HEADER_BYTES,seq*100).putInt(STORM_DISPLAY_HEADER_BYTES+76,flag);
+                put(shared,reset);
+                receive.invoke(projection,1L,new NativeStormSimulation.FrozenDisplay(){
+                    public int buffer(){return shared;}public long sequence(){return seq;}public long tick(){return seq;}
+                    public long gameTime(){return 100+seq;}public long identity(){return 1;}public void close(){}
+                });
+                var cleared=read(history,96);
+                for(int slot=0;slot<6;slot++)check(cleared.getFloat(16*slot)==seq*100,"reset every slot and anchor for flag "+flag);
+            }
             var replacement=bytes(size);replacement.putInt(0,STORM_DISPLAY_MAGIC).putInt(4,ABI).putInt(8,1).putInt(12,1)
                     .putLong(16,1).putLong(24,1).putLong(32,1).putInt(40,1).putFloat(STORM_DISPLAY_HEADER_BYTES,1000);
             put(shared,replacement);
@@ -103,7 +116,7 @@ public class StormIndexDisplayGpuValidation extends StormCollisionGpuValidation 
                 public long gameTime(){return 101;}public long identity(){return 1;}public long epoch(){return 2;}public void close(){}
             };
             receive.invoke(projection,1L,newOwner);
-            bank=(int)field(projection,"playbackBank");result=read(history[bank],64);
+            result=read(history,96);
             check(result.getFloat(0)==1000&&result.getFloat(16)==1000&&result.getFloat(32)==1000,"new owners can restart the sequence and reuse member identity without old history");
         }finally{((AutoCloseable)projection).close();GL15.glDeleteBuffers(shared);}
     }

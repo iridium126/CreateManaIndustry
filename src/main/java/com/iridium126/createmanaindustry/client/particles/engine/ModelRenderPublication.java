@@ -133,8 +133,9 @@ public final class ModelRenderPublication implements AutoCloseable {
         if(stormPlayback!=null){
             GpuBindings.texture(com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.SAMPLER_MERGED_GEOMETRY,
                     GL31.GL_TEXTURE_BUFFER,stormPlayback.texture());
+            GpuUniforms.setIntUniform(program,"uStormPlaybackSlot",stormPlayback.slot());
             var weights=stormPlayback.weights();
-            GpuUniforms.uniform4f(program,GpuUniforms.loc(program,"uStormPlaybackWeights"),weights.oldest(),weights.previous(),weights.current(),weights.anchor());
+            GpuUniforms.uniform4f(program,GpuUniforms.loc(program,"uStormPlaybackWeights"),weights.older(),weights.newer(),weights.fraction(),weights.anchor());
         }
         StarfallGpuBuffers.INSTANCE.bindTexture(com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.SAMPLER_MERGED_STARFALL);
         long nativeGameTime=StarfallGpuBuffers.INSTANCE.nativeDisplayGameTime();

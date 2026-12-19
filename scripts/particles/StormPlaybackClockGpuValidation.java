@@ -39,9 +39,8 @@ public class StormPlaybackClockGpuValidation extends StormIndexDisplayGpuValidat
                 if(accepted==0)continue;
                 var display=(NativeStormDisplayClock.View)view.invoke(projection,logical,false);
                 if(logical<4)continue;
-                int bank=(int)field(projection,"playbackBank");int[] history=(int[])field(projection,"playback");
-                var row=read(history[bank],64);var w=display.weights();
-                double position=row.getFloat(0)*w.oldest()+row.getFloat(16)*w.previous()+row.getFloat(32)*w.current()+row.getFloat(48)*w.anchor();
+                var row=read((int)field(projection,"playback"),96);var w=display.weights();
+                double position=row.getFloat(w.older()*16)*(1.-w.fraction())+row.getFloat(w.newer()*16)*w.fraction();
                 check(Math.abs(position-(logical-2))<.00005,"corrected world clock preserves 100ms motion at "+fps+" FPS, tick "+logical+": "+position);
                 check(w.anchor()==0,"world time correction must not start display recovery");
             }
@@ -52,7 +51,7 @@ public class StormPlaybackClockGpuValidation extends StormIndexDisplayGpuValidat
         check(GLFW.glfwInit(),"GLFW");GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE,0);GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR,4);GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR,6);
         long window=GLFW.glfwCreateWindow(32,32,"Storm playback clock",0,0);GLFW.glfwMakeContextCurrent(window);GL.createCapabilities();
         var report=new LinkedHashMap<String,Object>();report.put("passed",false);
-        try{for(int fps:new int[]{30,60,144,240})correctedClock(fps);check(GL11.glGetError()==0,"GL state");report.put("passed",true);}
+        try{displayHistory();for(int fps:new int[]{30,60,144,240})correctedClock(fps);check(GL11.glGetError()==0,"GL state");report.put("passed",true);}
         finally{report.put("checks",checks);report.put("gpu",GL11.glGetString(GL11.GL_RENDERER));report.put("scope","production GPU history and logical playback; periodic duplicate/backward/forward world timestamps; 30/60/144/240 FPS; variable completion phase");Files.writeString(out.resolve("playback-clock.json"),new GsonBuilder().setPrettyPrinting().create().toJson(report));GpuValidationSupport.close(window);}
         System.out.println("Storm playback clock GPU: "+checks+" checks passed");
     }

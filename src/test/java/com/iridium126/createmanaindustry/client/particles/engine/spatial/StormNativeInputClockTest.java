@@ -39,7 +39,8 @@ class StormNativeInputClockTest {
                 if(accepted==0)continue;
                 var w=clock.sample(displayTime,1+1_000_000_000L*frame/fps,false);
                 if(logical<4)continue;
-                double position=(accepted-2)*w.oldest()+(accepted-1)*w.previous()+accepted*w.current();
+                long older=accepted-Math.floorMod(accepted-1-w.older(),NativeStormDisplayClock.SLOTS);
+                double position=older+(double)w.fraction();
                 assertEquals(logical-2,position,3e-5,"100ms motion at "+fps+" FPS");
                 assertFalse(clock.transition(accepted+1,accepted+1,true).newAnchor());assertEquals(0,w.anchor());
             }

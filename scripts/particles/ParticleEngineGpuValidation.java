@@ -183,11 +183,11 @@ public final class ParticleEngineGpuValidation {
             var commands=read(frame.commands(),ParticleBuffers.INDIRECT_UINTS*4);check(commands.getInt(ParticleBuffers.IDX_CNT_ADD*4)==1,"display additive list");check(commands.getInt(ParticleBuffers.IDX_CNT_ALPHA*4)==1,"display alpha list");check(commands.getInt(ParticleBuffers.IDX_CNT_MODELOP*4)==2,"display MODEL list");
             check(read(frame.permutation(),(gpu.metaSlotIndex()+1)*8).getInt(gpu.metaSlotIndex()*8)==2,"display permutation metadata");check(read(gpu.particleReadBufferId(),rows.capacity()).equals(rows),"publication preserves simulation bytes");
             deferredStormPublication(display,gpu,shaders,publication,camera,matrix);
-            int playback=buffer(bytes(64).putFloat(0,-.5f).putFloat(16,.25f).putFloat(32,.5f).putInt(44,7));
+            int playback=buffer(bytes(96).putFloat(0,-.5f).putFloat(16,.25f).putFloat(32,.5f).putInt(44,7));
             int playbackTexture=GL45.glCreateTextures(GL31.GL_TEXTURE_BUFFER);
             try{
                 GL45.glTextureBuffer(playbackTexture,GL30.GL_RGBA32UI,playback);
-                var view=new NativeStormDisplayClock.View(playbackTexture,7,new NativeStormDisplayClock.Weights(.5f,.5f,0,0));
+                var view=new NativeStormDisplayClock.View(playbackTexture,7,2,new NativeStormDisplayClock.Weights(0,1,.5f,0));
                 var projected=display.prepare(gpu,shaders,publication,null,.5f,1,camera,new org.joml.Matrix4f(),matrix,view,.5f);
                 check(projected.permutation()!=frame.permutation(),"Each published draw list belongs to its frame slot");
                 check(read(frame.permutation(),(gpu.metaSlotIndex()+1)*8).getInt(gpu.metaSlotIndex()*8)==2,
@@ -195,6 +195,14 @@ public final class ParticleEngineGpuValidation {
                 var rendered=read(projected.pool(),rows.capacity());
                 check(Math.abs(rendered.getFloat(2*64)+.125f)<1e-6f&&rendered.getFloat(64)==rows.getFloat(64),
                         "Native playback weights affect Storm members only");
+                try(var attack=new RegionalDisplayFixture()){
+                    for(int phase:new int[]{0,2,5,6,0}){
+                        attack.phase(phase);
+                        var attackFrame=display.prepare(gpu,shaders,publication,null,.5f,1,camera,new org.joml.Matrix4f(),matrix,view,.5f);
+                        check(Math.abs(read(attackFrame.pool(),rows.capacity()).getFloat(2*64)+.125f)<1e-6f,
+                                "Native playback keeps the same position across regional phase "+phase);
+                    }
+                }
                 check(read(gpu.particleReadBufferId(),rows.capacity()).equals(rows),"Native interpolation never mutates simulation");
             }finally{GL11.glDeleteTextures(playbackTexture);GL15.glDeleteBuffers(playback);}
             int frozenEmitter=gpu.particleDrawEmitterBufferId();check(frozenEmitter!=gpu.emitterBufferId(),"display owns emitter snapshot");var emitterSeed=read(frozenEmitter,64);GL45.glNamedBufferSubData(gpu.emitterBufferId(),0,bytes(64));check(read(frozenEmitter,64).equals(emitterSeed),"staged header cannot change rendered publication");
@@ -202,6 +210,38 @@ public final class ParticleEngineGpuValidation {
             try{gpu.bindAllayAnimation(animationProbe);int old=GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);GL13.glActiveTexture(GL13.GL_TEXTURE0+SAMPLER_ANIMATION_DRAW);int texture=GL11.glGetInteger(GL31.GL_TEXTURE_BINDING_BUFFER);GL13.glActiveTexture(old);int frozenAnimation=GL45.glGetTextureLevelParameteri(texture,0,GL31.GL_TEXTURE_BUFFER_DATA_STORE_BINDING);check(frozenAnimation!=0&&frozenAnimation!=gpu.allayAnimation().buffer(gpu.allayAnimation().readBank()),"display owns candidate pose records");}finally{GL20.glDeleteProgram(animationProbe);}
             gpu.clearDisplayResources();cases.add(Map.of("case","display complete publication","passed",true));
         }finally{shaders.delete();gpu.free();}
+    }
+    /** One assigned member in slot zero, with a matching native wave id. */
+    static final class RegionalDisplayFixture implements AutoCloseable {
+        final com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers storm=
+                com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE;
+        final Map<Object,Object> saved=new LinkedHashMap<>();
+        final int bank;
+        final int data,state,texture;
+
+        RegionalDisplayFixture()throws Exception{
+            bank=(int)field("read");
+            data=buffer(bytes(4*(storm.HEADER+storm.ROSTER+storm.WAVE_WORDS))
+                    .putInt(4*storm.HEADER,1).putFloat(4*(storm.HEADER+storm.ROSTER),17));
+            state=buffer(bytes(16));
+            texture=GL45.glCreateTextures(GL31.GL_TEXTURE_BUFFER);
+            GL45.glTextureBuffer(texture,GL30.GL_R32UI,data);
+            set("data",data);set("state",state);set("textures",texture);
+            set("enabled",true);set("combatEnabled",true);set("nativeBanks",true);set("generations",1L);
+        }
+        Object field(String name)throws Exception{
+            var f=storm.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(storm);
+        }
+        void set(String name,Object value)throws Exception{
+            Object array=field(name);
+            saved.put(array,java.lang.reflect.Array.get(array,bank));
+            java.lang.reflect.Array.set(array,bank,value);
+        }
+        void phase(int phase){GL45.glNamedBufferSubData(state,0,bytes(8).putInt(0,17).putInt(4,phase));}
+        public void close(){
+            saved.forEach((array,value)->java.lang.reflect.Array.set(array,bank,value));
+            GL11.glDeleteTextures(texture);GL15.glDeleteBuffers(data);GL15.glDeleteBuffers(state);
+        }
     }
     static void deferredStormPublication(ModelRenderPublication display,ParticleBuffers gpu,ParticlePrograms shaders,
             com.iridium126.createmanaindustry.client.gpu.frame.GpuFrameCoordinator.Publication publication,

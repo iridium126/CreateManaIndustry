@@ -30,6 +30,7 @@ uniform bool uNativeStormDisplayState;
 uniform bool uDomePoseStorageEnabled;
 uniform usamplerBuffer cmi_StormPlayback;
 uniform uint uStormPlaybackStamp;
+uniform int uStormPlaybackSlot;
 uniform vec4 uStormPlaybackWeights;
 bool cmiNativeRegionalActive(float identity,uint assignment){
  if(!uNativeStormDisplayState)return true;
@@ -96,11 +97,16 @@ void main(){
  bool relative=(fields&CMI_DISPLAY_CAMERA_RELATIVE)!=0u,model=(fields&CMI_DISPLAY_MODEL)!=0u;
  bool storm=model&&emitters.rows[hb+18u].x>.5;
  bool effectSpace=storm||cmiEffectType(type);
- bool nativeMember=uStormPlaybackStamp!=0u&&storm;
  // Keep the independent Storm history. Package interpolation owns its own poses.
  if(skipPoolHistory&&!effectSpace)fields=0u;
  if(relative)p0.xyz+=currentCameraDelta;
  uint member=storm?cmiStarMember(p0.w):131072u;
+ // Native regional motion is already in the sealed positions. Keep the same
+ // timeline across assignment changes, including the first and last attack frames.
+ bool nativeMember=false;
+ int playbackBase=int(member)*6;
+ if(storm&&uStormPlaybackStamp!=0u&&member<uint(textureSize(cmi_StormPlayback))/6u)
+  nativeMember=texelFetch(cmi_StormPlayback,playbackBase+uStormPlaybackSlot).w==uStormPlaybackStamp;
  uint navigation=CMI_NAV_EXTRA_BASE+member*16u;
  bool corrected=member<131072u&&uDomePoseStorageEnabled&&!uNativeStormDisplayState&&navigation+15u<uint(currentStormDisplay.words.length())
      &&CMI_STATE(currentStormDisplay,navigation+15u)==(uStormFrame|0x80000000u);
@@ -134,7 +140,7 @@ void main(){
    if(model&&p3.y<=0.&&q3.y<=0.&&(fields&CMI_DISPLAY_CLOCK)!=0u)p3.y=mix(q3.y,p3.y,alpha);
   }
   if((fields&CMI_DISPLAY_SIZE)!=0u)p0.w=mix(q0.w,p0.w,alpha);
-  if(uStarfallEnabled&&model&&p3.y>0.&&emitters.rows[hb+18u].x>.5){
+  if(!nativeMember&&uStarfallEnabled&&model&&p3.y>0.&&emitters.rows[hb+18u].x>.5){
    uint a=cmiStarAssignment(p0.w);
    if(cmiColumnAssignment(a)){if(cmiNativeRegionalActive(p0.w,a))p0.xyz+=cmiColumnDisplayResidual(a,alpha);}
    else if(a!=0u&&cmiStarClaim(p0.w,uTimeSec)>=0&&cmiStarPhase(a,uTimeSec)<6.&&cmiNativeRegionalActive(p0.w,a)){
@@ -154,19 +160,12 @@ void main(){
    }
   }
  }
- if(nativeMember&&(!uStarfallEnabled||cmiStarAssignment(p0.w)==0u||!cmiNativeRegionalActive(p0.w,cmiStarAssignment(p0.w)))){
-  uint member=cmiStarMember(p0.w);
-  if(member<uint(textureSize(cmi_StormPlayback))/4u){
-   int at=int(member*4u);
-   uvec4 latest=texelFetch(cmi_StormPlayback,at+2);
-   if(latest.w==uStormPlaybackStamp){
-    vec3 point=uintBitsToFloat(latest.xyz)*uStormPlaybackWeights.z;
-    if(uStormPlaybackWeights.x>0.)point+=uintBitsToFloat(texelFetch(cmi_StormPlayback,at).xyz)*uStormPlaybackWeights.x;
-    if(uStormPlaybackWeights.y>0.)point+=uintBitsToFloat(texelFetch(cmi_StormPlayback,at+1).xyz)*uStormPlaybackWeights.y;
-    if(uStormPlaybackWeights.w>0.)point+=uintBitsToFloat(texelFetch(cmi_StormPlayback,at+3).xyz)*uStormPlaybackWeights.w;
-    p0.xyz=point;
-   }
-  }
+ if(nativeMember){
+  vec4 w=uStormPlaybackWeights;
+  vec3 a=uintBitsToFloat(texelFetch(cmi_StormPlayback,playbackBase+int(w.x)).xyz);
+  vec3 b=uintBitsToFloat(texelFetch(cmi_StormPlayback,playbackBase+int(w.y)).xyz);
+  p0.xyz=mix(a,b,w.z);
+  if(w.w>0.)p0.xyz=mix(p0.xyz,uintBitsToFloat(texelFetch(cmi_StormPlayback,playbackBase+5).xyz),w.w);
  }
  if(member<131072u&&p3.y>0.&&uStormGeodeEnabled&&uDomePoseStorageEnabled&&navigation+7u<uint(currentStormDisplay.words.length())){
   uint marker=CMI_STATE(currentStormDisplay,navigation+7u);

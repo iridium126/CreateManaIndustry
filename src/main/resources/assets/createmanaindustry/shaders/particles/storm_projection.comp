@@ -25,10 +25,11 @@ layout(std430,binding=BIND_CORRECTION) readonly buffer StormTraits {vec4 c[];} c
 #pragma cmi_include chunks/storm_traits.glsl
 layout(std430,binding=CMI_RESOURCE_STORM_PROJECTION_STATE_READ_BINDING) readonly buffer PriorStormPose {uint words[];} priorPose;
 layout(std430,binding=CMI_RESOURCE_STORM_PROJECTION_STATE_WRITE_BINDING) writeonly buffer NextStormPose {uint words[];} nextPose;
-struct PlaybackRow {vec4 oldest,previous,current,anchor;};
-layout(std430,binding=13) readonly buffer PriorPlayback {PlaybackRow rows[];} priorPlayback;
-layout(std430,binding=15) writeonly buffer NextPlayback {PlaybackRow rows[];} nextPlayback;
-uniform bool uPlaybackWrite,uPlaybackContinuous,uPlaybackNewAnchor;
+// One writer per member. Five sealed positions and one recovery anchor.
+struct PlaybackRow {vec4 points[5];vec4 anchor;};
+layout(std430,binding=13) buffer StormPlayback {PlaybackRow rows[];} playback;
+uniform int uPlaybackSlot;
+uniform bool uPlaybackNewAnchor;
 uniform uint uPlaybackPriorStamp;
 uniform vec4 uPlaybackSource;
 uniform uint uCapacity,uPhase,uProjectionStamp,uEmitter;
@@ -139,20 +140,23 @@ void publishPose(uint member,NativeMember record,bool stable){
     nextPose.words[at+1u]=(keep?0x80000000u:0u)|uint(round(carry*65535.))|
         (uint(round(clamp(speed/64.,0.,1.)*32767.))<<16u);
 }
-void publishPlayback(uint member,NativeMember record,bool stable){
-    if(!uPlaybackWrite)return;
+void publishPlayback(uint member,NativeMember record){
     vec4 current=vec4(record.position.xyz,uintBitsToFloat(uProjectionStamp));
-    PlaybackRow row=PlaybackRow(current,current,current,current);
-    if(stable&&uPlaybackPriorStamp!=0u&&(record.key.w&uint(CMI_RESOURCE_STORM_DISPLAY_DISCONTINUITY|CMI_RESOURCE_STORM_DISPLAY_BIRTH))==0u){
-        PlaybackRow prior=priorPlayback.rows[member];
-        if(floatBitsToUint(prior.current.w)==uPlaybackPriorStamp){
-            row.previous=uPlaybackContinuous?prior.current:vec4(record.previous.xyz,0);
-            row.oldest=uPlaybackContinuous?prior.previous:row.previous;
-            row.anchor=uPlaybackNewAnchor?prior.oldest*uPlaybackSource.x+prior.previous*uPlaybackSource.y
-                +prior.current*uPlaybackSource.z+prior.anchor*uPlaybackSource.w:prior.anchor;
-        }
+    int prior=(uPlaybackSlot+4)%5;
+    bool stable=uPlaybackPriorStamp!=0u
+        &&(record.key.w&uint(CMI_RESOURCE_STORM_DISPLAY_DISCONTINUITY|CMI_RESOURCE_STORM_DISPLAY_BIRTH))==0u
+        &&floatBitsToUint(playback.rows[member].points[prior].w)==uPlaybackPriorStamp;
+    if(!stable){
+        // Never interpolate through a birth, teleport, owner change or absent member.
+        for(int i=0;i<5;i++)playback.rows[member].points[i]=current;
+        playback.rows[member].anchor=current;
+    }else if(uPlaybackNewAnchor){
+        vec3 a=playback.rows[member].points[int(uPlaybackSource.x)].xyz;
+        vec3 b=playback.rows[member].points[int(uPlaybackSource.y)].xyz;
+        vec3 shown=mix(mix(a,b,uPlaybackSource.z),playback.rows[member].anchor.xyz,uPlaybackSource.w);
+        playback.rows[member].anchor=vec4(shown,0.);
     }
-    nextPlayback.rows[member]=row;
+    playback.rows[member].points[uPlaybackSlot]=current;
 }
 void main(){
     uint i=gl_GlobalInvocationID.x;
@@ -172,7 +176,7 @@ void main(){
     if(member>=uint(mapping.rows.length()))return;
     if(uPhase==4u){
         if((record.key.w&uint(CMI_RESOURCE_STORM_DISPLAY_POOF))==0u)
-            publishPlayback(member,record,uPlaybackPriorStamp!=0u);
+            publishPlayback(member,record);
         return;
     }
     if((record.key.w&uint(CMI_RESOURCE_STORM_DISPLAY_POOF))!=0u){
@@ -207,7 +211,6 @@ void main(){
         uint assignment=cmiRingSample(member,target,reference,axis,phase);
         cmiRingReport(assignment,phase,record.position.xyz,record.velocity.xyz,target,reference);
     }
-    publishPlayback(member,record,stable);
     uint base=slot*4u;
     writeBuf.data[base]=vec4(record.position.xyz,float(member+1u));
     writeBuf.data[base+1u]=record.velocity;
