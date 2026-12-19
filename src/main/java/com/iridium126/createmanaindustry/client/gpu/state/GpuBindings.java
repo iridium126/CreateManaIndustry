@@ -9,6 +9,7 @@ import org.lwjgl.opengl.*;
 public final class GpuBindings {
     private static final class State {
         Object context;int depth,program=-1;long submitted,avoided;
+        boolean counting;
         StorageSnapshot storage;
         final int[] generic=new int[12];
         final int[][] buffers=new int[4][64];
@@ -69,14 +70,14 @@ public final class GpuBindings {
         com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.invalidateProgramValues(program);
     }
     public static int currentProgram(){var s=LOCAL.get();return s.depth>0?s.program:-1;}
-    public static void program(int program){var s=LOCAL.get();if(s.depth>0&&s.program==program){s.avoided++;return;}GL20.glUseProgram(program);s.submitted++;if(s.depth>0)s.program=program;}
+    public static void program(int program){var s=LOCAL.get();if(s.depth>0&&s.program==program){if(s.counting)s.avoided++;return;}GL20.glUseProgram(program);if(s.counting)s.submitted++;if(s.depth>0)s.program=program;}
     public static void forgetTexture(int texture){var s=LOCAL.get();for(var row:s.textures)for(int i=0;i<row.length;i++)if(row[i]==texture)row[i]=-1;for(var row:s.images)if(row[0]==texture)row[0]=-1;}
     public static void image(int unit,int texture,int level,boolean layered,int layer,int access,int format){
         var s=LOCAL.get();int[] row=s.depth>0&&unit>=0&&unit<s.images.length?s.images[unit]:null;
         int layers=layered?1:0;
-        if(row!=null&&row[0]==texture&&row[1]==level&&row[2]==layers&&row[3]==layer&&row[4]==access&&row[5]==format){s.avoided++;return;}
+        if(row!=null&&row[0]==texture&&row[1]==level&&row[2]==layers&&row[3]==layer&&row[4]==access&&row[5]==format){if(s.counting)s.avoided++;return;}
         GL42.glBindImageTexture(unit,texture,level,layered,layer,access,format);
-        s.submitted++;
+        if(s.counting)s.submitted++;
         if(row!=null){row[0]=texture;row[1]=level;row[2]=layers;row[3]=layer;row[4]=access;row[5]=format;}
     }
     private static int textureSlot(int target){return switch(target){
@@ -88,7 +89,7 @@ public final class GpuBindings {
     /** DSA keeps the active texture unit untouched; callers create and validate views once. */
     public static void texture(int unit,int target,int texture){
         var s=LOCAL.get();int t=textureSlot(target);boolean cache=s.depth>0&&unit>=0&&unit<s.textures.length;
-        if(cache&&s.textures[unit][t]==texture){s.avoided++;return;}
+        if(cache&&s.textures[unit][t]==texture){if(s.counting)s.avoided++;return;}
         if(texture!=0){GL45.glBindTextureUnit(unit,texture);if(cache)s.textures[unit][t]=texture;}
         else {
             // DSA zero clears every target on the unit. Only release this target.
@@ -96,14 +97,15 @@ public final class GpuBindings {
             GL13.glActiveTexture(GL13.GL_TEXTURE0+unit);GL11.glBindTexture(target,0);GL13.glActiveTexture(active);
             if(cache)s.textures[unit][t]=0;
         }
-        s.submitted++;
+        if(s.counting)s.submitted++;
     }
+    public static void countSubmissions(boolean enabled){LOCAL.get().counting=enabled;}
     public static long submitted(){return LOCAL.get().submitted;}
     public static long avoided(){return LOCAL.get().avoided;}
     public static void bind(int target,int buffer){
         var s=LOCAL.get();int t=targetSlot(target);
-        if(s.depth>0&&t>=0){if(s.generic[t]==buffer){s.avoided++;return;}s.generic[t]=buffer;}
-        GL15.glBindBuffer(target,buffer);s.submitted++;
+        if(s.depth>0&&t>=0){if(s.generic[t]==buffer){if(s.counting)s.avoided++;return;}s.generic[t]=buffer;}
+        GL15.glBindBuffer(target,buffer);if(s.counting)s.submitted++;
     }
     public static void bindBase(int target,int index,int buffer){bindLogical(target,index,buffer,0,-1);}
     public static void bindRange(int target,int index,int buffer,long offset,long size){bindLogical(target,index,buffer,offset,size);}
@@ -122,8 +124,8 @@ public final class GpuBindings {
         boolean cache=s.depth>0&&t>=0&&first>=0&&first+count<=64;
         boolean same=cache;
         if(cache)for(int k=0;k<count;k++)if(s.buffers[t][first+k]!=buffers.get(buffers.position()+k)||s.sizes[t][first+k]!=-1){same=false;break;}
-        if(same){s.avoided++;return;}
-        GL44.glBindBuffersBase(target,first,buffers);s.submitted++;
+        if(same){if(s.counting)s.avoided++;return;}
+        GL44.glBindBuffersBase(target,first,buffers);if(s.counting)s.submitted++;
         if(cache)for(int k=0;k<count;k++){int at=first+k;s.buffers[t][at]=buffers.get(buffers.position()+k);s.offsets[t][at]=0;s.sizes[t][at]=-1;}
     }
     private static void bindLogical(int target,int index,int buffer,long offset,long size){
@@ -208,9 +210,9 @@ public final class GpuBindings {
     }
     private static void bindIndexed(int target,int index,int buffer,long offset,long size){
         var s=LOCAL.get();int t=targetSlot(target);boolean cache=s.depth>0&&t>=0&&t<4&&index>=0&&index<64;
-        if(cache&&s.buffers[t][index]==buffer&&s.offsets[t][index]==offset&&s.sizes[t][index]==size){s.avoided++;bind(target,buffer);return;}
+        if(cache&&s.buffers[t][index]==buffer&&s.offsets[t][index]==offset&&s.sizes[t][index]==size){if(s.counting)s.avoided++;bind(target,buffer);return;}
         if(size<0)GL30.glBindBufferBase(target,index,buffer);else GL30.glBindBufferRange(target,index,buffer,offset,size);
-        s.submitted++;
+        if(s.counting)s.submitted++;
         if(cache){s.buffers[t][index]=buffer;s.offsets[t][index]=offset;s.sizes[t][index]=size;s.generic[t]=buffer;}
     }
 }

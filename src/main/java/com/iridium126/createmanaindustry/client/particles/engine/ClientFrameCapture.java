@@ -8,6 +8,7 @@ import com.iridium126.createmanaindustry.client.gpu.profile.GpuTimestampRing;
 import com.iridium126.createmanaindustry.client.xessfg.XessFgFrameStats;
 import com.iridium126.createmanaindustry.client.xessfg.XessFgRuntime;
 import java.nio.file.*;
+import com.iridium126.createmanaindustry.client.particles.engine.FrameCpuTimeline.Phase;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -72,6 +73,7 @@ public final class ClientFrameCapture {
     private final PoseSlot[] poseSlots=java.util.stream.Stream.generate(PoseSlot::new).limit(12).toArray(PoseSlot[]::new);
     private final java.nio.ByteBuffer poseBytes=org.lwjgl.BufferUtils.createByteBuffer(16);
     private static final class Window {
+        final FrameCpuTimeline timeline = new FrameCpuTimeline();
         final XessFgFrameStats xess = new XessFgFrameStats();
         record StageKey(String name,long generation) {}
         static final class Stage {double cpu,gpu;int cpuSamples,gpuSamples;}
@@ -102,6 +104,7 @@ public final class ClientFrameCapture {
         final int[][] submissions=new int[9][CAPACITY];
         int size,seconds,skippedGpu;
         boolean collecting=true;
+        com.iridium126.createmanaindustry.client.gpu.shader.GpuUniformCache uniformCounters;
         long stopped,bindingsStart,bindingsAvoidedStart,uniformsStart,uniformsAvoidedStart;
         long copiedStateStart,nativeDisplayGaps,emptyCameraQueries;
         long stagedDisplayBytes,stagedDisplaySamples,stagedDisplayCopyNanos,stagedDisplayUploadNanos;
@@ -171,10 +174,18 @@ public final class ClientFrameCapture {
         invalidate("cancelled by command");
         return true;
     }
-    public void close(){requestedSeconds=0;startGate.reset();if(window!=null){window.invalid="client shutdown";finish();}}
-    public void begin(){
+    public void close(){requestedSeconds=0;startGate.reset();if(window!=null){window.invalid="client shutdown";if(collecting())stop();finish();active=-1;}}
+    public void phase(Phase phase) {
+        if (active >= 0) window.timeline.mark(phase, System.nanoTime());
+    }
+    public void world(boolean entering) {
+        if (active >= 0) window.timeline.world(entering, System.nanoTime());
+    }
+    public void begin(long frameHead){
         if(window==null&&requestedSeconds==0)return;
-        frameId++;head=System.nanoTime();active=-1;
+        frameId++;head=frameHead;active=-1;
+        long maintenanceEnd = System.nanoTime();
+        if (window != null) window.timeline.nextHead(head);
         pollShadow();
         pollPoses(false);
         if(window!=null)XessFgRuntime.pollProfile(window.xess,false);
@@ -197,6 +208,7 @@ public final class ClientFrameCapture {
             window=new Window();captureGeneration++;window.seconds=requestedSeconds;requestedSeconds=0;
             window.bindingsStart=GpuBindings.submitted();window.bindingsAvoidedStart=GpuBindings.avoided();
             var uniformCounters=com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.currentCache();
+            window.uniformCounters=uniformCounters;
             window.uniformsStart=uniformCounters.submissions();window.uniformsAvoidedStart=uniformCounters.avoided();
             level=mc.level;width=mc.getWindow().getWidth();height=mc.getWindow().getHeight();
             limit=mc.options.framerateLimit().get();vsync=mc.options.enableVsync().get();
@@ -228,6 +240,7 @@ public final class ClientFrameCapture {
             m.put("dimension",mc.level.dimension().location().toString());m.put("size",List.of(width,height));m.put("fps_limit",limit);m.put("vsync",vsync);
             m.put("gpu",org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_RENDERER));m.put("driver",org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_VERSION));
             m.put("gpu_scope","runTick HEAD to before Window.updateDisplay; excludes swap and frame limiter");
+            m.put("cpu_timeline","-cpu.csv: exclusive wall ns by producing frame, including waits. Sum through capture_end_ns = cpu_submit_ms * 1e6. Sum all phases = next_interval_ns = following main CSV interval. Missing next head is NaN. world includes level entry/exit. Nested stages overlap.");
             m.put("cpu_scope","runTick HEAD to before Window.updateDisplay; wall submission, not CPU utilization");
             m.put("interval_scope","successive runTick HEAD; includes swap and frame limiter");
             var xess = com.iridium126.createmanaindustry.infrastructure.config.ClientConfig.xessFg();
@@ -239,6 +252,8 @@ public final class ClientFrameCapture {
             m.put("instrumented",true);m.put("fps_claim","requires matched independent-process A/A and A/B; this file alone is not evidence of improvement");
             timer=new GpuTimestampRing(32,null,(tag,generation,ms)->{var w=window;if(w!=null&&tag>=0&&tag<w.size)w.gpu[(int)tag]=ms;});
             // Allocate driver queries and warm the ring before the first measured interval.
+            GpuBindings.countSubmissions(true);
+            uniformCounters.countSubmissions(true);
             timer.begin(false,-1,-1);timer.end(false,false);start=head;previousHead=0;return;
         }
         if(window==null||!window.collecting)return;
@@ -260,6 +275,7 @@ public final class ClientFrameCapture {
         if(window.size==CAPACITY){window.invalid="sample capacity exhausted";stop();return;}
         stopAfterFrame=head-start>=window.seconds*1_000_000_000L;
         active=window.size++;window.frames[active]=frameId;
+        window.timeline.begin(active,head,maintenanceEnd);
         long intervalNanos=head-previousHead;
         window.xess.beginFrame(frameId,intervalNanos);
         window.interval[active]=intervalNanos/1e6;previousHead=head;
@@ -269,17 +285,22 @@ public final class ClientFrameCapture {
         window.attacksGeneration[active]=com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE.committedGeneration();
         window.terrainGeneration[active]=com.iridium126.createmanaindustry.client.allaystorm.StormCollisionRuntime.profileResourceGeneration();
         timing=timer.begin(false,active,-1);if(!timing)window.skippedGpu++;
+        phase(Phase.PRE_TASKS);
     }
     public void beforeDisplay(){
         if (window == null && requestedSeconds != 0) startGate.beforeDisplay(playable(Minecraft.getInstance()));
         if(active<0)return;
+        phase(Phase.CAPTURE_END);
         window.riftVisibility.put(active,com.iridium126.createmanaindustry.client.allaystorm.rift.RiftVisibility.metadata());
         if(!window.metadata.get("rift_config").equals(Map.of("clipping",com.iridium126.createmanaindustry.infrastructure.config.ClientConfig.riftSkyClipping,"culling",com.iridium126.createmanaindustry.infrastructure.config.ClientConfig.riftCulling.name())))invalidate("rift configuration changed during capture");
-        window.cpu[active]=(System.nanoTime()-head)/1e6;
         if(timing){timer.end(true,false);timing=false;}
+        long displayStart = System.nanoTime();
+        window.cpu[active]=(displayStart-head)/1e6;
+        window.timeline.mark(Phase.DISPLAY, displayStart);
     }
     public void end(boolean success){
         if (!success && window == null) startGate.reset();
+        phase(Phase.BETWEEN);
         if(window!=null)window.xess.endFrame();
         if(timing){timer.end(false,false);timing=false;}
         if(!success&&collecting()){window.invalid="runTick failed";stop();}
@@ -288,11 +309,13 @@ public final class ClientFrameCapture {
         active=-1;
     }
     private void stop(){
+        GpuBindings.countSubmissions(false);
+        window.uniformCounters.countSubmissions(false);
         window.collecting=false;window.stopped=System.nanoTime();
         window.metadata.put("binding_submissions",GpuBindings.submitted()-window.bindingsStart);
         window.metadata.put("bindings_avoided",GpuBindings.avoided()-window.bindingsAvoidedStart);
         window.metadata.put("binding_scope","engine buffer, texture and program calls; foreign renderer calls excluded");
-        var uniforms=com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.currentCache();
+        var uniforms=window.uniformCounters;
         window.metadata.put("scalar_vector_uniform_submissions",uniforms.submissions()-window.uniformsStart);
         window.metadata.put("scalar_vector_uniforms_avoided",uniforms.avoided()-window.uniformsAvoidedStart);
         window.metadata.put("storm_state_copied_bytes",com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE.copiedStateBytes()-window.copiedStateStart);
@@ -463,6 +486,9 @@ public final class ClientFrameCapture {
                 try(var out=Files.newBufferedWriter(directory.resolve(name+".csv"),StandardOpenOption.CREATE_NEW)){
                     out.write("frame,scene_frame,published_generation,interval_ms,cpu_submit_ms,gpu_ms,live,model_input,body_visible,carrier_visible,ghost_visible,input_time_sec,input_dt_sec,attack_contract_stage,attack_generation,terrain_generation,display_generation,display_source_generation,shadow_source_generation,shadow_display_generation\n");
                     for(int i=0;i<w.size;i++)out.write(w.frames[i]+","+w.sceneFrames[i]+","+w.generations[i]+","+w.interval[i]+","+w.cpu[i]+","+w.gpu[i]+","+w.live[i]+","+w.models[i]+","+w.body[i]+","+w.carrier[i]+","+w.ghost[i]+","+w.simulationTime[i]+","+w.simulationDelta[i]+","+w.attacks[i]+","+w.attacksGeneration[i]+","+w.terrainGeneration[i]+","+w.displayGenerations[i]+","+w.displaySources[i]+","+w.shadowGenerations[i]+","+w.shadowDisplays[i]+"\n");
+                }
+                try(var out=Files.newBufferedWriter(directory.resolve(name+"-cpu.csv"),StandardOpenOption.CREATE_NEW)){
+                    w.timeline.write(out,w.frames,w.sceneFrames,w.size);
                 }
                 try(var out=Files.newBufferedWriter(directory.resolve(name+"-xessfg.csv"),StandardOpenOption.CREATE_NEW)){
                     w.xess.write(out);

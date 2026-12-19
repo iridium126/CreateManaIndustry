@@ -91,12 +91,12 @@ public final class CMIPackEntityMergeHook {
     private static boolean timingEnabled,detailed;
     public static void measurementMode(boolean timing,boolean details) {
         if(timingEnabled!=timing||detailed!=details)MERGE_TIMER.close();
-        timingEnabled=timing;detailed=details;SHADOW_TIMING.configure(timing,details);SHADOW_PREPARE.configure(timing,details);SHADOW_DRAW.configure(timing,details);DRAW_TIMING.configure(details);
+        timingEnabled=timing;detailed=details;SHADOW_TIMING.configure(timing,details);SHADOW_PREPARE.configure(details,details);SHADOW_DRAW.configure(details,details);DRAW_TIMING.configure(details);
     }
     /** A pack/options/viewport change starts a fresh, internally consistent profile window. */
     public static void restartMeasurementWindow(){
         MERGE_TIMER.close();SHADOW_TIMING.close();SHADOW_PREPARE.close();SHADOW_DRAW.close();DRAW_TIMING.close();
-        SHADOW_TIMING.configure(timingEnabled,detailed);SHADOW_PREPARE.configure(timingEnabled,detailed);SHADOW_DRAW.configure(timingEnabled,detailed);DRAW_TIMING.configure(detailed);
+        SHADOW_TIMING.configure(timingEnabled,detailed);SHADOW_PREPARE.configure(detailed,detailed);SHADOW_DRAW.configure(detailed,detailed);DRAW_TIMING.configure(detailed);
     }
     public static void resetMeasurements(){MERGE_TIMER.close();SHADOW_TIMING.close();SHADOW_PREPARE.close();SHADOW_DRAW.close();DRAW_TIMING.close();timingEnabled=detailed=false;}
     public static void discardPendingMeasurements(){MERGE_TIMER.close();SHADOW_TIMING.discardPending();SHADOW_PREPARE.discardPending();SHADOW_DRAW.discardPending();DRAW_TIMING.discardPending();}
@@ -263,15 +263,17 @@ public final class CMIPackEntityMergeHook {
                 if(!COMPILER.shadowReady()){com.iridium126.createmanaindustry.client.render.scene.ParticleRenderer.INSTANCE.shaderPackShadowStatus="no shadow track";return;}
                 var gpu=ParticleBuffers.INSTANCE;
                 if(MODEL_SHADOW==null||MODEL_SHADOW.capacity()!=gpu.capacity()||MODEL_SHADOW.carrierCapacity()!=gpu.carrierCapacity()){invalidateShadow();MODEL_SHADOW=new ModelShadowGpu(gpu.capacity(),gpu.carrierCapacity());}
-                com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.addExternalGpuMs(SHADOW_TIMING.poll());
-                SHADOW_TIMING.begin(timingEnabled,detailed,com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.renderFrameToken(),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().generation());
+                if(timingEnabled)com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.addExternalGpuMs(SHADOW_TIMING.poll());
+                if(timingEnabled)SHADOW_TIMING.begin(true,detailed,com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.renderFrameToken(),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().generation());
                 boolean shadowSucceeded=false;
-                try{var scene=com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE;SHADOW_PREPARE.poll();SHADOW_DRAW.poll();SHADOW_PREPARE.begin(timingEnabled,detailed,scene.renderFrameToken(),scene.publication().generation());boolean prepared=false;
+                try{var scene=com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE;
+                    if(detailed){SHADOW_PREPARE.poll();SHADOW_DRAW.poll();SHADOW_PREPARE.begin(true,true,scene.renderFrameToken(),scene.publication().generation());}
+                    boolean prepared=false;
                     try{MODEL_SHADOW.starfall(com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE.committedBuffer(),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.displayTimeSec()-com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE.timeSec());var p=ParticleSpace.display().local(camera.getPosition());MODEL_SHADOW.prepare(gpu.particleDrawBufferId(),gpu.particleDrawEmitterBufferId(),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().counter(),SHADOW_CULLING,
                         (float)p.x,(float)p.y,(float)p.z,EntityType.ALLAY.getWidth(),EntityType.ALLAY.getHeight(),(float)net.minecraft.world.entity.Entity.getViewScale(),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.displayTimeSec(),null,null,null,gpu.populationBufferId(com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().generation()),com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.publication().generation());
                     scene.prepareParticleShadowPoses(MODEL_SHADOW.commands(),MODEL_SHADOW.instances());
                     prepared=true;}finally{SHADOW_PREPARE.end(prepared);}
-                SHADOW_DRAW.begin(timingEnabled,detailed,scene.renderFrameToken(),scene.publication().generation());boolean drawn=false;
+                if(detailed)SHADOW_DRAW.begin(true,true,scene.renderFrameToken(),scene.publication().generation());boolean drawn=false;
                 try{
                 gpu.bindMergedTbos(ShaderPackProgramCompiler.MERGED_SAMPLER_UNIT_BASE,gpu.particleDrawBufferId(),MODEL_SHADOW.instances());gpu.bindVao();GpuBindings.bind(GL40.GL_DRAW_INDIRECT_BUFFER,MODEL_SHADOW.commands());
                 ShaderInstance shader=COMPILER.shadowShader();boolean applied=false;
@@ -284,7 +286,7 @@ public final class CMIPackEntityMergeHook {
                 }
                 drawn=true;}finally{SHADOW_DRAW.end(drawn);}
                 shadowSucceeded=true;
-                com.iridium126.createmanaindustry.client.particles.engine.ClientFrameCapture.INSTANCE.shadowSubmitted(scene.renderFrameToken(),scene.displayPublicationId(),scene.publication().generation(),MODEL_SHADOW.commands());
+                if(detailed)com.iridium126.createmanaindustry.client.particles.engine.ClientFrameCapture.INSTANCE.shadowSubmitted(scene.renderFrameToken(),scene.displayPublicationId(),scene.publication().generation(),MODEL_SHADOW.commands());
                 }finally{SHADOW_TIMING.end(shadowSucceeded);}
                 com.iridium126.createmanaindustry.client.render.scene.ParticleRenderer.INSTANCE.shaderPackShadowStatus="active (current frame, age=0)";
             }finally{

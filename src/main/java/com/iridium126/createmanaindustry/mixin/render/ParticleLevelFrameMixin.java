@@ -1,5 +1,6 @@
 package com.iridium126.createmanaindustry.mixin.render;
 
+import com.iridium126.createmanaindustry.client.particles.engine.ClientFrameCapture;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -17,6 +18,7 @@ public abstract class ParticleLevelFrameMixin {
     @WrapMethod(method="renderLevel(Lnet/minecraft/client/DeltaTracker;)V")
     private void cmi$particleRenderScope(DeltaTracker delta, Operation<Void> original) {
         var engine = com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE;
+        ClientFrameCapture.INSTANCE.world(true);
         engine.enterLevelFrame((Object)this == Minecraft.getInstance().gameRenderer);
         var timing=com.iridium126.createmanaindustry.client.particles.engine.ParticleFrameStages.begin("world.render");
         boolean success=false;
@@ -26,6 +28,7 @@ public abstract class ParticleLevelFrameMixin {
         } finally {
             if(timing!=null)timing.end(success);
             engine.leaveLevelFrame();
+            ClientFrameCapture.INSTANCE.world(false);
         }
     }
 

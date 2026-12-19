@@ -3,12 +3,43 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from analyze_client_frame_budget import analyze
+from analyze_client_frame_budget import analyze, cpu_timeline
 from compare_client_frames import compare
 from test_client_frame_gate import ClientGateTests
 
 
 class AttributionTests(unittest.TestCase):
+    def test_multiple_simulation_ticks_share_a_frame(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p = Path(directory)/'frames.json'
+            p.write_text('{}')
+            p.with_suffix('.csv').write_text('scene_frame,published_generation,interval_ms,gpu_ms\n1,3,20,19\n')
+            stages = p.with_name('frames-stages.csv')
+            stages.write_text('scene_frame,stage,generation,gpu_ms\n1,update.model,2,1\n1,update.model,3,2\n')
+            self.assertEqual(analyze(p)['stages']['update.model']['p99'], 3)
+            stages.write_text(stages.read_text()+'1,update.model,3,2\n')
+            with self.assertRaisesRegex(ValueError, 'duplicate stage'):
+                analyze(p)
+
+    def test_cpu_tail_joins_the_producing_frame_and_validates_phase_sums(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p = Path(directory)/'frames-cpu.csv'
+            rows = [dict(frame=str(i), scene_frame=str(i+10), interval_ms=ms, cpu_submit_ms=2)
+                    for i, ms in enumerate([1, 6, 3])]
+            p.write_text('frame,scene_frame,tick_count,next_interval_ns,tick_ns,display_ns,between_ns\n'
+                         '0,10,1,6000000,2000000,3000000,1000000\n'
+                         '1,11,1,3000000,2000000,1000000,0\n'
+                         '2,12,1,NaN,2000000,1000000,NaN\n')
+            result = cpu_timeline(p, rows)
+            self.assertEqual(result['p99_frames'], [0])
+            self.assertEqual(result['p99_frame_phases_ms']['display']['p50'], 3)
+            rows[1]['interval_ms'] = 5
+            with self.assertRaisesRegex(ValueError, 'next interval'):
+                cpu_timeline(p, rows)
+            p.write_text(p.read_text().replace('6000000', '6000001'))
+            with self.assertRaisesRegex(ValueError, 'phase sum'):
+                cpu_timeline(p, rows)
+
     def test_rift_query_is_a_child_of_visual_whole(self):
         with tempfile.TemporaryDirectory() as directory:
             p=Path(directory)/'frames.json';p.write_text('{}')

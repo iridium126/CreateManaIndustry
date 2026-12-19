@@ -5,6 +5,19 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class GpuUniformCacheTest {
+    @Test void measurementDoesNotInvalidateValuesOrCountOutsideWindow() {
+        var cache = new GpuUniformCache((program, name) -> 1);
+        assertTrue(cache.changed(1,1,1,1,0,0,0));
+        cache.countSubmissions(true);
+        assertFalse(cache.changed(1,1,1,1,0,0,0));
+        assertTrue(cache.changed(1,1,1,2,0,0,0));
+        cache.countSubmissions(false);
+        assertFalse(cache.changed(1,1,1,2,0,0,0));
+        assertTrue(cache.changed(1,1,1,3,0,0,0));
+        assertEquals(1,cache.submissions());
+        assertEquals(1,cache.avoided());
+    }
+
     @Test void cachesAbsentUniformsAndRetiresReusedProgramNames() {
         var queries = new AtomicInteger();
         var cache = new GpuUniformCache((program, name) -> {

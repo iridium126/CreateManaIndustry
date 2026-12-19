@@ -148,6 +148,10 @@ public final class PackageShaderHook {
     }
     private static void timedDraw(GpuPassTelemetry timing,PackagePoolGpu pool,PackagePoolGpu.DrawPass pass,
             PackageShaderCompiler.Program program,Camera camera,boolean ground,boolean chain,int[] chainVisibility) {
+        if (!timingEnabled) {
+            draw(pool,pass,program,camera,ground,chain,chainVisibility);
+            return;
+        }
         com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.addExternalGpuMs(timing.poll());
         try(var accounting=com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.budgets.prepare()) {
             timing.begin(timingEnabled,detailed);

@@ -26,6 +26,38 @@ def summarize(values):
     return dict(samples=len(values), **{f'p{p}': values[math.ceil(len(values)*p/100)-1] for p in (50, 95, 99)})
 
 
+def cpu_timeline(path, rows):
+    """Use the interval produced by this row, not the interval ending at its head."""
+    with path.open(newline='') as stream:
+        reader = csv.DictReader(stream)
+        columns = reader.fieldnames[4:]
+        split = columns.index('display_ns')
+        samples = []
+        for i, (main, cpu) in enumerate(zip(rows, reader, strict=True)):
+            if any(main[k] != cpu[k] for k in ('frame', 'scene_frame')):
+                raise ValueError('CPU timeline frame mismatch')
+            elapsed = float(cpu['next_interval_ns'])
+            if i == len(rows)-1 and math.isnan(elapsed) and math.isnan(float(cpu['between_ns'])):
+                continue
+            values = [int(cpu[k]) for k in columns]
+            if elapsed <= 0 or min(values) < 0 or sum(values) != elapsed:
+                raise ValueError('CPU phase sum mismatch')
+            if sum(values[:split]) != round(float(main['cpu_submit_ms'])*1e6):
+                raise ValueError('CPU submit mismatch')
+            if i+1 < len(rows) and elapsed != round(float(rows[i+1]['interval_ms'])*1e6):
+                raise ValueError('CPU next interval mismatch')
+            samples.append((elapsed, int(main['frame']), values))
+    distribution = summarize(ns/1e6 for ns, _, _ in samples)
+    tail = [s for s in samples if s[0]/1e6 >= distribution['p99']]
+
+    def phases(group):
+        return {name.removesuffix('_ns'): summarize(v[j]/1e6 for _, _, v in group)
+                for j, name in enumerate(columns)}
+
+    return dict(next_interval_ms=distribution, phases_ms=phases(samples),
+                p99_frames=[frame for _, frame, _ in tail], p99_frame_phases_ms=phases(tail))
+
+
 def analyze(path, derived_output=None):
     path = Path(path)
     metadata = json.loads(path.read_text(encoding='utf-8'))
@@ -33,18 +65,26 @@ def analyze(path, derived_output=None):
         raise ValueError('invalid capture: '+metadata['invalid_reason'])
     with path.with_suffix('.csv').open(newline='') as stream:
         rows = list(csv.DictReader(stream))
+    cpu = cpu_timeline(path.with_name(path.stem+'-cpu.csv'), rows) if 'cpu_timeline' in metadata else None
     frames = {r['scene_frame']: r for r in rows if int(r['scene_frame']) >= 0}
     if len(frames) != len(rows):
         raise ValueError('missing/duplicate scene-frame tags')
     by_frame = {key: {} for key in frames}
+    update_generations = set()
     with path.with_name(path.stem+'-stages.csv').open(newline='') as stream:
         for r in csv.DictReader(stream):
             key = r['scene_frame']
             if key not in frames:
                 raise ValueError('stage has no matching main frame')
-            if r['stage'] in by_frame[key]:
-                raise ValueError('duplicate stage row')
             label=r['stage']
+            # A slow frame can run several sequential fixed simulation ticks.
+            if label.startswith(('update.', 'starfall.prepare.')) and int(r['generation']) >= 0:
+                identity = (key, label, int(r['generation']))
+                if identity in update_generations:
+                    raise ValueError('duplicate stage row')
+                update_generations.add(identity)
+            elif label in by_frame[key]:
+                raise ValueError('duplicate stage row')
             frame=frames[key]
             tagged = label == 'draw.pack.merge' or label.startswith('draw.pack.model-shadow')
             generation_known = True
@@ -63,7 +103,8 @@ def analyze(path, derived_output=None):
             # An exhausted query ring cannot turn a partial range sum into a total.
             complete = ('cpu_ranges' not in r or int(r['cpu_ranges']) == 0 or
                         int(r['cpu_ranges']) == int(r['gpu_ranges']))
-            by_frame[key][label] = float(r['gpu_ms']) if complete and generation_known else math.nan
+            value = float(r['gpu_ms']) if complete and generation_known else math.nan
+            by_frame[key][label] = by_frame[key].get(label, 0.0) + value
     labels = sorted({k for ranges in by_frame.values() for k in ranges})
     stages = {label: summarize(ranges.get(label, math.nan) for ranges in by_frame.values()) for label in labels}
     residual = []; outside_compute = []; outside_world = []; world_unsectioned = []; inconsistent = 0
@@ -100,7 +141,7 @@ def analyze(path, derived_output=None):
             writer.writeheader()
             writer.writerows({k: '' if isinstance(v, float) and not math.isfinite(v) else v
                               for k,v in row.items()} for row in derived)
-    return dict(metadata=metadata, frames=len(rows), average_fps=1000/statistics.mean(intervals),
+    return dict(metadata=metadata, frames=len(rows), cpu_timeline=cpu, average_fps=1000/statistics.mean(intervals),
                 same_frame_differences={k:summarize(r[k] for r in derived) for k in derived[0] if k!='scene_frame'},
                 required_saving_ms_for_20_percent=statistics.mean(intervals)/6,
                 stages=stages, outside_compute_ms=summarize(outside_compute),

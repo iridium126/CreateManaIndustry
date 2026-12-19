@@ -13,6 +13,8 @@ public final class GpuUniformCache {
     private static final class Value {int count,a,b,c,d;boolean known;}
     private final Int2ObjectOpenHashMap<Int2ObjectOpenHashMap<Value>> values=new Int2ObjectOpenHashMap<>();
     private long submissions,avoided;
+    private boolean counting;
+    public void countSubmissions(boolean enabled){counting=enabled;}
     public long submissions(){return submissions;}
     public long avoided(){return avoided;}
     private final ToIntBiFunction<Integer, String> lookup;
@@ -48,8 +50,8 @@ public final class GpuUniformCache {
         if(location<0)return false;
         var uniforms=values.get(program);if(uniforms==null){uniforms=new Int2ObjectOpenHashMap<>();values.put(program,uniforms);}
         var prior=uniforms.get(location);if(prior==null){prior=new Value();uniforms.put(location,prior);}
-        if(prior.known&&prior.count==count&&prior.a==a&&prior.b==b&&prior.c==c&&prior.d==d){avoided++;return false;}
-        prior.known=true;prior.count=count;prior.a=a;prior.b=b;prior.c=c;prior.d=d;submissions++;return true;
+        if(prior.known&&prior.count==count&&prior.a==a&&prior.b==b&&prior.c==c&&prior.d==d){if(counting)avoided++;return false;}
+        prior.known=true;prior.count=count;prior.a=a;prior.b=b;prior.c=c;prior.d=d;if(counting)submissions++;return true;
     }
     public void forgetValue(int program,int location){var uniforms=values.get(program);if(uniforms!=null)uniforms.remove(location);}
     public void invalidateValues(){values.clear();}

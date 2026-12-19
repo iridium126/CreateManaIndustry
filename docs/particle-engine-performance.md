@@ -25,6 +25,7 @@ python scripts/particles/particle_tool.py package
 ```text
 /cmi particle profile off
 /cmi particle profile hardware status
+/cmi particle shaderpack status
 /cmi particle profile frames 60
 ```
 
@@ -33,3 +34,24 @@ python scripts/particles/particle_tool.py package
 单一因素比较：`python scripts/particles/particle_tool.py frames --manifest manifest.json --output build/particle-engine/frames`，生成 `frames.json`，清单选择 `"comparison":"particle-engine"`；`factor` 为 `common`（只变构建）、`simulation`（只变实际模拟后端）或 `casting`（同构建的 MODEL 投影开／关，需要实际阴影 active／disabled 证据）。每个 `rounds` 项的 `aa`、`candidate_aa`、`ab` 放两个采集 JSON 路径，A/B 顺序为基线、候选。采集诊断为兼容现有格式仍用 `shadow_quality: FULL|OFF`，并不表示保留旧档位。
 
 性能采用候选应同时满足：p50 收益超过 A/A 噪声且不少于 1% 和 0.1 ms；p95／p99 不超过匹配噪声。不同相机、阶段、配置或样本不足的窗口只用于诊断。投影开关的 A/B 是功能成本，不是相同画面的加速证明；如需新旧构建比较，应保持两边均投影并对齐实例数。
+
+## 整帧 CPU 归因
+
+有 `cpu_timeline` 元数据的窗口同时导出 `-cpu.csv`。用 `frame` 关联主表和 `-stages.csv`。主表的 `interval_ms` 截止于当前帧头，CPU 表的 `next_interval_ns` 从当前帧头算到下一帧头，后者适合查本帧工作造成的卡顿。第一帧排空时补齐最后一行，未取得下一帧头时记为 NaN。
+
+每行记录渲染线程的互斥墙钟时间，单位为纳秒，包含线程被抢占、GC 和驱动等待。单凭这些数据不能区分等待原因。跳过的阶段为零。所有阶段之和等于 `next_interval_ns`，从 `maintenance_ns` 到 `capture_end_ns` 的和对应主表的 `cpu_submit_ms`。
+
+| 字段（省略单位后缀） | 范围 |
+|---|---|
+| maintenance、capture_begin、pre_tasks | 帧头资源退休与回放轮询、采集准备、游戏前置工作 |
+| tasks、tick_loop、tick | 调度队列、循环外围、客户端 Tick 累计，次数见 tick_count |
+| sound_and_setup、input_and_hooks | 声音与目标准备、鼠标与渲染前钩子 |
+| game_pre、world、game_post | GameRenderer 内的世界渲染前、完整世界渲染（含进入和退出）、世界渲染后 |
+| post_hooks、blit、capture_end | 渲染后钩子、画面输出准备与拷贝、采集收尾 |
+| display、post_display、limiter、tail、between | updateDisplay、限帧前工作、限帧、yield 和剩余帧尾、采集尾部及下一帧头之前的空档 |
+
+运行 `python scripts/particles/analyze_client_frame_budget.py <采集主JSON> <新报告JSON>`。报告中的 `cpu_timeline.p99_frames` 是达到或超过 P99 的工作帧号，`p99_frame_phases_ms` 仅统计这些帧。与 `phases_ms` 的同项比较，禁止相加各项分位数。进一步查世界渲染时查看同帧嵌套阶段，尤其是 MODEL 投影准备和绘制。确认实际路径为 active 且存在有实例的投影提交，单独开启配置无法证明投影已执行。
+
+## 自动节流
+
+`particles.autoThrottle` 与 `profile off` 独立。控制器用异步 GPU 耗时的指数移动平均调节新发射量，涵盖普通发射器、羽毛和金粒子等。风暴成员数量、完整模拟及 MODEL 投影不随该比例缩减。可为发射密集场景保留此功能。测量投影成本时设为 false，避免发射量变化干扰比较。仅启用节流时保留控制器需要的总耗时查询，MODEL 投影子阶段查询只在详细诊断时运行。

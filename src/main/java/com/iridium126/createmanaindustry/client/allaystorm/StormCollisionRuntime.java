@@ -61,7 +61,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
     private int[] bounds;
     private final StormCollisionDemand leases=new StormCollisionDemand();
     private Set<Section> activeDemand=Set.of();
-    private long demandNanos;
+    private long demandNanos = -1;
     private String error="";
     private final BlockPos.MutableBlockPos position=new BlockPos.MutableBlockPos();
     private StormCollisionRuntime(ClientLevel level){
@@ -192,7 +192,8 @@ public final class StormCollisionRuntime implements AutoCloseable {
         if(!active)next=new int[]{0,0,0,-1,-1,-1};
         long tick=level.getGameTime();boolean changed=!Arrays.equals(bounds,next);
         if(!changed&&!leases.due(tick))return;
-        long begin=System.nanoTime();
+        boolean measure = com.iridium126.createmanaindustry.client.particles.engine.ParticleDiagnostics.INSTANCE.enabled();
+        long begin = measure ? System.nanoTime() : 0;
         if(changed){
             bounds=next;var keys=new LinkedHashSet<Section>();
             // A whole swept envelope also covers every member's return to the moving body.
@@ -215,7 +216,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
         Vec3 eye=Minecraft.getInstance().player==null?center:Minecraft.getInstance().player.getEyePosition();
         // Prioritise nearby terrain without discarding any distant active demand.
         requested.sort(Comparator.comparingDouble(k->{double x=k.x()*16+8-eye.x,y=k.y()*16+8-eye.y,z=k.z()*16+8-eye.z;return x*x+y*y+z*z;}));
-        cache.demand(new LinkedHashSet<>(requested));demandNanos=System.nanoTime()-begin;
+        cache.demand(new LinkedHashSet<>(requested));demandNanos = measure ? System.nanoTime()-begin : -1;
     }
 
     public static int minStaticSection(ClientLevel level) {
@@ -368,8 +369,8 @@ public final class StormCollisionRuntime implements AutoCloseable {
     public static StormCollisionGpu publication(){return current!=null&&current.error.isEmpty()?current.gpu:null;}
     public static boolean active(){return current!=null;}
     public static void submitted(){if(current!=null)current.gpu.submitted();}
-    public static String status(){return current==null?"storm collision idle":current.cache.stats()+" demandMs="+current.demandNanos/1e6+" "+current.gpu.stats()+" error="+current.error;}
-    public static String profilingReport(){return current==null?"":"Storm collision: "+String.format(java.util.Locale.ROOT,"demand=%.3f ms; ",current.demandNanos/1e6)
+    public static String status(){return current==null?"storm collision idle":current.cache.stats()+" demandMs="+(current.demandNanos<0?"off":current.demandNanos/1e6)+" "+current.gpu.stats()+" error="+current.error;}
+    public static String profilingReport(){return current==null?"":"Storm collision: "+(current.demandNanos<0?"demand=off; ":String.format(java.util.Locale.ROOT,"demand=%.3f ms; ",current.demandNanos/1e6))
             +current.cache.profilingReport()+"\nStorm collision GPU: "+current.gpu.profilingReport()+(current.error.isEmpty()?"":"; error="+current.error);}
     public static void blockChanged(ClientLevel level,BlockPos pos){
         RenderTerrain.blockChanged(level,pos);StormSurfaceCapture.blockChanged(level,pos);FeatherSupportGpu.INSTANCE.blockChanged(level,pos);
