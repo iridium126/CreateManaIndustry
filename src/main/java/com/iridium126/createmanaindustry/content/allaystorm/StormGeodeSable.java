@@ -255,6 +255,13 @@ public final class StormGeodeSable {
         Vec3 rotationPoint() { return vec(sub.logicalPose().rotationPoint()); }
         BlockPos plotAnchor() { return sub.getPlot().getCenterBlock(); }
         boolean owns(BlockPos pos) { return sub.getPlot().contains(new net.minecraft.world.level.ChunkPos(pos)); }
+        List<net.minecraft.world.level.block.entity.BlockEntity> blockEntities() {
+            var result=new ArrayList<net.minecraft.world.level.block.entity.BlockEntity>();
+            for (var holder : sub.getPlot().getLoadedChunks())
+                result.addAll(holder.getChunk().getBlockEntities().values());
+            return result;
+        }
+
         List<BlockPos> blocks() { return blocks(false); }
         List<BlockPos> blocks(boolean includeLiquids) {
             var blocks = new ArrayList<BlockPos>();
@@ -281,6 +288,24 @@ public final class StormGeodeSable {
         Vec3 transform(Vec3 point) {
             return vec(sub.logicalPose().transformPosition(new Vector3d(point.x, point.y, point.z)));
         }
+        // Plot blocks are deliberately excluded. Read the main-world cells directly
+        // and conservatively reject overlapping foreign sublevels.
+        boolean clearEntry(Vec3 start, Vec3 end) {
+            var box = new AABB(transform(start),transform(end)).inflate(.25,.35,.25);
+            for (var other : SubLevelContainer.getContainer(level).getAllSubLevels()) {
+                if (other==sub) continue;
+                var b=other.boundingBox();
+                if (box.intersects(b.minX(),b.minY(),b.minZ(),b.maxX(),b.maxY(),b.maxZ())) return false;
+            }
+            for (var pos : BlockPos.betweenClosed(BlockPos.containing(box.minX,box.minY,box.minZ),
+                    BlockPos.containing(box.maxX,box.maxY,box.maxZ))) {
+                if (!level.hasChunkAt(pos) || !level.getWorldBorder().isWithinBounds(pos)) return false;
+                var state=level.getBlockState(pos);
+                if (!state.isAir() && !state.getCollisionShape(level,pos).isEmpty()) return false;
+            }
+            return true;
+        }
+
         AABB bounds() {
             var bounds = sub.boundingBox();
             return new AABB(bounds.minX(), bounds.minY(), bounds.minZ(), bounds.maxX(), bounds.maxY(), bounds.maxZ());

@@ -186,7 +186,7 @@ final class StormGeodeSeed {
 
     static final int MAX_POWER_BLOCKS = 1024;
 
-    static float power(int blocks) {
+    static float power(long blocks) {
         return 10 + 10 * Math.clamp((blocks - 128f) / (MAX_POWER_BLOCKS - 128), 0, 1);
     }
 

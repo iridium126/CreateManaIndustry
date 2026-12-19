@@ -108,14 +108,21 @@ public class StormNavigationGpuValidation extends HelixGpuValidation {
   int program=compile("dome_path.comp");try(var gpu=new StarfallGpuBuffers();var collision=new StormCollisionGpu()){
    gpu.rebuild(mixed?new ClientboundStormWavePacket[]{DomePathGpuValidation.plan(0),DomePathGpuValidation.plan(1),DomePathGpuValidation.plan(2),DomePathGpuValidation.plan(3)}:new ClientboundStormWavePacket[]{helix(4096,77,0,1,false),null,null,null});
    if(mixed)warmDome(gpu,program);gpu.prepare(1);gpu.bind(program,true);int state=gpu.candidateStateBuffer();if(mixed){DomePathGpuValidation.seedPhases(state,100);DomePathGpuValidation.seedRequests(state,100);}
-   int first=60000;var records=bytes(128*48);var phases=bytes(128*8);var extra=bytes(128*64);var masks=bytes(4*4);
-   for(int i=0;i<128;i++){int member=first+i,o=i*48;records.putInt(o,901).putInt(o+4,(member<<15)|1).putFloat(o+8,0).putInt(o+12,901).putFloat(o+16,3.5f).putFloat(o+20,4).putFloat(o+24,.5f).putFloat(o+36,-3.5f).putFloat(o+40,0).putFloat(o+44,-3.5f);phases.putInt(i*8,901).putInt(i*8+4,6);extra.putInt(i*64,2).putFloat(i*64+32,3.5f).putFloat(i*64+36,4).putFloat(i*64+40,.5f);masks.putInt((i/32)*4,-1);}
-   DomePathGpuValidation.upload(state,StarfallGpuBuffers.DOME_PATH_BASE+first*12,records);DomePathGpuValidation.upload(state,first*2,phases);DomePathGpuValidation.upload(state,StarfallGpuBuffers.NAV_EXTRA+first*16,extra);DomePathGpuValidation.upload(state,StarfallGpuBuffers.DOME_PATH_REQUESTS+first/32,masks);DomePathGpuValidation.upload(state,StarfallGpuBuffers.DOME_PATH_CONTROL+1,bytes(4).putInt(0,mixed?528:128));
+   int first=60000,total=mixed?160:128;var records=bytes(total*48);var phases=bytes(total*8);var extra=bytes(total*64);var masks=bytes(total/32*4);
+   for(int i=0;i<total;i++){int member=first+i,o=i*48;records.putInt(o,i<128?901:0x80000001).putInt(o+4,(member<<15)|1).putFloat(o+8,0).putInt(o+12,901).putFloat(o+16,3.5f).putFloat(o+20,4).putFloat(o+24,.5f).putFloat(o+36,-3.5f).putFloat(o+40,0).putFloat(o+44,-3.5f);phases.putInt(i*8,901).putInt(i*8+4,6);extra.putInt(i*64,2).putFloat(i*64+32,3.5f).putFloat(i*64+36,4).putFloat(i*64+40,.5f);masks.putInt((i/32)*4,-1);}
+   DomePathGpuValidation.upload(state,StarfallGpuBuffers.DOME_PATH_BASE+first*12,records);DomePathGpuValidation.upload(state,first*2,phases);DomePathGpuValidation.upload(state,StarfallGpuBuffers.NAV_EXTRA+first*16,extra);DomePathGpuValidation.upload(state,StarfallGpuBuffers.DOME_PATH_REQUESTS+first/32,masks);DomePathGpuValidation.upload(state,StarfallGpuBuffers.DOME_PATH_CONTROL+1,bytes(4).putInt(0,mixed?560:128));
+   // Give gathering first access to spare slots to exercise the ordinary return minimum.
+   if(mixed)DomePathGpuValidation.upload(state,StarfallGpuBuffers.DOME_PATH_CONTROL,bytes(4).putInt(0,1));
    int snapshot=0;if(mixed){snapshot=buffer(bytes(StarfallGpuBuffers.STATE_WORDS*4));GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER,state);GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER,snapshot);GL31.glCopyBufferSubData(GL31.GL_COPY_READ_BUFFER,GL31.GL_COPY_WRITE_BUFFER,0,0,StarfallGpuBuffers.STATE_WORDS*4L);GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);}
    DomePathGpuValidation.publish(collision,DomePathGpuValidation.pages(true),program);collision.bind(program);f(program,"uTimeSec",.05f);DomeGatherNavigation.run(program,.05f,gpu,0);
    var control=DomePathGpuValidation.range(state,StarfallGpuBuffers.DOME_PATH_CONTROL,16);int expected=mixed?StarfallGpuBuffers.DOME_PATH_TASK_COUNT:128;check(control.getInt(32)==expected,"Shared quota expected "+expected+" tasks, got "+control.getInt(32));check(control.getInt(36)<=64*expected,"Shared quota exceeded node budget");
    int returns=0,domes=0;for(int i=0;i<128;i++)if(DomePathGpuValidation.status(state,first+i)!=1)returns++;
-   if(mixed){for(int slot=0;slot<4;slot++)for(int i=0;i<100;i++)if(DomePathGpuValidation.status(state,slot*12288+i)!=1)domes++;check(domes==expected-128&&returns==128,"Dome/return reserved quota incorrect: "+domes+"/"+returns);}else{check(returns==128,"Navigation failed without a Dome or its curve resources");check(!gpu.hasDome(),"Return-only fixture accidentally had a Dome");}
+   if(mixed){
+    int outer=0;
+    for(int i=128;i<total;i++)if(DomePathGpuValidation.status(state,first+i)!=1)outer++;
+    for(int slot=0;slot<4;slot++)for(int i=0;i<100;i++)if(DomePathGpuValidation.status(state,slot*12288+i)!=1)domes++;
+    check(domes==expected-128&&returns==112&&outer==16,"Dome/return/outer quota incorrect: "+domes+"/"+returns+"/"+outer);
+   }else{check(returns==128,"Navigation failed without a Dome or its curve resources");check(!gpu.hasDome(),"Return-only fixture accidentally had a Dome");}
    gpu.abort();if(mixed){mixedSearchPerformance(program,gpu,collision,snapshot);GL15.glDeleteBuffers(snapshot);}System.out.println("Shared quota mixed="+mixed+" Dome="+domes+" return="+returns);
   }finally{GL20.glUseProgram(0);com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.clearUniformProgram(program);deleteProgram(program);}
  }

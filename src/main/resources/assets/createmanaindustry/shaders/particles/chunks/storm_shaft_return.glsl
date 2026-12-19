@@ -52,6 +52,17 @@ if(uDomePoseStorageEnabled&&cmiOuterMember<131072u){
                 }
                 float cap;
                 vec3 desired=cmiGeodeReturnDesired(pos,point,ordinaryCap,cap);
+                if(cmiStormVoxel){
+                    uint heading=cmiNavigationExtra(m)+4u;
+                    for(uint k=0u;k<3u;k++)
+                        CMI_STATE(starStateWrite,heading+k)=start?0u:CMI_STATE(starStateRead,heading+k);
+                    vec3 gap=point-pos;
+                    float remaining=length(gap),reach=min(2.,remaining);
+                    if(cmiDomeCorridor(pos,gap/max(remaining,.000001),reach)<reach&&!cmiDomeProbeUnknown){
+                        cmiNavigationReference=point;
+                        desired=cmiNavigationAvoid(m,pos,desired,cap);
+                    }
+                }
                 vel=cmiGeodeVelocity(cmiManaPrior,desired,uDt);
                 spMaxV=max(cap,length(vel));
                 cmiShaftReturning=true;

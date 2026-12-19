@@ -47,6 +47,8 @@ final class StormGeodeAttack {
     private boolean resolved;
     private int siteCursor;
     StormWarehouse inventory;
+    private final StormChain chains = new StormChain();
+    private final int[] pressure = new int[StormMachine.Kind.values().length];
     private CompletableFuture<Map<Long, StormGeodeSeed.Candidate>> scan;
     final StormAttackStats stats = new StormAttackStats();
 
@@ -172,7 +174,7 @@ final class StormGeodeAttack {
             }
             paired |= mix && mist;
         }
-        return paired && installed.size()==StormMachine.Kind.values().length;
+        return paired && installed.containsAll(EnumSet.of(StormMachine.Kind.CRUSH, StormMachine.Kind.WASH, StormMachine.Kind.SMELT));
     }
 
     private boolean canBuild(AllayStormData storm) {
@@ -282,7 +284,7 @@ final class StormGeodeAttack {
             // progress keep advancing through the site loop below.
             boolean recruiting = storm.active
                     && storm.aliveCount() >= StormAttackKind.GEODE.minMembers();
-            if (lastRestore != now) restore(center, now, ids, recruiting, storm, reserved, send);
+            if (lastRestore != now) restore(center, now, ids, recruiting, storm, reserved, send, release);
             if (recruiting && naturalSlots() > 0) {
                 search(center);
                 openSites(center, now, ids);
@@ -314,13 +316,24 @@ final class StormGeodeAttack {
             if (site != null) site.target = player.getUUID();
             else if (enabled && canBuild(storm)) requestSphere(storm,center,player,null,reserved,ids,identity,send);
         }
-        if (!enabled || !canBuild(storm)) return;
+        if (!enabled || !canBuild(storm)) {
+            chains.clear();
+            chains.publish(level,identity,synced);
+            return;
+        }
         spheres(storm,center,reserved,release,ids,identity,send);
         inventory.production.ticks++;
-        inventory.washer = false;
+        chains.begin();
+        inventory.washer = inventory.accelerator = inventory.crusher = false;
+        inventory.pendingGlass = inventory.glassInProcess = 0;
         inventory.basinIron = inventory.basinGlass = 0;
-        for (var s : active) if (s.phase == CARRY && s.orbitReady && s.target==null && s.factory!=null) {
+        for (var s : active) if (s.phase == CARRY && s.orbitReady && s.target==null && s.factory!=null
+                && s.body.impact == null && !s.body.removed() && level.isLoaded(s.anchor())) {
             for (var machine : s.factory.machines) {
+                if (now % 20 == 0) machine.sample(level);
+                if (machine.kind == StormMachine.Kind.CRUSH) inventory.crusher = true;
+                if (machine.kind == StormMachine.Kind.GLASS_LINE) inventory.accountGlass(machine);
+                chains.offer(s.factory,machine);
                 if (machine.kind == StormMachine.Kind.WASH) inventory.washer = true;
                 if (machine.kind == StormMachine.Kind.MIX) {
                     inventory.basinIron += machine.nuggets;
@@ -328,14 +341,15 @@ final class StormGeodeAttack {
                 }
             }
         }
+        if (inventory.production.ticks % 20 == 0) updatePressure();
+        chains.tick(now);
+        chains.publish(level,identity,synced);
         int slices = 2;
         // Lock launches before spending a construction slice. Rotate first choice across bodies.
         for (int offset = 0; offset < sites.size(); offset++) {
             Site site = sites.get((first + offset) % sites.size());
             if (site.closed || site.phase != CARRY || !site.orbitReady || site.target != null
                     || site.body.impact != null || site.body.removed() || !level.isLoaded(site.anchor())) continue;
-            if (site.factory != null && now % 20 == 0)
-                for (var machine : site.factory.machines) machine.sample(level);
             if (slices-- > 0) site.produce(storm,reserved,release,identity,send,demand(site));
             else if (now % 5 == 0 && site.factory != null) {
                 site.factory.recruit(storm,reserved,release,task -> dispatch(site.body.id(),task));
@@ -344,6 +358,30 @@ final class StormGeodeAttack {
                 site.factory.logistics.tick(storm,inventory,reserved,release,task -> dispatch(site.body.id(),task));
                 site.publishRoster(identity,send);
             }
+        }
+    }
+
+    void factoryStatus(List<String> lines) {
+        lines.add("chain glass delivered " + chains.delivered);
+        for (var site : active) if (site.factory!=null)
+            for (var m : site.factory.machines) {
+                var p=m.stats;
+                lines.add("site "+site.id+" "+m.kind+" ticks "+p.ticks+", withdrawn "+p.withdrawn
+                        +", processing "+p.processing+", starved "+p.starved+", blocked "+p.blocked
+                        +", waiting "+p.waiting+", dry "+p.dry+", overloaded "+p.overloaded
+                        +(m.kind==StormMachine.Kind.GLASS_LINE ? ", cobble "+m.buffer+"/1728, inbound "+m.inbound
+                        +", delivery "+m.latency+"t, packages "+m.parcels : ""));
+            }
+    }
+
+    private void updatePressure() {
+        int[] demand = new int[pressure.length];
+        for (var s : active) if (s.phase==CARRY && s.factory!=null && s.target==null)
+            for (var m : s.factory.machines) demand[m.kind.ordinal()]++;
+        for (var k : StormMachine.Kind.values()) {
+            int i = k.ordinal();
+            int batches = inventory.backlog(k)/k.batchSize();
+            pressure[i] = demand[i]>0 && batches>=demand[i] ? Math.min(5,pressure[i]+1) : 0;
         }
     }
 
@@ -361,17 +399,18 @@ final class StormGeodeAttack {
                 if (s == site) local.add(m.kind);
             }
         }
+        int installed = Arrays.stream(counts).sum();
+        // Keep space for missing types, including the paired mixer and atomizer.
+        int spare = Math.max(kinds.length,ServerConfig.stormGeodeMaxSublevels*2)-installed;
+        for (int count : counts) if (count==0) spare--;
         var result = new ArrayList<StormMachine.Kind>();
         for (var k : kinds) {
-            if (local.contains(k)) continue;
-            int backlog = inventory == null ? 0 : inventory.total(switch (k) {
-                case CRUSH -> net.minecraft.world.item.Items.COBBLESTONE;
-                case SMELT -> net.minecraft.world.item.Items.SAND;
-                case WASH -> net.minecraft.world.item.Items.GRAVEL;
-                default -> net.minecraft.world.item.Items.GLASS;
-            });
-            int i = (k == StormMachine.Kind.MIST ? StormMachine.Kind.MIX : k).ordinal();
-            if (counts[k.ordinal()] == 0 || !stalled[i] && backlog >= counts[i]*64 + recent[i]) result.add(k);
+            if (local.contains(k) || site.factory!=null && !StormFactory.compatible(site.factory.machines,k)) continue;
+            boolean paired = k==StormMachine.Kind.MIX || k==StormMachine.Kind.MIST;
+            int i = (paired ? StormMachine.Kind.MIX : k).ordinal();
+            if (counts[k.ordinal()] == 0) result.add(k);
+            else if (spare >= (paired ? 2 : 1) && pressure[i]>=5
+                    && !stalled[i] && inventory.backlog(k) >= counts[i]*k.batchSize() + recent[i]) result.add(k);
         }
         var mix = StormMachine.Kind.MIX;
         var mist = StormMachine.Kind.MIST;
@@ -382,6 +421,8 @@ final class StormGeodeAttack {
             result.remove(mix);
             result.remove(mist);
         }
+        var glass = StormMachine.Kind.GLASS_LINE;
+        if (counts[mix.ordinal()]>0 && counts[mist.ordinal()]>0 && result.remove(glass)) result.addFirst(glass);
         return result;
     }
 
@@ -418,6 +459,8 @@ final class StormGeodeAttack {
     void stopStorm(StormIdentity identity, BitSet reserved, Consumer<Frame> send) {
         work().producers.remove(this);
         retryMountain = 0;
+        chains.reset();
+        Arrays.fill(pressure,0);
         active.removeIf(site -> {
             if (site.phase == LAUNCH || site.phase == IMPACT
                     || site.phase == CARRY && site.body.impact != null) {
@@ -431,6 +474,8 @@ final class StormGeodeAttack {
     }
 
     void unload() {
+        chains.reset();
+        Arrays.fill(pressure,0);
         work().producers.remove(this);
         if (scan != null) scan.cancel(false);
         for (Site site : active) {
@@ -493,7 +538,7 @@ final class StormGeodeAttack {
 
     // Encode the actual container centre or the rigid air seat relative to the plot anchor.
     boolean dispatch(UUID body, StormArrival.Dispatch task) {
-        if (synced.isEmpty() || task.generation != 0 || task.member < 0 || task.member >= 131072) return false;
+        if (synced.isEmpty() && task.role != StormArrival.Role.CRANK || task.generation != 0 || task.member < 0 || task.member >= 131072) return false;
         Vec3 p = task.target();
         for (double v : new double[]{p.x, p.y, p.z})
             if (v < -512 || v >= 512 || v * 64 != Math.rint(v * 64)) return false;
@@ -591,15 +636,20 @@ final class StormGeodeAttack {
     // Before outer flights and attack draws reserve members. Late Sable loads
     // also go through the periodic reconciliation below.
     void resumeFlights(AllayStormData storm, Vec3 center, BitSet reserved, IntSupplier ids, Consumer<Frame> send) {
+        resumeFlights(storm,center,reserved,ids,send,(member,point,margin)->{});
+    }
+
+    void resumeFlights(AllayStormData storm, Vec3 center, BitSet reserved, IntSupplier ids, Consumer<Frame> send,
+                       StormMemberReturns.Release release) {
         long now = level.getGameTime();
         if (lastRestore == now || (lastRestore != Long.MIN_VALUE && now % 20 != 0)) return;
         if (!available()) return;
         boolean recruiting = now % 20 == 0 && storm.aliveCount() >= StormAttackKind.GEODE.minMembers();
-        restore(center, now, ids, recruiting, storm, reserved, send);
+        restore(center, now, ids, recruiting, storm, reserved, send, release);
     }
 
     private void restore(Vec3 center, long now, IntSupplier ids, boolean recruiting,
-                         AllayStormData storm, BitSet reserved, Consumer<Frame> send) {
+                         AllayStormData storm, BitSet reserved, Consumer<Frame> send, StormMemberReturns.Release release) {
         lastRestore = now;
         var saved = data();
         StormGeodeSable.reconcile(level, saved);
@@ -657,7 +707,7 @@ final class StormGeodeAttack {
                 var flight = storm.active ? StormGeodeFlight.load(tag.getCompound(StormGeodeFlight.KEY), identity.epoch()) : null;
                 if (flight != null) {
                     var site = recovered(entry.getValue().origin(), body, tag, ids);
-                    site.resume(flight, storm, center, identity, reserved, send);
+                    site.resume(flight, storm, center, identity, reserved, send, release);
                     active.add(site);
                     continue;
                 }
@@ -902,7 +952,7 @@ final class StormGeodeAttack {
         final Map<Integer, StormArrival.Dispatch> workers = new HashMap<>();
         final Map<Integer, Seat> workerChanges = new HashMap<>();
         int workerGeneration;
-        boolean fullRoster;
+        boolean fullRoster, cranksDirty;
 
         boolean validWorkerBits(BitSet bits) {
             for (int i = bits.nextSetBit(members.length); i >= 0; i = bits.nextSetBit(i + 1))
@@ -944,10 +994,34 @@ final class StormGeodeAttack {
                 // Storage bits certify range at the post-collision position. Independently
                 // check that the authored access point still belongs to this port.
                 Vec3 seat = task.seated ? body.transform(origin.add(task.localSeat)) : null;
-                var result = task.advance(live, seat, port);
+                StormArrival.Result result;
+                if (synced.isEmpty() && task.role==StormArrival.Role.CRANK) {
+                    result=live && task.work.valid() && task.localSeat.distanceToSqr(task.localPort)<=1.0000001
+                            ? StormArrival.Result.ARRIVED : StormArrival.Result.INVALID;
+                    if (result==StormArrival.Result.ARRIVED) task.generation=++workerGeneration;
+                } else if (task.transfer!=null) {
+                    long now=level.getGameTime();
+                    var motion=task.transfer;
+                    if (!live || !task.work.valid() || !body.clearEntry(origin.add(motion.position(task.localSeat,now-1)),
+                            origin.add(motion.position(task.localSeat,now)))) {
+                        result=StormArrival.Result.INVALID;
+                    } else if (now < motion.start()+motion.duration(task.localSeat)) continue;
+                    else result=StormArrival.Result.ARRIVED;
+                } else result=task.advance(live,seat,port);
+                if (result==StormArrival.Result.ARRIVED && task.entry!=null && task.transfer==null && !synced.isEmpty()) {
+                    // The GPU receipt confirms the exterior point only. Bind power
+                    // after the short rigid leg, never persist a partial transfer.
+                    task.transfer=new Entry(task.entry,level.getGameTime());
+                    task.generation=++workerGeneration;
+                    task.seated=false;
+                    workerChange(entry.getKey(),task,OCCUPIED);
+                    continue;
+                }
                 if (result == StormArrival.Result.WAITING) continue;
                 if (result == StormArrival.Result.ARRIVED && task.work.attach(task.member)) {
+                    task.transfer = null;
                     task.attached = true;
+                    if (task.role == StormArrival.Role.CRANK) cranksDirty = true;
                     workerChange(entry.getKey(), task, task.hidden() ? RELEASED : OCCUPIED);
                     continue;
                 }
@@ -957,6 +1031,7 @@ final class StormGeodeAttack {
                 }
                 if (!task.hidden()) workerChange(entry.getKey(), task, RELEASED);
                 it.remove();
+                if (task.attached && task.role == StormArrival.Role.CRANK) cranksDirty = true;
                 task.work.finish(result, task.member, seat, port);
             }
         }
@@ -1004,6 +1079,10 @@ final class StormGeodeAttack {
             if (phase == LAUNCH) {
                 if (fired) {
                     fired = false;
+                    if (inventory!=null && round==Round.NATURAL) {
+                        cancelWorkers();
+                        new StormRecovery(inventory,members).collect(body.blockEntities());
+                    }
                     releaseCrew(reserved, release);
                     send.accept(frame(identity, LAUNCH, center(), 0, false));
                 }
@@ -1012,9 +1091,10 @@ final class StormGeodeAttack {
             }
             if (phase == CARRY && body.impact != null) {
                 phase = IMPACT;
-                releaseCrew(reserved, release);
+                cancelWorkers();
                 send.accept(frame(identity, END, center(), 0, false));
                 impact(identity, send);
+                releaseCrew(reserved, release);
                 return true;
             }
             if (sphere != null && phase == GATHER) {
@@ -1138,7 +1218,14 @@ final class StormGeodeAttack {
             }
             if (observers.isEmpty()) fillUnobserved(storm, reserved);
             else fillCarry(storm, reserved, now, identity, send);
+            if (observers.isEmpty() && factory != null && orbitReady && target == null && now % 5 == 0
+                    && storm.active && level.isLoaded(anchor()))
+                factory.recruit(storm,reserved,release,task -> dispatch(body.id(),task),true);
             advanceWorkers(storm);
+            if (cranksDirty && factory != null) {
+                body.data().getCompound(StormGeodeFlight.KEY).put("Cranks",factory.crankRoster());
+                cranksDirty = false;
+            }
             if (factory != null) factory.power();
             publishRoster(identity, send);
             if (orbitReady) {
@@ -1443,7 +1530,14 @@ final class StormGeodeAttack {
                 if (StormGeodeSeed.material(level.getBlockState(plotPos(BlockPos.of(key)))) != 3) continue;
                 if (++amethyst == StormGeodeSeed.MAX_POWER_BLOCKS) break;
             }
-            float power = StormGeodeSeed.power(amethyst);
+            long media=0;
+            if (round==Round.NATURAL) {
+                var entities=body.blockEntities();
+                if (inventory!=null) new StormRecovery(inventory,members).collect(entities);
+                if (factory==null && retired.contains("Machines")) initFactory(false);
+                media=StormRecovery.mediaBlocks(factory);
+            }
+            float power = StormGeodeSeed.power(amethyst+media);
             var impact = new StormBlast.BodyPlan(blocks, java.util.concurrent.ThreadLocalRandom.current().nextLong(), this::finishImpactBody, () -> {
                 send.accept(frame(identity, IMPACT, landing, power, false));
                 finishing = false;
@@ -1561,6 +1655,7 @@ final class StormGeodeAttack {
                     shaftChunks.add(new ChunkPos(column));
                     dirtyColumns.add(column.asLong());
                 }
+                for (BlockPos column : drillOrder.rim()) shaftChunks.add(new ChunkPos(column));
                 if (body == null) for (long key : footprint) shaftChunks.add(new ChunkPos(BlockPos.of(key)));
             }
             if (tickets.isEmpty()) {
@@ -1578,8 +1673,9 @@ final class StormGeodeAttack {
             for (ChunkPos pos : shaftChunks)
                 if (level.getChunkSource().getChunkNow(pos.x, pos.z) == null) return false;
             if (rimReady) return true;
+            // Keep the entrance above the shell even for a geode exposed over a cliff.
             double rim = approach.y - 1;
-            for (BlockPos column : drillOrder.columns())
+            for (BlockPos column : drillOrder.rim())
                 rim = Math.max(rim, level.getHeight(Heightmap.Types.MOTION_BLOCKING, column.getX(), column.getZ()));
             approach = new Vec3(shaft.x, rim + 1, shaft.z);
             rimReady = true;
@@ -1650,7 +1746,7 @@ final class StormGeodeAttack {
         }
 
         private void resume(StormGeodeFlight flight, AllayStormData storm, Vec3 center, StormIdentity identity,
-                            BitSet reserved, Consumer<Frame> send) {
+                            BitSet reserved, Consumer<Frame> send, StormMemberReturns.Release release) {
             phase = flight.phase();
             motionStarted = Math.min(level.getGameTime(), flight.started());
             shaft = flight.shaft();
@@ -1679,6 +1775,16 @@ final class StormGeodeAttack {
             body.control = this::physics;
             lastOrbitReadyTick = body.data().getCompound(StormGeodeFlight.KEY).getLong("LastReady");
             publishedPhase = phase;
+            if (phase == CARRY && body.data().contains("Machines")) {
+                initFactory(false);
+                var flightTag = body.data().getCompound(StormGeodeFlight.KEY);
+                factory.restoreCranks(flightTag.getList("Cranks",10),storm,reserved,release,task -> {
+                    task.generation = ++workerGeneration;
+                    workers.put(members.length + workers.size(),task);
+                },MAX_SEATS-members.length);
+                flightTag.put("Cranks",factory.crankRoster());
+                factory.power();
+            }
             send.accept(frame(identity, phase, center(), 0, true));
         }
 
@@ -1773,7 +1879,7 @@ final class StormGeodeAttack {
             if (members == null) return;
             Vec3 from = center();
             for (int member : members) if (member >= 0) {
-                if (sphere != null && sphere.stock.holds(member)) continue;
+                if (sphere != null && sphere.stock.holds(member) || inventory!=null && inventory.holds(member)) continue;
                 reserved.clear(member);
                 release.accept(member, from, 2);
             }

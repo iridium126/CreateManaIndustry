@@ -119,8 +119,38 @@ __device__ __noinline__ void findStormRoute(StormCollision& terrain,StormRoute& 
     for(unsigned i=0;i<count;i++)path.waypoints[i]=turns[count-1-i];
     path.count=count;
 }
+__device__ vec3 stormLocalAvoid(StormCollision& terrain,float4& heading,
+        uint64_t tick,uint member,vec3 pos,vec3 forward,vec3 desired,float cap) {
+    float speed=length(desired);
+    if(speed<.00001f)return vec3(0.f);
+    auto velocityDir=desired*(1.f/speed);
+    float reach=fminf(2.f,fmaxf(.25f,speed*speed/36.f+.1f));
+    // Test the previous heading first. A blocked heading always rescans immediately.
+    bool reuse=((uint(tick)^(member>>5u))&1u)!=0u;
+    auto side=unit(cross(velocityDir,fabsf(velocityDir.y)<.9f?vec3(0,1,0):vec3(1,0,0)),vec3(1,0,0));
+    auto up=unit(cross(side,velocityDir),vec3(0,1,0));
+    vec3 options[]={velocityDir,velocityDir+up,velocityDir-up,velocityDir+side,velocityDir-side,side,side*(-1.f),vec3(heading)};
+    vec3 best(0.f);
+    float bestClear=0.f,bestScore=-100.f;
+    for(unsigned scanIndex=0;scanIndex<8;scanIndex++){
+        uint i=scanIndex==0u?7u:scanIndex-1u;
+        auto candidate=unit(options[i],vec3(0.f));
+        if(length(candidate)<.5f)continue;
+        float clear=pathClearance(terrain,pos,candidate,reach);
+        if(clear<.25f)continue;
+        if(i==7u&&reuse&&clear>=reach){best=candidate;bestClear=clear;break;}
+        if(i==0u&&clear>=reach){best=candidate;bestClear=clear;break;}
+        float score=cmiDetourScore(member,i,clear,reach,candidate,forward,vec3(heading));
+        if(score>bestScore+.025f){best=candidate;bestClear=clear;bestScore=score;}
+    }
+    heading=best.row(heading.w);
+    float allowed=fminf(fminf(speed,cap),sqrtf(36.f*fmaxf(0.f,bestClear-.1f)));
+    return best*allowed;
+}
+
 __device__ NavigationResult navigateStorm(StormCollision& terrain,StormRoute& path,uint32_t* searches,
         uint64_t tick,unsigned member,vec3 pos,vec3 goal,vec3 desired,float cap,uint kind=CMI_NAV_GATHER,bool coastUnknown=false,bool clearSegment=false) {
+    bool returning=kind==CMI_NAV_RETURN||kind==CMI_NAV_OUTER;
     float remaining=length(goal-pos);
     auto forward=unit(goal-pos,vec3(0.f));
     auto direct=clearSegment?CorridorFree:pathSegment(terrain,pos,pos+forward*fminf(2.f,remaining));
@@ -128,7 +158,7 @@ __device__ NavigationResult navigateStorm(StormCollision& terrain,StormRoute& pa
     if(direct==CorridorFree){
         cancelStormSearch(searches,kind,member);
         // A short clear corridor can end at the same wall. Keep a usable detour.
-        if(remaining<=2.f||kind!=CMI_NAV_RETURN||path.next>=path.count)path.count=0;
+        if(remaining<=2.f||!returning||path.next>=path.count)path.count=0;
         path.blockedSeconds=0.f;path.searched=false;path.noRoute=0u;
         path.heading.w=0.f;
         return {desired,false,false,false};
@@ -137,7 +167,7 @@ __device__ NavigationResult navigateStorm(StormCollision& terrain,StormRoute& pa
     // their cooldown, while the direct corridor and saved route are still checked live.
     if(length(goal-vec3(path.goal))>2.f){
         path.count=0;path.searched=false;path.noRoute=0u;
-        if(kind==CMI_NAV_RETURN){path.retryAt=0;}
+        if(returning){path.retryAt=0;}
     }else if(kind!=CMI_NAV_GEODE&&path.searched&&path.count==0u&&path.revision!=terrain.terrain.revision){
         if(__float_as_uint(path.goal.w)!=terrain.footprint(vec3(path.origin),path.origin.w)){
             path.searched=false;path.noRoute=0u;
@@ -146,7 +176,7 @@ __device__ NavigationResult navigateStorm(StormCollision& terrain,StormRoute& pa
         path.revision=terrain.terrain.revision;
     }
     uint hintKey=0u;
-    if(kind==CMI_NAV_RETURN&&direct==CorridorBlocked){
+    if(returning&&direct==CorridorBlocked){
         hintKey=cmiHintKey(pos,forward,terrain.bodyScale,uint(terrain.terrain.revision),uint(tick));
         if(path.next>=path.count&&path.blockedSeconds<.25f){
             uint slot=CMI_NAV_HINTS+(hintKey&4095u);
@@ -165,14 +195,14 @@ __device__ NavigationResult navigateStorm(StormCollision& terrain,StormRoute& pa
     }
     if(direct==CorridorBlocked){
         // Allow productive wall following up to 300 ms before asking for BFS.
-        float delay=cmiSearchDelay(kind==CMI_NAV_RETURN,path.heading.w,remaining);
+        float delay=cmiSearchDelay(returning,path.heading.w,remaining);
         path.heading.w=remaining;
         path.blockedSeconds+=.05f;
         if(path.next>=path.count&&path.blockedSeconds>=delay&&tick>=path.retryAt
             &&requestStormSearch(searches,kind,member)){
-            uint previousFailures=kind==CMI_NAV_RETURN?path.noRoute:0u;
+            uint previousFailures=returning?path.noRoute:0u;
             findStormRoute(terrain,path,pos,goal,1.f);
-            if(kind==CMI_NAV_RETURN&&path.count==0u)findStormRoute(terrain,path,pos,goal,2.f);
+            if(returning&&path.count==0u)findStormRoute(terrain,path,pos,goal,2.f);
             path.noRoute=path.noRoute!=0u?(previousFailures<3u?previousFailures+1u:3u):0u;
             path.retryAt=tick+cmiRetryTicks(path.noRoute);
         }
@@ -204,31 +234,8 @@ __device__ NavigationResult navigateStorm(StormCollision& terrain,StormRoute& pa
         path.count=0;path.searched=false;path.noRoute=0u;
         if(kind!=CMI_NAV_GEODE)path.retryAt=0;
     }
-    float speed=length(desired);
-    if(speed<.00001f)return {vec3(0.f),true,direct==CorridorBlocked,direct==CorridorUnknown};
-    auto velocityDir=desired*(1.f/speed);
-    float reach=fminf(2.f,fmaxf(.25f,speed*speed/36.f+.1f));
-    // Test the previous heading first. A blocked heading always rescans immediately.
-    bool reuse=((uint(tick)^(member>>5u))&1u)!=0u;
-    auto side=unit(cross(velocityDir,fabsf(velocityDir.y)<.9f?vec3(0,1,0):vec3(1,0,0)),vec3(1,0,0));
-    auto up=unit(cross(side,velocityDir),vec3(0,1,0));
-    vec3 options[]={velocityDir,velocityDir+up,velocityDir-up,velocityDir+side,velocityDir-side,side,side*(-1.f),vec3(path.heading)};
-    vec3 best(0.f);
-    float bestClear=0.f,bestScore=-100.f;
-    for(unsigned scanIndex=0;scanIndex<8;scanIndex++){
-        uint i=scanIndex==0u?7u:scanIndex-1u;
-        auto candidate=unit(options[i],vec3(0.f));
-        if(length(candidate)<.5f)continue;
-        float clear=pathClearance(terrain,pos,candidate,reach);
-        if(clear<.25f)continue;
-        if(i==7u&&reuse&&clear>=reach){best=candidate;bestClear=clear;break;}
-        if(i==0u&&clear>=reach){best=candidate;bestClear=clear;break;}
-        float score=cmiDetourScore(member,i,clear,reach,candidate,forward,vec3(path.heading));
-        if(score>bestScore+.025f){best=candidate;bestClear=clear;bestScore=score;}
-    }
-    path.heading=best.row(path.heading.w);
-    float allowed=fminf(fminf(speed,cap),sqrtf(36.f*fmaxf(0.f,bestClear-.1f)));
-    return {best*allowed,true,direct==CorridorBlocked,direct==CorridorUnknown};
+    vec3 localVelocity=stormLocalAvoid(terrain,path.heading,tick,member,pos,forward,desired,cap);
+    return {localVelocity,true,direct==CorridorBlocked,direct==CorridorUnknown};
 }
 
 __device__ float escapeDistance(StormCollision& terrain,vec3 origin,vec3 direction,float limit) {

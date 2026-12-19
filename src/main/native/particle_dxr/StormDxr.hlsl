@@ -65,7 +65,7 @@ bool requestStormSearch(uint kind,uint member) {
     if((attempts[CMI_NAV_GRANTS+word]&flag)!=0u)return true;
     uint old;
     InterlockedOr(attempts[CMI_NAV_REQUESTS+word],flag,old);
-    if((old&flag)==0u)InterlockedAdd(attempts[4u+kind],1u);
+    if((old&flag)==0u)InterlockedAdd(attempts[CMI_NAV_KINDS+kind],1u);
     return false;
 }
 void cancelStormSearch(uint kind,uint member) {
@@ -73,7 +73,7 @@ void cancelStormSearch(uint kind,uint member) {
     if((attempts[word]&flag)==0u)return;
     uint old;
     InterlockedAnd(attempts[word],~flag,old);
-    if((old&flag)!=0u)InterlockedAdd(attempts[4u+kind],0xffffffffu);
+    if((old&flag)!=0u)InterlockedAdd(attempts[CMI_NAV_KINDS+kind],0xffffffffu);
 }
 
 typedef float3 vec3;

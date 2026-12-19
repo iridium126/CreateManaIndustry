@@ -10,8 +10,15 @@ gradle.projectsEvaluated {
             structure: 'storm_combat_test', size: 8, trickster: false,
             runDir: withoutHex ? 'build/gametest/allaystorm-without-hex' : null)
     p.neoForge.runs.gameTestServer.logLevel = org.slf4j.event.Level.INFO
-    if (p.hasProperty('stormFactoryOnly')) {
-        p.sourceSets.gameTest.java.include '**/StormFactoryGameTests.java', '**/StormWarehouseGameTests.java'
+    if (p.hasProperty('stormEntryOnly')) {
+        p.sourceSets.gameTest.java.include '**/StormEntryGameTests.java'
+    } else if (p.hasProperty('stormLinesOnly')) {
+        if (!p.hasProperty('geodeSable')) throw new GradleException('Use -PgeodeSable for line tests')
+        p.sourceSets.gameTest.java.include '**/StormLineGameTests.java'
+    } else if (p.hasProperty('stormFactoryOnly')) {
+        p.sourceSets.gameTest.java.include '**/StormFactoryGameTests.java', '**/StormWarehouseGameTests.java', '**/StormLineGameTests.java', '**/StormEntryGameTests.java'
+    } else if (!p.hasProperty('geodeSable')) {
+        p.sourceSets.gameTest.java.exclude '**/StormLineGameTests.java', '**/StormEntryGameTests.java'
     }
     def unverified = p.providers.gradleProperty('geodeUnverifiedSableJar')
     def legacy = p.hasProperty('geodeLegacySable')

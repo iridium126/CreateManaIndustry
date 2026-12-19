@@ -70,7 +70,17 @@ public final class StormGeodeGpuValidation {
             #undef CMI_STATE
             #define CMI_STATE(bank,i) bank[i]
             const uint CMI_GEODE_SITE_OFFSET=0u,CMI_GEODE_SITE_WORDS=28u;
-            uint starStateRead[12],starStateWrite[12];
+            uint starStateRead[16],starStateWrite[16];
+            bool cmiStormVoxel=true,cmiDomeProbeUnknown=false,avoided=false;
+            vec3 cmiNavigationReference;
+            float cmiDomeCorridor(vec3 p,vec3 dir,float reach){
+                cmiDomeProbeUnknown=gl_LocalInvocationID.x==3u;
+                return gl_LocalInvocationID.x==1u||cmiDomeProbeUnknown?0.:reach;
+            }
+            vec3 cmiNavigationAvoid(uint m,vec3 p,vec3 desired,float cap){
+                avoided=cmiNavigationReference.y==30.;
+                return vec3(3.,3.,0.);
+            }
             uint cmiGeodeSlot(uint m){return 0u;}
             vec4 cmiGeodeRow(uint at){return vec4(0,30,0,4);}
             uint cmiGeodeWord(uint at){return floatBitsToUint(-10.);}
@@ -80,12 +90,12 @@ public final class StormGeodeGpuValidation {
             layout(std430,binding=0)buffer Results{uint flags[];};
             void main(){
                 uint lane=gl_LocalInvocationID.x;
-                for(int i=0;i<12;i++)starStateRead[i]=0u;
+                for(int i=0;i<16;i++)starStateRead[i]=0u;
                 if(lane==3u)starStateRead[7]=0x80000000u;
                 if(lane==4u)starStateRead[7]=0x08000000u;
                 bool ok=true;
                 for(int step=0;step<=1201;step++){
-                    for(int i=0;i<12;i++)starStateWrite[i]=starStateRead[i];
+                    for(int i=0;i<16;i++)starStateWrite[i]=starStateRead[i];
                     starStateWrite[0]=23u;
                     bool uDomePoseStorageEnabled=true,cmiOuterFlight=lane==1u||lane==2u;
                     bool cmiWaveReleased=step==0&&(lane==0u||lane==5u),cmiColumnExit=false;
@@ -98,12 +108,14 @@ public final class StormGeodeGpuValidation {
             """ + source("chunks/storm_shaft_return.glsl") + """
                     bool climbing=lane!=2u&&step<(lane==5u?1:1200);
                     ok=ok&&climbing==cmiShaftReturning&&(!climbing||vel.y>0.);
+                    ok=ok&&(avoided==(climbing&&lane==1u));
+                    avoided=false;
                     if(lane==2u)ok=ok&&!cmiShaftHandoff&&cmiFreeReturn!=0u;
                     if(step==(lane==5u?1:1200)&&lane!=2u){
                         ok=ok&&cmiShaftHandoff;
                         starStateWrite[7]&=0x30000000u;
                     }
-                    for(int i=0;i<12;i++)starStateRead[i]=starStateWrite[i];
+                    for(int i=0;i<16;i++)starStateRead[i]=starStateWrite[i];
                 }
                 flags[lane]=uint(ok);
             }
@@ -378,6 +390,36 @@ public final class StormGeodeGpuValidation {
             for(int member=limit;member<count;member++)
                 if((output.getInt(member*48+4)&15)!=2)throw new AssertionError("Return member starved at "+member);
             System.out.println("PASS 256 return grants and stable-member rotation");
+
+            // Fill every slot with borrowed return work, then introduce outer requests.
+            // Keep the first 256 search records alive so admission must reclaim 16 slots.
+            state.putInt(cursorWord*4,0);
+            GL45.glNamedBufferSubData(next,0,state);
+            dispatch(program);
+            var outerId=words(1);
+            outerId.putInt(0,0x80000001);
+            for(int member=limit;member<count;member++)
+                GL45.glNamedBufferSubData(next,(StarfallGpuBuffers.DOME_PATH_BASE+member*12)*4L,outerId);
+            dispatch(program);
+            GL45.glGetNamedBufferSubData(next,StarfallGpuBuffers.DOME_PATH_BASE*4L,output);
+            int ordinary=0,outer=0;
+            for(int member=0;member<count;member++)if((output.getInt(member*48+4)&15)==2){
+                if(member<limit)ordinary++;else outer++;
+            }
+            if(ordinary!=240||outer!=16)throw new AssertionError("Mixed grants "+ordinary+"/"+outer);
+
+            // Spare capacity cannot raise the outer cap, including across dispatches.
+            for(int member=0;member<count;member++)
+                state.putInt((StarfallGpuBuffers.DOME_PATH_BASE+member*12)*4,member==0?0xfffffffe:0x80000001);
+            GL45.glNamedBufferSubData(next,0,state);
+            dispatch(program);
+            dispatch(program);
+            GL45.glGetNamedBufferSubData(next,StarfallGpuBuffers.DOME_PATH_BASE*4L,output);
+            for(int member=0;member<count;member++){
+                int expected=member<=16?2:1;
+                if((output.getInt(member*48+4)&15)!=expected)throw new AssertionError("Outer cap or crew classification at "+member);
+            }
+            System.out.println("PASS outer cap, borrowed slot reclamation and released crew classification");
         } finally {
             GL15.glDeleteBuffers(data);GL15.glDeleteBuffers(next);GL15.glDeleteBuffers(indirect);
         }

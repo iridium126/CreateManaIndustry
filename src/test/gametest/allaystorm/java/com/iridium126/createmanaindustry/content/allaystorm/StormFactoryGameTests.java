@@ -472,7 +472,7 @@ public final class StormFactoryGameTests {
             for (int y = 1; y <= 5; y++) supports.add(p(1,y,2));
             for (int x : new int[]{0,2}) supports.add(p(x,3,2));
             for (int y = 1; y <= 4; y++) supports.add(p(4,y,2));
-            for (int y = 3; y <= 4; y++) supports.add(p(5,y,2));
+            for (int y = 2; y <= 4; y++) supports.add(p(3,y,2));
             for (int x : new int[]{0,2,5,7}) supports.add(p(x,1,5));
             for (int x=5;x<=6;x++) for(int z=-3;z<=-1;z++) supports.add(p(x,0,z));
             for (var pos : supports) level.setBlockAndUpdate(pos, Blocks.AMETHYST_BLOCK.defaultBlockState());
@@ -505,11 +505,11 @@ public final class StormFactoryGameTests {
             var trench = fan.input;
             var state = level.getBlockState(trench);
             level.setBlockAndUpdate(trench,Blocks.AMETHYST_BLOCK.defaultBlockState());
-            var air = fan.occupied();
+            var air = new java.util.HashSet<>(fan.occupied());
             air.remove(trench);
             h.assertTrue(!fan.fits(level,body,air,natural,java.util.Set.of()),"allowed player excavation");
             natural.add(trench);
-            h.assertTrue(fan.fits(level,body,air,natural,java.util.Set.of()),"natural trench refused");
+            h.assertTrue(!fan.fits(level,body,air,natural,java.util.Set.of()),"excavated natural surface");
             level.setBlockAndUpdate(trench,state);
         }
 

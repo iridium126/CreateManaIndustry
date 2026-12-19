@@ -367,7 +367,8 @@ public final class AllayStormManager {
         var stormCenter = new Vec3(rt.chaseX, ServerConfig.stormChaseY, rt.chaseZ);
         if (level.getGameTime() % 10 == 0) checkStormSpyglass(level, stormCenter);
         rt.geodes.resumeFlights(data, stormCenter,
-                rt.waveReserved, () -> nextAttackId(rt), frame -> broadcastGeode(level, frame));
+                rt.waveReserved, () -> nextAttackId(rt), frame -> broadcastGeode(level, frame),
+                (member, point, margin) -> offerOrReturn(rt,data,level.getGameTime(),member,point,margin));
         rt.outer.configure(data.count,data.finalCount,data.aliveCount(),data.growthPerSecond);
         var batch=rt.outer.tick(member->member<data.count&&!data.dead.get(member),rt.waveReserved,rt.chaseX,ServerConfig.stormChaseY,rt.chaseZ,AllayStormData.vortexRadius(data.count));
         if(!batch.isEmpty())broadcastOuter(level,rt,com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket.batch(level.dimension().location(),StormIdentity.of(level,data).epoch(),0,batch));
@@ -1980,8 +1981,16 @@ public final class AllayStormManager {
     }
 
     /** Structured attack telemetry lines for /cmi particle allaystorm status. */
-    public static List<String> attackStatus(ServerLevel level){var rt=runtime(level);return List.of("attack major : "+rt.stats, "attack columns : "+rt.columns.stats,"attack rings : "+rt.rings.active()+" active, "+rt.rings.stats,
-                "factory "+(rt.warehouse==null ? "inactive" : rt.warehouse.production));}
+    public static List<String> attackStatus(ServerLevel level) {
+        var rt=runtime(level);
+        var lines=new java.util.ArrayList<String>();
+        lines.add("attack major : "+rt.stats);
+        lines.add("attack columns : "+rt.columns.stats);
+        lines.add("attack rings : "+rt.rings.active()+" active, "+rt.rings.stats);
+        lines.add("factory "+(rt.warehouse==null ? "inactive" : rt.warehouse.production));
+        if (rt.warehouse!=null) rt.geodes.factoryStatus(lines);
+        return lines;
+    }
 
     // ---- command surface -------------------------------------------------------
 

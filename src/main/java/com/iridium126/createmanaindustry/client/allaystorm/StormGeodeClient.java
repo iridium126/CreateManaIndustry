@@ -70,7 +70,7 @@ public final class StormGeodeClient {
         final java.util.Set<Seat> initialSeats;
         int sentRevision;
         final BitSet sentArrivals = new BitSet(), scratch = new BitSet();
-        final ArrayList<Seat> pending = new ArrayList<>();
+        final ArrayList<Seat> pending = new ArrayList<>(), entering = new ArrayList<>();
 
         Site(Frame frame) {
             initialSeats = frame.initialOccupants();
@@ -80,9 +80,12 @@ public final class StormGeodeClient {
         void update(Frame next) {
             if (frame == null || frame.phase() != next.phase() || seats != next.seats()) {
                 pending.clear();
+                entering.clear();
                 if (next.phase() == GATHER) pending.addAll(next.seats());
-                else if (next.phase() == CARRY) for (var seat : next.seats())
+                else if (next.phase() == CARRY) for (var seat : next.seats()) {
                     if (seat.state() == CHASE || seat.state() == APPROACH) pending.add(seat);
+                    if (seat.entry()!=null && !seat.entry().from().equals(seat.local())) entering.add(seat);
+                }
             }
             frame = next;
             seats = next.seats();
@@ -200,7 +203,7 @@ public final class StormGeodeClient {
             var pose = sampleBody(frame, game, 1);
             inputs.geode(slot, frame, site.seats, pose == null ? 0 : frame.phase(),
                     pose == null ? frame.center() : pose.center, pose == null ? frame.center() : pose.anchor,
-                    site.initialSeats,
+                    site.initialSeats, site.entering, game.level.getGameTime(),
                     pose == null ? new Quaternionf() : pose.rotation,
                     pose == null ? Vec3.ZERO : pose.velocity,
                     pose == null ? Vec3.ZERO : pose.angularVelocity);
@@ -273,6 +276,14 @@ public final class StormGeodeClient {
                 continue;
             }
             Frame frame = site.frame;
+            // Only patch xyz for the few moving seats. Keep the roster and navigation
+            // generation stable throughout a rigid entry.
+            for (var seat : site.entering) {
+                var point=seat.entry().position(seat.local(),game.level.getGameTime()+partial-1);
+                int at=seat.member()*MEMBER_STRIDE;
+                memberUpload.putFloat(at,(float)point.x).putFloat(at+4,(float)point.y).putFloat(at+8,(float)point.z);
+                GpuReplayCommands.namedBufferSubData(buffer,at,memberUpload.slice(at,12));
+            }
             var pose = sampleBody(frame, game, partial);
             gather |= pose != null && !site.pending.isEmpty();
             vector(ParticleSpace.storm().local(pose == null ? frame.center() : pose.center), frame.radius());
@@ -298,7 +309,7 @@ public final class StormGeodeClient {
             if (site == null) continue;
             for (var seat : site.seats) {
                 int member = seat.member();
-                boolean seed = site.initialSeats.contains(seat);
+                boolean seed = seat.entry()!=null || site.initialSeats.contains(seat);
                 wanted[member] = new MemberSeat(slot, seat, seed);
                 changed.set(member);
             }
@@ -405,6 +416,7 @@ public final class StormGeodeClient {
     }
 
     public void reset() {
+        StormChainRenderer.clear();
         identity = null;
         Arrays.fill(sites, null);
         fragments.clear();

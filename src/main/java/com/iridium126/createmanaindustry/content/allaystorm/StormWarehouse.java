@@ -2,6 +2,7 @@ package com.iridium126.createmanaindustry.content.allaystorm;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import static net.minecraft.world.item.Items.*;
 import java.util.BitSet;
 import java.util.IdentityHashMap;
 import java.util.UUID;
@@ -17,7 +18,7 @@ import net.neoforged.neoforge.items.IItemHandler;
 /** Server thread only. Hands are durable, dispatch and all indexes are rebuilt on load. */
 final class StormWarehouse {
     static final class Production {
-        long ticks, cobble, blocks, processing, starved, blocked, waiting, dry, overloaded;
+        long ticks, cobble, withdrawn, blocks, processing, starved, blocked, waiting, dry, overloaded;
         @Override public String toString() {
             return String.format(java.util.Locale.ROOT,
                     "%d active ticks, %d cobble in, %d amethyst out, %.2f/min, %.2f/k cobble, processing %d, starved %d, blocked %d, waiting %d, dry %d, overloaded %d",
@@ -27,7 +28,36 @@ final class StormWarehouse {
         double perThousand() { return 1000.0 * blocks / Math.max(1,cobble); }
     }
     final Production production = new Production();
-    boolean washer;
+    boolean washer, accelerator, crusher;
+    int pendingGlass, glassInProcess;
+
+    void accountGlass(StormMachine machine) {
+        accelerator=true;
+        pendingGlass+=machine.previousOutput+machine.packedGlass;
+        glassInProcess+=Math.clamp(machine.stats.cobble-machine.stats.withdrawn-machine.previousOutput,0,27*64+64);
+    }
+
+    int ironDeficit() {
+        int batches = (total(GLASS) + basinGlass + pendingGlass + glassInProcess
+                + total(SAND) + total(GRAVEL)) / 32;
+        return Math.max(0, Math.max(accelerator ? 4 : 1, batches+1)
+                - total(IRON_NUGGET) - basinIron);
+    }
+
+    int cobbleReserve() {
+        return crusher && washer ? Math.clamp(ironDeficit()*8 - total(GRAVEL),0,256) : 0;
+    }
+
+    int backlog(StormMachine.Kind kind) {
+        return switch (kind) {
+            case CRUSH -> available(COBBLESTONE);
+            case GLASS_LINE -> Math.max(0,available(COBBLESTONE)-cobbleReserve());
+            case SMELT -> available(SAND);
+            case WASH -> Math.min(available(GRAVEL),ironDeficit()*8);
+            case MIX, MIST -> Math.min(available(GLASS)+pendingGlass,(total(IRON_NUGGET)+basinIron)*32);
+        };
+    }
+
     int basinIron, basinGlass;
     static final int LIMIT = 1024;
 
@@ -72,7 +102,6 @@ final class StormWarehouse {
             }
             var rows = tag.getList("Warehouse", Tag.TAG_COMPOUND);
             if (rows.isEmpty()) return;
-            var sizes = new IdentityHashMap<Item, Integer>();
             for (int i = 0; i < Math.min(count, rows.size()); i++) {
                 var row = rows.getCompound(i);
                 int id = row.getInt("Member");
@@ -80,7 +109,8 @@ final class StormWarehouse {
                         || stacks.containsKey(id)) continue;
                 var stack = ItemStack.parseOptional(registries, row.getCompound("Stack"));
                 if (stack.isEmpty() || stack.getCount() > stack.getMaxStackSize()) continue;
-                if (sizes.merge(stack.getItem(), 1, Integer::sum) <= LIMIT) stacks.put(id, stack);
+                // The normal pickup quota does not discard cargo rescued by departing crews.
+                stacks.put(id, stack);
             }
         }
     }
@@ -197,7 +227,7 @@ final class StormWarehouse {
         var bucket = stock.get(request.getItem());
         if (bucket == null) return null;
         int id = find(bucket.full, request);
-        if (id < 0 && request.is(net.minecraft.world.item.Items.AMETHYST_BLOCK)) {
+        if (id < 0 && request.is(AMETHYST_BLOCK)) {
             int largest = 0;
             for (var it = bucket.partial.iterator();it.hasNext();) {
                 int candidate = it.nextInt();
@@ -219,6 +249,44 @@ final class StormWarehouse {
 
     int count(int member) { return storm.hands.stacks.getOrDefault(member,ItemStack.EMPTY).getCount(); }
     java.util.Map<UUID,UUID> receipts() { return storm.hands.receipts; }
+
+    /** Transfer real cargo directly to departing crew before their seats are released. */
+    final class Recovery {
+        private final int[] crew;
+        private final IdentityHashMap<Item,Integer> partial=new IdentityHashMap<>();
+        private int rank, free;
+        Recovery(int[] members) { crew=members==null ? new int[0] : members; }
+
+        int take(ItemStack stack) {
+            int left=stack.getCount();
+            while (left>0 && !closed && storm.active) {
+                int id=partial.getOrDefault(stack.getItem(),-1);
+                if (id>=0 && !ItemStack.isSameItemSameComponents(stack,storm.hands.stacks.get(id))) id=-1;
+                while (id<0 && rank<crew.length) {
+                    int candidate=crew[rank++];
+                    if (live(candidate) && !holds(candidate) && !jobs.containsKey(candidate)) id=candidate;
+                }
+                // Crew may already be gone on a restored flight or a second impact sweep.
+                if (id<0) {
+                    var bucket=stock.get(stack.getItem());
+                    if (bucket!=null) id=find(bucket.partial,stack);
+                }
+                while (id<0 && (free=reserved.nextClearBit(free))<storm.count) {
+                    int candidate=free++;
+                    if (live(candidate) && !holds(candidate) && !jobs.containsKey(candidate)) id=candidate;
+                }
+                if (id<0) break;
+                int room=stack.getMaxStackSize()-(holds(id) ? storm.hands.stacks.get(id).getCount() : 0);
+                if (room<=0) break;
+                int n=Math.min(left,room);
+                refund(new Job(id,null,stack,n,true));
+                if (n<room) partial.put(stack.getItem(),id);
+                else partial.remove(stack.getItem());
+                left-=n;
+            }
+            return stack.getCount()-left;
+        }
+    }
 
     void refund(Job job) {
         var held = storm.hands.stacks.get(job.member);
@@ -251,7 +319,7 @@ final class StormWarehouse {
             int id=entries[i], n=entries[i+2];
             var held = storm.hands.stacks.get(id);
             if (!seen.add(id) || !live(id) || jobs.containsKey(id) || held == null
-                    || !held.is(net.minecraft.world.item.Items.AMETHYST_BLOCK) || held.getCount()!=entries[i+1]
+                    || !held.is(AMETHYST_BLOCK) || held.getCount()!=entries[i+1]
                     || n<=0 || n>held.getCount()) return false;
             sum += n;
         }

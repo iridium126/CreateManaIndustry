@@ -12,6 +12,7 @@ final class StormDrillOrder {
     private static final int STRIDE = 5;
     private final Long2IntOpenHashMap ranks = new Long2IntOpenHashMap();
     private final List<BlockPos> columns;
+    private final List<BlockPos> rim;
     private int next;
 
     StormDrillOrder(Vec3 shaft, double radius) {
@@ -28,9 +29,27 @@ final class StormDrillOrder {
                     ordered.add(column);
                 }
         columns = List.copyOf(ordered);
+
+        // One exterior layer including diagonal neighbours of the discretized disk.
+        var border = new ArrayList<BlockPos>();
+        for (int z = minZ - 1; z <= maxZ + 1; z++)
+            for (int x = minX - 1; x <= maxX + 1; x++) {
+                if (ranks.containsKey(BlockPos.asLong(x, 0, z))) continue;
+                if (touchesDisk(x, z)) border.add(new BlockPos(x, 0, z));
+            }
+        rim = List.copyOf(border);
+    }
+
+    private boolean touchesDisk(int x, int z) {
+        for (int dz = -1; dz <= 1; dz++)
+            for (int dx = -1; dx <= 1; dx++)
+                if (ranks.containsKey(BlockPos.asLong(x + dx, 0, z + dz))) return true;
+        return false;
     }
 
     List<BlockPos> columns() { return columns; }
+
+    List<BlockPos> rim() { return rim; }
 
     int priority(BlockPos target) {
         int distance = rank(target) - next;

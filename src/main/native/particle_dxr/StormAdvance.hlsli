@@ -38,18 +38,24 @@ bool advanceShaft(inout StormStepMember member,inout StormCollision collision,St
             best=space;
             vec3 waypoint=cmiShaftWaypoint(position,mouth,shaft.a.w,collision.bodyScale,index);
             member.shaftReturn=float4(waypoint,1.f);
-            member.shaftGuide.x=0.f;
+            member.shaftGuide=0; // xyz local heading, w elapsed time
         }
     }
     if(member.shaftReturn.w!=1.f)return false;
-    if(cmiShaftFinished(position.y,member.shaftReturn.y,member.shaftGuide.x)){
+    if(cmiShaftFinished(position.y,member.shaftReturn.y,member.shaftGuide.w)){
         member.shaftReturn.w=3.f;
-        member.shaftGuide.x=0.f;
+        member.shaftGuide.w=0.f;
         return false;
     }
-    member.shaftGuide.x+=dt;
+    member.shaftGuide.w+=dt;
     float cap;
     vec3 desired=cmiGeodeReturnDesired(position,member.shaftReturn.xyz,tick.speed,cap);
+    // Shaft ascent is local only. Unknown terrain keeps the original ascent velocity.
+    vec3 gap=member.shaftReturn.xyz-position;
+    float distanceToMouth=length(gap);
+    vec3 forward=gap/max(distanceToMouth,.000001f);
+    if(pathSegment(collision,position,position+forward*min(2.f,distanceToMouth))==CorridorBlocked)
+        desired=stormLocalAvoid(collision,member.shaftGuide,tick.tick,index,position,forward,desired,cap);
     vec3 motion=cmiGeodeVelocity(velocity,desired,dt);
     velocity=motion;
     if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
@@ -63,8 +69,8 @@ bool advanceShaft(inout StormStepMember member,inout StormCollision collision,St
 
 vec3 shaftTurnVelocity(inout StormStepMember member,vec3 prior,vec3 desired,float cap) {
     vec3 motion=gatherVelocity(prior,desired,cap,dt);
-    member.shaftGuide.x+=dt;
-    if(cmiGeodeHandoffDone(motion,desired,cap,member.shaftGuide.x))member.shaftReturn=0;
+    member.shaftGuide.w+=dt;
+    if(cmiGeodeHandoffDone(motion,desired,cap,member.shaftGuide.w))member.shaftReturn=0;
     return motion;
 }
 
@@ -102,7 +108,7 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
             vec3 destination=vec3(member.outerTarget);
             vec3 prior=velocity;
             velocity=velocity+((destination-position)*24.f-velocity*6.f+repelPlayers(position,tick.playerCount))*dt;
-            NavigationResult nav=navigateStorm(collision,route,tick.tick,index,position,destination,velocity,tick.speed,CMI_NAV_RETURN,true);
+            NavigationResult nav=navigateStorm(collision,route,tick.tick,index,position,destination,velocity,tick.speed,CMI_NAV_OUTER,true);
             if(nav.altered)velocity=gatherVelocity(prior,nav.desired,tick.speed,dt);
             float speed=length(velocity);
             if(speed>tick.speed)velocity=velocity*(tick.speed/speed);

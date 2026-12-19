@@ -22,6 +22,39 @@ import net.neoforged.neoforge.network.connection.ConnectionType;
 import org.junit.jupiter.api.Test;
 
 class StormGeodeRulesTest {
+    @Test void connectedWheelsRelayWithoutCrossingIncompatibleDrives() {
+        var nodes=new ArrayList<StormRoutes.Wheel>();
+        for (int i=0;i<7;i++) nodes.add(new StormRoutes.Wheel(UUID.randomUUID(),
+                new net.minecraft.world.phys.Vec3(i*10,0,0),i==6 ? 0 : i==5 ? 256 : -256));
+        var routes=new StormRoutes(nodes);
+        assertEquals(-1,routes.next(0,5));
+        assertEquals(-1,routes.next(0,6));
+        assertTrue(routes.next(0,4)>0 && routes.next(0,4)<4);
+        for (int i=0;i<5;i++) for (int j=0;j<5;j++) {
+            int pos=i;
+            for (int steps=0;steps<5 && pos!=j;steps++) pos=routes.next(pos,j);
+            assertEquals(j,pos);
+        }
+    }
+
+    @Test void chainSnapshotUsesLocalEndpointsAndOneClock() {
+        var identity=new StormIdentity(ResourceLocation.withDefaultNamespace("overworld"),29);
+        var a=UUID.randomUUID();
+        var b=UUID.randomUUID();
+        for (int speed : new int[]{-256,256,0}) {
+            var link=new StormGeodePackets.Link(identity,a,new BlockPos(-2,7,4),b,new BlockPos(3,-3,1),
+                    speed,java.util.List.of(new StormGeodePackets.Parcel(8_000_000_000L,175,true,
+                            ResourceLocation.withDefaultNamespace("box"))));
+            var bytes=new RegistryFriendlyByteBuf(Unpooled.buffer(),RegistryAccess.EMPTY,ConnectionType.OTHER);
+            try {
+                StormGeodePackets.Link.CODEC.encode(bytes,link);
+                assertTrue(bytes.readableBytes()<=120);
+                assertEquals(link,StormGeodePackets.Link.CODEC.decode(bytes));
+                assertFalse(bytes.isReadable());
+            } finally { bytes.release(); }
+        }
+    }
+
     @org.junit.jupiter.api.Test void releasedWorkerReusedInSameRevisionNeedsSnapshot() {
         var delta = new ArrayList<StormGeodePackets.Seat>();
         delta.add(new StormGeodePackets.Seat(65535, Vec3.ZERO,0,1,2,StormGeodePackets.RELEASED,List.of()));
@@ -239,6 +272,26 @@ class StormGeodeRulesTest {
         }
     }
 
+    @Test void glassCrankEntryUsesLocalMotionAndSurvivesDeltaCodec() {
+        var identity = new StormIdentity(ResourceLocation.withDefaultNamespace("overworld"), 1);
+        var entry = new StormGeodePackets.Entry(new Vec3(-4.5,2.5,.5),123);
+        var seat = new Vec3(1.5,2.5,.5);
+        assertEquals(6,entry.duration(seat));
+        assertEquals(entry.from(),entry.position(seat,121));
+        assertEquals(new Vec3(-1.5,2.5,.5),entry.position(seat,126));
+        assertEquals(seat,entry.position(seat,130));
+        var frame = new StormGeodePackets.Frame(identity,7,StormGeodePackets.CARRY,java.util.UUID.randomUUID(),
+                Vec3.ZERO,Vec3.ZERO,Vec3.ZERO,5,5,0,12,false,true,0,1,
+                List.of(new StormGeodePackets.Seat(3,seat,0,4,2,StormGeodePackets.OCCUPIED,List.of(),entry)));
+        var bytes = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY, ConnectionType.OTHER);
+        try {
+            StormGeodePackets.Frame.CODEC.encode(bytes,frame);
+            assertTrue(bytes.readableBytes()<=StormGeodeDelivery.byteBound(frame));
+            assertEquals(frame,StormGeodePackets.Frame.CODEC.decode(bytes));
+            assertEquals(0,bytes.readableBytes());
+        } finally { bytes.release(); }
+    }
+
     @Test void snapshotKeepsTheAssignmentGenerationAndSparseSeatLanes() {
         var identity = new StormIdentity(ResourceLocation.withDefaultNamespace("overworld"), 1);
         var frame = new StormGeodePackets.Frame(identity, 7, StormGeodePackets.GATHER, null,
@@ -359,6 +412,17 @@ class StormGeodeRulesTest {
         assertTrue(StormGeodeAttack.orbitExpired(3201, started, 2000));
         assertFalse(StormGeodeAttack.orbitExpired(3300, started, 2100));
         assertTrue(StormGeodeAttack.orbitExpired(3301, started, 2100));
+    }
+
+    @Test void shaftRimIsExactlyOneExteriorLayerIncludingCornersAcrossChunks() {
+        var order = new StormDrillOrder(new Vec3(-3.2, 25, 12.8), 3.4);
+        var expected = new java.util.HashSet<BlockPos>();
+        for (var column : order.columns())
+            for (var neighbour : BlockPos.betweenClosed(column.offset(-1, 0, -1), column.offset(1, 0, 1)))
+                expected.add(neighbour.immutable());
+        expected.removeAll(order.columns());
+        assertEquals(expected.size(), order.rim().size());
+        assertEquals(expected, new java.util.HashSet<>(order.rim()));
     }
 
     @Test void drillOrderCoversNegativeColumnsAndKeepsItsCursorAcrossLayers() {

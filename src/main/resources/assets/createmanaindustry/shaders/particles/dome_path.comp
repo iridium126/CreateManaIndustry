@@ -21,7 +21,15 @@ bool cmiDomePathActive(uint member){
  if(mode==2u)return phase==6u&&(cmiStarWord(201456u+member/32u)&(1u<<(member&31u)))==0u&&(assignment==0u||(uint(cmiStarVec(cmiStarBase(cmiStarSlot(assignment))).x+.5)==CMI_STATE(starStateWrite,record)));
  return mode==1u&&assignment!=0u&&cmiDome(cmiStarBase(cmiStarSlot(assignment)))&&cmiStarVec(cmiStarBase(cmiStarSlot(assignment))+20u).y==1.&&phase==1u&&uint(cmiStarVec(cmiStarBase(cmiStarSlot(assignment))).x+.5)==CMI_STATE(starStateWrite,record);
 }
-shared uint requestWords[4096], freeTasks[256], activeByMode[3], queuedByMode[3], queuedGather[4], freeCount, queuedCount;
+// Outer flights share return pathfinding, but have a separate, capped admission queue.
+// Released geode crews use the special return identity 0xfffffffe.
+uint cmiPathQueue(uint member){
+ uint mode=cmiNavigationMode(member);
+ if(mode!=2u)return mode;
+ uint id=CMI_STATE(starStateWrite,cmiNavigationRecord(member));
+ return (id&0x80000000u)!=0u&&id!=0xfffffffeu?4u:2u;
+}
+shared uint requestWords[4096], freeTasks[256], activeByMode[4], queuedByMode[4], queuedGather[4], freeCount, queuedCount;
 bool cmiDomePathTaskValid(uint task,uint member){
  uint record=cmiNavigationRecord(member),extra=cmiNavigationExtra(member);
  vec3 goal=vec3(uintBitsToFloat(CMI_STATE(starStateWrite,extra+8u)),uintBitsToFloat(CMI_STATE(starStateWrite,extra+9u)),uintBitsToFloat(CMI_STATE(starStateWrite,extra+10u)));
@@ -32,7 +40,7 @@ bool cmiDomePathTaskValid(uint task,uint member){
 }
 void cmiSchedulePathMode(uint mode,uint quota,uint gatherSlot){
  uint control=CMI_DOME_PATH_CONTROL, slot=mode-1u;
- uint cursor=control+(mode==1u?19u+gatherSlot:16u+slot);
+ uint cursor=control+(mode==1u?19u+gatherSlot:mode==4u?16u:16u+slot);
  uint start=CMI_STATE(starStateWrite,cursor)&131071u;
  uint selected=0u, next=start;
  uint firstWord=start>>5u, firstBit=start&31u;
@@ -44,7 +52,7 @@ void cmiSchedulePathMode(uint mode,uint quota,uint gatherSlot){
   while(mask!=0u&&selected<quota&&freeCount>0u){
    uint bit=uint(findLSB(mask)), member=word*32u+bit;
    mask&=mask-1u;
-   if(cmiNavigationMode(member)!=mode
+   if(cmiPathQueue(member)!=mode
        ||(mode==1u&&cmiStarSlot(cmiStarWord(16u+member))!=gatherSlot))continue;
    requestWords[word]&=~(1u<<bit);
    queuedByMode[slot]--;
@@ -90,14 +98,15 @@ void cmiScheduleGather(uint quota){
  }
 }
 void cmiReclaimBorrowedWork(){
- uint returnNeed=min(queuedByMode[1],128u-min(128u,activeByMode[1]));
+ uint returnNeed=min(queuedByMode[1],112u-min(112u,activeByMode[1]));
  uint gatherNeed=min(queuedByMode[0],96u-min(96u,activeByMode[0]));
- for(uint i=CMI_DOME_PATH_TASK_COUNT;i>0u&&freeCount<returnNeed+gatherNeed;i--){
+ uint outerNeed=min(queuedByMode[3],16u-min(16u,activeByMode[3]));
+ for(uint i=CMI_DOME_PATH_TASK_COUNT;i>0u&&freeCount<returnNeed+gatherNeed+outerNeed;i--){
   uint task=CMI_DOME_PATH_TASKS+(i-1u)*CMI_DOME_PATH_TASK_WORDS;
   uint owner=CMI_STATE(starStateWrite,task);
   if(owner==0u)continue;
-  uint member=owner-1u,mode=cmiNavigationMode(member),slot=mode-1u;
-  if(mode>2u||activeByMode[slot]<=(mode==1u?96u:128u))continue;
+  uint member=owner-1u,mode=cmiPathQueue(member),slot=mode-1u;
+  if(mode>2u||activeByMode[slot]<=(mode==1u?96u:112u))continue;
   uint record=cmiNavigationRecord(member);
   for(uint axis=0u;axis<3u;axis++){
    CMI_STATE(starStateWrite,record+4u+axis)=CMI_STATE(starStateWrite,task+5u+axis);
@@ -115,7 +124,7 @@ void cmiReclaimBorrowedWork(){
 void cmiDomePathSchedule(){
  uint lane=gl_LocalInvocationID.x, control=CMI_DOME_PATH_CONTROL;
  if(lane<8u)CMI_STATE(starStateWrite,control+8u+lane)=0u;
- if(lane<3u){activeByMode[lane]=0u;queuedByMode[lane]=0u;}
+ if(lane<4u){activeByMode[lane]=0u;queuedByMode[lane]=0u;}
  if(lane<4u)queuedGather[lane]=0u;
  if(lane==0u){
   freeCount=0u;queuedCount=0u;
@@ -130,8 +139,8 @@ void cmiDomePathSchedule(){
   while(mask!=0u){
    uint bit=uint(findLSB(mask)),member=word*32u+bit;
    mask&=mask-1u;
-   uint mode=cmiNavigationMode(member);
-   if(mode==0u||mode>3u||!cmiDomePathActive(member)
+   uint mode=cmiPathQueue(member);
+   if(mode==0u||mode>4u||!cmiDomePathActive(member)
        ||(CMI_STATE(starStateWrite,cmiNavigationRecord(member)+1u)&15u)!=CMI_DOME_PATH_QUEUED)continue;
    valid|=1u<<bit;
    atomicAdd(queuedByMode[mode-1u],1u);
@@ -146,7 +155,7 @@ void cmiDomePathSchedule(){
    uint owner=CMI_STATE(starStateWrite,task);
    if(owner!=0u){
     uint member=owner-1u,record=cmiNavigationRecord(member);
-    if(cmiDomePathTaskValid(task,member)){activeByMode[cmiNavigationMode(member)-1u]++;continue;}
+    if(cmiDomePathTaskValid(task,member)){activeByMode[cmiPathQueue(member)-1u]++;continue;}
     if((CMI_STATE(starStateWrite,record+1u)&15u)==CMI_DOME_PATH_SEARCHING
         &&CMI_STATE(starStateWrite,record)==CMI_STATE(starStateWrite,task+1u))
      CMI_STATE(starStateWrite,record+1u)&=0xffff8000u;
@@ -155,7 +164,8 @@ void cmiDomePathSchedule(){
    freeTasks[freeCount++]=task;
   }
   cmiReclaimBorrowedWork();
-  cmiSchedulePathMode(2u,128u-min(128u,activeByMode[1]),0u);
+  cmiSchedulePathMode(2u,112u-min(112u,activeByMode[1]),0u);
+  cmiSchedulePathMode(4u,16u-min(16u,activeByMode[3]),0u);
   cmiScheduleGather(96u-min(96u,activeByMode[0]));
   cmiSchedulePathMode(3u,32u-min(32u,activeByMode[2]),0u);
   if((CMI_STATE(starStateWrite,control)&1u)==0u){

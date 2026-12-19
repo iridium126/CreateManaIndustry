@@ -3,6 +3,6 @@
   "platform": "windows-x86_64",
   "version": "21.0.0.3",
   "abi": 21,
-  "dll_sha256": "d37b518e6274494cf243dbd690bd4eb686ea81cba165e1ef6308c57bd5b4a6f1",
+  "dll_sha256": "90f18d69b10693902f9ec1881429076073993075546262170e8a3c01cb474b7e",
   "embedded_device_programs": true
 }

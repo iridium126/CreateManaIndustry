@@ -54,6 +54,8 @@ final class StormArrival {
         UUID elected;
         int generation, ticks;
         boolean seated, attached;
+        Vec3 entry;
+        StormGeodePackets.Entry transfer;
 
         Dispatch(int member, Role role, Vec3 port, Vec3 seat, Work work) {
             this.member = member;
@@ -64,11 +66,14 @@ final class StormArrival {
         }
 
         // APPROACH during CARRY names a range target. CHASE always needs a rigid seat.
-        Vec3 target() { return role == Role.STORAGE ? localPort : localSeat; }
+        Vec3 target() { return role == Role.STORAGE ? localPort : entry!=null && transfer==null && !attached ? entry : localSeat; }
 
         StormGeodePackets.Seat assignment(int rank, int state) {
             if (role == Role.STORAGE && state == StormGeodePackets.CHASE) state = StormGeodePackets.APPROACH;
-            return new StormGeodePackets.Seat(member, target(), 0, rank, generation, state, java.util.List.of());
+            if (transfer!=null && state==StormGeodePackets.CHASE) state=StormGeodePackets.OCCUPIED;
+            var motion = role==Role.CRANK && state==StormGeodePackets.OCCUPIED
+                    ? transfer!=null ? transfer : new StormGeodePackets.Entry(localSeat,0) : null;
+            return new StormGeodePackets.Seat(member,target(),0,rank,generation,state,java.util.List.of(),motion);
         }
 
         boolean hidden() { return attached && role == Role.BURNER; }
@@ -80,6 +85,7 @@ final class StormArrival {
             member = next;
             this.generation = generation;
             ticks = 0;
+            transfer = null;
             seated = false;
             return true;
         }

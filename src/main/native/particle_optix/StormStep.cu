@@ -85,13 +85,13 @@ __device__ vec3 cross(vec3 a,vec3 b) {
 __device__ bool requestStormSearch(uint* scheduler,uint kind,uint member) {
     uint word=kind*CMI_NAV_WORDS+(member>>5u), flag=1u<<(member&31u);
     if((scheduler[CMI_NAV_GRANTS+word]&flag)!=0u)return true;
-    if((atomicOr(scheduler+CMI_NAV_REQUESTS+word,flag)&flag)==0u)atomicAdd(scheduler+4u+kind,1u);
+    if((atomicOr(scheduler+CMI_NAV_REQUESTS+word,flag)&flag)==0u)atomicAdd(scheduler+CMI_NAV_KINDS+kind,1u);
     return false;
 }
 __device__ void cancelStormSearch(uint* scheduler,uint kind,uint member) {
     uint word=CMI_NAV_REQUESTS+kind*CMI_NAV_WORDS+(member>>5u), flag=1u<<(member&31u);
     if((scheduler[word]&flag)!=0u&&(atomicAnd(scheduler+word,~flag)&flag)!=0u)
-        atomicSub(scheduler+4u+kind,1u);
+        atomicSub(scheduler+CMI_NAV_KINDS+kind,1u);
 }
 #include "StormNavigation.cuh"
 #include "StormDome.cuh"
@@ -550,6 +550,7 @@ __device__ void applyStormControlRow(StormStepMember* members,StormTick tick,Sto
         member.terrainState|=StormInteractionMotion;
         member.shaftReturn={};
         member.correctionVelocityStrength={};
+        if(dome.pathSearches)cancelStormSearch(dome.pathSearches,CMI_NAV_OUTER,index);
         member.outerState=outerArrived|outerPublished;
         if(dome.assignments){dome.assignments[index]={};dome.routes[index]={};}
         return;
@@ -604,6 +605,8 @@ __device__ void applyStormControlRow(StormStepMember* members,StormTick tick,Sto
     } else if(command.op==CMI_RESOURCE_STORM_CONTROL_OUTER_START){
         if(member.identity!=tick.identity){member={};member.identity=tick.identity;}
         if(member.state==StormCorpse||member.state==StormDead||command.flags<=member.outerCycle)return;
+        if(dome.pathSearches)cancelStormSearch(dome.pathSearches,CMI_NAV_RETURN,index);
+        if(dome.pathSearches)cancelStormSearch(dome.pathSearches,CMI_NAV_OUTER,index);
         member.outerTarget=command.a;member.outerCycle=command.flags;member.outerState=0;
         members[index].shaftReturn.w=-1.f;
         if(dome.assignments){dome.assignments[index]={};dome.routes[index]={};}
@@ -912,18 +915,24 @@ __device__ bool advanceShaft(StormStepMember& member,StormCollision& collision,S
             best=space;
             vec3 waypoint=cmiShaftWaypoint(position,mouth,shaft.a.w,collision.bodyScale,index);
             member.shaftReturn=waypoint.row(1.f);
-            member.shaftGuide.x=0.f;
+            member.shaftGuide={}; // xyz local heading, w elapsed time
         }
     }
     if(member.shaftReturn.w!=1.f)return false;
-    if(cmiShaftFinished(position.y,member.shaftReturn.y,member.shaftGuide.x)){
+    if(cmiShaftFinished(position.y,member.shaftReturn.y,member.shaftGuide.w)){
         member.shaftReturn.w=3.f;
-        member.shaftGuide.x=0.f;
+        member.shaftGuide.w=0.f;
         return false;
     }
-    member.shaftGuide.x+=dt;
+    member.shaftGuide.w+=dt;
     float cap;
     vec3 desired=cmiGeodeReturnDesired(position,vec3(member.shaftReturn),tick.speed,cap);
+    // Shaft ascent is local only. Unknown terrain keeps the original ascent velocity.
+    vec3 gap=vec3(member.shaftReturn)-position;
+    float distanceToMouth=length(gap);
+    vec3 forward=gap*(1.f/fmaxf(distanceToMouth,.000001f));
+    if(pathSegment(collision,position,position+forward*fminf(2.f,distanceToMouth))==CorridorBlocked)
+        desired=stormLocalAvoid(collision,member.shaftGuide,tick.tick,index,position,forward,desired,cap);
     vec3 motion=cmiGeodeVelocity(velocity,desired,dt);
     velocity=motion;
     if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
@@ -937,8 +946,8 @@ __device__ bool advanceShaft(StormStepMember& member,StormCollision& collision,S
 
 __device__ vec3 shaftTurnVelocity(StormStepMember& member,vec3 prior,vec3 desired,float cap) {
     vec3 motion=gatherVelocity(prior,desired,cap,dt);
-    member.shaftGuide.x+=dt;
-    if(cmiGeodeHandoffDone(motion,desired,cap,member.shaftGuide.x))member.shaftReturn={};
+    member.shaftGuide.w+=dt;
+    if(cmiGeodeHandoffDone(motion,desired,cap,member.shaftGuide.w))member.shaftReturn={};
     return motion;
 }
 
@@ -1005,7 +1014,7 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
             auto destination=vec3(member.outerTarget);
             vec3 prior=velocity;
             velocity=velocity+((destination-position)*24.f-velocity*6.f+repelPlayers(position,players,tick.playerCount))*dt;
-            NavigationResult nav=navigateStorm(collision,view.routes[index],view.pathSearches,tick.tick,index,position,destination,velocity,tick.speed,CMI_NAV_RETURN,true);
+            NavigationResult nav=navigateStorm(collision,view.routes[index],view.pathSearches,tick.tick,index,position,destination,velocity,tick.speed,CMI_NAV_OUTER,true);
             if(nav.altered)velocity=gatherVelocity(prior,nav.desired,tick.speed,dt);
             float speed=length(velocity);
             if(speed>tick.speed)velocity=velocity*(tick.speed/speed);

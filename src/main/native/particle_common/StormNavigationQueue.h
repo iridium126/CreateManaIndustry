@@ -1,17 +1,19 @@
 #pragma once
 
-// Stable member-index scheduler. All four request maps fit in 64 KiB.
+// Stable member-index scheduler. Each queue has an independent cursor and pending count.
 #define CMI_NAV_WORDS 4096u
 #define CMI_NAV_MEMBER_MASK 131071u
-#define CMI_NAV_REQUESTS 8u
-#define CMI_NAV_GRANTS (CMI_NAV_REQUESTS + 4u * CMI_NAV_WORDS)
-#define CMI_NAV_PREVIOUS (CMI_NAV_GRANTS + 4u * CMI_NAV_WORDS)
+#define CMI_NAV_KINDS 5u
+#define CMI_NAV_REQUESTS (2u * CMI_NAV_KINDS)
+#define CMI_NAV_GRANTS (CMI_NAV_REQUESTS + CMI_NAV_KINDS * CMI_NAV_WORDS)
+#define CMI_NAV_PREVIOUS (CMI_NAV_GRANTS + CMI_NAV_KINDS * CMI_NAV_WORDS)
 #define CMI_NAV_HINTS (CMI_NAV_PREVIOUS + 1u + 288u)
 #define CMI_NAV_STORAGE_WORDS (CMI_NAV_HINTS + 4096u)
 #define CMI_NAV_RETURN 0u
 #define CMI_NAV_GATHER 1u
 #define CMI_NAV_GEODE 2u
-#define CMI_NAV_ESCAPE 3u
+#define CMI_NAV_OUTER 3u
+#define CMI_NAV_ESCAPE 4u
 
 #ifdef CMI_NAV_FUNCTION
 CMI_NAV_FUNCTION void selectStormSearches(CMI_NAV_PARAMETER uint kind,uint quota) {
@@ -19,7 +21,7 @@ CMI_NAV_FUNCTION void selectStormSearches(CMI_NAV_PARAMETER uint kind,uint quota
     uint firstWord=start>>5u, firstMask=0xffffffffu<<(start&31u);
     uint requestBase=CMI_NAV_REQUESTS+kind*CMI_NAV_WORDS;
     uint grantBase=CMI_NAV_GRANTS+kind*CMI_NAV_WORDS;
-    uint pending=CMI_NAV_READ(4u+kind);
+    uint pending=CMI_NAV_READ(CMI_NAV_KINDS+kind);
     for(uint scan=0u;scan<=CMI_NAV_WORDS&&selected<quota&&selected<pending;scan++){
         uint word=(firstWord+scan)&(CMI_NAV_WORDS-1u);
         uint mask=CMI_NAV_READ(requestBase+word);
@@ -41,7 +43,7 @@ CMI_NAV_FUNCTION void selectStormSearches(CMI_NAV_PARAMETER uint kind,uint quota
             selected++;
         }
     }
-    CMI_NAV_WRITE(4u+kind,pending-selected);
+    CMI_NAV_WRITE(CMI_NAV_KINDS+kind,pending-selected);
 }
 
 CMI_NAV_FUNCTION void scheduleStormSearches(CMI_NAV_PARAMETER uint rotation) {
@@ -54,7 +56,8 @@ CMI_NAV_FUNCTION void scheduleStormSearches(CMI_NAV_PARAMETER uint rotation) {
         CMI_NAV_WRITE(CMI_NAV_GRANTS+word,0u);
     }
     CMI_NAV_WRITE(CMI_NAV_PREVIOUS,0u);
-    selectStormSearches(CMI_NAV_ARGUMENT CMI_NAV_RETURN,128u);
+    selectStormSearches(CMI_NAV_ARGUMENT CMI_NAV_RETURN,112u);
+    selectStormSearches(CMI_NAV_ARGUMENT CMI_NAV_OUTER,16u);
     selectStormSearches(CMI_NAV_ARGUMENT CMI_NAV_GATHER,96u);
     selectStormSearches(CMI_NAV_ARGUMENT CMI_NAV_GEODE,32u);
     uint kind=rotation&1u;

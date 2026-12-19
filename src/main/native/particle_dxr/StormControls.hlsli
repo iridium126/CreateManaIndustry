@@ -232,6 +232,7 @@ void applyStormControlRow(StormTick tick,StormControl command,uint rank) {
         members[index].terrainState|=StormInteractionMotion;
         members[index].shaftReturn=0;
         members[index].correctionVelocityStrength=0;
+        cancelStormSearch(CMI_NAV_OUTER,index);
         members[index].outerState=outerArrived|outerPublished;
         assignments[index]=(StormDomeMember)0;
         routes[index]=(StormRoute)0;
@@ -287,6 +288,8 @@ void applyStormControlRow(StormTick tick,StormControl command,uint rank) {
     } else if(command.op==CMI_RESOURCE_STORM_CONTROL_OUTER_START){
         if(members[index].identity!=tick.identity){members[index]=(StormStepMember)0;members[index].identity=tick.identity;}
         if(members[index].state==StormCorpse||members[index].state==StormDead||command.flags<=members[index].outerCycle)return;
+        cancelStormSearch(CMI_NAV_RETURN,index);
+        cancelStormSearch(CMI_NAV_OUTER,index);
         members[index].outerTarget=command.a;members[index].outerCycle=command.flags;members[index].outerState=0;
         members[index].shaftReturn.w=-1.f;
         assignments[index]=(StormDomeMember)0;assignments[index].identity=tick.identity;
