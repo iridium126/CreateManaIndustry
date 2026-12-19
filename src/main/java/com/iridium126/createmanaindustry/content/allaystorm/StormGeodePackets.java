@@ -98,7 +98,20 @@ public final class StormGeodePackets {
         }
     }
 
-    public record Parcel(long start, int duration, boolean reverse, ResourceLocation model) {}
+    // Each hop includes its entry turn. Only a terminal loop or a catch needs another update.
+    public enum Leg { HOP, WAIT, CATCH }
+    public record Parcel(int id, long start, int duration, boolean reverse, ResourceLocation model,
+                         Leg leg, float angle, float sweep, int turnTicks, BlockPos port) {
+        public static final int HANG = 6, ANIMATION = 10;
+        public static float turn(float from, float to, int rpm) {
+            float sign = Math.signum(rpm);
+            return sign * (((to - from) * sign % 360 + 360) % 360);
+        }
+        public static int ticks(float sweep, int rpm) {
+            return Math.max(1,(int)Math.ceil(Math.abs(sweep * Math.PI * 1.5 / rpm)));
+        }
+        public long arrival() { return start + turnTicks; }
+    }
     public record Link(StormIdentity identity, UUID source, BlockPos from, UUID destination, BlockPos to,
                        int speed, List<Parcel> parcels) implements CustomPacketPayload {
         private static final ClientPayloadHandler<Link> SINK = new ClientPayloadHandler<>();
@@ -112,7 +125,14 @@ public final class StormGeodePackets {
             out.writeShort(p.speed);
             out.writeVarInt(p.parcels.size());
             for (var box : p.parcels) {
+                out.writeVarInt(box.id);
                 out.writeLong(box.start);
+                out.writeEnum(box.leg);
+                out.writeFloat(box.angle);
+                out.writeFloat(box.sweep);
+                out.writeVarInt(box.turnTicks);
+                out.writeBoolean(box.port!=null);
+                if (box.port!=null) out.writeBlockPos(box.port);
                 out.writeVarInt(box.duration);
                 out.writeBoolean(box.reverse);
                 out.writeResourceLocation(box.model);
@@ -126,8 +146,19 @@ public final class StormGeodePackets {
             int rpm=in.readShort(), count=in.readVarInt();
             if (count<0 || count>128) throw new DecoderException("Storm chain overload");
             var parcels=new ArrayList<Parcel>(count);
-            for (int i=0;i<count;i++)
-                parcels.add(new Parcel(in.readLong(),in.readVarInt(),in.readBoolean(),in.readResourceLocation()));
+            for (int i=0;i<count;i++) {
+                int serial=in.readVarInt();
+                long start=in.readLong();
+                Leg leg=in.readEnum(Leg.class);
+                float angle=in.readFloat(), sweep=in.readFloat();
+                int turn=in.readVarInt();
+                BlockPos port=in.readBoolean() ? in.readBlockPos() : null;
+                int duration=in.readVarInt();
+                if (turn<1 || duration<1 || !Float.isFinite(angle) || !Float.isFinite(sweep)
+                        || leg!=Leg.HOP && port==null) throw new DecoderException("Invalid storm parcel");
+                parcels.add(new Parcel(serial,start,duration,in.readBoolean(),in.readResourceLocation(),
+                        leg,angle,sweep,turn,port));
+            }
             return new Link(id,a,from,b,to,rpm,parcels);
         });
         @Override public Type<Link> type() { return TYPE; }

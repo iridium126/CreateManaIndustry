@@ -1,7 +1,12 @@
 package com.iridium126.createmanaindustry.client.allaystorm;
 
 import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Link;
+import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Leg;
+import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Parcel;
 import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.util.Mth;
+import net.createmod.catnip.math.AngleHelper;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import com.simibubi.create.AllPartialModels;
 import com.simibubi.create.content.kinetics.chainConveyor.ChainConveyorRenderer;
 import com.simibubi.create.content.logistics.box.PackageItem;
@@ -33,13 +38,57 @@ public final class StormChainRenderer {
         else links.put(key,link);
     }
 
-    static void clear() { links.clear(); }
+    private static final Int2ObjectOpenHashMap<Swing> swings=new Int2ObjectOpenHashMap<>();
 
-    private record Wheel(Vec3 center, Vec3 axis) {
-        Vec3 side(Vec3 direction) {
-            var side = axis.cross(direction);
-            if (side.lengthSqr()<1e-6) side = axis.cross(Math.abs(axis.x)<.8 ? new Vec3(1,0,0) : new Vec3(0,0,1));
-            return side.normalize().scale(.875);
+    static void clear() {
+        links.clear();
+        swings.clear();
+        StormChainPorts.clear();
+    }
+
+    public static void tick() {
+        if (links.isEmpty() && swings.isEmpty() && !StormChainPorts.active()) return;
+        var mc=Minecraft.getInstance();
+        if (mc.level==null) { clear(); return; }
+        long now=mc.level.getGameTime();
+        if (now%20==0) swings.values().removeIf(s -> now-s.tick>20);
+        StormChainPorts.tick(mc,links.values(),now);
+    }
+
+    private record Wheel(Vec3 center, Vec3 east, Vec3 south) {
+        float bearing(Vec3 direction) {
+            return (float)Math.toDegrees(Math.atan2(direction.dot(east),direction.dot(south)));
+        }
+        Vec3 radial(float angle) {
+            double r=Math.toRadians(angle);
+            return east.scale(Math.sin(r)).add(south.scale(Math.cos(r)));
+        }
+        Vec3 branch(Vec3 direction,int sign) {
+            return center.add(radial(bearing(direction)-35*sign).scale(1.25));
+        }
+    }
+
+    // Same damped pendulum and yaw smoothing as Create, evaluated once per visible package per tick.
+    private static final class Swing {
+        long tick=Long.MIN_VALUE;
+        Vec3 pos, motion=Vec3.ZERO, previous;
+        float yaw, lastYaw;
+
+        void update(long now,Vec3 hook,float facing) {
+            if (now==tick) return;
+            if (tick!=now-1 || pos==null) {
+                previous=pos=hook.add(0,-1,0);
+                lastYaw=yaw=facing;
+                motion=Vec3.ZERO;
+            } else {
+                previous=pos;
+                if (pos.distanceToSqr(hook)>2.25) pos=hook.add(pos.subtract(hook).normalize().scale(1.5));
+                motion=motion.add(0,-.25,0).scale(.75).add(hook.subtract(pos).scale(.25));
+                pos=pos.add(motion);
+                lastYaw=yaw;
+                yaw=AngleHelper.angleLerp(.25,yaw,facing);
+            }
+            tick=now;
         }
     }
 
@@ -52,8 +101,9 @@ public final class StormChainRenderer {
             var pose=sub.renderPose(partial);
             var p=sub.getPlot().getCenterBlock().offset(offset);
             var center=pose.transformPosition(new Vector3d(p.getX()+.5,p.getY()+.375,p.getZ()+.5));
-            var axis=pose.orientation().transform(new Vector3d(0,1,0));
-            return new Wheel(new Vec3(center.x,center.y,center.z),new Vec3(axis.x,axis.y,axis.z));
+            var x=pose.orientation().transform(new Vector3d(1,0,0));
+            var z=pose.orientation().transform(new Vector3d(0,0,1));
+            return new Wheel(new Vec3(center.x,center.y,center.z),new Vec3(x.x,x.y,x.z),new Vec3(z.x,z.y,z.z));
         }
     }
 
@@ -78,37 +128,73 @@ public final class StormChainRenderer {
             double closest=Math.clamp(camera.subtract(a.center).dot(travel)/length2,0,1);
             double distance=camera.distanceToSqr(a.center.lerp(b.center,closest));
             if (distance>192*192 || !event.getFrustum().isVisible(new AABB(a.center,b.center).inflate(2))) continue;
-            var x=a.side(travel).scale(Math.signum(link.speed()));
-            var y=b.side(travel).scale(Math.signum(link.speed()));
-            if (x.dot(y)<0) y=y.scale(-1);
-            var from=a.center.add(x);
-            var to=b.center.add(y);
+            int sign=Integer.signum(link.speed());
+            var back=travel.scale(-1);
+            var from=a.branch(travel,sign);
+            var to=b.branch(back,-sign);
+            var reverseFrom=b.branch(back,sign);
+            var reverseTo=a.branch(travel,-sign);
             int l1=LevelRenderer.getLightColor(mc.level,BlockPos.containing(a.center));
             int l2=LevelRenderer.getLightColor(mc.level,BlockPos.containing(b.center));
             float phase=(float)(((tick%360+partial)*Math.abs(link.speed())/360.0)%1)-.5f;
             boolean far=distance>48*48;
             strand(ms,buffers,from.subtract(camera),to.subtract(camera),phase,l1,l2,far);
-            strand(ms,buffers,b.center.subtract(y).subtract(camera),a.center.subtract(x).subtract(camera),phase,l2,l1,far);
+            strand(ms,buffers,reverseFrom.subtract(camera),reverseTo.subtract(camera),phase,l2,l1,far);
             drawn=true;
+            if (distance>130*130) continue;
             for (var box : link.parcels()) {
-                if (box.duration()<=0) continue;
-                var start=box.reverse() ? b.center.subtract(y) : from;
-                var end=box.reverse() ? a.center.subtract(x) : to;
-                double progress=Math.clamp((tick-box.start()+partial)/box.duration(),0,1);
-                var hook=start.lerp(end,progress);
+                double age=tick-box.start()+partial;
+                if (age<0 || box.leg()==Leg.CATCH) continue;
+                var start=box.reverse() ? reverseFrom : from;
+                var end=box.reverse() ? reverseTo : to;
+                Vec3 hook;
+                float facing;
+                if (box.leg()==Leg.WAIT || age<box.turnTicks()) {
+                    boolean wait=box.leg()==Leg.WAIT;
+                    var wheel=box.reverse()!=wait ? b : a;
+                    float angle;
+                    if (age<box.turnTicks()) {
+                        float sweep=box.sweep();
+                        if (!wait) {
+                            // Follow the moving exit without switching to a different revolution.
+                            float exit=wheel.bearing(start.subtract(wheel.center));
+                            sweep+=Mth.wrapDegrees(exit-box.angle()-sweep);
+                        }
+                        angle=box.angle()+sweep*(float)(age/box.turnTicks());
+                    } else {
+                        angle=box.angle()+box.sweep()+sign*360f*(float)(((age-box.turnTicks())%box.duration())/box.duration());
+                    }
+                    var radial=wheel.radial(angle);
+                    hook=wheel.center.add(radial.scale(.875));
+                    facing=(float)Math.toDegrees(Math.atan2(radial.x,radial.z))+(sign<0 ? 180 : 0);
+                } else {
+                    hook=start.lerp(end,Math.min(1,(age-box.turnTicks())/box.duration()));
+                    var delta=end.subtract(start);
+                    facing=(float)Math.toDegrees(Math.atan2(delta.x,delta.z))-90;
+                }
                 if (hook.distanceToSqr(camera)>128*128) continue;
-                var delta=end.subtract(start);
-                float yaw=(float)Math.toDegrees(Math.atan2(delta.x,delta.z))-90;
+                var swing=swings.computeIfAbsent(box.id(),k -> new Swing());
+                swing.update(tick,hook,facing);
+                float yaw=AngleHelper.angleLerp(partial,swing.lastYaw,swing.yaw);
+                var d=hook.add(0,-1/16.,0).subtract(swing.previous.lerp(swing.pos,partial))
+                        .yRot((float)Math.toRadians(-yaw));
+                float z=(float)Math.clamp(Math.atan2(-d.x,d.y)*.5,-.43633,.43633);
+                float x=(float)Math.clamp(Math.atan2(d.z,d.y)*.5,-.43633,.43633);
                 var at=hook.subtract(camera);
                 ms.pushPose();
-                ms.translate(at.x,at.y,at.z);
-                ms.mulPose(new Quaternionf().rotationY((float)Math.toRadians(yaw)));
+                ms.translate(at.x,at.y+1/16.,at.z);
+                ms.mulPose(new Quaternionf().rotationY((float)Math.toRadians(yaw)).rotateZ(z).rotateX(x));
                 var key=AllPartialModels.PACKAGES.containsKey(box.model()) ? box.model() : Box.KEY;
                 float drop=Box.DROPS.computeIfAbsent(key,k ->
                         PackageItem.getHookDistance(BuiltInRegistries.ITEM.get(k).getDefaultInstance()));
-                ms.translate(-.5,-drop,-.5);
+                ms.translate(-.5,-drop-1/16.,-.5);
                 int light=LevelRenderer.getLightColor(mc.level,BlockPos.containing(hook));
                 model(AllPartialModels.PACKAGES.get(key),ms,buffers,light);
+                if (sign<0) {
+                    ms.translate(.5,0,.5);
+                    ms.mulPose(new Quaternionf().rotationY((float)Math.PI));
+                    ms.translate(-.5,0,-.5);
+                }
                 model(AllPartialModels.PACKAGE_RIGGING.get(key),ms,buffers,light);
                 ms.popPose();
             }

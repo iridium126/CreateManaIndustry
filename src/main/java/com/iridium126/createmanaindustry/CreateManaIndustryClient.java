@@ -210,6 +210,11 @@ public class CreateManaIndustryClient {
         }
     }
 
+    @SubscribeEvent
+    private static void onChainTick(ClientTickEvent.Pre event) {
+        com.iridium126.createmanaindustry.client.allaystorm.StormChainRenderer.tick();
+    }
+
     /**
      * Cube block-entity ticking on the client (Create's rotation/mixer
      * animations are client-BE driven; the server half runs from

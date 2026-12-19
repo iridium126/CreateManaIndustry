@@ -79,6 +79,11 @@ final class StormDrillLoot {
             } else left -= n;
         }
         jobs.clear();
+        // At the item quota even the last partial hand can still take real drops.
+        if (!closed && active.getAsBoolean() && left>0) {
+            var topUp=inventory.pickup(port,SAMPLE.copyWithCount(left),-1);
+            if (topUp!=null) left-=inventory.receive(topUp,port,SAMPLE.copyWithCount(topUp.amount()));
+        }
         for (var drop : drops.reversed()) {
             if (left <= 0) break;
             var stack = drop.stack.split(Math.min(left,drop.stack.getCount()));

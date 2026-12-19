@@ -2,6 +2,9 @@ package com.iridium126.createmanaindustry.content.allaystorm;
 
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import static net.minecraft.world.item.Items.*;
 import java.util.BitSet;
 import java.util.IdentityHashMap;
@@ -119,14 +122,85 @@ final class StormWarehouse {
     record Port(UUID body, long generation, long position, int slot) {}
     record Job(int member, Port port, ItemStack example, int amount, boolean pickup) {}
 
-    private static final class Stock {
-        final IntOpenHashSet partial = new IntOpenHashSet();
-        final IntOpenHashSet full = new IntOpenHashSet();
-        int assigned, outbound;
-        int total;
+    // Store an immutable sample, never a hand whose count can reach zero during a transfer.
+    private record Key(ItemStack sample) {
+        @Override public int hashCode() { return ItemStack.hashItemAndComponents(sample); }
+        @Override public boolean equals(Object other) {
+            return other instanceof Key k && ItemStack.isSameItemSameComponents(sample,k.sample);
+        }
+    }
 
-        IntOpenHashSet index(ItemStack stack) {
-            return stack.getCount() == stack.getMaxStackSize() ? full : partial;
+    private static final class Partial {
+        final IntLinkedOpenHashSet ids = new IntLinkedOpenHashSet(2);
+    }
+
+    private final LinkedHashSet<Partial> pending = new LinkedHashSet<>();
+    private final class Stock {
+        final HashMap<Key,Partial> partial = new HashMap<>();
+        final IntOpenHashSet full = new IntOpenHashSet();
+        int assigned, outbound, total;
+
+        void add(int id, ItemStack stack) {
+            if (stack.getCount()==stack.getMaxStackSize()) { full.add(id); return; }
+            var group=partial.get(new Key(stack));
+            if (group==null) partial.put(new Key(stack.copyWithCount(1)),group=new Partial());
+            group.ids.add(id);
+            if (group.ids.size()>=2) pending.add(group);
+        }
+
+        void remove(int id, ItemStack stack) {
+            if (full.remove(id)) return;
+            var key=new Key(stack);
+            var group=partial.get(key);
+            if (group==null || !group.ids.remove(id)) return;
+            if (group.ids.size()<2) pending.remove(group);
+            if (group.ids.isEmpty()) partial.remove(key);
+        }
+
+        int remainder(ItemStack sample, boolean largest) {
+            var group=partial.get(new Key(sample));
+            if (group==null) return -1;
+            int best=-1, size=0;
+            for (var it=group.ids.iterator(); it.hasNext();) {
+                int id=it.nextInt();
+                if (!live(id)) continue;
+                if (!largest) return id;
+                int n=count(id);
+                if (n>size) { best=id; size=n; }
+            }
+            return best;
+        }
+    }
+
+    // Called after saved projectile debits have been reconciled. Only unlocked hands are indexed.
+    static final int MERGES_PER_TICK=16;
+    void compact() {
+        if (closed || !storm.active) return;
+        for (int i=0;i<MERGES_PER_TICK && !pending.isEmpty();i++) {
+            var group=pending.removeFirst();
+            var ids=group.ids;
+            int to=ids.firstInt(), from=ids.lastInt();
+            if (!live(to) || !live(from)) continue;
+            var hands=storm.hands.stacks;
+            var dest=hands.get(to);
+            var src=hands.get(from);
+            var bucket=stock.get(dest.getItem());
+            int moved=Math.min(src.getCount(),dest.getMaxStackSize()-dest.getCount());
+            dest.grow(moved);
+            src.shrink(moved);
+            if (dest.getCount()==dest.getMaxStackSize()) {
+                ids.removeFirstInt();
+                bucket.full.add(to);
+            }
+            if (src.isEmpty()) {
+                ids.removeLastInt();
+                hands.remove(from);
+                bucket.assigned--;
+                reserved.clear(from);
+                changed.add(from);
+            }
+            if (ids.isEmpty()) bucket.partial.remove(new Key(dest));
+            else if (ids.size()>1) pending.add(group);
         }
     }
 
@@ -167,7 +241,7 @@ final class StormWarehouse {
             var bucket = stock.computeIfAbsent(stack.getItem(), ignored -> new Stock());
             bucket.assigned++;
             bucket.total += stack.getCount();
-            bucket.index(stack).add(e.getIntKey());
+            bucket.add(e.getIntKey(),stack);
             reserved.set(e.getIntKey());
         }
     }
@@ -203,7 +277,7 @@ final class StormWarehouse {
     Job pickup(Port port, ItemStack offer, int fallback, boolean merge) {
         if (offer.isEmpty() || !storm.active) return null;
         var bucket = stock.get(offer.getItem());
-        int id = bucket == null || !merge ? -1 : find(bucket.partial, offer);
+        int id = bucket == null || !merge ? -1 : bucket.remainder(offer,false);
         int room = offer.getMaxStackSize();
         if (id < 0) {
             if (!live(fallback) || reserved.get(fallback) || storm.hands.stacks.containsKey(fallback)
@@ -213,7 +287,7 @@ final class StormWarehouse {
             if (bucket == null) stock.put(offer.getItem(), bucket = new Stock());
             bucket.assigned++;
         } else {
-            bucket.partial.remove(id);
+            bucket.remove(id,offer);
             bucket.outbound += storm.hands.stacks.get(id).getCount();
             room -= storm.hands.stacks.get(id).getCount();
         }
@@ -227,20 +301,10 @@ final class StormWarehouse {
         var bucket = stock.get(request.getItem());
         if (bucket == null) return null;
         int id = find(bucket.full, request);
-        if (id < 0 && request.is(AMETHYST_BLOCK)) {
-            int largest = 0;
-            for (var it = bucket.partial.iterator();it.hasNext();) {
-                int candidate = it.nextInt();
-                var hand = storm.hands.stacks.get(candidate);
-                if (live(candidate) && hand.getCount()>largest && ItemStack.isSameItemSameComponents(hand,request)) {
-                    largest=hand.getCount();
-                    id=candidate;
-                }
-            }
-        } else if (id < 0) id = find(bucket.partial, request);
+        if (id < 0) id = bucket.remainder(request,request.is(AMETHYST_BLOCK));
         if (id < 0) return null;
         var held = storm.hands.stacks.get(id);
-        bucket.index(held).remove(id);
+        bucket.remove(id,held);
         bucket.outbound += held.getCount();
         var job = new Job(id, port, held.copyWithCount(1), Math.min(held.getCount(), request.getCount()), false);
         jobs.put(id, job);
@@ -269,7 +333,7 @@ final class StormWarehouse {
                 // Crew may already be gone on a restored flight or a second impact sweep.
                 if (id<0) {
                     var bucket=stock.get(stack.getItem());
-                    if (bucket!=null) id=find(bucket.partial,stack);
+                    if (bucket!=null) id=bucket.remainder(stack,false);
                 }
                 while (id<0 && (free=reserved.nextClearBit(free))<storm.count) {
                     int candidate=free++;
@@ -298,11 +362,11 @@ final class StormWarehouse {
             changed.add(job.member);
             bucket.assigned++;
         } else {
-            bucket.index(held).remove(job.member);
+            bucket.remove(job.member,held);
             held.grow(job.amount);
         }
         bucket.total += job.amount;
-        bucket.index(held).add(job.member);
+        bucket.add(job.member,held);
     }
 
     // A plot can be saved before the matching attachment. Replay only an exact pre-debit snapshot.
@@ -328,7 +392,7 @@ final class StormWarehouse {
             int id=entries[i];
             var held = storm.hands.stacks.get(id);
             var job = new Job(id,new Port(op,0,0,-1),held.copyWithCount(1),entries[i+2],false);
-            stock.get(held.getItem()).index(held).remove(id);
+            stock.get(held.getItem()).remove(id,held);
             stock.get(held.getItem()).outbound += held.getCount();
             jobs.put(id,job);
             consume(job,job.amount);
@@ -416,7 +480,7 @@ final class StormWarehouse {
         var held = storm.hands.stacks.get(job.member);
         if (held != null) {
             bucket.outbound -= held.getCount();
-            bucket.index(held).add(job.member);
+            bucket.add(job.member,held);
         }
         else {
             reserved.clear(job.member);
@@ -430,7 +494,7 @@ final class StormWarehouse {
         if (held == null) return ItemStack.EMPTY;
         changed.add(member);
         var bucket = stock.get(held.getItem());
-        bucket.index(held).remove(member);
+        bucket.remove(member,held);
         bucket.total -= held.getCount();
         if (--bucket.assigned == 0) stock.remove(held.getItem());
         reserved.clear(member);

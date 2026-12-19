@@ -285,6 +285,10 @@ public final class StormGeodeSable {
             var system = SubLevelContainer.getContainer(level).physicsSystem();
             return vec(system.getPhysicsHandle(sub).getLinearVelocity(new Vector3d()));
         }
+        float localBearing(Vec3 direction) {
+            var v = sub.logicalPose().orientation().transformInverse(new Vector3d(direction.x,direction.y,direction.z));
+            return (float)Math.toDegrees(Math.atan2(v.x,v.z));
+        }
         Vec3 transform(Vec3 point) {
             return vec(sub.logicalPose().transformPosition(new Vector3d(point.x, point.y, point.z)));
         }

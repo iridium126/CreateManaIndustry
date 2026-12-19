@@ -155,4 +155,70 @@ public final class StormWarehouseGameTests {
             h.assertTrue(StormGeodeSeed.material(block.defaultBlockState()) != 3, "unexpected power from " + block);
         h.succeed();
     }
+
+    @GameTest(template = "storm_combat_test")
+    public static void compactUnlockedHands(GameTestHelper h) {
+        var storm=AllayStormData.create(BlockPos.ZERO,2048,1,2);
+        var reserved=new BitSet();
+        var w=new StormWarehouse(storm,reserved);
+        var glass=new ItemStack(Items.GLASS,32);
+        var named=glass.copy();
+        named.set(DataComponents.CUSTOM_NAME,Component.literal("keep separate"));
+        for (int i=0;i<5;i++) {
+            var sample=i==4 ? named : glass;
+            w.receive(w.pickup(PORT,sample,i,false),PORT,sample);
+        }
+        var outbound=w.delivery(PORT,glass);
+        var inbound=w.pickup(PORT,glass,-1);
+        var identity=StormIdentity.of(h.getLevel(),storm);
+        w.appearances(identity,false,p->{});
+        w.compact();
+        h.assertTrue(w.locked(outbound) && w.locked(inbound) && w.count(4)==32
+                && reserved.cardinality()==4 && w.available(Items.GLASS)==96,"merged locked or named hands");
+        var packets=new java.util.ArrayList<StormCargo>();
+        w.appearances(identity,false,packets::add);
+        int[] entries=packets.getFirst().entries();
+        h.assertTrue(entries.length==1 && (entries[0]&15)==0 && !reserved.get(entries[0]>>>4),"missing empty hand");
+        w.cancel(inbound);
+        w.cancel(outbound);
+        w.compact();
+        h.assertTrue(reserved.cardinality()==3 && w.total(Items.GLASS)==160 && w.available(Items.GLASS)==160,
+                "unlock failed to reschedule");
+        var pearl=new ItemStack(Items.ENDER_PEARL,11);
+        for (int i=5;i<7;i++) w.receive(w.pickup(PORT,pearl,i,false),PORT,pearl);
+        w.compact();
+        h.assertTrue(w.count(5)==16 && w.count(6)==6,"invalid stack size");
+        h.succeed();
+    }
+
+    @GameTest(template = "storm_combat_test")
+    public static void compactAfterLoadAndRecoverCapacity(GameTestHelper h) {
+        var data=AllayStormData.create(BlockPos.ZERO,2048,1,2);
+        var w=new StormWarehouse(data,new BitSet());
+        var half=new ItemStack(Items.COBBLESTONE,32);
+        for (int i=0;i<1024;i++) w.receive(w.pickup(PORT,half,i,false),PORT,half);
+        h.assertTrue(w.pickup(PORT,half,1024,false)==null,"quota exceeded");
+        var reserved=new BitSet();
+        w=new StormWarehouse(data,reserved);
+        w.compact();
+        h.assertTrue(reserved.cardinality()==1024-StormWarehouse.MERGES_PER_TICK,"work budget");
+        for (int i=0;i<32;i++) w.compact();
+        h.assertTrue(reserved.cardinality()==512 && w.total(Items.COBBLESTONE)==32768,"lost loaded cargo");
+        var full=half.copyWithCount(64);
+        for (int i=0;i<512;i++) {
+            int free=reserved.nextClearBit(0);
+            h.assertTrue(w.receive(w.pickup(PORT,full,free,false),PORT,full)==64,"quota not reclaimed");
+        }
+        h.assertTrue(w.total(Items.COBBLESTONE)==65536 && reserved.cardinality()==1024,"capacity");
+        var spent=w.delivery(PORT,full);
+        w.consume(spent,7);
+        var loot=new StormDrillLoot(h.getLevel(),w,1,1,()->true);
+        var drop=full.copyWithCount(7);
+        loot.offer(h.absolutePos(BlockPos.ZERO),drop);
+        loot.complete(true);
+        loot.release(new int[]{1024},new BitSet(),Vec3.ZERO,(id,pos,r)->{});
+        h.assertTrue(drop.isEmpty() && w.total(Items.COBBLESTONE)==65536 && !reserved.get(1024),
+                "drill could not top up at quota");
+        h.succeed();
+    }
 }

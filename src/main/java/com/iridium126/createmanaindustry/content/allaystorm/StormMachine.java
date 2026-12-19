@@ -213,7 +213,7 @@ final class StormMachine {
     // a stalled kinetic network is not evidence that more machines are needed.
     final StormWarehouse.Production stats = new StormWarehouse.Production();
     int previousOutput, collected, throughput, idle, nuggets, glass;
-    int parcels, incomingGlass, packedGlass, buffer, inbound, latency;
+    int parcels, bufferedGlass, incomingGlass, packedGlass, buffer, inbound, latency;
     boolean linkedInput;
     boolean overloaded, linked, waitingForCrew;
     void withdrew(int count) {

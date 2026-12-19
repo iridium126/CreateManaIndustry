@@ -163,18 +163,9 @@ final class StormGeodeAttack {
 
     private boolean producing() {
         if (inventory.total(net.minecraft.world.item.Items.AMETHYST_BLOCK)>=StormSphere.CELLS.size()) return true;
-        var installed = EnumSet.noneOf(StormMachine.Kind.class);
-        boolean paired = false;
-        for (var site : active) if (site.phase==CARRY && site.factory!=null) {
-            boolean mix=false, mist=false;
-            for (var machine : site.factory.machines) {
-                installed.add(machine.kind);
-                mix |= machine.kind == StormMachine.Kind.MIX;
-                mist |= machine.kind == StormMachine.Kind.MIST;
-            }
-            paired |= mix && mist;
-        }
-        return paired && installed.containsAll(EnumSet.of(StormMachine.Kind.CRUSH, StormMachine.Kind.WASH, StormMachine.Kind.SMELT));
+        int installed=0;
+        for (var site : active) if (site.phase==CARRY && site.target==null) installed|=site.capabilities();
+        return (installed & REQUIRED)==REQUIRED && (installed & GLASS_SOURCES)!=0;
     }
 
     private boolean canBuild(AllayStormData storm) {
@@ -182,21 +173,65 @@ final class StormGeodeAttack {
                 && storm.aliveCount() >= StormAttackKind.GEODE.minMembers();
     }
 
-    private void requestSphere(AllayStormData storm, Vec3 center, ServerPlayer player, BlockPos mountain,
+    static final int PLAYER_GATHER_TIMEOUT=200;
+    private enum SphereRequest {
+        RETARGETED, RESERVED, NO_CAPACITY, NO_SPACE, NO_MATERIAL, NO_CREW;
+        boolean accepted() { return this==RETARGETED || this==RESERVED; }
+    }
+
+    // A paired refinery is a capability in its own right, even when isolated machines exist elsewhere.
+    private static final int REFINERY=1 << StormMachine.Kind.values().length;
+    private static final int MIX_AND_MIST=(1 << StormMachine.Kind.MIX.ordinal()) | (1 << StormMachine.Kind.MIST.ordinal());
+
+    private static final int REQUIRED=REFINERY | (1 << StormMachine.Kind.CRUSH.ordinal()) | (1 << StormMachine.Kind.WASH.ordinal());
+    private static final int GLASS_SOURCES=(1 << StormMachine.Kind.SMELT.ordinal()) | (1 << StormMachine.Kind.GLASS_LINE.ordinal());
+    private static final int POWERED_LINE=REFINERY << 1;
+
+    static int loss(int installed, int redundant, boolean relay) {
+        if (installed==0) return 0;
+        int unique=Integer.bitCount(installed & ~redundant)+(relay ? 1 : 0);
+        return unique*32+Integer.bitCount(installed);
+    }
+
+    private void targetNatural(ServerPlayer player) {
+        int seen=0, redundant=0;
+        for (var site : active) if (site.canFire()) {
+            int mask=site.capabilities();
+            redundant|=seen & mask;
+            seen|=mask;
+        }
+        Site best=null;
+        int cost=Integer.MAX_VALUE;
+        double distance=Double.POSITIVE_INFINITY;
+        for (var site : active) if (site.canFire()) {
+            int score=loss(site.capabilities(),redundant,chains.relays(site.factory));
+            if (score>cost) continue;
+            double d=site.center().distanceToSqr(player.position());
+            if (score==cost && d>=distance) continue;
+            best=site;
+            cost=score;
+            distance=d;
+        }
+        if (best!=null) best.target=player.getUUID();
+    }
+
+    private SphereRequest requestSphere(AllayStormData storm, Vec3 center, ServerPlayer player, BlockPos mountain,
                                BitSet reserved, IntSupplier ids, StormIdentity identity, Consumer<Frame> send) {
         if (player != null) {
             for (var site : active) if (site.phase == GATHER && site.round == Round.MOUNTAIN) {
                 site.round = Round.PLAYER;
                 site.target = player.getUUID();
                 site.mountain = null;
-                return;
+                site.waiting = 0;
+                return SphereRequest.RETARGETED;
             }
         }
-        if (data().free(ServerConfig.stormGeodeMaxSublevels,work().reserved) <= 0
-                || inventory.available(net.minecraft.world.item.Items.AMETHYST_BLOCK) < StormSphere.CELLS.size()) return;
+        if (data().free(ServerConfig.stormGeodeMaxSublevels,work().reserved) <= 0) return SphereRequest.NO_CAPACITY;
+        if (inventory.available(net.minecraft.world.item.Items.AMETHYST_BLOCK) < StormSphere.CELLS.size())
+            return SphereRequest.NO_MATERIAL;
         Vec3 feet = player != null ? player.position() : Vec3.atBottomCenterOf(mountain.above());
         int height = Math.min(level.getMaxBuildHeight()-6, Mth.floor(center.y+AllayStormData.vortexRadius(storm.count)+7));
-        if (height<center.y+6) return;
+        if (height<center.y+6) return SphereRequest.NO_SPACE;
         BlockPos origin = BlockPos.containing(center.x,height,center.z);
         for (int i=0; i<8; i++, origin=origin.above(12)) {
             if (origin.getY()+5 >= level.getMaxBuildHeight()) break;
@@ -205,7 +240,7 @@ final class StormGeodeAttack {
                     && other.origin.distSqr(origin)<144) { overlaps=true; break; }
             if (overlaps || !StormGeodeSable.space(level,origin)) continue;
             Vec3 at = Vec3.atCenterOf(origin);
-            if (StormGeodeSable.trajectory(level,at,feet) == null) return;
+            if (StormGeodeSable.trajectory(level,at,feet) == null) continue;
             var shape = new Long2ByteOpenHashMap();
             for (var offset : StormSphere.CELLS) shape.put(origin.offset(offset).asLong(),(byte)3);
             var site = new Site(ids.getAsInt(),origin,at,shape,new int[]{0,0,0,shape.size()},LongSet.of());
@@ -218,15 +253,16 @@ final class StormGeodeAttack {
             site.approach = at.add(0,-5,0);
             site.phase = GATHER;
             site.seats = StormSphere.SEATS;
-            if (!site.staffSphere(storm,reserved)) return;
+            if (!site.staffSphere(storm,reserved)) return SphereRequest.NO_CREW;
             active.add(site);
             work().building++;
             work().reserved++;
             site.reservation = true;
             site.elect(synced);
             site.publishRoster(identity,send);
-            return;
+            return SphereRequest.RESERVED;
         }
+        return SphereRequest.NO_SPACE;
     }
 
     private void spheres(AllayStormData storm, Vec3 center, BitSet reserved, StormMemberReturns.Release release,
@@ -243,6 +279,9 @@ final class StormGeodeAttack {
             if (site.sphere != null && site.phase == GATHER && !site.gatherSphere(storm,center,reserved,release,identity,send)) {
                 it.remove();
                 site.end(identity,reserved,release,send);
+                // The failed gather never committed. Reuse its draw only for a still valid player.
+                var player=site.playerTarget(storm,center);
+                if (player!=null) targetNatural(player);
                 continue;
             }
             if (site.round == Round.MOUNTAIN) occupied = true;
@@ -310,11 +349,9 @@ final class StormGeodeAttack {
         }
         publishWells(identity, center, storm.count, send);
         for (ServerPlayer player : due) {
-            var site = active.stream().filter(candidate -> candidate.phase == CARRY && candidate.orbitReady
-                            && candidate.target == null && candidate.body.impact == null)
-                    .min(Comparator.comparingDouble(candidate -> candidate.center().distanceToSqr(player.position()))).orElse(null);
-            if (site != null) site.target = player.getUUID();
-            else if (enabled && canBuild(storm)) requestSphere(storm,center,player,null,reserved,ids,identity,send);
+            if (enabled && canBuild(storm)
+                    && requestSphere(storm,center,player,null,reserved,ids,identity,send).accepted()) continue;
+            targetNatural(player);
         }
         if (!enabled || !canBuild(storm)) {
             chains.clear();
@@ -337,7 +374,7 @@ final class StormGeodeAttack {
                 if (machine.kind == StormMachine.Kind.WASH) inventory.washer = true;
                 if (machine.kind == StormMachine.Kind.MIX) {
                     inventory.basinIron += machine.nuggets;
-                    inventory.basinGlass += machine.glass;
+                    inventory.basinGlass += machine.glass + machine.bufferedGlass;
                 }
             }
         }
@@ -835,6 +872,28 @@ final class StormGeodeAttack {
         BlockPos mountain;
         int waiting;
 
+        boolean canFire() {
+            return phase==CARRY && orbitReady && target==null && body.impact==null && !body.removed();
+        }
+
+        int capabilities() {
+            if (factory==null) return 0;
+            int mask=0;
+            for (var m : factory.machines) {
+                mask|=1 << m.kind.ordinal();
+                if (m.kind==StormMachine.Kind.GLASS_LINE && !m.overloaded && !m.waitingForCrew) mask|=POWERED_LINE;
+            }
+            return (mask & MIX_AND_MIST)==MIX_AND_MIST ? mask | REFINERY : mask;
+        }
+
+        private ServerPlayer playerTarget(AllayStormData storm,Vec3 core) {
+            if (round!=Round.PLAYER || !(level.getPlayerByUUID(target) instanceof ServerPlayer player)
+                    || !player.isAlive() || player.isSpectator() || player.isCreative()
+                    || !level.canSeeSky(player.blockPosition()) || !StormAttackKind.GEODE.withinRange(
+                    player.getX(),player.getZ(),core.x,core.z,storm.count)) return null;
+            return player;
+        }
+
         boolean staffSphere(AllayStormData storm, BitSet reserved) {
             if (!sphere.reserve()) return false;
             int n = seats.size(), loaded = sphere.materials.size();
@@ -851,14 +910,15 @@ final class StormGeodeAttack {
 
         private boolean gatherSphere(AllayStormData storm, Vec3 core, BitSet reserved, StormMemberReturns.Release release,
                                      StormIdentity identity, Consumer<Frame> send) {
-            if (++waiting > GATHER_TIMEOUT) return false;
+            if (++waiting > (round==Round.PLAYER ? PLAYER_GATHER_TIMEOUT : GATHER_TIMEOUT)) {
+                stats.count(StormAttackStats.Reason.GATHER_TIMEOUT);
+                return false;
+            }
             Vec3 feet;
             if (round == Round.PLAYER) {
-                var p = level.getPlayerByUUID(target);
-                if (!(p instanceof ServerPlayer) || !p.isAlive() || p.isSpectator() || p.isCreative()
-                        || !level.canSeeSky(p.blockPosition()) || !StormAttackKind.GEODE.withinRange(
-                                p.getX(),p.getZ(),core.x,core.z,storm.count)) return false;
-                feet = p.position();
+                var player=playerTarget(storm,core);
+                if (player==null) return false;
+                feet=player.position();
             } else {
                 if (navigation == null || !mountain.equals(navigation.mountain()) || !level.hasChunkAt(mountain)
                         || level.getBlockState(mountain).getCollisionShape(level,mountain).isEmpty()) return false;
@@ -1098,6 +1158,8 @@ final class StormGeodeAttack {
                 return true;
             }
             if (sphere != null && phase == GATHER) {
+                // No observer can report arrivals. Do not pin a departed player's cargo indefinitely.
+                if (round==Round.PLAYER && observers.isEmpty()) return false;
                 elect(observers);
                 return storm.aliveCount() >= StormAttackKind.GEODE.minMembers();
             }

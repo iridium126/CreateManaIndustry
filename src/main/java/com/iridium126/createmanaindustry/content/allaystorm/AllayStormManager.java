@@ -369,6 +369,7 @@ public final class AllayStormManager {
         rt.geodes.resumeFlights(data, stormCenter,
                 rt.waveReserved, () -> nextAttackId(rt), frame -> broadcastGeode(level, frame),
                 (member, point, margin) -> offerOrReturn(rt,data,level.getGameTime(),member,point,margin));
+        rt.warehouse.compact();
         rt.outer.configure(data.count,data.finalCount,data.aliveCount(),data.growthPerSecond);
         var batch=rt.outer.tick(member->member<data.count&&!data.dead.get(member),rt.waveReserved,rt.chaseX,ServerConfig.stormChaseY,rt.chaseZ,AllayStormData.vortexRadius(data.count));
         if(!batch.isEmpty())broadcastOuter(level,rt,com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket.batch(level.dimension().location(),StormIdentity.of(level,data).epoch(),0,batch));

@@ -716,4 +716,51 @@ public final class StormFactoryGameTests {
             h.runAfterDelay(1, this::tick);
         }
     }
+
+    @GameTest(template = "storm_combat_test", timeoutTicks = 100, batch = "factory_deadline")
+    public static void playerSphereTimeoutReleasesMaterials(GameTestHelper h) {
+        if (!CreateManaIndustry.SABLE_ACTIVE) { h.succeed(); return; }
+        var level=h.getLevel();
+        var p=h.absolutePos(new BlockPos(3,3,3));
+        var storm=AllayStormData.create(p,16384,1,2);
+        var reserved=new java.util.BitSet();
+        var stock=new StormWarehouse(storm,reserved);
+        var port=new StormWarehouse.Port(java.util.UUID.randomUUID(),1,0,0);
+        var stack=new ItemStack(Items.AMETHYST_BLOCK,64);
+        for (int i=0;i<5;i++) stock.receive(stock.pickup(port,stack,i),port,stack);
+        var attack=new StormGeodeAttack(level);
+        attack.inventory=stock;
+        var player=new net.neoforged.neoforge.common.util.FakePlayer(level,
+                new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(),"Deadline"));
+        player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+        player.setPos(Vec3.atCenterOf(p.above(12)));
+        level.addNewPlayer(player);
+        var ids=new java.util.concurrent.atomic.AtomicInteger();
+        var ring=new StormRings();
+        var observers=java.util.Set.of(java.util.UUID.randomUUID());
+        var frames=new ArrayList<StormGeodePackets.Frame>();
+        try {
+            for (int i=0;i<=StormGeodeAttack.PLAYER_GATHER_TIMEOUT;i++) {
+                attack.tick(storm,Vec3.atCenterOf(p.above(10)),i==0 ? java.util.List.of(player) : java.util.List.of(),
+                        observers,reserved,(id,from,r)->{},ring,ids::incrementAndGet,frames::add);
+                stock.compact();
+                if (i==0) h.assertTrue(stock.available(Items.AMETHYST_BLOCK)==0
+                        && reserved.cardinality()==186,"player gather missing");
+            }
+            h.assertTrue(stock.available(Items.AMETHYST_BLOCK)==320 && reserved.cardinality()==5
+                    && attack.stats.get(StormAttackStats.Reason.GATHER_TIMEOUT)==1
+                    && frames.stream().noneMatch(f->f.phase()==StormGeodePackets.LAUNCH),"timeout leaked or launched");
+            attack.tick(storm,Vec3.atCenterOf(p.above(10)),java.util.List.of(player),observers,
+                    reserved,(id,from,r)->{},ring,ids::incrementAndGet,frames::add);
+            h.assertTrue(reserved.cardinality()==186,"could not reserve again");
+            attack.tick(storm,Vec3.atCenterOf(p.above(10)),java.util.List.of(),java.util.Set.of(),
+                    reserved,(id,from,r)->{},ring,ids::incrementAndGet,frames::add);
+            h.assertTrue(stock.available(Items.AMETHYST_BLOCK)==320 && reserved.cardinality()==5,
+                    "no observer left but player sphere still locked");
+        } finally {
+            attack.stopStorm(StormIdentity.of(level,storm),reserved,f->{});
+            level.removePlayerImmediately(player,net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
+        }
+        h.succeed();
+    }
 }

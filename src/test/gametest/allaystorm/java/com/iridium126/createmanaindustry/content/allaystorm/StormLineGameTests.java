@@ -232,23 +232,30 @@ public final class StormLineGameTests {
             }
             gear.setSpeed(speed);
             h.assertTrue(basin.insertItem(0,new ItemStack(Items.GLASS,64),false).isEmpty(),"probe full basin");
-            for (int i=1;i<=60;i++) probe.tick(i);
-            h.assertTrue(probe.delivered==0 && !frog.inventory.getStackInSlot(0).isEmpty() &&
-                    b.incomingGlass==83 && factory.logistics.busy(a,true,0),"full basin lost reservation");
-            h.assertTrue(basin.extractItem(0,64,false).getCount()==64,"probe drain");
-            for (int i=61;i<=1300 && probe.delivered==0;i++) probe.tick(i);
-            h.assertTrue(probe.delivered==64 && b.incomingGlass==19 &&
-                    basin.extractItem(0,64,false).getCount()==64,"partial delivery");
-            for (int i=1301;i<1310;i++) probe.tick(i);
-            h.assertTrue(probe.delivered==83 && frog.inventory.getStackInSlot(0).isEmpty() &&
-                    basin.extractItem(0,64,false).getCount()==19,"duplicate package");
             var receiver=(com.simibubi.create.content.logistics.packagePort.frogport.FrogportBlockEntity)
                     level.getBlockEntity(b.p(-1,2,-1));
+            var original=frog.inventory.getStackInSlot(0).copy();
+            for (int slot=0;slot<receiver.inventory.getSlots();slot++)
+                receiver.inventory.setStackInSlot(slot,com.simibubi.create.content.logistics.box.PackageStyles.getDefaultBox());
+            for (int i=1;i<=1300;i++) probe.tick(i);
+            h.assertTrue(probe.delivered==0 && ItemStack.matches(frog.inventory.getStackInSlot(0),original)
+                    && b.incomingGlass==83 && factory.logistics.busy(a,true,0),"full port lost reservation");
+            receiver.inventory.setStackInSlot(0,ItemStack.EMPTY);
+            for (int i=1301;i<=1350;i++) probe.tick(i);
+            h.assertTrue(probe.delivered==83 && b.incomingGlass==0 && b.bufferedGlass==83
+                    && frog.inventory.getStackInSlot(0).isEmpty()
+                    && ItemStack.matches(receiver.inventory.getStackInSlot(0),original),"whole box handoff");
+            for (int slot=1;slot<receiver.inventory.getSlots();slot++) receiver.inventory.setStackInSlot(slot,ItemStack.EMPTY);
+            h.assertTrue(basin.extractItem(0,64,false).getCount()==64,"probe drain");
+            probe.tick(1355);
+            h.assertTrue(b.bufferedGlass==19 && basin.extractItem(0,64,false).getCount()==64,"local partial unpack");
+            probe.tick(1360);
+            h.assertTrue(probe.delivered==83 && receiver.inventory.getStackInSlot(0).isEmpty()
+                    && basin.extractItem(0,64,false).getCount()==19,"duplicate package");
             var other=com.simibubi.create.content.logistics.box.PackageItem.containing(List.of(new ItemStack(Items.APPLE,5)));
             com.simibubi.create.content.logistics.box.PackageItem.addAddress(other,"test");
             frog.inventory.setStackInSlot(0,other);
-            probe.tick(1310);
-            probe.tick(2511);
+            for (int i=1361;i<=2700;i++) probe.tick(i);
             h.assertTrue(ItemStack.matches(receiver.inventory.getStackInSlot(0),other)
                     && frog.inventory.getStackInSlot(0).isEmpty(),"non-recipe cargo");
             receiver.inventory.setStackInSlot(0,ItemStack.EMPTY);

@@ -22,6 +22,14 @@ import net.neoforged.neoforge.network.connection.ConnectionType;
 import org.junit.jupiter.api.Test;
 
 class StormGeodeRulesTest {
+    @Test
+    void wheelTurnsFollowTheDriveAcrossZero() {
+        assertEquals(20f, StormGeodePackets.Parcel.turn(350,10,64));
+        assertEquals(-20f, StormGeodePackets.Parcel.turn(10,350,-64));
+        assertEquals(-340f, StormGeodePackets.Parcel.turn(350,10,-64));
+        assertEquals(27, StormGeodePackets.Parcel.ticks(-360,-64));
+    }
+
     @Test void connectedWheelsRelayWithoutCrossingIncompatibleDrives() {
         var nodes=new ArrayList<StormRoutes.Wheel>();
         for (int i=0;i<7;i++) nodes.add(new StormRoutes.Wheel(UUID.randomUUID(),
@@ -43,12 +51,13 @@ class StormGeodeRulesTest {
         var b=UUID.randomUUID();
         for (int speed : new int[]{-256,256,0}) {
             var link=new StormGeodePackets.Link(identity,a,new BlockPos(-2,7,4),b,new BlockPos(3,-3,1),
-                    speed,java.util.List.of(new StormGeodePackets.Parcel(8_000_000_000L,175,true,
-                            ResourceLocation.withDefaultNamespace("box"))));
+                    speed,java.util.List.of(new StormGeodePackets.Parcel(17,8_000_000_000L,175,true,
+                            ResourceLocation.withDefaultNamespace("box"),StormGeodePackets.Leg.WAIT,
+                            75,-110,3,new BlockPos(-3,-4,0))));
             var bytes=new RegistryFriendlyByteBuf(Unpooled.buffer(),RegistryAccess.EMPTY,ConnectionType.OTHER);
             try {
                 StormGeodePackets.Link.CODEC.encode(bytes,link);
-                assertTrue(bytes.readableBytes()<=120);
+                assertTrue(bytes.readableBytes()<=144);
                 assertEquals(link,StormGeodePackets.Link.CODEC.decode(bytes));
                 assertFalse(bytes.isReadable());
             } finally { bytes.release(); }
@@ -465,5 +474,13 @@ class StormGeodeRulesTest {
         assertEquals(31, restored.free(64, 1));
         restored.remove(new java.util.UUID(0, 0));
         assertEquals(1, restored.free(32, 0));
+    }
+
+    @Test void preferEmptyThenRedundantThenIrreplaceable() {
+        int redundant=StormGeodeAttack.loss(3,3,false);
+        assertTrue(StormGeodeAttack.loss(0,3,false)<redundant);
+        assertTrue(redundant<StormGeodeAttack.loss(1,0,false));
+        assertTrue(redundant<StormGeodeAttack.loss(1,1,true));
+        assertTrue(StormGeodeAttack.loss(1,0,false)<StormGeodeAttack.loss(3,0,false));
     }
 }

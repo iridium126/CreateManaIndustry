@@ -1,6 +1,8 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
 import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Link;
+import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Leg;
+import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Parcel;
 import com.simibubi.create.content.kinetics.chainConveyor.ChainConveyorBlockEntity;
 import com.simibubi.create.content.logistics.box.PackageItem;
 import static net.minecraft.world.level.block.state.properties.BlockStateProperties.POWERED;
@@ -17,16 +19,20 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 import static com.iridium126.createmanaindustry.content.allaystorm.StormMachine.Kind.*;
 
-/** The source frogport owns each real package throughout its logical journey. */
+/** The source owns each real package until the receiving frogport takes the whole stack. */
 final class StormChain {
     private final Map<StormMachine,End> ends = new LinkedHashMap<>();
     private final Set<UUID> viewers = new HashSet<>();
     private final List<Edge> removed = new ArrayList<>();
     private final List<Edge> edges = new ArrayList<>();
     private final List<Flight> flights = new ArrayList<>();
+    private final Set<StormFactory> relays = new HashSet<>();
+
+    boolean relays(StormFactory factory) { return relays.contains(factory); }
     private boolean rebuild;
     private long frame;
     int delivered;
+    private int serial;
 
     private static final class End {
         final StormFactory factory;
@@ -34,7 +40,7 @@ final class StormChain {
         final BlockPos port, wheel, offset;
         final boolean source;
         final List<Path> paths=new ArrayList<>();
-        long seen;
+        long seen, busyUntil;
         int rpm, booked;
         FrogportBlockEntity frog;
         PackagerBlockEntity packer;
@@ -64,6 +70,61 @@ final class StormChain {
         Vec3 position() { return factory.body.transform(Vec3.atCenterOf(wheel)); }
         IItemHandler items() { return factory.logistics.handler(machine,source); }
 
+        Vec3 hook(float angle) {
+            double r=Math.toRadians(angle);
+            return factory.body.transform(Vec3.atBottomCenterOf(wheel).add(1.25*Math.sin(r),.375,1.25*Math.cos(r)));
+        }
+
+        float portAngle() {
+            return (float)Math.toDegrees(Math.atan2(port.getX()-wheel.getX(),port.getZ()-wheel.getZ()));
+        }
+
+        int freeSlot() {
+            for (int i=0;i<frog.inventory.getSlots();i++) if (frog.inventory.getStackInSlot(i).isEmpty()) return i;
+            return -1;
+        }
+
+        // BasinInventory permits one stack per item and component set. Avoid rebuilding
+        // a package handler on every retry when that stack is already full.
+        private static boolean canFeed(ItemStack box,IItemHandler basin) {
+            if (basin==null) return false;
+            var contents=box.get(com.simibubi.create.AllDataComponents.PACKAGE_CONTENTS);
+            if (contents==null) return false;
+            for (var stack : contents.nonEmptyItems()) {
+                if (!stack.is(Items.GLASS) && !stack.is(Items.IRON_NUGGET)) continue;
+                boolean room=true;
+                for (int i=0;i<basin.getSlots();i++) {
+                    var held=basin.getStackInSlot(i);
+                    if (ItemStack.isSameItemSameComponents(stack,held)) {
+                        room=held.getCount()<held.getMaxStackSize();
+                        break;
+                    }
+                }
+                if (room) return true;
+            }
+            return false;
+        }
+
+        // The receiving port owns the sealed box even if the basin is full or the link disappears.
+        void feed() {
+            if (frog==null || frog.isRemoved() || frog.target!=null || frog.acceptsPackages) return;
+            var inv=frog.inventory;
+            int buffered=0;
+            IItemHandler basin=null;
+            for (int i=0;i<inv.getSlots();i++) {
+                var box=inv.getStackInSlot(i);
+                if (box.isEmpty()) continue;
+                if (basin==null) basin=items();
+                var rest=canFeed(box,basin) ? unpack(box,basin,true) : box;
+                if (rest!=box) {
+                    inv.setStackInSlot(i,rest);
+                    factory.logistics.wake();
+                }
+                buffered+=glass(rest);
+            }
+            machine.bufferedGlass=buffered;
+        }
+
         void power(boolean on) {
             if (!source || factory.body.removed()) return;
             var level=factory.level;
@@ -77,7 +138,7 @@ final class StormChain {
 
         void disconnect() {
             machine.linked=machine.linkedInput=false;
-            machine.incomingGlass=machine.parcels=0;
+            machine.bufferedGlass=machine.incomingGlass=machine.parcels=0;
             paths.clear();
             power(false);
             if (source && !factory.body.removed() && factory.level.isLoaded(port)) drain();
@@ -139,7 +200,7 @@ final class StormChain {
     private static final class Edge {
         final End a,b;
         final int speed;
-        final List<StormGeodePackets.Parcel> boxes=new ArrayList<>();
+        final List<Parcel> boxes=new ArrayList<>();
         boolean dirty=true;
         Edge(End a,End b) {
             this.a=a;
@@ -158,6 +219,7 @@ final class StormChain {
         }
         edges.clear();
         flights.clear();
+        relays.clear();
         var nodes=new ArrayList<>(ends.values());
         var graph=new StormRoutes(nodes.stream().map(e ->
                 new StormRoutes.Wheel(e.factory.body.id(),e.position(),e.rpm)).toList());
@@ -182,6 +244,7 @@ final class StormChain {
                 var path=new ArrayList<Edge>();
                 double cost=0;
                 for (int at=i;at!=j;) {
+                    if (at!=i) relays.add(nodes.get(at).factory);
                     int next=graph.next(at,j);
                     var edge=wires[at][next];
                     path.add(edge);
@@ -208,6 +271,9 @@ final class StormChain {
         }
         boolean changed=rebuild;
         if (changed) connect();
+        // Drain before new catches so a busy port cannot starve its own basin.
+        for (var end : ends.values()) if (!end.source && now>=end.busyUntil
+                && (changed || now%5==0 || now==end.busyUntil)) end.feed();
         for (var it=flights.iterator();it.hasNext();) {
             var f=it.next();
             if (f.advance(now)) {
@@ -221,22 +287,23 @@ final class StormChain {
                 continue;
             }
             if (now%20==0) a.power(true);
-            if (a.machine.parcels>=4 || flights.size()>=128) continue;
+            if (now<a.busyUntil || a.machine.parcels>=4 || flights.size()>=128) continue;
             if (!changed && a.packer.heldBox.isEmpty() && now%5!=0) continue;
             var inv=a.frog.inventory;
             int empty=-1;
             for (int i=0;i<inv.getSlots();i++) {
                 var box=inv.getStackInSlot(i);
+                if ((a.booked & 1<<i)!=0) continue;
                 if (box.isEmpty()) {
                     if (empty<0) empty=i;
                     continue;
                 }
-                if ((a.booked & 1<<i)==0 && send(a,i,box,now)) { empty=-1; break; }
+                if (send(a,i,box,now)) { empty=-1; break; }
             }
             if (empty<0 || a.packer.heldBox.isEmpty() || a.packer.animationTicks!=0) continue;
             // Leave a completed box on the tray to stop automatic repacking under backpressure.
             boolean room=false;
-            for (var path : a.paths) if (path.sink.machine.glass<64) { room=true; break; }
+            for (var path : a.paths) if (path.sink.machine.glass+path.sink.machine.bufferedGlass+path.sink.machine.incomingGlass<64) { room=true; break; }
             if (!room) continue;
             var box=a.packer.inventory.extractItem(0,1,false);
             if (box.isEmpty()) continue;
@@ -252,7 +319,7 @@ final class StormChain {
         double score=Double.MAX_VALUE;
         for (var p : a.paths) {
             var m=p.sink.machine;
-            double load=p.distance+(m.glass+m.incomingGlass)*4.0;
+            double load=p.distance+(m.glass+m.bufferedGlass+m.incomingGlass)*4.0;
             if (load<score) { best=p; score=load; }
         }
         if (best==null) return false;
@@ -260,23 +327,12 @@ final class StormChain {
         return true;
     }
 
-    private static boolean hasIngredient(ItemStack box) {
-        var contents=PackageItem.getContents(box);
-        for (int i=0;i<contents.getSlots();i++) {
-            var stack=contents.getStackInSlot(i);
-            if (stack.is(Items.GLASS) || stack.is(Items.IRON_NUGGET)) return true;
-        }
-        return false;
-    }
-
     private static int glass(ItemStack box) {
         if (!PackageItem.isPackage(box)) return 0;
-        var contents=PackageItem.getContents(box);
+        var contents=box.get(com.simibubi.create.AllDataComponents.PACKAGE_CONTENTS);
+        if (contents==null) return 0;
         int n=0;
-        for (int i=0;i<contents.getSlots();i++) {
-            var stack=contents.getStackInSlot(i);
-            if (stack.is(Items.GLASS)) n+=stack.getCount();
-        }
+        for (var stack : contents.nonEmptyItems()) if (stack.is(Items.GLASS)) n+=stack.getCount();
         return n;
     }
 
@@ -308,11 +364,12 @@ final class StormChain {
         final End source;
         final int slot;
         final Path path;
-        ItemStack box;
+        final ItemStack box;
+        final int id=++serial;
         int count,step;
         long due;
         Edge edge;
-        StormGeodePackets.Parcel visual;
+        Parcel visual;
 
         Flight(End a,int slot,ItemStack box,Path p,long now) {
             source=a;
@@ -324,16 +381,29 @@ final class StormChain {
             a.machine.parcels++;
             a.machine.packedGlass+=count;
             p.sink.machine.incomingGlass+=count;
-            enter(a,now);
+            a.busyUntil=now+Parcel.ANIMATION;
+            enter(a,now+Parcel.HANG,a.portAngle());
         }
 
-        void enter(End from,long now) {
+        void enter(End from,long start,float angle) {
             edge=path.steps.get(step++);
-            int duration=Math.clamp((int)Math.ceil(edge.a.position().distanceTo(edge.b.position())*360/Math.abs(edge.speed)),6,1200);
-            due=now+duration;
-            visual=new StormGeodePackets.Parcel(now,duration,edge.b==from,
-                    net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(box.getItem()));
-            edge.boxes.add(visual);
+            End to=edge.a==from ? edge.b : edge.a;
+            var delta=to.position().subtract(from.position());
+            float exit=from.factory.body.localBearing(delta)-35*Math.signum(from.rpm);
+            float sweep=Parcel.turn(angle,exit,from.rpm);
+            int turn=Parcel.ticks(sweep,from.rpm);
+            double chain=to.hook(to.factory.body.localBearing(delta.scale(-1))+35*Math.signum(to.rpm))
+                    .distanceTo(from.hook(exit));
+            int duration=Math.clamp((int)Math.ceil(chain*360/Math.abs(edge.speed)),1,1200);
+            due=start+turn+duration;
+            show(new Parcel(id,start,duration,edge.b==from,
+                    net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(box.getItem()),
+                    Leg.HOP,angle,sweep,turn,step==1 ? from.port.subtract(from.wheel) : null));
+        }
+
+        void show(Parcel parcel) {
+            visual=parcel;
+            edge.boxes.add(parcel);
             edge.dirty=true;
         }
 
@@ -344,7 +414,7 @@ final class StormChain {
 
         void remove() {
             leave();
-            source.booked&=~(1<<slot);
+            if (visual.leg()!=Leg.CATCH) source.booked&=~(1<<slot);
             source.machine.parcels--;
             source.machine.packedGlass-=count;
             path.sink.machine.incomingGlass-=count;
@@ -352,33 +422,45 @@ final class StormChain {
 
         boolean advance(long now) {
             if (now<due) return false;
+            if (visual.leg()==Leg.CATCH) return true;
             var inv=source.frog.inventory;
             if (inv.getStackInSlot(slot)!=box) return true;
-            if (step<path.steps.size()) {
+            var sink=path.sink;
+            if (visual.leg()==Leg.HOP) {
+                var from=visual.reverse() ? edge.b : edge.a;
+                var to=visual.reverse() ? edge.a : edge.b;
+                float angle=to.factory.body.localBearing(from.position().subtract(to.position()))+35*Math.signum(to.rpm);
                 leave();
-                enter(visual.reverse() ? edge.a : edge.b,now);
+                if (step<path.steps.size()) {
+                    enter(to,now,angle);
+                } else {
+                    float sweep=Parcel.turn(angle,sink.portAngle(),to.rpm);
+                    int turn=Parcel.ticks(sweep,to.rpm);
+                    due=now+turn;
+                    show(new Parcel(id,now,Parcel.ticks(360,to.rpm),visual.reverse(),visual.model(),
+                            Leg.WAIT,angle,sweep,turn,sink.port.subtract(sink.wheel)));
+                }
                 return false;
             }
-            due=now+5;
-            var rest=unpack(box,path.sink.items(),true);
-            if (!rest.isEmpty() && !hasIngredient(rest)) {
-                var receiver=path.sink.frog.inventory;
-                for (int i=0;i<receiver.getSlots();i++) if (receiver.getStackInSlot(i).isEmpty()) {
-                    receiver.setStackInSlot(i,rest);
-                    rest=ItemStack.EMPTY;
-                    break;
-                }
+            int empty=now<sink.busyUntil ? -1 : sink.freeSlot();
+            if (empty<0) {
+                due+=visual.duration();
+                return false;
             }
-            if (rest==box) return false;
-            int moved=count-glass(rest);
-            delivered+=moved;
-            source.machine.packedGlass-=moved;
-            path.sink.machine.incomingGlass-=moved;
-            count-=moved;
-            inv.setStackInSlot(slot,rest);
-            box=rest;
-            path.sink.factory.logistics.wake();
-            return rest.isEmpty();
+            // Single server-thread handoff. Never call the native server catch (it inserts a copy).
+            inv.setStackInSlot(slot,ItemStack.EMPTY);
+            sink.frog.inventory.setStackInSlot(empty,box);
+            source.booked&=~(1<<slot); // the slot can be reused while the frog is swallowing
+            delivered+=count;
+            source.machine.packedGlass-=count;
+            sink.machine.incomingGlass-=count;
+            sink.machine.bufferedGlass+=count;
+            count=0;
+            sink.busyUntil=due=now+Parcel.ANIMATION;
+            leave();
+            show(new Parcel(id,now,Parcel.ANIMATION,visual.reverse(),visual.model(),
+                    Leg.CATCH,sink.portAngle(),0,1,visual.port()));
+            return false;
         }
     }
 
