@@ -1,5 +1,8 @@
 package com.iridium126.createmanaindustry.client.allaystorm;
 
+import com.iridium126.createmanaindustry.content.allaystorm.AllayDome;
+import com.iridium126.createmanaindustry.content.allaystorm.StormAttack;
+import com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers;
 import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
 
 import com.iridium126.createmanaindustry.content.allaystorm.network.StormWaveUpdate;
@@ -705,7 +708,7 @@ public final class AllayStormRuntime {
         java.util.BitSet effective;
         long effectiveRevision=-1;
         final float[] bounds=new float[6];boolean windowReady;
-        int columnSoundMask;boolean startSound,lockSound;
+        boolean startSound,lockSound,releaseSound;
     }
     private final WaveClient[] waveSlots=new WaveClient[MAX_WAVES];
     private final com.iridium126.createmanaindustry.content.allaystorm.StormWaveSlots waveLifecycle = new com.iridium126.createmanaindustry.content.allaystorm.StormWaveSlots(MAX_WAVES);
@@ -793,22 +796,33 @@ public final class AllayStormRuntime {
     public void applyRings(com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket packet) {
         StormRingClient.INSTANCE.accept(packet,frame->{if(nativeInputs!=null)nativeInputs.ring(frame,packet.tick());});
     }
-    private long columnSoundTick=Long.MIN_VALUE;private int columnSounds;
+
     public void refreshWaves(){
         waveLifecycle.retire(timeSec);
         starfallGpu.resetUniforms();
-        if(columnSoundTick!=gameTimeNow){columnSoundTick=gameTimeNow;columnSounds=0;}
-        int soundBudget=2;
         for(int slot=0;slot<MAX_WAVES;slot++){
             var w=waveSlots[slot];if(w==null||!w.alive){starfallSnapshots[slot]=null;continue;}
             if(com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers.elapsed(timeSec,w.packet.diveUntilSec())>0){if(w.simulated&&!w.packet.abort()&&(w.packet.helixAttack()||w.packet.dome()||w.packet.column())){var all=new java.util.BitSet();all.set(0,w.packet.members().length);all.andNot(w.completed);StormCollisionRuntime.completed(w.packet,all.toLongArray());}w.alive=false;starfallDirty=true;starfallSnapshots[slot]=null;continue;}
             var p=w.packet;starfallSnapshots[slot]=p;
             var mc=Minecraft.getInstance();
             if(!p.column()&&!p.abort()&&mc.level!=null){
-                float startAge=com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers.elapsed(timeSec,p.startSec());
-                if(!w.startSound&&startAge>=0){w.startSound=true;if(startAge<.5&&soundBudget>0){soundBudget--;mc.level.playLocalSound(p.crownX(),p.crownY(),p.crownZ(),net.minecraft.sounds.SoundEvents.ALLAY_AMBIENT_WITH_ITEM,net.minecraft.sounds.SoundSource.HOSTILE,.4f,.7f,false);}}
-                if(p.event()==com.iridium126.createmanaindustry.content.allaystorm.StormAttack.EVENT_LOCK){float lockAge=com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers.elapsed(timeSec,p.lockSec());if(!w.lockSound){w.lockSound=true;if(lockAge<.5&&soundBudget>0){soundBudget--;mc.level.playLocalSound(p.centerX(),p.centerY()+p.crownRadius(),p.centerZ(),net.minecraft.sounds.SoundEvents.AMETHYST_BLOCK_CHIME,net.minecraft.sounds.SoundSource.HOSTILE,.45f,1.1f,false);}}
-                    float phaseStart=p.helixAttack()?p.helix().thrust():com.iridium126.createmanaindustry.content.allaystorm.AllayDome.warningStart(p.lockSec(),p.crownRadius(),0);float age=com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers.elapsed(timeSec,phaseStart);if((w.columnSoundMask&1)==0&&age>=0){w.columnSoundMask|=1;if(age<.2&&soundBudget>0){soundBudget--;mc.level.playLocalSound(p.centerX(),p.centerY()+6,p.centerZ(),net.minecraft.sounds.SoundEvents.PLAYER_ATTACK_SWEEP,net.minecraft.sounds.SoundSource.HOSTILE,.3f,1,false);}}
+                float startAge = StormAttackMembers.elapsed(timeSec, p.startSec());
+                if (!w.startSound && startAge >= 0) {
+                    w.startSound = true;
+                    if (startAge < .5f) StormAudio.play(StormAudio.Cue.BLOOM, p.crownX(), p.crownY(), p.crownZ(), .65f);
+                }
+                if (p.event() == StormAttack.EVENT_LOCK) {
+                    float lockAge = StormAttackMembers.elapsed(timeSec, p.lockSec());
+                    if (!w.lockSound && lockAge >= 0) {
+                        w.lockSound = true;
+                        if (lockAge < .5f) StormAudio.play(StormAudio.Cue.BLOOM, p.centerX(), p.centerY() + p.crownRadius(), p.centerZ(), 1);
+                    }
+                    float phaseStart = p.helixAttack() ? p.helix().thrust() : AllayDome.warningStart(p.lockSec(), p.crownRadius(), 0);
+                    float age = StormAttackMembers.elapsed(timeSec, phaseStart);
+                    if (!w.releaseSound && age >= 0) {
+                        w.releaseSound = true;
+                        if (age < .2f) StormAudio.play(StormAudio.Cue.TIDE, p.centerX(), p.centerY() + 6, p.centerZ(), 1);
+                    }
                 }
             }
             if(slot<4)starfallGpu.waveUniform(slot,p.waveSeed(),p.startSec(),p.diveUntilSec(),p.waveId(),p.swordTier());
@@ -825,9 +839,7 @@ public final class AllayStormRuntime {
         var w=findWaveById(id);var mc=Minecraft.getInstance();
         if(w==null||!w.packet.column()||w.packet.abort()||w.lockSound||mc.level==null)return;
         w.lockSound=true;
-        if(columnSoundTick!=gameTimeNow){columnSoundTick=gameTimeNow;columnSounds=0;}
-        if(columnSounds>=2)return;columnSounds++;
-        mc.level.playLocalSound(origin.x()+(double)x,origin.y()+(double)y,origin.z()+(double)z,net.minecraft.sounds.SoundEvents.AMETHYST_BLOCK_CHIME,net.minecraft.sounds.SoundSource.HOSTILE,.35f,.9f+(w.packet.waveSeed()&7)*.03f,false);
+        StormAudio.play(StormAudio.Cue.GLINT, origin.x() + x, origin.y() + y, origin.z() + z, 1);
     }
 
 

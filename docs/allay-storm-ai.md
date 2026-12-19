@@ -112,6 +112,16 @@ Dome 集结以及 Starfall、Helix 和 Dome 的普通归队共用稳定成员身
 
 Dome保留流线暂停和严格退出条件，排队、资源不足、路径容量不足和回退失败不等于无路。归队局部无路继续按冷却重试，不删除成员或伪造完成。新攻击、死亡、归队确认及风暴身份变化清理旧任务；候选历史随GPU双bank提交／回滚，最后一个Dome结束后归队仍可寻路，不依赖Dome曲线资源。状态显示队列、节点、回退人数、接入失败、最长等待及在途任务。不新增逐成员位置／路径上传。
 
+## 客户端声音
+
+《玻璃星轨》以 80 BPM 播放四分钟主曲。旋律和节奏共用一条流式音轨，独立的 48 秒无节拍合唱随规模与附近攻击增强，两者使用音乐音量。主曲播放期间通过 SelectMusicEvent 暂停原版选曲。风暴边缘外 144 格开始淡入音乐，72 格内逐渐加入随风暴旋转的单声道气流，使用环境音量。
+
+星柱触地与光束发射共用 glint，集结、锁定、圆环悬停与晶洞发射共用 bloom，突刺、星幕与晶洞落地共用 tide。三个余音均走敌对生物音量，保持原调。每客户端每游戏 tick 共享两个起音名额，最多八个并发余音，每种最多三个。超额攻击仍能增强合唱。换世界或风暴代次时清理旧声音，同一世界内风暴结束后逐渐淡出。
+
+音源在 `src/main/resources/assets/createmanaindustry/sounds/storm`。项目根目录运行 `python scripts/allaystorm/glass_orbit.py build/storm-preview` 将重新生成六份 OGG 和 48 秒示范工程。离线制作依赖 NumPy、SciPy、SoundFile、Pedalboard 0.9.26，游戏无需安装这些工具。试听工程的声像和攻击时间固定，实际游戏由相机位置与攻击事件控制。
+
+实机验收时检查远近移动与边界往返、三类音量分别静音与恢复、多人密集星柱、停止与重新召唤、换维度、资源重载和四分钟循环接缝。
+
 ## 配置与命令
 
 服务端 `config/createmanaindustry-server.toml` 的 `storm` 节，定义入口为 `infrastructure/config/ServerConfig.java`。

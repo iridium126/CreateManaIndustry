@@ -107,7 +107,11 @@ public final class StormRingClient {
                 }
                 active++;
             } else if (frame.phase() < slot.frame.phase() || frame.excavation() != slot.frame.excavation()) continue;
-            if (!create && frame.phase() != slot.frame.phase()) slot.streak = 0;
+            if (!create && frame.phase() != slot.frame.phase()) {
+                slot.streak = 0;
+                if (frame.phase() == HOLDING)
+                    StormAudio.play(StormAudio.Cue.BLOOM, frame.center().x, frame.center().y, frame.center().z, .75f);
+            }
             slot.sample = packet.tick();
             slot.frame = frame;
             lastPacketTick[at] = packet.tick();
@@ -126,6 +130,7 @@ public final class StormRingClient {
         var shot = frame.shot();
         float age = Math.max(0, (level.getGameTime() - shot.tick()) / 20f);
         if (age >= shot.distance() / BEAM_SPEED + HOLD + FADE) return;
+        if (age < .25f) StormAudio.play(StormAudio.Cue.GLINT, frame.center().x, frame.center().y, frame.center().z, 1);
         CMIParticleEngine.INSTANCE.spawnManaBeam(level,
                 new ManaBeamEmission(frame.center(), frame.axis(), shot.distance(), shot.face(), age));
     }

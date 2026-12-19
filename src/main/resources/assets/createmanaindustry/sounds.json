@@ -1,0 +1,50 @@
+{
+  "storm.orbit": {
+    "sounds": [
+      {
+        "name": "createmanaindustry:storm/orbit",
+        "stream": true
+      }
+    ]
+  },
+  "storm.halo": {
+    "sounds": [
+      {
+        "name": "createmanaindustry:storm/halo",
+        "stream": true
+      }
+    ]
+  },
+  "storm.wind": {
+    "sounds": [
+      {
+        "name": "createmanaindustry:storm/wind",
+        "stream": true
+      }
+    ]
+  },
+  "storm.glint": {
+    "sounds": [
+      {
+        "name": "createmanaindustry:storm/glint",
+        "stream": false
+      }
+    ]
+  },
+  "storm.bloom": {
+    "sounds": [
+      {
+        "name": "createmanaindustry:storm/bloom",
+        "stream": false
+      }
+    ]
+  },
+  "storm.tide": {
+    "sounds": [
+      {
+        "name": "createmanaindustry:storm/tide",
+        "stream": false
+      }
+    ]
+  }
+}

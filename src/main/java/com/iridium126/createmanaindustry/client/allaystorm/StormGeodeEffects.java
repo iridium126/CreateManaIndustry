@@ -10,8 +10,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.DustParticleOptions;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
@@ -46,8 +44,7 @@ public final class StormGeodeEffects {
         long tick = level.getGameTime();
         if (frame.phase() == StormGeodePackets.LAUNCH) {
             if (frame.body() != null) limit(trails, new Trail(frame.body(), frame.center(), tick));
-            level.playLocalSound(frame.center().x, frame.center().y, frame.center().z, SoundEvents.AMETHYST_BLOCK_CHIME,
-                    SoundSource.HOSTILE, 3f, .65f, true);
+            StormAudio.play(StormAudio.Cue.BLOOM, frame.center().x, frame.center().y, frame.center().z, 1);
             return;
         }
         impact(frame.center(), frame.power(), frame.id());
@@ -62,9 +59,8 @@ public final class StormGeodeEffects {
         if (level == null) return false;
         BlockPos water = waterAt(point);
         float strength = (net.minecraft.util.Mth.clamp(power, 10f, 20f) - 10f) * .8f;
-        float volume = 3.5f + strength * .12f;
-        float pitch = .52f + strength * .012f;
-        level.playLocalSound(point.x, point.y, point.z, SoundEvents.AMETHYST_CLUSTER_BREAK, SoundSource.BLOCKS, volume, pitch, true);
+        float gain = (.85f + strength * .05f) * (water == null ? 1 : .72f);
+        StormAudio.play(StormAudio.Cue.TIDE, point.x, point.y, point.z, gain);
         Vec3 effectPoint = water == null ? point
                 : new Vec3(point.x, water.getY() + level.getFluidState(water).getHeight(level, water), point.z);
         GeodeImpactRuntime.INSTANCE.spawn(effectPoint, power, seed, GeodeImpactMode.of(water != null));
