@@ -76,20 +76,25 @@ CMI_GEODE_FN vec3 cmiShaftWaypoint(vec3 position,vec3 mouth,float radius,float s
     return mouth+radial*min(1.f,safe/max(.000001f,length(radial)));
 }
 
-// Ring-staged members blocked by the raised shell pass around its exterior
-// before approaching lower seats. Keep distinct lanes as the shell turns.
+// Follow a short chord of the shell toward the seat. Recompute in the moving
+// frame, so a low seat can be approached below the equator without a climb.
 CMI_GEODE_FN bool cmiGeodeDockWaypoint(uint lane,uint stage,vec3 position,vec3 seat,vec3 center,float radius,
         CMI_GEODE_OUT(vec3) waypoint) {
-    vec3 radial=vec3(seat.x-center.x,0.f,seat.z-center.z);
-    float span=length(radial);
-    if(span<.25f){
+    vec3 here=position-center,there=seat-center;
+    vec3 normal=here*(1.f/max(length(here),.0001f));
+    vec3 radial=there*(1.f/max(length(there),.0001f));
+    float shell=radius+1.25f+float(lane%5u)*.17f;
+    float facing=dot(normal,radial);
+    vec3 tangent=radial-normal*facing;
+    if(dot(tangent,tangent)<.0001f&&facing<0.f){
         float angle=float(lane%144u)*2.39996323f;
-        radial=vec3(cos(angle),0.f,sin(angle));
-    }else radial=radial*(1.f/span);
-    waypoint=center+radial*(radius+1.25f+float(lane%5u)*.17f);
-    vec3 horizontal=vec3(position.x-waypoint.x,0.f,position.z-waypoint.z);
-    waypoint.y=stage==1u?center.y+radius+.65f:seat.y;
-    return stage==1u?dot(horizontal,horizontal)>.8f*.8f:abs(position.y-seat.y)>.65f;
+        vec3 side=vec3(cos(angle),0.f,sin(angle));
+        tangent=side-normal*dot(side,normal);
+        if(dot(tangent,tangent)<.0001f)tangent=vec3(0.f,1.f,0.f);
+    }
+    vec3 direction=normal+tangent*(min(.55f,4.f/shell)/max(length(tangent),.0001f));
+    waypoint=center+(stage==1u?direction*(1.f/max(length(direction),.0001f)):radial)*shell;
+    return stage==1u?facing<.90f:length(position-waypoint)>.8f;
 }
 
 // Clear the wall vertically before crossing the mandatory, seat-aligned mouth point.

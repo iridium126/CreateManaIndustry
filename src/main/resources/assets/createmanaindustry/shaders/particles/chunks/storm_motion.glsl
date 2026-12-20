@@ -324,6 +324,7 @@
                 CMI_STATE(starStateWrite,stage+3u)=lane|0x10000000u;
                 uint next=same?CMI_STATE(starStateRead,stage):0u;
                 bool gather=phase==uint(CMI_RESOURCE_STORM_GEODE_GATHER);
+                bool assembly=gather&&cmiGeodeRow(at+20u).w==0.;
                 bool carryPhase=phase==uint(CMI_RESOURCE_STORM_GEODE_CARRY);
                 cmiGeodeStorage=carryPhase&&role==0u;
                 bool chase=carryPhase&&!cmiGeodeStorage;
@@ -391,11 +392,11 @@
                             vel=cmiGeodeIntercept(pos,cmiCarryingSeat,cmiCarryingVelocity,uDt);
                         }else{
                             vec3 desired;
-                            if(carryPhase)desired=cmiGeodePursuit(pos,target,reference,entering,cap);
+                            if(carryPhase||assembly)desired=cmiGeodePursuit(pos,target,reference,entering,cap);
                             else desired=cmiGeodeDesired(pos,target,reference,entering,cap);
-                            if(cmiStormVoxel&&(!cmiGeodeStorage||!cmiGeodeInReach(pos,cmiCarryingSeat)))
+                            if(!assembly&&cmiStormVoxel&&(!cmiGeodeStorage||!cmiGeodeInReach(pos,cmiCarryingSeat)))
                                 desired=cmiNavigationSteer(geodeMember,pos,target,desired,cap,carryPhase,directSeat);
-                            vel=carryPhase?cmiGeodePursuitVelocity(cmiManaPrior,desired,uDt):cmiGeodeVelocity(cmiManaPrior,desired,uDt);
+                            vel=(carryPhase||assembly)?cmiGeodePursuitVelocity(cmiManaPrior,desired,uDt):cmiGeodeVelocity(cmiManaPrior,desired,uDt);
                         }
                         spMaxV=max(cap,length(vel));
                     }else if(CMI_STATE(starStateWrite,geodeExtra)==3u){

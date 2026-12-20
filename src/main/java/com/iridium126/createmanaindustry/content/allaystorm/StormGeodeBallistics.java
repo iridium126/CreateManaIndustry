@@ -55,6 +55,47 @@ final class StormGeodeBallistics {
         return best;
     }
 
+    private static final class Crater {
+        static final StormBlastCoverage FIELD = StormBlastCoverage.ground(StormGeodeSeed.power(StormSphere.CELLS.size()));
+    }
+
+    // Same eleven-sweep budget as a player shot. Probe the face and flanks as well as the summit.
+    StormGeodeMotion.Shot carve(Vec3 core, Vec3 gravity, double drag, double step) {
+        var forward = new Vec3(feet.x-core.x,0,feet.z-core.z).normalize();
+        var side = new Vec3(-forward.z,0,forward.x);
+        var summit = feet.add(0,4.75,0);
+        var face = feet.add(0, Math.max(-16, (core.y - feet.y) * .5), 0);
+        var seen = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        StormBlastCoverage.Material material = p -> StormBlastCoverage.resistance(terrain,p);
+        StormGeodeMotion.Shot best = null;
+        double bestScore = Double.NEGATIVE_INFINITY;
+        for (int i = 0; i < 11; i++) {
+            Vec3 aim = switch (i % 4) {
+                case 1 -> face;
+                case 2 -> face.add(side.scale(10));
+                case 3 -> face.add(side.scale(-10));
+                default -> summit;
+            };
+            var shot = StormGeodeMotion.solve(origin,aim,gravity,drag,step,2 + .75*i,72);
+            if (shot == null) continue;
+            Vec3 hit = firstContact(shot);
+            if (hit == null) continue;
+            BlockPos at = BlockPos.containing(hit);
+            if (!seen.add(at.asLong())) continue;
+            double lateral = hit.subtract(feet).dot(side);
+            if (Math.abs(lateral) > 22 || hit.y < core.y - 21 || hit.distanceToSqr(feet) > 48 * 48) continue;
+            int gain = Crater.FIELD.score(at,material,core.y - 8);
+            if (gain == 0) continue;
+            // Prefer clearing the obstructed corridor over unrelated dense terrain.
+            double score = gain / (1 + lateral*lateral / 400 + hit.distanceToSqr(feet) / 1600);
+            if (score > bestScore) {
+                best = shot;
+                bestScore = score;
+            }
+        }
+        return best;
+    }
+
     Vec3 firstContact(StormGeodeMotion.Shot shot) {
         Vec3 previous = origin;
         int steps = Mth.floor(lifetime / shot.step());

@@ -25,7 +25,7 @@ final class StormObservers {
             case COLUMNS -> columns;
             case RING -> rings;
             case HELIX, DOME -> sky;
-            case GEODE -> geodes ? sky : List.of();
+            case GEODE, SPHERE -> geodes ? sky : List.of();
         };
     }
 

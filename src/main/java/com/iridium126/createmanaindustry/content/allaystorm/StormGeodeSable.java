@@ -82,9 +82,15 @@ public final class StormGeodeSable {
     }
 
     static StormGeodeMotion.Shot trajectory(ServerLevel level, Vec3 at, Vec3 feet) {
+        return trajectory(level,at,feet,null);
+    }
+
+    static StormGeodeMotion.Shot trajectory(ServerLevel level, Vec3 at, Vec3 feet, Vec3 mountainCore) {
         var physics = SubLevelContainer.getContainer(level).physicsSystem();
         var bounds = new AABB(BlockPos.containing(at)).inflate(4);
         var terrain = new StormGeodeBallistics(level,at,bounds,feet,15);
+        if (mountainCore != null) return terrain.carve(mountainCore, vec(DimensionPhysicsData.getGravity(level)),
+                DimensionPhysicsData.getUniversalDrag(level), .05/physics.getConfig().substepsPerTick);
         return StormGeodeBallistics.select(at,feet.add(0,4.75,0),feet,vec(DimensionPhysicsData.getGravity(level)),
                 DimensionPhysicsData.getUniversalDrag(level),.05/physics.getConfig().substepsPerTick,terrain::firstContact);
     }

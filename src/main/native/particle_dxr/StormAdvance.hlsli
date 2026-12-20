@@ -378,6 +378,7 @@ void stepGeode(uint index,StormTick tick,StormGeode body,inout StormDomeMember s
     vec3 seatPoint=cmiGeodeFeet(seatCenter);
     vec3 seatVelocity=body.velocity.xyz+cross(body.angularVelocity.xyz,offset);
     bool gathering=body.phase==CMI_RESOURCE_STORM_GEODE_GATHER;
+    bool assembly=gathering&&body.entranceHeight.w==0.f;
     bool carryPhase=body.phase==CMI_RESOURCE_STORM_GEODE_CARRY;
     bool storage=carryPhase&&seat.pauseSeen==0.f;
     bool chase=carryPhase&&!storage;
@@ -386,7 +387,7 @@ void stepGeode(uint index,StormTick tick,StormGeode body,inout StormDomeMember s
     bool entering=false, aligned=true;
     bool wasAttached=(member.terrainState&StormGeodeAttached)!=0u;
     bool initial=seat.inside&&seat.pauseSeen==1.f;
-    if(gathering&&!wasAttached&&!initial){
+    if(gathering&&!assembly&&!wasAttached&&!initial){
         uint next=uint(seat.progressSeconds);
         vec3 mouth=body.entranceHeight.xyz;
         if(next==0u){
@@ -442,11 +443,11 @@ void stepGeode(uint index,StormTick tick,StormGeode body,inout StormDomeMember s
         if(terminal&&clearSeat){
             velocity=cmiGeodeIntercept(position,seatPoint,seatVelocity,dt);
         }else{
-            if(carryPhase)desired=cmiGeodePursuit(position,target,reference,entering,cap);
+            if(carryPhase||assembly)desired=cmiGeodePursuit(position,target,reference,entering,cap);
             else desired=cmiGeodeDesired(position,target,reference,entering,cap);
-            if(!storage||!cmiGeodeInReach(position,seatPoint))
+            if(!assembly&&(!storage||!cmiGeodeInReach(position,seatPoint)))
                 desired=navigateStorm(collision,route,tick.tick,index,position,target,desired,cap,CMI_NAV_GEODE,chase,clearSeat).desired;
-            velocity=carryPhase?cmiGeodePursuitVelocity(velocity,desired,dt):cmiGeodeVelocity(velocity,desired,dt);
+            velocity=(carryPhase||assembly)?cmiGeodePursuitVelocity(velocity,desired,dt):cmiGeodeVelocity(velocity,desired,dt);
         }
         vec3 motion=velocity;
         if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);

@@ -565,10 +565,25 @@ public final class StormGeodeGpuValidation {
                     vec3 underside=cmiGeodeFeet(vec3(1.,-.5,0.)),moving=vec3(4.,2.,0.);float cap;
                     vec3 follow=cmiGeodeDesired(underside,underside,moving,false,cap),waypoint;
                     bool dock=cmiGeodeCanAttach(underside,follow,underside,moving)&&distance(follow,moving)<.0001;
-                    dock=dock&&cmiGeodeDockWaypoint(0u,1u,vec3(0.,4.,0.),underside,vec3(0.),3.,waypoint)&&waypoint.x>4.;
-                    vec3 outside=waypoint;
-                    dock=dock&&cmiGeodeDockWaypoint(0u,2u,outside,underside,vec3(0.),3.,waypoint)&&abs(waypoint.y-underside.y)<.0001;
+                    vec3 outside=vec3(0.,4.,0.);
+                    for(int j=0;j<8;j++){
+                        if(!cmiGeodeDockWaypoint(0u,1u,outside,underside,vec3(0.),3.,waypoint))break;
+                        dock=dock&&length((outside+waypoint)*.5)>3.
+                            &&dot(normalize(waypoint),underside)>dot(normalize(outside),underside);
+                        outside=waypoint;
+                    }
+                    dock=dock&&outside.y<0.&&dot(normalize(outside),normalize(underside))>=.90;
+                    cmiGeodeDockWaypoint(0u,2u,outside,underside,vec3(0.),3.,waypoint);
+                    dock=dock&&length(waypoint)>4.&&dot(normalize(waypoint),normalize(underside))>.999;
                     imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+3u),uvec4(dock?1u:0u));
+                    vec3 lowWaypoint;
+                    bool below=cmiGeodeDockWaypoint(1u,1u,vec3(-6.,0.,0.),vec3(0.,-5.,0.),vec3(0.),5.,lowWaypoint)
+                            &&lowWaypoint.y<0.&&length(lowWaypoint)>5.;
+                    uint freeProgress=0u;
+                    vec3 freeSeat=vec3(1.,10.,2.);
+                    vec3 freeTarget=cmiGeodeStaticTarget(3u,cmiGeodeSiteAt(3u),vec3(-8.,2.,0.),freeSeat,freeProgress,entering);
+                    bool directAssembly=!entering&&freeProgress==0u&&distance(freeTarget,freeSeat)<.001;
+                    imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+4u),uvec4((below?1u:0u)|(directAssembly?2u:0u)));
                     bool pursuit=catchMovingSeat(13.,16.)&&catchMovingSeat(18.,1e9)&&!catchMovingSeat(18.,16.);
                     imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+5u),uvec4(pursuit?1u:0u));
                     vec3 translating=vec3(10.,0.,0.);
@@ -652,6 +667,8 @@ public final class StormGeodeGpuValidation {
             if(read.getInt(0)!=1)throw new AssertionError("Local seat transform or angular release velocity");
             GL45.glGetNamedBufferSubData(report,ready+12,read);
             if(read.getInt(0)!=1)throw new AssertionError("Underbody docking lanes and rigid-body approach velocity");
+            GL45.glGetNamedBufferSubData(report,ready+16,read);
+            if(read.getInt(0)!=3)throw new AssertionError("Lower bypass or direct sphere assembly failed: "+read.getInt(0));
             GL45.glGetNamedBufferSubData(report,ready+20,read);
             if(read.getInt(0)!=1)throw new AssertionError("Moving seat pursuit must account for seat velocity above a fixed world-space cap");
             GL45.glGetNamedBufferSubData(report,ready+24,read);
@@ -662,7 +679,7 @@ public final class StormGeodeGpuValidation {
             System.out.println("PASS geode readiness aggregation");
             System.out.println("PASS descent switches at the aligned shaft mouth");
             System.out.println("PASS pre-lift routes and packed 3D detour knots");
-            System.out.println("PASS 18 blocks/s seat pursuit with feed-forward; fixed 16 blocks/s cap cannot catch it");
+            System.out.println("PASS direct sphere flight, lower shell bypass and 18 blocks/s seat pursuit with feed-forward; fixed 16 blocks/s cap cannot catch it");
             GL45.glGetNamedBufferSubData(report, ready - 4, read);
             if (read.getInt(0) != 0x7fff) throw new AssertionError("Ring slot 192 did not report exactly 15 ready members");
             GL45.glNamedBufferSubData(report,lastRing+44,ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).putFloat(0,2));

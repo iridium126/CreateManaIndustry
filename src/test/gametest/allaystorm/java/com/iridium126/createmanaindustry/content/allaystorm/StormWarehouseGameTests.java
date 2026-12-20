@@ -106,6 +106,43 @@ public final class StormWarehouseGameTests {
     }
 
     @GameTest(template = "storm_combat_test")
+    public static void sphereFallbackCancellationAndTimeout(GameTestHelper h) {
+        var level = h.getLevel();
+        var origin = h.absolutePos(new BlockPos(2,2,2)).atY(240);
+        var center = net.minecraft.world.phys.Vec3.atCenterOf(origin.below(32));
+        var data = AllayStormData.create(origin, 16384, 0, 9);
+        var registry = new StormMemberRegistry();
+        var stock = new StormWarehouse(data,registry);
+        for (int i=0; i<5; i++) receive(h,stock,i,i==4 ? 1 : 64);
+        advance(stock,10240);
+        var sites = new StormGeodeAttack(level);
+        sites.inventory = stock;
+        sites.navigation = new StormChase();
+        var observer = new net.neoforged.neoforge.common.util.FakePlayer(level,
+                new com.mojang.authlib.GameProfile(UUID.randomUUID(),"SphereObserver"));
+        sites.observers(java.util.List.of(observer));
+        var identity = StormIdentity.of(level,data);
+        var frames = new java.util.ArrayList<StormGeodePackets.Frame>();
+        var ids = new java.util.concurrent.atomic.AtomicInteger();
+        sites.registerSphere(origin,data,center,observer,null,registry,ids::incrementAndGet,identity,frames::add);
+        var frame = frames.getFirst();
+        h.assertTrue(frame.shaftRadius() == 0 && frame.body() == null && frame.seats().size() == 186
+                && frame.seats().stream().allMatch(s -> s.route().isEmpty()), "free-space roster");
+        h.assertTrue(stock.available() == 0, "stock locked while assembling");
+        sites.advanceSpheres(data,center,false,registry,(m,p,r) -> {},identity,frames::add);
+        h.assertTrue(stock.available() == 257 && registry.mask().cardinality() == 5, "fallback cancellation releases crew and stock");
+        sites.registerSphere(origin,data,center,null,origin.below(16),registry,ids::incrementAndGet,identity,frames::add);
+        int deadline = StormSphereAttack.duration(32,AllayStormData.vortexRadius(data.count));
+        for (int tick=0;tick<deadline+StormAttackScheduler.DOME_RECEIPT_GRACE;tick++)
+            h.assertTrue(sites.advanceSpheres(data,center,false,registry,(m,p,r) -> {},identity,frames::add),
+                    "mountain gather is independent of player fallback");
+        sites.advanceSpheres(data,center,false,registry,(m,p,r) -> {},identity,frames::add);
+        h.assertTrue(stock.available() == 257 && registry.mask().cardinality() == 5
+                && sites.spheres.stats.get(StormAttackStats.Reason.GATHER_TIMEOUT) == 1, "bounded mountain timeout");
+        h.succeed();
+    }
+
+    @GameTest(template = "storm_combat_test")
     public static void sphereReservation(GameTestHelper h) {
         var data = AllayStormData.create(BlockPos.ZERO, 32, 0, 9);
         var stock = new StormWarehouse(data, new StormMemberRegistry());

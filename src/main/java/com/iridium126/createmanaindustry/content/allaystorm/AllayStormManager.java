@@ -1219,6 +1219,8 @@ public final class AllayStormManager {
         lines.add("attack major : "+rt.stats);
         lines.add("attack columns : "+rt.columns.stats);
         lines.add("attack rings : "+rt.rings.active()+" active, "+rt.rings.stats);
+        lines.add("attack geodes : "+rt.geodes.stats);
+        lines.add("attack spheres : "+rt.geodes.spheres.stats);
         if (rt.warehouse != null) lines.add(rt.warehouse.status());
         return lines;
     }

@@ -67,6 +67,7 @@ vec3 cmiGeodeStaticTarget(uint member,uint at,vec3 position,vec3 seat,inout uint
     uint count=cmiGeodeWord(memberAt+5u);
     vec3 target=seat;
     entering=false;
+    if(cmiGeodeRow(at+20u).w==0.)return seat; // Free-space sphere assembly.
     if(next==0u){
         target=cmiGeodeMouthTarget(position,seat,mouth,cmiGeodeRow(at+20u).w);
         if(!cmiGeodeAtWaypoint(position,vec3(seat.x,mouth.y,seat.z))){entering=true;return target;}

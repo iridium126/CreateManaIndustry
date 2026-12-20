@@ -40,12 +40,53 @@ final class StormChase {
     private int obstruction;
     private final BlockPos.MutableBlockPos witness = new BlockPos.MutableBlockPos();
 
-    BlockPos mountain() { return obstruction >= 60 ? obstacle : null; }
+    private static final int CONFIRM = 24;
+    private BlockPos ahead;
+
+    BlockPos mountain() { return obstruction >= CONFIRM ? obstacle : null; }
+
+    static boolean sameArea(BlockPos a, BlockPos b) {
+        if (a == null || b == null) return false;
+        double dx = a.getX() - b.getX(), dz = a.getZ() - b.getZ();
+        return dx * dx + dz * dz <= 12 * 12;
+    }
 
     void evidence(BlockPos contact) {
-        if (contact == null) obstruction = 0;
-        else obstruction = contact.equals(obstacle) ? Math.min(60,obstruction+1) : 1;
+        if (contact == null) {
+            obstruction = 0;
+            ahead = null;
+        } else obstruction = sameArea(contact, obstacle) ? Math.min(CONFIRM, obstruction + 1) : 1;
         obstacle = contact;
+    }
+
+    // The route planner may already be going around the ridge. Sample the original
+    // bearing too, but require two neighbouring live tiles before committing stock.
+    private static BlockPos ahead(ServerLevel level, Vec3 center, Vec3 goal, float radius) {
+        double distance = Math.sqrt(horizontalSquared(center, goal));
+        if (distance < 8) return null;
+        double dx = (goal.x - center.x) / distance, dz = (goal.z - center.z) / distance;
+        double reach = Math.min(distance, radius * 1.15 + 48);
+        for (int step = 8; step <= reach; step += 8) {
+            int x = Mth.floor(center.x + step * dx) & -CELL;
+            int z = Mth.floor(center.z + step * dz) & -CELL;
+            var hit = surface(level,x,z,center.y - 8);
+            if (hit == null) continue;
+            int sideX = Math.abs(dx) >= Math.abs(dz) ? 0 : CELL;
+            int sideZ = sideX == 0 ? CELL : 0;
+            if (surface(level,x+sideX,z+sideZ,center.y-8) != null
+                    || surface(level,x-sideX,z-sideZ,center.y-8) != null) return hit;
+        }
+        return null;
+    }
+
+    static BlockPos refresh(ServerLevel level, BlockPos original, double floor) {
+        int x = original.getX() & -CELL, z = original.getZ() & -CELL;
+        BlockPos best = null;
+        for (int i = -2; i <= 2; i++) for (int j = -2; j <= 2; j++) {
+            var next = surface(level,x+i*CELL,z+j*CELL,floor);
+            if (sameArea(next,original) && (best == null || next.distSqr(original) < best.distSqr(original))) best = next;
+        }
+        return best;
     }
 
     void replan() {
@@ -84,12 +125,15 @@ final class StormChase {
         if (!eligible(player)) { evidence(null); return center; }
         Vec3 goal = new Vec3(player.getX(), center.y, player.getZ());
         Vec3 next = pursue(center, goal, radius, now, terrain::height, level.getWorldBorder(), level.getMinBuildHeight());
-        evidence(witness.getY() == 0 ? null : surface(level,witness.getX(),witness.getZ(),center.y-8));
+        BlockPos contact = witness.getY() == 0 ? null : surface(level,witness.getX(),witness.getZ(),center.y-8);
+        if ((now & 3) == 0) ahead = ahead(level, center, goal, radius);
+        evidence(contact != null ? contact : ahead);
         return next;
     }
 
     // Use exactly the live samples behind the median. A cold estimate cannot authorize a shot.
     private static BlockPos surface(ServerLevel level,int x,int z,double floor) {
+        if (!level.getWorldBorder().isWithinBounds(new BlockPos(x,0,z))) return null;
         var chunk = level.getChunkSource().getChunkNow(x>>4,z>>4);
         if (chunk == null) return null;
         BlockPos hit = null;

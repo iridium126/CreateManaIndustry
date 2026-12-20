@@ -243,7 +243,7 @@ final class StormRings {
     private void blast(ServerLevel level, Ring ring, BlockHitResult hit) {
         ring.submitted = true;
         StormRingDrill drill = ring.drill;
-        if (drill != null && !ring.logical && collecting && inventory != null)
+        if (!ring.logical && collecting && inventory != null)
             ring.loot = new StormDrillLoot(level, inventory, ring.roster.length,() -> collecting);
         StormBlast.enqueueBeam(level, hit, drill == null ? unused -> true
                 : pos -> drill.valid().getAsBoolean() && drill.mask().test(pos), drill != null, ring.loot, result -> {

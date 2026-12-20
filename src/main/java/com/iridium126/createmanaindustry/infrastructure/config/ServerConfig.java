@@ -153,6 +153,7 @@ public final class ServerConfig {
     private static ModConfigSpec.IntValue STORM_GEODE_LIMIT;
     private static ModConfigSpec.IntValue STORM_GEODE_MAX_PURSUERS;
     private static ModConfigSpec.DoubleValue STORM_GEODE_INTERVAL_MIN, STORM_GEODE_INTERVAL_MAX, STORM_GEODE_CHANCE;
+    private static ModConfigSpec.DoubleValue STORM_SPHERE_INTERVAL_MIN, STORM_SPHERE_INTERVAL_MAX, STORM_SPHERE_CHANCE;
     private static ModConfigSpec.IntValue STORM_BLAST_DROP_SAMPLES;
     private static ModConfigSpec.DoubleValue STORM_WAVE_DAMAGE;
     private static ModConfigSpec.DoubleValue STORM_WAVE_RANGE;
@@ -316,8 +317,11 @@ public final class ServerConfig {
                         "When lowered, existing pursuers finish normally before more seats can be assigned.")
                 .defineInRange("stormGeodeMaxPursuers", DEFAULT_STORM_GEODE_MAX_PURSUERS, 1, 256);
         STORM_GEODE_INTERVAL_MIN=BUILDER.comment("Minimum seconds between opportunities to launch a geode at an eligible player.").defineInRange("stormGeodeIntervalMin",30.,5.,600.);
+        STORM_SPHERE_INTERVAL_MIN=BUILDER.comment("Minimum seconds between opportunities to launch an assembled sphere at an eligible player.").defineInRange("stormSphereIntervalMin",60.,5.,600.);
         STORM_GEODE_INTERVAL_MAX=BUILDER.comment("Maximum seconds between opportunities to launch a geode at an eligible player.").defineInRange("stormGeodeIntervalMax",60.,5.,600.);
+        STORM_SPHERE_INTERVAL_MAX=BUILDER.comment("Maximum seconds between opportunities to launch an assembled sphere at an eligible player.").defineInRange("stormSphereIntervalMax",120.,5.,600.);
         STORM_GEODE_CHANCE=BUILDER.comment("Launch probability per eligible player and opportunity.").defineInRange("stormGeodeChance",.5,0,1);
+        STORM_SPHERE_CHANCE=BUILDER.comment("Launch probability per eligible player and opportunity.").defineInRange("stormSphereChance",.5,0,1);
         STORM_BLAST_DROP_SAMPLES = BUILDER
                 .comment("Loot rolls per block state when storm blasts aggregate drops.",
                         "1 is the cheapest: one roll per state multiplied by the block count.",
@@ -570,6 +574,7 @@ public final class ServerConfig {
     public static int stormRingMaxActive=192, stormGeodeMaxSublevels=32;
     public static volatile int stormGeodeMaxPursuers = DEFAULT_STORM_GEODE_MAX_PURSUERS;
     public static double stormGeodeIntervalMin=30, stormGeodeIntervalMax=60, stormGeodeChance=.5;
+    public static double stormSphereIntervalMin=60, stormSphereIntervalMax=120, stormSphereChance=.5;
     public static volatile int stormBlastDropSamples = DEFAULT_STORM_BLAST_DROP_SAMPLES;
     public static double stormWaveDamage = 7.0;
     public static double stormWaveRange = 96.0;
@@ -675,8 +680,11 @@ public final class ServerConfig {
             stormGeodeMaxSublevels=STORM_GEODE_LIMIT.get();
             stormGeodeMaxPursuers = STORM_GEODE_MAX_PURSUERS.get();
             stormGeodeIntervalMin=STORM_GEODE_INTERVAL_MIN.get();
+            stormSphereIntervalMin=STORM_SPHERE_INTERVAL_MIN.get();
             stormGeodeIntervalMax=STORM_GEODE_INTERVAL_MAX.get();
+            stormSphereIntervalMax=STORM_SPHERE_INTERVAL_MAX.get();
             stormGeodeChance=STORM_GEODE_CHANCE.get();
+            stormSphereChance=STORM_SPHERE_CHANCE.get();
             stormBlastDropSamples=STORM_BLAST_DROP_SAMPLES.get();
             stormRingBeamDamage=STORM_RING_BEAM_DAMAGE.get();
             stormWaveDamage = STORM_WAVE_DAMAGE.get();

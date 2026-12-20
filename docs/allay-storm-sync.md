@@ -35,7 +35,7 @@
 - `AllayStormRuntime` 保留客户端入口、时钟与生成游标。`StormClientWaves` 维护攻击槽、完成掩码和反馈身份。`StormSimulationBridge` 管理原生输入所有权、捕获与 OpenGL 恢复重放。`StormCargoProjection` 将仓储外观打包到独立区域，两个缓冲区分别消费更新。
 
 - 服务端 `AllayStormManager` 负责风暴生命周期和最终结算，`AllayStormData` 保存持久化状态。每维度的 `StormRuntime` 持有运行状态。`StormPopulation` 处理成长、恢复与追踪，`StormObservers` 复用当前刻的玩家筛选结果，`StormReplication` 负责订阅、权威观察者切换和快照。
-- `StormAttackScheduler` 统一轮转五种攻击的抽取顺序。`StormMemberRegistry` 使用攻击编号校验释放请求，独立记录仓储占用。建球成员可同时持有物品和席位，只有两项都释放后才能重新选入。外循环抵达仍须匹配循环编号。
+- `StormAttackScheduler` 统一轮转六种攻击的抽取顺序。`StormMemberRegistry` 使用攻击编号校验释放请求，独立记录仓储占用。建球成员可同时持有物品和席位，只有两项都释放后才能重新选入。外循环抵达仍须匹配循环编号。
 - 客户端 GPU 持有运动、碰撞与接触候选。指定 authority 负责稀疏位置校正和攻击反馈。观察者落后或失去 authority 不得确认旧候选。攻击成员表的两个缓冲区独立跟踪待上传区间。部分完成只修改成员映射、剩余人数和适用的集结位图。换队时先撤销旧槽位，再安装新映射。
 - 风暴 identity 为 dimension＋epoch，攻击另有稳定 ID 和名单 rank。槽位、GPU 行号和显示代次均不充当网络身份。STOP、重入、维度变更和槽位复用拒绝迟到消息，普通成员稳定身份贯穿攻击、死亡与归队。
 - 存档保留中心、创建时间、种子、冻结增长定义、已生成数量、死亡和稀疏 HP，不保存逐成员 GPU 位置。缺失／非法增长字段使用有限的回退定义，避免恢复出 NaN 或倒退状态。
