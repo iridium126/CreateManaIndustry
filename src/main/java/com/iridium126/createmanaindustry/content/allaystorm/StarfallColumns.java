@@ -34,18 +34,18 @@ public final class StarfallColumns {
     public final StormAttackStats stats=new StormAttackStats();
     public List<ClientboundStormColumnPacket> snapshots(){return columns.values().stream().map(a->a.packet).toList();}
     public boolean isEmpty(){return columns.isEmpty();}
-    void reserve(ClientboundStormColumnPacket packet,BitSet reserved){
+    void reserve(ClientboundStormColumnPacket packet,StormMemberRegistry reserved){
         reserve(packet,reserved,tickOf(packet.bloomEnd()),tickOf(packet.end()));
     }
-    private void reserve(ClientboundStormColumnPacket packet,BitSet reserved,long bloomEnd,long end){
+    private void reserve(ClientboundStormColumnPacket packet,StormMemberRegistry reserved,long bloomEnd,long end){
         if(packet.members().length!=64||columns.size()>=64||columns.containsKey(packet.id()))throw new IllegalArgumentException("Column capacity or roster");
         for(int member:packet.members())if(reserved.get(member))throw new IllegalArgumentException("Member already reserved");
-        columns.put(packet.id(),new Active(packet,bloomEnd,end));StormAttackMembers.reserve(reserved,packet.members());
+        columns.put(packet.id(),new Active(packet,bloomEnd,end));reserved.reserve(packet.id(), packet.members());
     }
     public void clear(){columns.clear();}
-    public void abort(int id,BitSet reserved,Consumer<ClientboundStormColumnPacket> send){
+    public void abort(int id,StormMemberRegistry reserved,Consumer<ClientboundStormColumnPacket> send){
         var active=columns.remove(id);if(active==null)return;
-        StormAttackMembers.releaseUnfinished(reserved,active.packet.members(),active.completed);
+        reserved.releaseUnfinished(id, active.packet.members(),active.completed);
         send.accept(active.packet.aborted());
     }
     private static final long WRAP=1L<<21;
@@ -55,16 +55,16 @@ public final class StarfallColumns {
     private static long elapsed(long now,long then){long d=(now-then)&(WRAP-1);return d>=WRAP/2?d-WRAP:d;}
 
     public void tick(ServerLevel level,AllayStormData data,double cx,double cz,List<ServerPlayer> players,
-                     BitSet reserved,IntSupplier ids,Consumer<ClientboundStormColumnPacket> send){
+                     StormMemberRegistry reserved,IntSupplier ids,Consumer<ClientboundStormColumnPacket> send){
         tick(level,data,cx,cz,players,reserved,ids,send,(member,point,margin)->{});
     }
     public void tick(ServerLevel level,AllayStormData data,double cx,double cz,List<ServerPlayer> players,
-                     BitSet reserved,IntSupplier ids,Consumer<ClientboundStormColumnPacket> send,StormMemberReturns.Release expired){
+                     StormMemberRegistry reserved,IntSupplier ids,Consumer<ClientboundStormColumnPacket> send,StormMemberReturns.Release expired){
         tick(level,data,cx,cz,players,reserved,ids,send,expired,
-                StormNearbyRoster.lazy(data,new Vec3(cx,ServerConfig.stormChaseY,cz),level.getGameTime()+4,reserved));
+                StormNearbyRoster.lazy(data,new Vec3(cx,ServerConfig.stormChaseY,cz),level.getGameTime()+4,reserved.mask()));
     }
     void tick(ServerLevel level,AllayStormData data,double cx,double cz,List<ServerPlayer> due,
-                     BitSet reserved,IntSupplier ids,Consumer<ClientboundStormColumnPacket> send,StormMemberReturns.Release expired,
+                     StormMemberRegistry reserved,IntSupplier ids,Consumer<ClientboundStormColumnPacket> send,StormMemberReturns.Release expired,
                      java.util.function.Supplier<StormNearbyRoster> nearby){
         long tick=level.getGameTime()&(WRAP-1);
         var currentIdentity=StormIdentity.of(level,data);
@@ -76,7 +76,7 @@ public final class StarfallColumns {
             if(expiring||!data.active||p.epoch()!=currentIdentity.epoch()||!p.dimension().equals(currentIdentity.dimension())){
                 if(!expiring)send.accept(p.aborted());
                 var landing=new Vec3(p.x(),p.y(),p.z());
-                for(int rank=0;rank<64;rank++)if(!a.completed.get(rank)){reserved.clear(p.members()[rank]);if(expiring&&data.active&&p.epoch()==currentIdentity.epoch()&&p.dimension().equals(currentIdentity.dimension()))expired.accept(p.members()[rank],landing,4);}
+                for(int rank=0;rank<64;rank++)if(!a.completed.get(rank)){if(reserved.release(p.id(), p.members()[rank]) && expiring&&data.active&&p.epoch()==currentIdentity.epoch()&&p.dimension().equals(currentIdentity.dimension()))expired.accept(p.members()[rank],landing,4);}
                 it.remove();}
         }
         if(!data.active||due.isEmpty())return;
@@ -84,7 +84,7 @@ public final class StarfallColumns {
         float radius=AllayStormData.vortexRadius(data.count);
         for(var player:due){
             if(columns.size()>=ServerConfig.stormStarfallMaxActiveColumns){stats.count(StormAttackStats.Reason.CAPACITY);continue;}
-            if(available<0)available=StormAttackMembers.available(data.count,data.dead,reserved);
+            if(available<0)available=StormAttackMembers.available(data.count,data.dead,reserved.mask());
             if(available<64){stats.count(data.aliveCount()<64?StormAttackStats.Reason.TOO_FEW:StormAttackStats.Reason.RESERVED);continue;}
             int seed=level.random.nextInt(1<<24);
             float gather=ServerConfig.stormChaseY-8;
@@ -112,11 +112,11 @@ public final class StarfallColumns {
 
     public long[] completed(int id){var a=columns.get(id);return a==null?new long[0]:a.completed.toLongArray();}
     ClientboundStormColumnPacket plan(int id){var a=columns.get(id);return a==null?null:a.packet;}
-    public boolean complete(int id,BitSet ranks,BitSet reserved){return complete(id,ranks,reserved,(member,point,margin)->{});}
-    public boolean complete(int id,BitSet ranks,BitSet reserved,StormMemberReturns.Release finished){var a=columns.get(id);if(a==null||ranks.length()>64)return false;var landing=new Vec3(a.packet.x(),a.packet.y(),a.packet.z());for(int rank=ranks.nextSetBit(0);rank>=0;rank=ranks.nextSetBit(rank+1))if(!a.completed.get(rank)){a.completed.set(rank);reserved.clear(a.packet.members()[rank]);finished.accept(a.packet.members()[rank],landing,4);}return true;}
-    public void deadMember(int member,BitSet reserved,Consumer<com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket> send){
+    public boolean complete(int id,BitSet ranks,StormMemberRegistry reserved){return complete(id,ranks,reserved,(member,point,margin)->{});}
+    public boolean complete(int id,BitSet ranks,StormMemberRegistry reserved,StormMemberReturns.Release finished){var a=columns.get(id);if(a==null||ranks.length()>64)return false;var landing=new Vec3(a.packet.x(),a.packet.y(),a.packet.z());for(int rank=ranks.nextSetBit(0);rank>=0;rank=ranks.nextSetBit(rank+1))if(!a.completed.get(rank)){a.completed.set(rank);if(reserved.release(id, a.packet.members()[rank]))finished.accept(a.packet.members()[rank],landing,4);}return true;}
+    public void deadMember(int member,StormMemberRegistry reserved,Consumer<com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket> send){
         for(var a:columns.values())for(int rank=0;rank<64;rank++)if(a.packet.members()[rank]==member&&!a.completed.get(rank)){
-            a.completed.set(rank);reserved.clear(member);send.accept(new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(a.packet.dimension(),a.packet.epoch(),a.packet.id(),new long[]{1L << rank}));return;
+            a.completed.set(rank);reserved.release(a.packet.id(), member);send.accept(new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(a.packet.dimension(),a.packet.epoch(),a.packet.id(),new long[]{1L << rank}));return;
         }
     }
     private static double ground(ServerLevel level,double x,double z){

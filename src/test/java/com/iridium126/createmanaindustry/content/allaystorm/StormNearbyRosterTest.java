@@ -8,6 +8,30 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class StormNearbyRosterTest {
+    @Test void translatedIndexMatchesFreshDrawsIncludingLifeChangesAndReturns() {
+        var data = AllayStormData.create(BlockPos.ZERO, 8192, 0, 1234);
+        var index = new StormNearbyRoster();
+        var reserved = new BitSet();
+        var returns = new StormMemberReturns();
+        var random = new java.util.Random(8192);
+        for (int frame = 0; frame < 80; frame++) {
+            long tick = 10000L + frame + (frame >= 40 ? 100000 : 0);
+            var center = new Vec3(-100 + frame * 1.25, 120 + Math.sin(frame), 300 - frame);
+            if (frame == 25) data.count += 32;
+            if (frame == 55) data.stormSeed++;
+            data.dead.flip(0, 150);
+            reserved.flip(350, 800);
+            var slots = new Vec3[12];
+            for (int rank = 0; rank < slots.length; rank++)
+                slots[rank] = center.add(random.nextDouble(-40,40), random.nextDouble(-8,8), random.nextDouble(-40,40));
+            var expected = new StormNearbyRoster(data, center, tick, reserved, returns, tick).match(slots, frame);
+            var actual = index.refresh(data, center, tick, reserved, returns, tick).match(slots, frame);
+            assertArrayEquals(expected.members(), actual.members(), "frame " + frame);
+            assertEquals(expected.farthest(), actual.farthest());
+            for (int id : actual.members()) returns.released(id, tick, slots[0], 2);
+        }
+    }
+
     @Test void ringAndStarfallShareNearestEligibleMembers() {
         var center = new Vec3(10, 128, -5);
         var data = AllayStormData.create(BlockPos.containing(center), 12000, 0, 1234);
@@ -95,6 +119,31 @@ class StormNearbyRosterTest {
                 StormBirthRules.ring(1, 2, center));
         assertEquals(120 + AllayStormData.RADIUS_MAX, StormBirthRules.maxReach());
         assertTrue(StormMemberReturns.CAP >= StormBirthRules.maxReach() + StormBirthRules.MARGIN);
+    }
+
+    @Test void reuseTracksSeedGrowthDeathsAndMovingNegativeCells() {
+        var cached = new StormNearbyRoster();
+        var reserved = new BitSet();
+        var returns = new StormMemberReturns();
+        returns.released(43, 990, Vec3.ZERO, 4);
+        for (int seed : new int[]{12, 18}) {
+            var data = AllayStormData.create(BlockPos.ZERO, 4096, 0, seed);
+            for (int size : new int[]{64, 512, 4096, 128}) {
+                data.count = size;
+                data.dead.set(0, 9);
+                reserved.flip(11, 26);
+                var center = new Vec3(-size - .25, 128, size + .625);
+                var slots = new Vec3[]{center, center.add(32, -12, 16), center.add(-4, 5, -12)};
+                var fresh = new StormNearbyRoster(data, center, 1000, reserved, returns, 996);
+                cached.refresh(data, center, 1000, reserved, returns, 996);
+                for (int draw : new int[]{1, 2}) {
+                    var expected = fresh.match(slots, draw);
+                    var actual = cached.match(slots, draw);
+                    assertArrayEquals(expected.members(), actual.members());
+                    assertEquals(expected.farthest(), actual.farthest());
+                }
+            }
+        }
     }
 
     @Test void exhaustedReservationsDoNotReturnPartialRosters() {

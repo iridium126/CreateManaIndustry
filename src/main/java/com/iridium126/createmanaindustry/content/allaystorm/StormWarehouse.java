@@ -92,7 +92,7 @@ final class StormWarehouse {
 
     private final AllayStormData storm;
     private final Hands hands;
-    private final BitSet reserved;
+    private final StormMemberRegistry reserved;
     private final IntOpenHashSet changed = new IntOpenHashSet();
     private final Int2ObjectOpenHashMap<Job> jobs = new Int2ObjectOpenHashMap<>();
     private final PriorityQueue<Conversion> schedule = new PriorityQueue<>(
@@ -102,14 +102,14 @@ final class StormWarehouse {
     private int available, pickups, materials;
     private boolean closed;
 
-    StormWarehouse(AllayStormData storm, BitSet reserved) {
+    StormWarehouse(AllayStormData storm, StormMemberRegistry reserved) {
         this.storm = storm;
         this.reserved = reserved;
         hands = storm.hands;
         schedule.addAll(hands.conversions.values());
         for (var entry : hands.stacks.int2ObjectEntrySet()) {
             int id = entry.getIntKey();
-            reserved.set(id);
+            reserved.hold(id);
             materials += entry.getValue().getCount();
             if (entry.getValue().is(Items.AMETHYST_BLOCK)) index(id);
         }
@@ -183,7 +183,7 @@ final class StormWarehouse {
 
     private void clearHand(int id) {
         hands.stacks.remove(id);
-        reserved.clear(id);
+        reserved.drop(id);
         changed.add(id);
     }
 
@@ -192,7 +192,7 @@ final class StormWarehouse {
                 || hands.stacks.size() + pickups >= LIMIT) return null;
         var job = new Job(id, Items.COBBLESTONE.getDefaultMaxStackSize(), true);
         jobs.put(id, job);
-        reserved.set(id);
+        reserved.hold(id);
         pickups++;
         return job;
     }
@@ -240,7 +240,7 @@ final class StormWarehouse {
         jobs.remove(job.member);
         if (job.pickup) {
             pickups--;
-            reserved.clear(job.member);
+            reserved.drop(job.member);
         } else index(job.member);
     }
 
@@ -265,7 +265,7 @@ final class StormWarehouse {
             hands.stacks.get(id).grow(job.amount);
         } else {
             hands.stacks.put(id, new ItemStack(Items.AMETHYST_BLOCK, job.amount));
-            reserved.set(id);
+            reserved.hold(id);
             changed.add(id);
         }
         materials += job.amount;

@@ -15,7 +15,13 @@ public final class DomePoseGpuValidation extends DomeGpuValidation {
     static void publication(boolean grow)throws Exception{
         int probe=compileText("committed Dome pose",source("chunks/allay_storm.glsl")+source("chunks/dome_pose.glsl")+"layout(local_size_x=1)in;layout(std430,binding=10)buffer R{vec4 value;}r;void main(){vec3 direction;float carry;bool valid=cmiDomeCommittedPose(1.,direction,carry);r.value=valid?vec4(direction,carry):vec4(-9.);}");
         int output=buffer(bytes(16));try(var gpu=new StarfallGpuBuffers()){
-            if(grow){gpu.rebuild(new com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormWavePacket[]{starBenchmarkPacket(64),null,null,null});gpu.prepare(1);gpu.commit();}
+   if (grow) {
+    var initial = new com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormWavePacket[68];
+    initial[4] = StarfallColumnGpuValidation.column(0).snapshot();
+    gpu.rebuild(initial);
+    gpu.prepare(1);
+    gpu.commit();
+   }
             gpu.rebuild(new com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormWavePacket[]{domeAt(71,0,1,90),null,null,null});
             warmDome(gpu,probe);gpu.bind(probe,true);int state=GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,28);
             check(StarfallGpuBuffers.DOME_POSE_BYTES==2L*1024*1024,"Pose banks exceeded two MiB");

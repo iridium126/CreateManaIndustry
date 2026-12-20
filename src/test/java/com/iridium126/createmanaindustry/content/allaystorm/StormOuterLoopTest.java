@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class StormOuterLoopTest {
     @Test void matureOnlyBoundedQueueAndSmoothRate(){
-        var q=new StormOuterLoop();var reserved=new BitSet();
+        var q=new StormOuterLoop();var reserved=new StormMemberRegistry();
         q.configure(99,100,99,20);assertFalse(q.offer(0,reserved));
         q.configure(100,100,100,0);assertFalse(q.offer(0,reserved));
         q.configure(1000,1000,1000,20);
@@ -23,7 +23,7 @@ class StormOuterLoopTest {
         assertEquals(0,q.waiting());assertTrue(q.flights().isEmpty());
     }
     @Test void fractionalRateDeathAndIdleNeverAccumulateBurst(){
-        var q=new StormOuterLoop();var reserved=new BitSet();q.configure(100,100,100,.5);
+        var q=new StormOuterLoop();var reserved=new StormMemberRegistry();q.configure(100,100,100,.5);
         for(int i=0;i<1000;i++)assertTrue(q.tick(m->true,reserved,0,0,0,2).isEmpty());
         assertTrue(q.offer(4,reserved));assertTrue(q.offer(5,reserved));
         for(int i=0;i<39;i++)assertTrue(q.tick(m->true,reserved,0,0,0,2).isEmpty());
@@ -32,7 +32,7 @@ class StormOuterLoopTest {
         assertNotNull(q.dead(4,reserved));assertFalse(reserved.get(4));q.clear();assertTrue(q.flights().isEmpty());
     }
     @Test void outerRateUsesConfiguredGrowthCeiling(){
-        var q=new StormOuterLoop();var reserved=new BitSet();q.configure(30000,30000,20000,5000);
+        var q=new StormOuterLoop();var reserved=new StormMemberRegistry();q.configure(30000,30000,20000,5000);
         int accepted=0;for(int i=0;i<20000;i++)if(q.offer(i,reserved))accepted++;
         assertEquals((int)Math.ceil(com.iridium126.createmanaindustry.infrastructure.config.ServerConfig.MAX_STORM_GROWTH_PER_SECOND*5),accepted);
     }

@@ -70,13 +70,13 @@ record StormGeodeFlight(int phase, long started, Vec3 shaft, Vec3 mouth, double 
     }
 
     // Only settled seats survive a restart. Live pursuits need fresh observer reports.
-    BitSet reserve(int population, BitSet dead, BitSet reserved) {
+    BitSet reserve(int population, BitSet dead, StormMemberRegistry reserved, int owner) {
         var occupied = new BitSet();
         for (int i = 0; i < crew.length; i++) {
             int member = crew[i];
             if (member < 0 || member >= population || dead.get(member) || reserved.get(member)) crew[i] = -1;
             else {
-                reserved.set(member);
+                reserved.claim(owner, member);
                 occupied.set(i);
             }
         }

@@ -806,7 +806,8 @@ public final class ParticleRuntime implements com.iridium126.createmanaindustry.
             if(nativeStorm==null)com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.INSTANCE.prepare(simulationTick);
             ParticleRuntime.this.gpu.ensureCarrierCapacity(AllayStormRuntime.INSTANCE.carrierCount());
             if(AllayStormRuntime.INSTANCE.active()||StarfallGpuBuffers.INSTANCE.bytes()>0)
-                StarfallGpuBuffers.INSTANCE.prepare(ParticleRuntime.this.committedGeneration+1,nativeStorm!=null);
+                StarfallGpuBuffers.INSTANCE.prepare(ParticleRuntime.this.committedGeneration + 1,
+                        nativeStorm != null, AllayStormRuntime.INSTANCE.generatedMemberCount());
             ParticleDiagnostics.INSTANCE.endPreparation(true);
             ParticleDiagnostics.INSTANCE.mark("reset_grid");
             ParticleDiagnostics.INSTANCE.beginPreparation(ParticleDiagnostics.UpdateStage.INPUT_ALLOCATOR,updateFrame,updateGeneration);

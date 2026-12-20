@@ -16,6 +16,20 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 class StormInteractionSamplesTest {
+    @Test void containedRequestsShareOnlyTheirOwnSourceAndRespectCadence() {
+        index.demand(a, area, StormInteractionSamples.EXACT);
+        index.demand(a, area.deflate(1), StormInteractionSamples.PROJECTILE);
+        index.warmPlayer(a, area.deflate(2));
+        index.warmPlayer(b, area.deflate(2));
+        var sent = new HashMap<UUID, Request>();
+        assertTrue(index.due(10));
+        index.dispatch(10, sent::put);
+        assertEquals(List.of(area), sent.get(a).regions());
+        assertEquals(List.of(area.deflate(2)), sent.get(b).regions());
+        assertFalse(index.due(11));
+        assertTrue(index.due(12));
+    }
+
     private final StormIdentity storm = new StormIdentity(ResourceLocation.parse("minecraft:overworld"), 42);
     private final UUID a = new UUID(0, 1), b = new UUID(0, 2);
     private final AABB area = new AABB(-32, -32, -32, 32, 32, 32);

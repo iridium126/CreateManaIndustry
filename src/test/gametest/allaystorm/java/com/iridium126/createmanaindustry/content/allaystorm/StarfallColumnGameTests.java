@@ -23,7 +23,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class StarfallColumnGameTests {
     private record Fixture(StarfallColumns columns,AllayStormData data,StormIdentity identity,
-                           ClientboundStormColumnPacket packet,FakePlayer trigger,FakePlayer other,Vec3 contact,BitSet reserved) {
+                           ClientboundStormColumnPacket packet,FakePlayer trigger,FakePlayer other,Vec3 contact,StormMemberRegistry reserved) {
         boolean hit(FakePlayer player,float sample,Vec3 point,long epoch){return columns.contact(player,data,identity,packet.id(),epoch,player.level().getGameTime(),sample,point);}
         boolean hit(FakePlayer player){return hit(player,StarfallColumns.clock(player.level().getGameTime()),contact,packet.epoch());}
         void tick(List<net.minecraft.server.level.ServerPlayer> players){columns.tick(trigger.serverLevel(),data,packet.centerX(),packet.centerZ(),players,reserved,()->999,p->{});}
@@ -53,7 +53,7 @@ public final class StarfallColumnGameTests {
         var identity=StormIdentity.of(level,data);
         var packet=new ClientboundStormColumnPacket(identity.dimension(),identity.epoch(),1,false,0,now-assembleAgo-4,now-assembleAgo,now+touchOffset,now+touchOffset+7.28f,now+40,
             (float)center.x,(float)center.y,(float)center.z,ServerConfig.stormChaseY-8,(float)center.x,(float)center.z,8,IntStream.range(0,64).toArray());
-        var engine=new StarfallColumns();var reserved=new BitSet();engine.reserve(packet,reserved);
+        var engine=new StarfallColumns();var reserved=new StormMemberRegistry();engine.reserve(packet,reserved);
         Vec3 contact=center.add(.5,StarfallColumnRules.height(.5),0);
         var trigger=player(level,"ColumnTrigger",center.add(0,0,1));var other=player(level,"ColumnOther",center.add(1,0,0));
         var f=new Fixture(engine,data,identity,packet,trigger,other,contact,reserved);f.tick(List.of());return f;
@@ -168,7 +168,7 @@ public final class StarfallColumnGameTests {
         h.runAfterDelay(20,()->{
             attempt.run();h.assertTrue(sent.size()==2,"Ten-tick opportunity was lost");var second=sent.getLast();
             h.assertTrue(Math.hypot(first.x()-second.x(),first.z()-second.z())>=8-1e-5,"Independent columns overlapped");
-            h.assertTrue(f.reserved.cardinality()==128,"Column rosters were not exclusive");
+            h.assertTrue(f.reserved.mask().cardinality()==128,"Column rosters were not exclusive");
             f.other.setPos(originalX+2,f.other.getY(),originalZ);h.assertTrue(f.columns.snapshots().getFirst().x()==first.x(),"Column followed player after launch");
             h.succeed();
         });
@@ -193,7 +193,7 @@ public final class StarfallColumnGameTests {
         };
         attempt.run();h.assertTrue(f.columns.snapshots().size()==1,"Capacity one admitted multiple columns");var first=f.columns.snapshots().getFirst();
         double nextX=Math.abs(first.x()-f.trigger.getX())<1?f.other.getX():f.trigger.getX();
-        f.data.active=false;attempt.run();h.assertTrue(f.columns.snapshots().isEmpty()&&f.reserved.isEmpty(),"Abort did not release capacity and members");f.data.active=true;
+        f.data.active=false;attempt.run();h.assertTrue(f.columns.snapshots().isEmpty()&&f.reserved.mask().isEmpty(),"Abort did not release capacity and members");f.data.active=true;
         h.runAfterDelay(10,()->{attempt.run();h.assertTrue(f.columns.snapshots().size()==1,"Capacity was not reusable");
             h.assertTrue(Math.abs(f.columns.snapshots().getFirst().x()-nextX)<1,"Fixed player won consecutive capacity opportunities: first="+first.x()+", next="+f.columns.snapshots().getFirst().x()+", expected="+nextX+", players="+f.trigger.getX()+","+f.other.getX());h.succeed();});
     }

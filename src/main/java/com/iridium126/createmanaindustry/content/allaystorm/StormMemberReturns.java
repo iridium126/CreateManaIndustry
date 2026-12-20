@@ -55,9 +55,13 @@ final class StormMemberReturns {
 
     /** Gather-equivalent extra distance; 0 when the member is not returning. */
     double penalty(int member, long now, Vec3 home) {
+        return penalty(member, now, home.x, home.y, home.z);
+    }
+
+    double penalty(int member, long now, double hx, double hy, double hz) {
         if (released == null || member < 0 || member >= released.length || released[member] == Long.MIN_VALUE) return 0;
         double age = Math.max(0, now - released[member]) / 20.0;
-        double dx = home.x - x[member], dy = home.y - y[member], dz = home.z - z[member];
+        double dx = hx - x[member], dy = hy - y[member], dz = hz - z[member];
         double remaining = Math.sqrt(dx * dx + dy * dy + dz * dz) + margin[member] - SPEED * age;
         return Math.clamp(remaining, 0, CAP) * BOOST;
     }

@@ -2,6 +2,24 @@
 
 离屏、单测与 GameTest 验证按改动选择；真实客户端验收单独记录。原始结果写入忽略的 `build/benchmarks/`，历史测量不进入 Git。
 
+## 选员与成员表更新
+
+在同一台机器、同一 JDK 下比较选员热态开销。测试为 4,096、65,536 和 131,072 名成员各预热 20 次，再测量 40 次。每次推进一刻并分配一组 64 人星柱，包含空间桶复用和超出位移上界时的重建。结果包含中位数、P95、当前线程平均分配字节数，以及成员顺序和最远距离的联合校验值。首次分配、冷启动和实际服务器整刻耗时需另测。
+
+`StormNearbyRosterTest` 逐轮对照全量重建的成员顺序与最远距离。`StormTerrainCoverageTest` 验证区段并集、负坐标、高度裁剪和重叠路径退出。`StormCargoProjectionTest` 验证同一字内的外观变化和双缓冲重置。Starfall 离屏任务还会写入候选导航数据、中止该帧、增加一名成员，并检查旧成员回滚与新增范围清零。
+
+```powershell
+$env:CMI_ROSTER_BENCH = '1'
+try {
+    .\gradlew.bat --offline --no-configuration-cache test --tests '*StormRosterBenchmarkTest' --rerun-tasks
+    Select-String -Path build/test-results/test/*StormRosterBenchmarkTest.xml -Pattern 'members='
+} finally {
+    Remove-Item Env:CMI_ROSTER_BENCH
+}
+```
+
+`StormNearbyRosterTest` 覆盖同刻多轮选员、重新播种、规模变化和返程罚值。`StormMemberRegistryTest` 覆盖任务换主、紫晶球席位和仓储扣料回滚。`StormRosterUpdatesTest` 在 CPU 上检查两个缓冲区独立消费更新、跨槽位换主和零散上传合并。实际驱动验证使用下方的 Starfall 和 Dome 离屏任务。
+
 ## 构建与行为检查
 
 从仓库根目录运行，所有复用main／GameTest输出的Gradle进程串行执行。GPU工具使用隐藏GLFW窗口与真实OpenGL 4.5驱动，不启动游戏客户端；不可用或跳过不计通过。示例的 `--offline` 仅适用于依赖已下载的环境。

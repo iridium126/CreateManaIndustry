@@ -56,13 +56,13 @@ class StormGeodeRulesTest {
             assertEquals(lanes, restored.seats());
             assertEquals(flight.orbit(), restored.orbit());
             assertEquals(40, restored.started());
-            var reserved = new BitSet();
-            reserved.set(3);
+            var reserved = new StormMemberRegistry();
+            reserved.hold(3);
             var dead = new BitSet();
             dead.set(2);
-            assertEquals(BitSet.valueOf(new long[]{1}), restored.reserve(100, dead, reserved));
+            assertEquals(BitSet.valueOf(new long[]{1}), restored.reserve(100, dead, reserved, 42));
             assertArrayEquals(new int[]{9, -1, -1, -1, -1, -1}, restored.crew());
-            assertEquals(2, reserved.cardinality());
+            assertEquals(2, reserved.mask().cardinality());
             saved.remove("Cells");
             assertNull(StormGeodeFlight.load(saved, 11));
         }
@@ -162,7 +162,7 @@ class StormGeodeRulesTest {
 
     @Test void shaftCoverageIncludesTheStarfallEdgeAndDistantDrilling() {
         var identity = new StormIdentity(ResourceLocation.withDefaultNamespace("overworld"), 7);
-        var well = new StormGeodeAttack.Well(42, new Vec3(16, -31, 0), new Vec3(16, 61, 0), 6);
+        var well = new StormGeodeWells.Well(42, new Vec3(16, -31, 0), new Vec3(16, 61, 0), 6);
         assertTrue(well.visible(Vec3.ZERO, 10, false));
         assertFalse(well.visible(Vec3.ZERO, 9.99, false));
         assertTrue(well.visible(new Vec3(200, 0, 0), 10, true));

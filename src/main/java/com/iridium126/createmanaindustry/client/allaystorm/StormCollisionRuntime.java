@@ -58,7 +58,8 @@ public final class StormCollisionRuntime implements AutoCloseable {
     private final Map<com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Shaft,ShaftCoverage> shaftDemand=new HashMap<>();
     private long featherExpiry=Long.MAX_VALUE;
     private final Map<Section,Integer> impactDemand=new HashMap<>();
-    private int[] bounds;
+    private final StormTerrainCoverage coverage = new StormTerrainCoverage();
+    private boolean demandDirty = true;
     private final StormCollisionDemand leases=new StormCollisionDemand();
     private Set<Section> activeDemand=Set.of();
     private long demandNanos = -1;
@@ -75,12 +76,12 @@ public final class StormCollisionRuntime implements AutoCloseable {
         var level=Minecraft.getInstance().level;if(current!=null&&current.level!=level)reset();
         if(level==null)return;
         if(current!=null&&level.getGameTime()>=current.featherExpiry){
-            if(current.featherDemand.entrySet().removeIf(e->e.getValue()<=level.getGameTime()))current.bounds=null;
+            if(current.featherDemand.entrySet().removeIf(e->e.getValue()<=level.getGameTime()))current.demandDirty = true;
             current.featherExpiry=current.featherDemand.values().stream().mapToLong(Long::longValue).min().orElse(Long.MAX_VALUE);
         }
         if (current != null && !current.motionDemand.isEmpty()
-                && current.motionDemand.values().removeIf(expiry -> expiry <= level.getGameTime())) current.bounds = null;
-        if (current != null && current.shaftDemand.values().removeIf(shaft -> shaft.expires() <= level.getGameTime())) current.bounds = null;
+                && current.motionDemand.values().removeIf(expiry -> expiry <= level.getGameTime())) current.demandDirty = true;
+        if (current != null && current.shaftDemand.values().removeIf(shaft -> shaft.expires() <= level.getGameTime())) current.demandDirty = true;
         if(!active&&(current==null||current.featherDemand.isEmpty()&&current.motionDemand.isEmpty()&&current.impactDemand.isEmpty())){if(current!=null&&level.getGameTime()-current.lastActive>20)reset();return;}
         if(current==null)current=new StormCollisionRuntime(level);
         if (level.getGameTime() % 20 == 0) for (var shaft : StormGeodeClient.INSTANCE.shafts())
@@ -90,7 +91,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
     }
     private static final class Returning {final ClientboundStormWavePacket packet;final java.util.Set<Integer> members=new java.util.HashSet<>();Returning(ClientboundStormWavePacket p){packet=p;}}
     private final Map<Integer,Returning> returning=new HashMap<>();
-    public static void clearReturns(){if(current!=null){current.returning.clear();current.crewUntil=0;current.shaftDemand.clear();current.bounds=null;}}
+    public static void clearReturns(){if(current!=null){current.returning.clear();current.crewUntil=0;current.shaftDemand.clear();current.demandDirty = true;}}
     static void retainShaft(com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Shaft shaft, double bottom) {
         if (current == null || shaft.radius() <= 0 || bottom > shaft.mouth().y) return;
         // Keep the climb covered after the attacking site/ring retires.
@@ -98,7 +99,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
         var previous = current.shaftDemand.get(shaft);
         current.shaftDemand.put(shaft, new ShaftCoverage(previous == null ? bottom : Math.min(bottom, previous.bottom()),
                 current.level.getGameTime() + ticks));
-        if (previous == null || bottom < previous.bottom()) current.bounds = null;
+        if (previous == null || bottom < previous.bottom()) current.demandDirty = true;
     }
     private long crewUntil;
     static void crewReleased() {
@@ -108,21 +109,21 @@ public final class StormCollisionRuntime implements AutoCloseable {
         return current!=null&&current.level.getGameTime()<current.crewUntil;
     }
     public static boolean returning(){return current!=null&&!current.returning.isEmpty();}
-    public static void completed(ClientboundStormWavePacket packet,long[] ranks){if(current==null)return;var set=java.util.BitSet.valueOf(ranks);for(int rank=set.nextSetBit(0);rank>=0;rank=set.nextSetBit(rank+1))if(rank>=packet.members().length||!AllayStormRuntime.INSTANCE.livingMember(packet.members()[rank]))set.clear(rank);if(set.isEmpty())return;StarfallGpuBuffers.INSTANCE.trackReturn(packet,set.toLongArray());var record=current.returning.computeIfAbsent(packet.waveId(),k->new Returning(packet));for(int rank=set.nextSetBit(0);rank>=0;rank=set.nextSetBit(rank+1))record.members.add(packet.members()[rank]);current.bounds=null;}
+    public static void completed(ClientboundStormWavePacket packet,long[] ranks){if(current==null)return;var set=java.util.BitSet.valueOf(ranks);for(int rank=set.nextSetBit(0);rank>=0;rank=set.nextSetBit(rank+1))if(rank>=packet.members().length||!AllayStormRuntime.INSTANCE.livingMember(packet.members()[rank]))set.clear(rank);if(set.isEmpty())return;StarfallGpuBuffers.INSTANCE.trackReturn(packet,set.toLongArray());var record=current.returning.computeIfAbsent(packet.waveId(),k->new Returning(packet));for(int rank=set.nextSetBit(0);rank>=0;rank=set.nextSetBit(rank+1))record.members.add(packet.members()[rank]);}
     /** Transfer ownership to the outer loop without fabricating a home-arrival ACK. */
     public static void detachReturn(int member){
         if(current==null)return;
-        for(var it=current.returning.values().iterator();it.hasNext();){var record=it.next();if(record.members.remove(member)){if(record.members.isEmpty())it.remove();current.bounds=null;}}
+        for(var it=current.returning.values().iterator();it.hasNext();){var record=it.next();if(record.members.remove(member)){if(record.members.isEmpty())it.remove();}}
     }
-    public static void arrived(int id,int member){StarfallGpuBuffers.INSTANCE.arrived(id,member);if(current==null)return;var record=current.returning.get(id);if(record!=null&&record.members.remove(member)){if(record.members.isEmpty())current.returning.remove(id);current.bounds=null;}}
-    public static void claimed(ClientboundStormWavePacket packet){if(current==null)return;for(var it=current.returning.values().iterator();it.hasNext();){var record=it.next();if(record.packet.waveId()==packet.waveId())continue;for(int m:packet.members())record.members.remove(m);if(record.members.isEmpty())it.remove();}current.bounds=null;}
-    public static void dead(int member){if(current==null)return;for(var it=current.returning.values().iterator();it.hasNext();){var r=it.next();if(r.members.remove(member)&&r.members.isEmpty())it.remove();}current.bounds=null;}
+    public static void arrived(int id,int member){StarfallGpuBuffers.INSTANCE.arrived(id,member);if(current==null)return;var record=current.returning.get(id);if(record!=null&&record.members.remove(member)){if(record.members.isEmpty())current.returning.remove(id);}}
+    public static void claimed(ClientboundStormWavePacket packet){if(current==null)return;for(var it=current.returning.values().iterator();it.hasNext();){var record=it.next();if(record.packet.waveId()==packet.waveId())continue;for(int m:packet.members())record.members.remove(m);if(record.members.isEmpty())it.remove();}}
+    public static void dead(int member){if(current==null)return;for(var it=current.returning.values().iterator();it.hasNext();){var r=it.next();if(r.members.remove(member)&&r.members.isEmpty())it.remove();}}
     public static void retainFeathers(Collection<Section> sections,long ticks){
         var level=Minecraft.getInstance().level;if(level==null||sections.isEmpty())return;
         if(current!=null&&current.level!=level)reset();if(current==null)current=new StormCollisionRuntime(level);
         long expiry=level.getGameTime()+ticks;boolean changed=false;
         for(var section:sections)changed|=current.featherDemand.put(section,expiry)==null;
-        current.featherExpiry=Math.min(current.featherExpiry,expiry);if(changed)current.bounds=null;
+        current.featherExpiry=Math.min(current.featherExpiry,expiry);if(changed)current.demandDirty = true;
     }
     public static void interactionDestination(Vec3 point) {
         int x = net.minecraft.core.SectionPos.blockToSectionCoord(point.x);
@@ -133,48 +134,54 @@ public final class StormCollisionRuntime implements AutoCloseable {
         if (current != null && current.level != level) reset();
         if (current == null) current = new StormCollisionRuntime(level);
         long expiry = level.getGameTime() + 40;
+        boolean added = false;
         for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++)
-            current.motionDemand.put(new Section(x + i, y + j, z + k), expiry);
-        current.bounds = null;
+            added |= current.motionDemand.put(new Section(x + i, y + j, z + k), expiry) == null;
+        current.demandDirty |= added;
     }
     public static void releaseFeathers(){
         if(current==null||current.featherDemand.isEmpty())return;
-        current.featherDemand.clear();current.featherExpiry=Long.MAX_VALUE;current.bounds=null;
+        current.featherDemand.clear();current.featherExpiry=Long.MAX_VALUE;current.demandDirty = true;
     }
     /** Keeps the shared collision publication resident for a transient impact volume. */
     public static void retainImpact(Collection<Section> sections){
         var level=Minecraft.getInstance().level;if(level==null||sections.isEmpty())return;
         if(current!=null&&current.level!=level)reset();if(current==null)current=new StormCollisionRuntime(level);
-        for(var section:sections)if(current.impactDemand.merge(section,1,Integer::sum)==1)current.bounds=null;
+        for(var section:sections)if(current.impactDemand.merge(section,1,Integer::sum)==1)current.demandDirty = true;
     }
     public static void releaseImpact(Collection<Section> sections){
         if(current==null)return;
         for(var section:sections)current.impactDemand.computeIfPresent(section,(key,count)->{
             if(count>1)return count-1;
-            current.bounds=null;
+            current.demandDirty = true;
             return null;
         });
     }
-    private void demand(boolean active,Vec3 center,float radius,ClientboundStormWavePacket[] attacks){
-        double pad=radius*1.15+20,minX=center.x-pad,maxX=center.x+pad,minZ=center.z-pad,maxZ=center.z+pad,minY=center.y-20,maxY=center.y+20;
-        var coverage=new ArrayList<ClientboundStormWavePacket>();for(var p:attacks)if(p!=null&&!p.abort())coverage.add(p);for(var record:returning.values())coverage.add(record.packet);
-        for(var p:coverage){
-            double attackPad=p.helixAttack()?p.helix().radius()*1.6+20:p.column()?24:p.crownRadius()+20;
-            minX=Math.min(minX,p.centerX()-attackPad);maxX=Math.max(maxX,p.centerX()+attackPad);
-            minZ=Math.min(minZ,p.centerZ()-attackPad);maxZ=Math.max(maxZ,p.centerZ()+attackPad);
-            minY=Math.min(minY,p.column()?p.landings()[1]-12:p.centerY()-12);maxY=Math.max(maxY,p.crownY()+20);
-            if(p.dome()){maxY=Math.max(maxY,p.centerY()+40);minY=Math.min(minY,p.centerY()-20);}
-            float[] route=p.helixAttack()?p.helix().controls():p.path();
-            for(int i=0;i<route.length;i+=3){minX=Math.min(minX,route[i]-attackPad);maxX=Math.max(maxX,route[i]+attackPad);minY=Math.min(minY,route[i+1]-attackPad);maxY=Math.max(maxY,route[i+1]+attackPad);minZ=Math.min(minZ,route[i+2]-attackPad);maxZ=Math.max(maxZ,route[i+2]+attackPad);}
-        }
-        for(var frame:StormRingClient.INSTANCE.frames()){
+    // Each envelope spans both the launch/return volume and one destination.
+    private void waveEnvelope(Vec3 center, double pad, ClientboundStormWavePacket p) {
+        double minX=center.x-pad,maxX=center.x+pad,minZ=center.z-pad,maxZ=center.z+pad,minY=center.y-20,maxY=center.y+20;
+        double attackPad=p.helixAttack()?p.helix().radius()*1.6+20:p.column()?24:p.crownRadius()+20;
+        minX=Math.min(minX,p.centerX()-attackPad);maxX=Math.max(maxX,p.centerX()+attackPad);
+        minZ=Math.min(minZ,p.centerZ()-attackPad);maxZ=Math.max(maxZ,p.centerZ()+attackPad);
+        minY=Math.min(minY,p.column()?p.landings()[1]-12:p.centerY()-12);maxY=Math.max(maxY,p.crownY()+20);
+        if(p.dome()){maxY=Math.max(maxY,p.centerY()+40);minY=Math.min(minY,p.centerY()-20);}
+        float[] route=p.helixAttack()?p.helix().controls():p.path();
+        for(int i=0;i<route.length;i+=3){minX=Math.min(minX,route[i]-attackPad);maxX=Math.max(maxX,route[i]+attackPad);minY=Math.min(minY,route[i+1]-attackPad);maxY=Math.max(maxY,route[i+1]+attackPad);minZ=Math.min(minZ,route[i+2]-attackPad);maxZ=Math.max(maxZ,route[i+2]+attackPad);}
+        coverage.include(minX,minY,minZ,maxX,maxY,maxZ);
+    }
+
+    private void localEnvelopes(Vec3 center, double pad) {
+        for (var frame : StormRingClient.INSTANCE.frames()) {
+            double minX=center.x-pad,maxX=center.x+pad,minZ=center.z-pad,maxZ=center.z+pad,minY=center.y-20,maxY=center.y+20;
             var a=frame.center();
             var b=frame.shot()==null?a:a.add(frame.axis().scale(frame.shot().distance()));
             minX=Math.min(minX,Math.min(a.x,b.x)-12);maxX=Math.max(maxX,Math.max(a.x,b.x)+12);
             minY=Math.min(minY,Math.min(a.y,b.y)-12);maxY=Math.max(maxY,Math.max(a.y,b.y)+12);
             minZ=Math.min(minZ,Math.min(a.z,b.z)-12);maxZ=Math.max(maxZ,Math.max(a.z,b.z)+12);
+            coverage.include(minX,minY,minZ,maxX,maxY,maxZ);
         }
         for (var geode : StormGeodeClient.INSTANCE.frames()) {
+            double minX=center.x-pad,maxX=center.x+pad,minZ=center.z-pad,maxZ=center.z+pad,minY=center.y-20,maxY=center.y+20;
             double extent = geode.radius() + 12;
             var point = geode.body() == null ? null : StormGeodeClient.bodyCenter(geode.body(), 0);
             if (point == null) point = geode.center();
@@ -184,20 +191,28 @@ public final class StormCollisionRuntime implements AutoCloseable {
             if (geode.phase() <= com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.LIFT) {
                 maxY = Math.max(maxY, geode.entrance().y + extent);
             }
+            coverage.include(minX,minY,minZ,maxX,maxY,maxZ);
         }
-        int[] next={(int)Math.floor(minX/16),(int)Math.floor(minY/16),(int)Math.floor(minZ/16),(int)Math.floor(maxX/16),(int)Math.floor(maxY/16),(int)Math.floor(maxZ/16)};
-        if(sable!=null)movingDemand=active?new AABB(minX,minY,minZ,maxX,maxY,maxZ):null;
-        next[1]=Math.max(next[1],minStaticSection(level));
-        next[4]=Math.min(next[4],maxStaticSection(level)-1);
-        if(!active)next=new int[]{0,0,0,-1,-1,-1};
-        long tick=level.getGameTime();boolean changed=!Arrays.equals(bounds,next);
+    }
+
+    private void demand(boolean active,Vec3 center,float radius,ClientboundStormWavePacket[] attacks){
+        coverage.begin(minStaticSection(level), maxStaticSection(level) - 1);
+        if (active) {
+            double pad = radius * 1.15 + 20;
+            coverage.include(center.x-pad, center.y-20, center.z-pad, center.x+pad, center.y+20, center.z+pad);
+            for (var attack : attacks) if (attack != null && !attack.abort()) waveEnvelope(center, pad, attack);
+            for (var record : returning.values()) waveEnvelope(center, pad, record.packet);
+            localEnvelopes(center, pad);
+        }
+        if (sable != null) movingDemand = active ? coverage.movingBounds() : null;
+        long tick = level.getGameTime();
+        boolean changed = coverage.finish() || demandDirty;
         if(!changed&&!leases.due(tick))return;
         boolean measure = com.iridium126.createmanaindustry.client.particles.engine.ParticleDiagnostics.INSTANCE.enabled();
         long begin = measure ? System.nanoTime() : 0;
         if(changed){
-            bounds=next;var keys=new LinkedHashSet<Section>();
-            // A whole swept envelope also covers every member's return to the moving body.
-            for(int y=next[1];y<=next[4];y++)for(int z=next[2];z<=next[5];z++)for(int x=next[0];x<=next[3];x++)keys.add(new Section(x,y,z));
+            demandDirty = false;
+            var keys = new LinkedHashSet<>(coverage.sections());
             keys.addAll(featherDemand.keySet());keys.addAll(motionDemand.keySet());keys.addAll(impactDemand.keySet());
             for (var entry : shaftDemand.entrySet()) {
                 var shaft = entry.getKey();

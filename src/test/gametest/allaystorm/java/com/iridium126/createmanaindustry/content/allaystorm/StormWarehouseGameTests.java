@@ -27,7 +27,7 @@ public final class StormWarehouseGameTests {
     @GameTest(template = "storm_combat_test")
     public static void independentBatches(GameTestHelper h) {
         var data = AllayStormData.create(BlockPos.ZERO, 32, 0, 9);
-        var reserved = new BitSet();
+        var reserved = new StormMemberRegistry();
         var stock = new StormWarehouse(data, reserved);
         for (int i = 0; i < 12; i++) receive(h, stock, i, i + 1);
         receive(h, stock, 12, 64);
@@ -45,7 +45,7 @@ public final class StormWarehouseGameTests {
             if (tick == 160) h.assertTrue(stock.available() == 1, "one item in eight seconds");
             if (tick == 10239) h.assertTrue(stock.available() == 78, "full stack not yet ready");
         }
-        h.assertTrue(stock.available() == 142 && reserved.cardinality() == 3, "compact only amethyst");
+        h.assertTrue(stock.available() == 142 && reserved.mask().cardinality() == 3, "compact only amethyst");
         h.succeed();
     }
 
@@ -53,7 +53,7 @@ public final class StormWarehouseGameTests {
     public static void drillSettlementAndAppearance(GameTestHelper h) {
         var level = h.getLevel();
         var data = AllayStormData.create(BlockPos.ZERO, 32, 0, 9);
-        var stock = new StormWarehouse(data, new BitSet());
+        var stock = new StormWarehouse(data, new StormMemberRegistry());
         var loot = new StormDrillLoot(level, stock, 2, () -> true);
         var pos = h.absolutePos(new BlockPos(2, 2, 2));
         var point = net.minecraft.world.phys.Vec3.atCenterOf(pos);
@@ -88,14 +88,14 @@ public final class StormWarehouseGameTests {
     public static void resumeAndRetire(GameTestHelper h) {
         var level = h.getLevel();
         var data = AllayStormData.create(BlockPos.ZERO, 32, 0, 9);
-        var stock = new StormWarehouse(data, new BitSet());
+        var stock = new StormWarehouse(data, new StormMemberRegistry());
         receive(h, stock, 4, 2);
         advance(stock, 93);
         receive(h, stock, 5, 1);
         advance(stock, 20);
         var codec = new AllayStormData.Serializer();
         var loaded = codec.read(level, codec.write(data, level.registryAccess()), level.registryAccess());
-        var reserved = new BitSet();
+        var reserved = new StormMemberRegistry();
         var restored = new StormWarehouse(loaded, reserved);
         h.assertTrue(restored.retire(5).is(Items.GRAVEL) && !reserved.get(5), "drop current stage");
         advance(restored, 206);
@@ -108,7 +108,7 @@ public final class StormWarehouseGameTests {
     @GameTest(template = "storm_combat_test")
     public static void sphereReservation(GameTestHelper h) {
         var data = AllayStormData.create(BlockPos.ZERO, 32, 0, 9);
-        var stock = new StormWarehouse(data, new BitSet());
+        var stock = new StormWarehouse(data, new StormMemberRegistry());
         for (int i = 0; i < 4; i++) receive(h, stock, i, 64);
         advance(stock, 10240);
         var sphere = new StormSphere(stock);

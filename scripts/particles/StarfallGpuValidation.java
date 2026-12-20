@@ -12,21 +12,47 @@ import com.iridium126.createmanaindustry.content.allaystorm.network.*;
 public class StarfallGpuValidation extends ModelPopulationGpuValidation {
  static ClientboundStormWavePacket packet(int count,int id,int event,float abort){int per=512,columns=Math.max(1,(count+per-1)/per);int[] members=new int[count];for(int i=0;i<count;i++)members[i]=i;
   float[] land=new float[columns*4];for(int i=0;i<columns;i++){land[i*4+1]=.5f;land[i*4+3]=3.5f;}
-  return new ClientboundStormWavePacket(id,37,event,1,1,5,columns,per,0,4,event==3?abort:10,60,0,12,0,4,members,new float[]{0,12,0,0,10.5f,0},land,StarfallColumnRules.COLUMN_KIND,1,new int[0],0,0,0,0,1,0,0);
+  return new ClientboundStormWavePacket(id,37,event,1,1,5,columns,per,0,4,event==3?abort:10,60,0,12,0,4,members,new float[]{0,12,0,0,10.5f,0},land,StormAttack.NONE,1,AllayDome.columns(count,per),0,0,0,0,1,0,0);
  }
- static void stage(StarfallGpuBuffers gpu,ClientboundStormWavePacket p,int program){gpu.rebuild(new ClientboundStormWavePacket[]{p,null,null,null});gpu.prepare(1);gpu.bind(program,true);}
+ // The legacy six-phase shader probe occupies a regional slot. Real 64-member
+ // columns use slots 4..67 and have their own lifecycle and contact tests.
+ static void stage(StarfallGpuBuffers gpu,ClientboundStormWavePacket p,int program){
+  gpu.rebuild(new ClientboundStormWavePacket[]{p,null,null,null});
+  gpu.prepare(1);
+  gpu.bind(program,true);
+  int buffer = GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,StarfallGpuBuffers.DATA_BINDING);
+  GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, buffer);
+  var lanes = bytes(p.columns()*32);
+  for(int i=0;i<p.columns();i++){
+   int at=i*32;
+   for(int axis=0;axis<3;axis++)lanes.putFloat(at+axis*4,p.landings()[i*4+axis]);
+   lanes.putFloat(at+12,11).putFloat(at+16,15).putFloat(at+20,p.perColumn()).putFloat(at+24,1.2f);
+  }
+  GL15.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER,(StarfallGpuBuffers.HEADER+StarfallGpuBuffers.ROSTER+56)*4L,lanes);
+ }
 
 
 
  static void contacts(){int p=compile("wavecontact.comp");try(var gpu=new StarfallGpuBuffers()){
   for(int n:new int[]{0,1,63,64,65}){int capacity=Math.max(1,n);var particles=bytes(capacity*64);for(int i=0;i<n;i++){particle(particles,i,2,0,0,20);particles.putFloat(i*64+4,.5f).putFloat(i*64+12,i+1);}
    int pool=buffer(particles),counter=buffer(bytes(16).putInt(0,n)),header=buffer(headers()),out=buffer(bytes(4+16384*24)),stamps=buffer(bytes(capacity*16));bind(1,pool);bind(3,counter);bind(5,header);bind(22,out);bind(30,stamps);
+   // Contacts sweep the previous pool through the stable identity map.
+   var map=bytes(capacity*4);
+   for(int i=0;i<n;i++)map.putInt(i*4,i+1);
+   int previousMap=buffer(map);
+   bind(0,pool);bind(14,counter);bind(21,previousMap);f(p,"uDt",.05f);
+   // The contact shader reduces concurrent hits to one stamp per wave slot.
+   int expected=n==0?0:1;
    stage(gpu,packet(n,17,2,0),p);int stateBuffer=GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,28);var phaseState=bytes(StarfallGpuBuffers.DOME_JOIN*4);for(int i=0;i<n;i++)phaseState.putInt(i*8,17).putInt(i*8+4,4);put(stateBuffer,phaseState);GL41.glProgramUniform4fv(p,GL20.glGetUniformLocation(p,"uWave"),new float[]{1,1,0,60,0,0,0,0,0,0,0,0,0,0,0,0});GL41.glProgramUniform4fv(p,GL20.glGetUniformLocation(p,"uWaveTarget"),new float[]{0,.5f,0,17,0,0,0,0,0,0,0,0,0,0,0,0});GL41.glProgramUniform3f(p,GL20.glGetUniformLocation(p,"uLocalPlayerPos"),0,.5f,0);
-   check(GL20.glGetUniformi(p,GL20.glGetUniformLocation(p,"uStarfallEnabled"))==1,"starfall enable uniform not set");f(p,"uTimeSec",10.5f);dispatch(p,Math.max(1,(n+63)/64));check(read(out,4).getInt(0)==0,"warning damages player");f(p,"uTimeSec",12);phaseState.putInt(262400*4,0);put(stateBuffer,phaseState);dispatch(p,Math.max(1,(n+63)/64));check(read(out,4).getInt(0)==n,"descent lost contacts");if(n>0)check(read(out,28).getFloat(24)==12,"missing sample time");
+   check(GL20.glGetUniformi(p,GL20.glGetUniformLocation(p,"uStarfallEnabled"))==1,"starfall enable uniform not set");f(p,"uTimeSec",10.5f);dispatch(p,Math.max(1,(n+63)/64));check(read(out,4).getInt(0)==0,"warning damages player");f(p,"uTimeSec",12);phaseState.putInt(262400*4,0);put(stateBuffer,phaseState);dispatch(p,Math.max(1,(n+63)/64));check(read(out,4).getInt(0)==expected,"wrong reduced descent contacts n="+n);if(n>0){
+    var hit=read(out,28);
+    check(hit.getFloat(4)>=0 && hit.getFloat(4)<n && hit.getFloat(8)==17,"contact owner");
+    check(hit.getFloat(24)>=11.95f && hit.getFloat(24)<=12,"missing swept sample time");
+   }
    put(out,bytes(4+16384*24));dispatch(p,Math.max(1,(n+63)/64));check(read(out,4).getInt(0)==0,"duplicate contact");
    // Same identities can attack in the next wave, without a permanent completion bit.
-   stage(gpu,packet(n,18,2,0),p);GL41.glProgramUniform4fv(p,GL20.glGetUniformLocation(p,"uWaveTarget"),new float[]{0,.5f,0,18,0,0,0,0,0,0,0,0,0,0,0,0});dispatch(p,Math.max(1,(n+63)/64));check(read(out,4).getInt(0)==0,"old phase accepted by new wave");for(int i=0;i<n;i++)phaseState.putInt(i*8,18);put(stateBuffer,phaseState);dispatch(p,Math.max(1,(n+63)/64));check(read(out,4).getInt(0)==n,"next wave suppressed");
-   for(int id:new int[]{pool,counter,header,out,stamps})GL15.glDeleteBuffers(id);
+   stage(gpu,packet(n,18,2,0),p);GL41.glProgramUniform4fv(p,GL20.glGetUniformLocation(p,"uWaveTarget"),new float[]{0,.5f,0,18,0,0,0,0,0,0,0,0,0,0,0,0});dispatch(p,Math.max(1,(n+63)/64));check(read(out,4).getInt(0)==0,"old phase accepted by new wave");for(int i=0;i<n;i++)phaseState.putInt(i*8,18);put(stateBuffer,phaseState);dispatch(p,Math.max(1,(n+63)/64));check(read(out,4).getInt(0)==expected,"next wave suppressed");
+   for(int id:new int[]{previousMap,pool,counter,header,out,stamps})GL15.glDeleteBuffers(id);
   }
  }finally{{com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.clearUniformProgram(p);deleteProgram(p);}}}
  static int compileText(String name,String text){int shader=GL20.glCreateShader(GL43.GL_COMPUTE_SHADER);GL20.glShaderSource(shader,"#version 450 core\n"+ParticlePrograms.commonPrelude()+text);GL20.glCompileShader(shader);check(GL20.glGetShaderi(shader,GL20.GL_COMPILE_STATUS)!=0,name+GL20.glGetShaderInfoLog(shader));int p=GL20.glCreateProgram();GL20.glAttachShader(p,shader);GL20.glLinkProgram(p);check(GL20.glGetProgrami(p,GL20.GL_LINK_STATUS)!=0,GL20.glGetProgramInfoLog(p));GL20.glDeleteShader(shader);return p;}
@@ -40,26 +66,94 @@ public class StarfallGpuValidation extends ModelPopulationGpuValidation {
    GL15.glDeleteBuffers(out);
   }}finally{com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.clearUniformProgram(p);deleteProgram(p);}
   try(var q=new Fixture(20000,20000,20000);var gpu=new StarfallGpuBuffers();var shadow=new ModelShadowGpu(20000,36384,StarfallGpuValidation::source)){
-   var data=bytes(20000*64);for(int i=0;i<20000;i++){particle(data,i,2,0,0,20);data.putFloat(i*64+12,i+1);}q.build(data,20000);
+   var data=bytes(20000*64);
+   for(int i=0;i<20000;i++){
+    particle(data,i,2,0,0,20);
+    data.putFloat(i*64+12,i+1).putFloat(i*64+32,1f); // Normal model scale for shadow culling.
+   }
+   q.build(data,20000);
    // An upper-size fixture uses five 4096-member columns, preserving the same exact roster format.
-   var original=packet(20000,1,2,0);var snap=new ClientboundStormWavePacket(1,37,2,1,1,5,5,4096,0,4,10,60,0,12,0,4,original.members(),original.path(),new float[]{0,.5f,0,3.5f,0,.5f,0,3.5f,0,.5f,0,3.5f,0,.5f,0,3.5f,0,.5f,0,3.5f},StarfallColumnRules.COLUMN_KIND,1,new int[0],0,0,0,0,1,0,0);
+   var original=packet(20000,1,2,0);var snap=new ClientboundStormWavePacket(1,37,2,1,1,5,5,4096,0,4,10,60,0,12,0,4,original.members(),original.path(),new float[]{0,.5f,0,3.5f,0,.5f,0,3.5f,0,.5f,0,3.5f,0,.5f,0,3.5f,0,.5f,0,3.5f},StormAttack.NONE,1,AllayDome.columns(20000,4096),0,0,0,0,1,0,0);
    gpu.rebuild(new ClientboundStormWavePacket[]{snap,null,null,null});gpu.prepare(1);gpu.commit();shadow.starfall(gpu.committedBuffer());var allCull=new com.iridium126.createmanaindustry.client.packages.render.PackageDrawCulling();allCull.distance=-1;allCull.safe=-1;shadow.prepare(q.pool,q.emit,q.counter,allCull,0,0,0,.35f,.6f,1,12,new float[16],new float[16],new float[4],q.pop,7);
    check(read(shadow.commands(),(ParticleBuffers.INDIRECT_UINTS+4)*4).getInt(ParticleBuffers.IDX_CNT_CARRIER*4)==20000,"expanded shadow carrier lost swords");
   }
  }
- /** Compare the production update kernel with/without an attack far from the origin. */
+ static void navigationBanks() {
+  try(var gpu = new StarfallGpuBuffers()) {
+   gpu.outer(StormOuterPacket.batch(net.minecraft.world.level.Level.OVERWORLD.location(),1,0,
+       List.of(new StormOuterLoop.Flight(0,1,152,80,0))));
+   int last = StarfallGpuBuffers.NAV_EXTRA + 4096 * StarfallGpuBuffers.NAV_EXTRA_WORDS - 1;
+   gpu.prepare(1,false,4096);
+   GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,gpu.candidateStateBuffer());
+   GL15.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER,last*4L,new int[]{73});
+   gpu.commit();
+   long before = gpu.copiedStateBytes();
+   gpu.prepare(2,false,4096);
+   long copied = gpu.copiedStateBytes()-before;
+   check(copied < 2200000, "unexpected navigation copy " + copied);
+   GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER,gpu.candidateStateBuffer());
+   GL15.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER,last*4L,new int[]{99,99});
+   gpu.abort();
+   gpu.prepare(3,false,4097);
+   var state=read(gpu.candidateStateBuffer(),(last+2)*4);
+   check(state.getInt(last*4)==73 && state.getInt((last+1)*4)==0,"navigation rollback or growth");
+   gpu.commit();
+   System.out.println("Navigation banks passed, 4096 members copied bytes=" + copied);
+  }
+ }
+ static void rosterBanks() {
+  navigationBanks();
+  var column = new ClientboundStormColumnPacket(net.minecraft.world.level.Level.OVERWORLD.location(),
+    37,100,false,123,0,4,24,31.28f,70,1500,64.02f,-2300,120,1500,-2300,64,
+    java.util.stream.IntStream.range(0,64).toArray());
+  var waves = new ClientboundStormWavePacket[68];
+  waves[4] = column.snapshot();
+  try (var gpu = new StarfallGpuBuffers()) {
+   gpu.rebuild(waves);
+   for(int i=0;i<2;i++){gpu.prepare(i+1);gpu.commit();}
+   long before = gpu.uploadedBytes();
+   gpu.completed(100,new long[]{1L});
+   gpu.prepare(3);
+   gpu.abort();
+   for(int i=0;i<2;i++){
+    gpu.prepare(i+4);
+    gpu.commit();
+    int count = StarfallGpuBuffers.HEADER + StarfallGpuBuffers.ROSTER + 4 * StarfallGpuBuffers.WAVE_WORDS + 19;
+    var data = read(gpu.committedBuffer(), (count+1)*4);
+    check(data.getInt(StarfallGpuBuffers.HEADER*4)==0, "stale column owner");
+    check(data.getInt((StarfallGpuBuffers.HEADER+1)*4)==StarfallColumnRules.assignment(4,1), "neighbor changed");
+    check(data.getFloat(count*4)==63, "wrong remaining column size");
+   }
+   long transferred = gpu.uploadedBytes() - before;
+   check(transferred==16, "unexpected incremental roster bytes: " + transferred);
+   System.out.println("Roster banks passed, partial completion bytes=" + transferred);
+  }
+ }
+
+ static void awaitTerrain(StormCollisionGpu terrain) {
+  // Index construction runs on a worker. A fixed number of polls can finish
+  // before the worker runs even once on a cold JVM.
+  long start = System.nanoTime();
+  while (!terrain.settled() && System.nanoTime() - start < 5_000_000_000L) {
+   terrain.pump(1048576, 1000000000);
+   GL11.glFlush();
+   if (!terrain.settled()) java.util.concurrent.locks.LockSupport.parkNanos(1000000);
+  }
+  check(terrain.settled(),"outer terrain publication timed out");
+ }
+
  static void outerFlight(){
   int update=compile("update.comp"),feedback=compile("wavecontact.comp");
   try(var q=new Fixture(1,1,1);var gpu=new StarfallGpuBuffers();var terrain=new StormCollisionGpu()){
    int output=buffer(bytes(64)),grid=buffer(bytes((ParticleBuffers.GRID_TABLE+1)*4)),damage=buffer(bytes(16)),players=buffer(bytes(16)),correction=buffer(bytes(32)),map=buffer(bytes(4)),out=buffer(bytes(4+16384*24)),stamps=buffer(bytes(16));
    try{
-    terrain.offer(Map.of(new StormCollisionPages.Section(0,5,0),new StormCollisionPages.Page(1,StormCollisionPages.AIR,null)));for(int i=0;i<16&&!terrain.settled();i++)terrain.pump(1048576,1000000000);check(terrain.settled(),"outer collision fixture");
+    terrain.offer(Map.of(new StormCollisionPages.Section(0,5,0),new StormCollisionPages.Page(1,StormCollisionPages.AIR,null)));awaitTerrain(terrain);check(terrain.settled(),"outer collision fixture");
     var h=headers();int hb=2*ParticleBuffers.VEC4_PER_EMITTER*16;h.putFloat(hb+7*16+4,1).putFloat(hb+18*16+4,32).putFloat(hb+18*16+12,6).putFloat(hb+19*16+4,80);put(q.emit,h);
     var input=bytes(64);particle(input,0,2,50,0,20);input.putFloat(4,80).putFloat(12,1).putFloat(56,StormMemberHash.memberSeed(1,0));q.build(input,1);put(q.emit,h);put(q.previous,bytes(16).putInt(0,1));
     gpu.outer(StormOuterPacket.batch(net.minecraft.world.level.Level.OVERWORLD.location(),1,0,List.of(new StormOuterLoop.Flight(0,123456789,152,80,0))));gpu.prepare(1);
     ui(update,"uCapacity",1);ui(update,"uKillEmit",-1);f(update,"uDt",.05f);bool(update,"uStormCollisionEnabled",true);
     for(int step=0;step<3;step++){
-     if(step==1){int[] wall=new int[128];wall[0]=2;terrain.offer(Map.of(new StormCollisionPages.Section(0,5,0),StormCollisionPages.page(2,wall)));for(int i=0;i<16&&!terrain.settled();i++)terrain.pump(1048576,1000000000);input.putFloat(0,.7f).putFloat(8,.5f).putFloat(16,6);put(q.pool,input);}
+     if(step==1){int[] wall=new int[128];wall[0]=2;terrain.offer(Map.of(new StormCollisionPages.Section(0,5,0),StormCollisionPages.page(2,wall)));awaitTerrain(terrain);input.putFloat(0,.7f).putFloat(8,.5f).putFloat(16,6);put(q.pool,input);}
      if(step==2){input.putFloat(0,151.9f);put(q.pool,input);}
      bind(0,q.pool);bind(1,output);bind(3,q.counter);bind(5,q.emit);bind(13,grid);bind(14,q.previous);bind(16,damage);bind(18,players);bind(19,correction);bind(21,map);put(q.counter,bytes(16));gpu.bind(update,true);check(GL20.glGetUniformi(update,GL20.glGetUniformLocation(update,"uStarfallEnabled"))==0,"outer-only enabled attack bookkeeping");terrain.bind(update);dispatch(update,1);
      var result=read(output,64);check(read(q.counter,16).getInt(0)==1,"outer member lost");if(step==1)check(result.getFloat(0)<=.826,"outer loop ignored known wall");else check(result.getFloat(0)>input.getFloat(0),"outer member did not move outward through unknown coverage");check(result.getFloat(0)-input.getFloat(0)<=.3001,"outer speed cap");check(result.getFloat(52)==20&&result.getFloat(12)==1,"outer HP/identity changed");
@@ -89,7 +183,7 @@ public class StarfallGpuValidation extends ModelPopulationGpuValidation {
       var p=packet(members,17,event,12);float[] route=p.path().clone(),land=p.landings().clone();
       for(int i=0;i<route.length;i++)route[i]+=center[i%3];
       for(int c=0;c<p.columns();c++)for(int axis=0;axis<3;axis++)land[c*4+axis]+=center[axis];
-      var snap=new ClientboundStormWavePacket(p.waveId(),p.epoch(),p.event(),p.waveSeed(),p.targetEntityId(),p.swordTier(),p.columns(),p.perColumn(),p.startSec(),p.assembleSec(),p.lockSec(),p.diveUntilSec(),center[0],center[1]+12,center[2],p.crownRadius(),p.members(),route,land,StarfallColumnRules.COLUMN_KIND,1,new int[0],0,0,0,0,1,0,0);
+      var snap=new ClientboundStormWavePacket(p.waveId(),p.epoch(),p.event(),p.waveSeed(),p.targetEntityId(),p.swordTier(),p.columns(),p.perColumn(),p.startSec(),p.assembleSec(),p.lockSec(),p.diveUntilSec(),center[0],center[1]+12,center[2],p.crownRadius(),p.members(),route,land,StormAttack.NONE,1,p.groupEnds(),0,0,0,0,1,0,0);
       stage(gpu,snap,update);
       for(float time:new float[]{12,-1,0,5,10.5f,15,17,61}){
        f(update,"uTimeSec",time);ByteBuffer[] result=new ByteBuffer[2];
@@ -185,6 +279,6 @@ public class StarfallGpuValidation extends ModelPopulationGpuValidation {
  }
 
  public static void main(String[] args)throws Exception{long window=GpuValidationSupport.open(128,128,"Starfall GPU validation",false);
-  try{System.out.println(GL11.glGetString(GL11.GL_RENDERER));outerFlight();bodyHomeDuringWave();contacts();formations();if(Arrays.asList(args).contains("--benchmark"))benchmarkStarfall();if(Arrays.asList(args).contains("--outer-benchmark"))benchmarkOuter();check(GL11.glGetError()==0,"final GL state");System.out.println("Starfall GPU: "+checks+" assertions passed");}finally{GpuValidationSupport.close(window);}
+  try{System.out.println(GL11.glGetString(GL11.GL_RENDERER));rosterBanks();outerFlight();bodyHomeDuringWave();contacts();formations();if(Arrays.asList(args).contains("--benchmark"))benchmarkStarfall();if(Arrays.asList(args).contains("--outer-benchmark"))benchmarkOuter();check(GL11.glGetError()==0,"final GL state");System.out.println("Starfall GPU: "+checks+" assertions passed");}finally{GpuValidationSupport.close(window);}
  }
 }

@@ -224,7 +224,7 @@ public final class StormGeodeSableGameTests {
 
         var geodes = new StormGeodeAttack(level);
         var rings = new StormRings();
-        var reserved = new BitSet();
+        var reserved = new StormMemberRegistry();
         var ids = new AtomicInteger();
         var center = Vec3.atCenterOf(origin);
         var storm = AllayStormData.create(origin, 1024, level.getGameTime(), 9);
@@ -309,7 +309,7 @@ public final class StormGeodeSableGameTests {
         level.setBlock(origin.south(), Blocks.AMETHYST_BLOCK.defaultBlockState(), 3);
         var geodes = new StormGeodeAttack(level);
         var rings = new StormRings();
-        var slots = new BitSet();
+        var slots = new StormMemberRegistry();
         var ids = new AtomicInteger();
         int id = ids.incrementAndGet();
         var storm = AllayStormData.create(origin, 1024, level.getGameTime(), 9);
@@ -360,7 +360,7 @@ public final class StormGeodeSableGameTests {
                     }
                 }
                 if (sawContact && impactTick < 0) {
-                    helper.assertTrue(slots.isEmpty() && released.cardinality() == 4,
+                    helper.assertTrue(slots.mask().isEmpty() && released.cardinality() == 4,
                             "The first server update after contact did not release the full crew");
                     helper.assertTrue(chaseBudget(geodes).occupied() == startBudget, "CARRY impact leaked a chase permit");
                     var release = events.stream().filter(frame -> frame.phase() == StormGeodePackets.END).findFirst();
@@ -517,7 +517,7 @@ public final class StormGeodeSableGameTests {
         var storm = AllayStormData.create(pos, 4096, start, 17);
         var rings = new StormRings();
         var geodes = new StormGeodeAttack(level);
-        var slots = new java.util.BitSet();
+        var slots = new StormMemberRegistry();
         var ids = new java.util.concurrent.atomic.AtomicInteger();
         var bodyIds = new java.util.ArrayList<java.util.UUID>();
         var prepared = new java.util.concurrent.atomic.AtomicBoolean();
@@ -548,7 +548,7 @@ public final class StormGeodeSableGameTests {
             geodes.tick(storm, stormCenter, List.of(), java.util.Set.of(), slots, (m, point, margin) -> {},
                     rings, ids::incrementAndGet, frames);
             rings.tick(level, storm, stormCenter, List.of(), List.of(), slots, (m, point, margin) -> {},
-                    StormNearbyRoster.lazy(storm, stormCenter, now + 4, slots), ids::incrementAndGet, packet -> {
+                    StormNearbyRoster.lazy(storm, stormCenter, now + 4, slots.mask()), ids::incrementAndGet, packet -> {
                         helper.assertTrue(packet.frames().isEmpty(), "A logical ring created a visual frame");
                     });
             helper.assertTrue(prepared.get() && !bodyIds.isEmpty(), "The geode has not assembled");
@@ -612,7 +612,7 @@ public final class StormGeodeSableGameTests {
         var storm = AllayStormData.create(origin, StormAttackKind.GEODE.minMembers(), level.getGameTime(), 19);
         var geodes = new StormGeodeAttack(level);
         var rings = new StormRings();
-        var reserved = new BitSet();
+        var reserved = new StormMemberRegistry();
         var ids = new AtomicInteger();
         var gathered = new java.util.concurrent.atomic.AtomicReference<StormGeodePackets.Frame>();
         helper.succeedWhen(() -> {
@@ -654,7 +654,7 @@ public final class StormGeodeSableGameTests {
         level.setBlock(origin.south(), Blocks.AMETHYST_BLOCK.defaultBlockState(), 3);
         var storm = AllayStormData.create(origin, 1024, level.getGameTime(), 9);
         var center = Vec3.atCenterOf(origin).add(0, 16, 0);
-        var slots = new BitSet();
+        var slots = new StormMemberRegistry();
         var ids = new AtomicInteger(1);
         var rings = new StormRings();
         var first = new StormGeodeAttack(level);
@@ -673,7 +673,7 @@ public final class StormGeodeSableGameTests {
                             .findFirst().orElse(null);
                     helper.assertTrue(carry != null, "Waiting for lift");
                     var body = StormGeodeSable.find(level, carry.body());
-                    var original = (BitSet) slots.clone();
+                    var original = (BitSet) slots.mask().clone();
                     attack.unload();
                     helper.assertTrue(body.control == null && !body.armed && SableFixture.ticketed(level, body.id()),
                             "Unload must retain the flight ticket but detach the old controller");
@@ -684,7 +684,7 @@ public final class StormGeodeSableGameTests {
                     attack.resumeFlights(storm, center, slots, ids::incrementAndGet, frames::add);
                     var restored = frames.stream().filter(f -> loaded.id().equals(f.body())).findFirst().orElseThrow();
                     helper.assertTrue(restored.initial() && restored.phase() == StormGeodePackets.CARRY
-                            && !original.isEmpty() && original.equals(slots) && carry.seats().equals(restored.seats()),
+                            && !original.isEmpty() && original.equals(slots.mask()) && carry.seats().equals(restored.seats()),
                             "Reload lost the occupied members or assigned a fresh pursuit");
                     frames.clear();
                     attack.resumeFlights(storm, center, slots, ids::incrementAndGet, frames::add);
@@ -697,7 +697,7 @@ public final class StormGeodeSableGameTests {
                         "The reloaded carrier lost its controller or fell");
                 var saved = loaded.data().copy();
                 attack.stopStorm(StormIdentity.of(level, storm), slots, frames::add);
-                helper.assertTrue(loaded.control == null && !loaded.armed && slots.isEmpty()
+                helper.assertTrue(loaded.control == null && !loaded.armed && slots.mask().isEmpty()
                         && !loaded.data().contains(StormGeodeFlight.KEY) && !SableFixture.ticketed(level, loaded.id()),
                         "Storm stop leaked a controller, crew, saved flight or ticket");
                 attack.unload();
@@ -706,7 +706,7 @@ public final class StormGeodeSableGameTests {
                 var replacement = AllayStormData.create(origin, 1024, level.getGameTime(), 10);
                 var next = new StormGeodeAttack(level);
                 next.resumeFlights(replacement, center, slots, ids::incrementAndGet, frames::add);
-                helper.assertTrue(slots.isEmpty() && !loaded.data().contains(StormGeodeFlight.KEY)
+                helper.assertTrue(slots.mask().isEmpty() && !loaded.data().contains(StormGeodeFlight.KEY)
                         && !SableFixture.ticketed(level, loaded.id()), "New storm inherited the old flight");
                 next.unload();
                 loaded.persist(saved);
@@ -775,7 +775,7 @@ public final class StormGeodeSableGameTests {
         var rings = new StormRings();
         var geodes = new StormGeodeAttack(level);
         var ids = new AtomicInteger();
-        var slots = new BitSet();
+        var slots = new StormMemberRegistry();
         var gatherings = new ArrayList<StormGeodePackets.Frame>();
         var lifts = new ArrayList<StormGeodePackets.Frame>();
         helper.assertTrue(geodes.admit(candidate(pos, LongSet.of(added.asLong())), ids.incrementAndGet(),
@@ -877,8 +877,8 @@ public final class StormGeodeSableGameTests {
         var rings = new StormRings();
         var ids = new AtomicInteger();
         int site = ids.incrementAndGet();
-        var slots = new BitSet();
-        slots.set(3, storm.count);
+        var slots = new StormMemberRegistry();
+        for (int i = 3; i < storm.count; i++) slots.hold(i);
         var frames = new ArrayList<StormGeodePackets.Frame>();
         var survivors = new ArrayList<StormGeodePackets.Seat>();
         var tickets = chunkTickets(level);
@@ -905,7 +905,7 @@ public final class StormGeodeSableGameTests {
                 helper.assertTrue(releasedAt >= 0, "A completed shaft held its ticket while the crew was unavailable");
                 if (now <= releasedAt + 12) {
                     reacquiredTooEarly |= holdsTicket || !frames.isEmpty();
-                    if (now == releasedAt + 12) slots.clear(3, storm.count);
+                    if (now == releasedAt + 12) for (int i = 3; i < storm.count; i++) slots.drop(i);
                     helper.assertTrue(false, "Waiting for the crew deficit to end");
                 }
                 helper.assertTrue(!reacquiredTooEarly, "The shaft resumed while it was still short of crew");

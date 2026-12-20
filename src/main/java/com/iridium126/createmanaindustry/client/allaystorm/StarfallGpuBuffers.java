@@ -50,65 +50,31 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
    upload.clear();upload.put(words,at,count).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,at*4L,upload);uploadedBytes+=count*4L;first=dirty.nextSetBit(end);
   }dirty.clear();
  }
- // Appearance is presentation-only. Both native projection and GL keygen read
- // the same published bank. Eight members share a word separate from combat ranks.
- private final java.util.BitSet[] cargoDirty = {new java.util.BitSet(), new java.util.BitSet()};
- private int cargoCount;
- int cargoCount() { return cargoCount; }
+ private final StormCargoProjection cargo = new StormCargoProjection();
+ int cargoCount() { return cargo.count(); }
 
  public void cargo(com.iridium126.createmanaindustry.content.allaystorm.StormCargo packet) {
-  if (!packet.identity().equals(AllayStormRuntime.INSTANCE.identity())) return;
-  if (packet.reset()) clearCargo();
-  for (int entry : packet.entries()) {
-   int word = entry >>> 7, shift = (entry >>> 4 & 7) * 4, next = entry & 15;
-   int previous = words[CARGO + word] >>> shift & 15;
-   if (previous == next) continue;
-   if (previous == 0) cargoCount++;
-   if (next == 0) cargoCount--;
-   words[CARGO + word] = (words[CARGO + word] & ~(15 << shift)) | next << shift;
-   for (var dirty : cargoDirty) dirty.set(word);
-  }
+     if (packet.identity().equals(AllayStormRuntime.INSTANCE.identity())) cargo.apply(words, packet);
  }
 
- void clearCargo() {
-  if (cargoCount == 0) return;
-  cargoCount = 0;
-  Arrays.fill(words, CARGO, DATA_WORDS, 0);
-  for (var dirty : cargoDirty) dirty.set(0, ROSTER / 8);
- }
+ void clearCargo() { cargo.clear(words); }
 
  private void uploadCargo(int bank) {
-  var dirty = cargoDirty[bank];
-  int pointer = cargoCount == 0 ? 0 : CARGO;
-  if (words[4] != pointer) {
-   words[4] = pointer;
-   readyVersion++;
-  }
-  if (dirty.isEmpty() || pointer == 0) return;
-  GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER, data[bank]);
-  for (int start = dirty.nextSetBit(0); start >= 0;) {
-   int end = dirty.nextClearBit(start);
-   // Coalesce short gaps rather than issuing one driver call per scattered member.
-   int next = dirty.nextSetBit(end);
-   while (next >= 0 && next - end <= 64) {
-    end = dirty.nextClearBit(next);
-    next = dirty.nextSetBit(end);
-   }
-   upload.clear();
-   upload.put(words, CARGO + start, end - start).flip();
-   com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,
-           (CARGO + start) * 4L, upload);
-   uploadedBytes += (end - start) * 4L;
-   start = next;
-  }
-  dirty.clear();
+     int pointer = cargo.count() == 0 ? 0 : CARGO;
+     if (words[4] != pointer) {
+         words[4] = pointer;
+         readyVersion++;
+     }
+     if (pointer == 0 || !cargo.updates.pending(bank)) return;
+     GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER, data[bank]);
+     cargo.updates.flush(bank, this::uploadWords);
  }
 
  private int domePathDispatch;
  public int domePathDispatchBuffer(){return domePathDispatch;}
  public static final long DOME_POSE_BYTES=2L*DOME_POSE_WORDS*Integer.BYTES;
  private final int[] words=new int[DATA_WORDS],data={0,0},state={0,0},textures={0,0},stateTextures={0,0};
- private final long[] versions={-1,-1},rosterVersions={-1,-1},generations={-1,-1},gaussianVersions={-1,-1};private long version,rosterVersion,gaussianVersion,uploadedBytes;
+ private final long[] versions={-1,-1},generations={-1,-1},gaussianVersions={-1,-1};private long version,gaussianVersion,uploadedBytes;
  private final long[] ackVersions={-1,-1};private long ackVersion;
  private final int[] returningOwners=new int[ROSTER];
  public void trackReturn(ClientboundStormWavePacket packet,long[] ranks){var mask=java.util.BitSet.valueOf(ranks);for(int rank=mask.nextSetBit(0);rank>=0&&rank<packet.members().length;rank=mask.nextSetBit(rank+1)){int member=packet.members()[rank];returningOwners[member]=packet.waveId();words[HOME_ACK+member/32]&=~(1<<(member&31));}ackVersion++;}
@@ -119,7 +85,84 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
  public void columnWaiting(int slot,int id,boolean waiting){if(columnOwners[slot-4]==id&&columnWaiting[slot-4]==waiting)return;columnOwners[slot-4]=id;columnWaiting[slot-4]=waiting;words[HEADER+ROSTER+slot*WAVE_WORDS+26]=Float.floatToRawIntBits(waiting?1:0);version++;}
  public boolean columnWaiting(int slot,int id){return columnOwners[slot-4]==id&&columnWaiting[slot-4];}
  public void columnRestoreToken(int slot,int id,int token){if(columnOwners[slot-4]==id&&columnRestoreTokens[slot-4]==token)return;columnOwners[slot-4]=id;columnRestoreTokens[slot-4]=token;words[HEADER+ROSTER+slot*WAVE_WORDS+27]=token;version++;}
- public void completed(int id,long[] ranks){completed.computeIfAbsent(id,k->new java.util.BitSet()).or(java.util.BitSet.valueOf(ranks));rosterVersion++;version++;java.util.Arrays.fill(previousIds,-1);}
+ private final StormRosterUpdates assignments = new StormRosterUpdates(0, HEADER + ROSTER);
+ private final StormRosterUpdates navigation = new StormRosterUpdates(NAV_MEMBER_BY_RANK, 4 * 12288);
+ private final StormRosterUpdates counts = new StormRosterUpdates(HEADER + ROSTER, 68 * WAVE_WORDS);
+ private final StormRosterUpdates gathering = new StormRosterUpdates(GATHER_SOURCE, GATHER_SOURCE_WORDS);
+ private final boolean[] changedSlots = new boolean[68];
+
+ private void releaseAssignment(int slot, int member) {
+     int index = HEADER + member;
+     int packed = words[index];
+     if (packed != 0 && com.iridium126.createmanaindustry.content.allaystorm.StarfallColumnRules.slot(packed) == slot)
+         assignments.set(words, index, 0);
+ }
+
+ public void completed(int id, long[] ranks) {
+     var delta = java.util.BitSet.valueOf(ranks);
+     var previous = completed.get(id);
+     if (previous != null) delta.andNot(previous);
+     if (!delta.isEmpty()) completed(id, delta);
+ }
+
+ void completed(int id, java.util.BitSet delta) {
+     // The runtime has already deduplicated these ranks. Snapshots may precede
+     // the first rebuild, so retain the mask even if the slot isn't staged yet.
+     var finished = completed.computeIfAbsent(id, ignored -> new java.util.BitSet());
+     finished.or(delta);
+     for (int slot = 0; slot < previousIds.length; slot++) {
+         if (previousIds[slot] != id || previousMembers[slot] == null) continue;
+         var members = previousMembers[slot];
+         counts.set(words, HEADER + ROSTER + slot * WAVE_WORDS + 19,
+                 Float.floatToRawIntBits(members.length - finished.cardinality()));
+         for (int rank = delta.nextSetBit(0); rank >= 0 && rank < members.length; rank = delta.nextSetBit(rank+1)) {
+             releaseAssignment(slot, members[rank]);
+             if (slot >= 4) continue;
+             int mask = GATHER_SOURCE + 16 + 1536 + slot * 384 + rank / 32;
+             int bit = 1 << (rank & 31);
+             if ((words[mask] & bit) == 0) continue;
+             gathering.set(words, mask, words[mask] & ~bit);
+             int count = GATHER_SOURCE + slot * 4 + 1;
+             gathering.set(words, count, words[count] - 1);
+         }
+     }
+ }
+
+ private boolean pendingRoster(int bank) {
+     return versions[bank] != version || assignments.pending(bank) || navigation.pending(bank)
+             || counts.pending(bank) || gathering.pending(bank);
+ }
+
+ // The sink accepts absolute word offsets. A full parameter refresh supersedes
+ // any queued completion counts, but does not invalidate member assignments.
+ void flushRoster(int bank, StormRosterUpdates.Upload sink) {
+     assignments.flush(bank, sink);
+     navigation.flush(bank, sink);
+     if (versions[bank] == version) {
+         counts.flush(bank, sink);
+         gathering.flush(bank, sink);
+         return;
+     }
+     if (gaussianVersions[bank] != gaussianVersion) {
+         sink.range(GAUSSIAN, GAUSSIAN + GAUSSIAN_WORDS);
+         gaussianVersions[bank] = gaussianVersion;
+     }
+     sink.range(HEADER + ROSTER, GAUSSIAN);
+     sink.range(GATHER_SOURCE, GATHER_SOURCE + GATHER_SOURCE_WORDS);
+     sink.range(DOME_FLOW_SOURCE, DOME_FLOW_SOURCE + DOME_FLOW_WORDS);
+     sink.range(HELIX_GATHER_FRAMES, HELIX_GATHER_FRAMES + 4 * HELIX_FRAME_WORDS);
+     counts.uploaded(bank);
+     gathering.uploaded(bank);
+     versions[bank] = version;
+ }
+
+ private void uploadWords(int first, int end) {
+     upload.clear();
+     upload.put(words, first, end - first).flip();
+     com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(
+             GL43.GL_SHADER_STORAGE_BUFFER, first * 4L, upload);
+     uploadedBytes += (end - first) * 4L;
+ }
  private final float[] lastAxes=new float[4*3],lastSides=new float[4*3],oldAxes=new float[4*3],axisTimes=new float[4];private final int[] axisIds=new int[4];
  private final int[] gaussianIds=new int[4];private final int[][] gaussianMembers=new int[4][];
  private final long[] readyVersions={-1,-1};private long readyVersion;
@@ -190,10 +233,24 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
  public boolean hasDome(){for(int slot=0;slot<4;slot++)if(words[HEADER+ROSTER+slot*WAVE_WORDS+20]==Float.floatToRawIntBits(1f)&&previousIds[slot]!=0)return true;return false;}
  public void rebuild(ClientboundStormWavePacket[] waves){
   for(int slot=0;slot<4;slot++){var p=slot<waves.length?waves[slot]:null;referencePackets[slot]=p!=null&&p.helixAttack()&&p.gatherFrames().length>0?p:null;}
-  boolean rosterChanged=false;hasWaves=false;for(var p:waves)if(p!=null)hasWaves=true;
-  for(int slot=0;slot<68;slot++){var p=slot<waves.length?waves[slot]:null;int id=p==null||p.abort()?0:p.waveId();int[] members=id==0?null:p.members();if(previousIds[slot]!=id||!Arrays.equals(previousMembers[slot],members))rosterChanged=true;previousIds[slot]=id;previousMembers[slot]=members;if(slot<4&&(id==0||!p.helixAttack())){int mask=words[1]&~(1<<slot);if(mask!=words[1]){words[1]=mask;readyVersion++;}}}
+  hasWaves=false;for(var p:waves)if(p!=null)hasWaves=true;
+  // Remove old assignments before installing any replacement, regardless of slot order.
+  for (int slot = 0; slot < previousIds.length; slot++) {
+      var packet = slot < waves.length ? waves[slot] : null;
+      int id = packet == null || packet.abort() ? 0 : packet.waveId();
+      int[] members = id == 0 ? null : packet.members();
+      changedSlots[slot] = previousIds[slot] != id || !Arrays.equals(previousMembers[slot], members);
+      if (changedSlots[slot] && previousMembers[slot] != null)
+          for (int member : previousMembers[slot]) releaseAssignment(slot, member);
+      previousIds[slot] = id;
+      previousMembers[slot] = members;
+      if (slot < 4 && (id == 0 || !packet.helixAttack())) {
+          int mask = words[1] & ~(1 << slot);
+          if (mask != words[1]) { words[1] = mask; readyVersion++; }
+      }
+  }
   Arrays.fill(words,GATHER_SOURCE,GATHER_SOURCE+GATHER_SOURCE_WORDS,0);
-  Arrays.fill(words,HEADER+ROSTER,GAUSSIAN,0);if(rosterChanged){Arrays.fill(words,HEADER,HEADER+ROSTER,0);rosterVersion++;}
+  Arrays.fill(words,HEADER+ROSTER,GAUSSIAN,0);
   resetFlowSource();
   for(int slot=0;slot<68;slot++){
    var p=slot<waves.length?waves[slot]:null;lookTargets[slot]=p==null||p.abort()?0:p.targetEntityId();if(p==null){if(slot<4){domeGatherIds[slot]=0;domeLocalLocks[slot]=Float.NaN;}continue;}int b=HEADER+ROSTER+slot*WAVE_WORDS;
@@ -237,7 +294,9 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
     put(b+56,x,y,z,p.lockSec());
     put(b+60,p.landings()[3],64,4,p.startSec());
    }
-   if(slot<4)for(int rank=0;rank<p.members().length;rank++)words[NAV_MEMBER_BY_RANK+slot*12288+rank]=p.members()[rank];
+   if (slot < 4 && changedSlots[slot] && !p.abort())
+       for (int rank = 0; rank < p.members().length; rank++)
+           navigation.set(words, NAV_MEMBER_BY_RANK + slot * 12288 + rank, p.members()[rank]);
    if(p.dome()){for(int flow=0;flow<66;flow++){int at=DOME_FLOW_SOURCE+(slot*66+flow)*2;words[at]=p.waveId();float pause=p.gatherFlows().pausedAt(flow);words[at+1]=Float.floatToRawIntBits(pause<0?Float.POSITIVE_INFINITY:pause);}}
    if(p.dome()&&!domeLoaded){if(!com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.available())throw new IllegalStateException("Dome template unavailable");for(int i=0;i<com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.WORDS;i++)words[DOME_DATA+i]=Float.floatToRawIntBits(com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.word(i));for(int rank=0;rank<12288;rank++)words[DOME_FLOW_MAP+rank]=com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.flowIndex(rank);domeLoaded=true;gaussianVersion++;}
    if(p.helixAttack()){
@@ -288,11 +347,11 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
      words[GATHER_SOURCE+16+1536+slot*384+rank/32]|=1<<(rank&31);
     }
    }
-   if(rosterChanged&&!p.abort())for(int rank=0,group=0;rank<p.members().length;rank++){
+   if(changedSlots[slot]&&!p.abort())for(int rank=0,group=0;rank<p.members().length;rank++){
     while(rank>=p.groupEnds()[group])group++;
     int first=group==0?0:p.groupEnds()[group-1];
     if(finished!=null&&finished.get(rank))continue;
-    words[HEADER+p.members()[rank]]=p.column()?com.iridium126.createmanaindustry.content.allaystorm.StarfallColumnRules.assignment(slot,rank):StormAttackMembers.pack(slot,group,rank-first);
+    assignments.set(words, HEADER+p.members()[rank], p.column()?com.iridium126.createmanaindustry.content.allaystorm.StarfallColumnRules.assignment(slot,rank):StormAttackMembers.pack(slot,group,rank-first));
    }
   }completed.keySet().removeIf(id->{for(var p:waves)if(p!=null&&p.waveId()==id)return false;return true;});version++;
  }
@@ -304,7 +363,7 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
  }
  public void helixReady(int slot,boolean ready){int b=HEADER+ROSTER+slot*WAVE_WORDS;if(words[b+20]!=Float.floatToRawIntBits(2f))return;int mask=ready?words[1]|(1<<slot):words[1]&~(1<<slot);if(mask!=words[1]){words[1]=mask;readyVersion++;}}
  private void put(int b,float a,float c,float d,float e){words[b]=Float.floatToRawIntBits(a);words[b+1]=Float.floatToRawIntBits(c);words[b+2]=Float.floatToRawIntBits(d);words[b+3]=Float.floatToRawIntBits(e);}
- private void ensure(){if(data[0]!=0)return;allocatedStateWords=STATE_WORDS;for(var dirty:cargoDirty)dirty.set(0,ROSTER/8);Arrays.fill(domeUploaded,false);upload=MemoryUtil.memAllocInt(DATA_WORDS);for(int i=0;i<2;i++){
+ private void ensure(){if(data[0]!=0)return;assignments.reset();navigation.reset();allocatedStateWords=STATE_WORDS;cargo.updates.reset();Arrays.fill(domeUploaded,false);upload=MemoryUtil.memAllocInt(DATA_WORDS);for(int i=0;i<2;i++){
   data[i]=GL15.glGenBuffers();GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,data[i]);com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.allocate(GL43.GL_SHADER_STORAGE_BUFFER,DATA_WORDS*4L,GL15.GL_DYNAMIC_DRAW);
   state[i]=GL15.glGenBuffers();GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,state[i]);com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.allocate(GL43.GL_SHADER_STORAGE_BUFFER,allocatedStateWords*4L,GL15.GL_DYNAMIC_DRAW);
   com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.clearBufferData(GL43.GL_SHADER_STORAGE_BUFFER,GL30.GL_R32UI,GL30.GL_RED_INTEGER,GL11.GL_UNSIGNED_INT,(IntBuffer)null);
@@ -325,9 +384,11 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
  }
  private final boolean[] nativeBanks=new boolean[2], navigationBanks=new boolean[2];
  private long copiedStateBytes;
+ private final StormNavigationTransfer navigationTransfer = new StormNavigationTransfer();
  private final long[] nativeDisplayGameTimes={-1,-1};
  public void prepare(long generation){prepare(generation,false);}
- public void prepare(long generation,boolean nativeProjection){if(data[0]==0&&cargoCount==0&&!hasWaves&&!hasOuter()&&!StormCollisionRuntime.active()&&!com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.keysReady())return;
+ public void prepare(long generation,boolean nativeProjection){prepare(generation,nativeProjection,ROSTER);}
+ public void prepare(long generation,boolean nativeProjection,int generatedMembers){if(data[0]==0&&cargo.count()==0&&!hasWaves&&!hasOuter()&&!StormCollisionRuntime.active()&&!com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.keysReady())return;
   com.iridium126.createmanaindustry.client.particles.engine.ParticleFrameStages.draw("starfall.prepare.ensure",generation,()->{
   // Rejected frames may not reach the publication barrier. Buffer clears and
   // bank copies must wait for their earlier shader-storage writes as well.
@@ -340,13 +401,11 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
   for(int slot=4;slot<previousIds.length;slot++)if(previousIds[slot]!=0){columns=true;break;}
   boolean liveColumns=columns;
   com.iridium126.createmanaindustry.client.particles.engine.ParticleFrameStages.draw("starfall.prepare.upload",generation,()->{
-  if(versions[write]!=version){GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,data[write]);
-   if(rosterVersions[write]!=rosterVersion){upload.clear();upload.put(words,0,HEADER+ROSTER).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,0,upload);rosterVersions[write]=rosterVersion;uploadedBytes+=4L*(HEADER+ROSTER);upload.clear();upload.put(words,NAV_MEMBER_BY_RANK,4*12288).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,NAV_MEMBER_BY_RANK*4L,upload);uploadedBytes+=16L*12288;}
-   if(gaussianVersions[write]!=gaussianVersion){gaussianVersions[write]=gaussianVersion;upload.clear();upload.put(words,GAUSSIAN,GAUSSIAN_WORDS).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,4L*GAUSSIAN,upload);uploadedBytes+=4L*GAUSSIAN_WORDS;}
-   upload.clear();upload.put(words,HEADER+ROSTER,GAUSSIAN-HEADER-ROSTER).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,4L*(HEADER+ROSTER),upload);uploadedBytes+=4L*(GAUSSIAN-HEADER-ROSTER);
-   upload.clear();upload.put(words,GATHER_SOURCE,GATHER_SOURCE_WORDS).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,GATHER_SOURCE*4L,upload);uploadedBytes+=4L*GATHER_SOURCE_WORDS;
-   upload.clear();upload.put(words,DOME_FLOW_SOURCE,DOME_FLOW_WORDS).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,DOME_FLOW_SOURCE*4L,upload);uploadedBytes+=4L*DOME_FLOW_WORDS;upload.clear();upload.put(words,HELIX_GATHER_FRAMES,4*HELIX_FRAME_WORDS).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,HELIX_GATHER_FRAMES*4L,upload);uploadedBytes+=16L*HELIX_FRAME_WORDS;versions[write]=version;
-  }uploadCargo(write);if(!nativeProjection)uploadOuter(write);prepareRecovery(write);if(readyVersions[write]!=readyVersion){GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,data[write]);upload.clear();upload.put(words,1,4).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,4,upload);uploadedBytes+=16;readyVersions[write]=readyVersion;}
+   if (pendingRoster(write)) {
+       GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER, data[write]);
+       flushRoster(write, this::uploadWords);
+     }
+   uploadCargo(write);if(!nativeProjection)uploadOuter(write);prepareRecovery(write);if(readyVersions[write]!=readyVersion){GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,data[write]);upload.clear();upload.put(words,1,4).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,4,upload);uploadedBytes+=16;readyVersions[write]=readyVersion;}
   if(domeLoaded&&!domeUploaded[write]){GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,data[write]);upload.clear();upload.put(words,DOME_DATA,GATHER_SOURCE-DOME_DATA).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,DOME_DATA*4L,upload);uploadedBytes+=4L*(GATHER_SOURCE-DOME_DATA);upload.clear();upload.put(words,DOME_FLOW_MAP,12288).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,DOME_FLOW_MAP*4L,upload);uploadedBytes+=4L*12288;domeUploaded[write]=true;}
   if(ackVersions[write]!=ackVersion){GpuBindings.bind(GL43.GL_SHADER_STORAGE_BUFFER,data[write]);upload.clear();upload.put(words,HOME_ACK,ROSTER/32).flip();com.iridium126.createmanaindustry.client.gpu.buffer.GpuTransfers.upload(GL43.GL_SHADER_STORAGE_BUFFER,HOME_ACK*4L,upload);ackVersions[write]=ackVersion;uploadedBytes+=ROSTER/8;}
   });
@@ -365,11 +424,8 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
    GpuBindings.bind(GL31.GL_COPY_READ_BUFFER,state[read]);GpuBindings.bind(GL31.GL_COPY_WRITE_BUFFER,state[write]);
    if(!nativeBanks[read])copyState(DEPEN_MASK,OUTER_ARRIVALS-DEPEN_MASK);
    else clearState(DEPEN_MASK,OUTER_ARRIVALS-DEPEN_MASK);
-   if(navigationBanks[write]){
-    if(navigationBanks[read])copyState(DOME_FLOW_STATE,DEPEN_MASK-DOME_FLOW_STATE);
-    else clearState(DOME_FLOW_STATE,DEPEN_MASK-DOME_FLOW_STATE);
-    clearState(DOME_PATH_CONTROL+24,2);
-   }else if(rejectedCandidate)copyState(DOME_FLOW_STATE,DEPEN_MASK-DOME_FLOW_STATE);
+   navigationTransfer.stage(write, navigationBanks[read], navigationBanks[write], rejectedCandidate,
+           generatedMembers, this::copyState, StarfallGpuBuffers::clearState);
    if(hasOuter())copyState(OUTER_ARRIVALS,ROSTER);
    for(int slot=0;slot<4;slot++){
     int id=words[DOME_FLOW_SOURCE+slot*132];
@@ -383,7 +439,7 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
   }
   rejectedCandidate=false;
   domeClockValid[write]=Double.isFinite(preciseDomeClock);if(domeClockValid[write])for(int slot=0;slot<4;slot++){int base=HEADER+ROSTER+slot*WAVE_WORDS;double elapsed=preciseDomeClock-Float.intBitsToFloat(words[base+4]);if(elapsed< -52428.8)elapsed+=104857.6;else if(elapsed>52428.8)elapsed-=104857.6;domeElapsed[write][slot]=(float)elapsed;}
-  generations[write]=generation;combatEnabled[write]=cargoCount!=0||hasWaves||StormCollisionRuntime.returning();enabled[write]=combatEnabled[write]||hasOuter()||navigationBanks[write];pending=true;
+  generations[write]=generation;combatEnabled[write]=cargo.count()!=0||hasWaves||StormCollisionRuntime.returning();enabled[write]=combatEnabled[write]||hasOuter()||navigationBanks[write];pending=true;
   com.iridium126.createmanaindustry.client.gpu.buffer.GpuReplayCommands.memoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT|GL43.GL_SHADER_STORAGE_BARRIER_BIT|GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
  }
  private void copyState(int start,int words){
@@ -466,7 +522,7 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
  public int committedBuffer(){return generations[read]>=0&&combatEnabled[read]?data[read]:0;}
  public void commit(){if(pending){read=1-read;pending=false;}}
  public void abort(){rejectedCandidate|=data[0]!=0;pending=false;}
- public void invalidate(){Arrays.fill(combatEnabled,false);Arrays.fill(navigationBanks,false);for(int member=0;member<ROSTER;member++)if(words[OUTER_DATA+member*4]!=0){words[OUTER_DATA+member*4]=0;outerDirty[0].set(member);outerDirty[1].set(member);}Arrays.fill(outerSerial,0);outerCount=0;Arrays.fill(referencePackets,null);for(int bank=0;bank<2;bank++){Arrays.fill(referenceBanks[bank],null);Arrays.fill(recoveries[bank],null);Arrays.fill(recoveryDirty[bank],true);}words[3]=Float.floatToRawIntBits(com.iridium126.createmanaindustry.content.allaystorm.StormMotion.INTERCEPT);Arrays.fill(columnOwners,0);Arrays.fill(columnRestoreTokens,0);Arrays.fill(columnWaiting,false);preciseDomeClock=Double.NaN;for(var ids:flowBankIds)Arrays.fill(ids,0);resetFlowSource();Arrays.fill(domeGatherIds,0);Arrays.fill(domeLocalLocks,Float.NaN);Arrays.fill(domeClockValid,false);Arrays.fill(axisIds,0);Arrays.fill(returningOwners,0);Arrays.fill(words,HOME_ACK,DOME_DATA,0);ackVersion++;completed.clear();Arrays.fill(lastAxes,0);Arrays.fill(lastSides,0);Arrays.fill(gaussianIds,0);Arrays.fill(gaussianMembers,null);Arrays.fill(gaussianVersions,-1);words[0]=++domainToken;words[1]=0;words[2]=domeKeyBuffer!=0&&domeKeyUploaded==com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.keyCount()*2?1:0;Arrays.fill(readyColumns,false);readyVersion++;Arrays.fill(readyVersions,-1);clearStates=true;Arrays.fill(generations,-1);Arrays.fill(versions,-1);Arrays.fill(rosterVersions,-1);version++;pending=false;}
+ public void invalidate(){Arrays.fill(combatEnabled,false);Arrays.fill(navigationBanks,false);for(int member=0;member<ROSTER;member++)if(words[OUTER_DATA+member*4]!=0){words[OUTER_DATA+member*4]=0;outerDirty[0].set(member);outerDirty[1].set(member);}Arrays.fill(outerSerial,0);outerCount=0;Arrays.fill(referencePackets,null);for(int bank=0;bank<2;bank++){Arrays.fill(referenceBanks[bank],null);Arrays.fill(recoveries[bank],null);Arrays.fill(recoveryDirty[bank],true);}words[3]=Float.floatToRawIntBits(com.iridium126.createmanaindustry.content.allaystorm.StormMotion.INTERCEPT);Arrays.fill(columnOwners,0);Arrays.fill(columnRestoreTokens,0);Arrays.fill(columnWaiting,false);preciseDomeClock=Double.NaN;for(var ids:flowBankIds)Arrays.fill(ids,0);resetFlowSource();Arrays.fill(domeGatherIds,0);Arrays.fill(domeLocalLocks,Float.NaN);Arrays.fill(domeClockValid,false);Arrays.fill(axisIds,0);Arrays.fill(returningOwners,0);Arrays.fill(words,HOME_ACK,DOME_DATA,0);ackVersion++;completed.clear();Arrays.fill(lastAxes,0);Arrays.fill(lastSides,0);Arrays.fill(gaussianIds,0);Arrays.fill(gaussianMembers,null);Arrays.fill(gaussianVersions,-1);words[0]=++domainToken;words[1]=0;words[2]=domeKeyBuffer!=0&&domeKeyUploaded==com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.keyCount()*2?1:0;Arrays.fill(readyColumns,false);readyVersion++;Arrays.fill(readyVersions,-1);clearStates=true;Arrays.fill(generations,-1);Arrays.fill(versions,-1);assignments.reset();navigation.reset();Arrays.fill(previousIds,0);Arrays.fill(previousMembers,null);Arrays.fill(words,HEADER,HEADER+ROSTER,0);version++;pending=false;}
  public long bytes(){return data[0]==0?0:8L*(DATA_WORDS+allocatedStateWords)+(domeKeyBuffer==0?0:8L*com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.keyCount())+(domePathDispatch==0?0:12);}
  @Override public void close(){if(domePathDispatch!=0)com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(domePathDispatch);domePathDispatch=0;if(domeKeyTexture!=0)com.iridium126.createmanaindustry.client.gpu.state.GpuObjectNames.deleteTexture(domeKeyTexture);if(domeKeyBuffer!=0)com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(domeKeyBuffer);domeKeyTexture=0;domeKeyBuffer=0;domeKeyUploaded=0;domeKeyFailed=false;for(int i=0;i<2;i++){if(data[i]!=0)com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(data[i]);if(state[i]!=0)com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(state[i]);if(textures[i]!=0)com.iridium126.createmanaindustry.client.gpu.state.GpuObjectNames.deleteTexture(textures[i]);if(stateTextures[i]!=0)com.iridium126.createmanaindustry.client.gpu.state.GpuObjectNames.deleteTexture(stateTextures[i]);data[i]=state[i]=textures[i]=stateTextures[i]=0;}if(upload!=null){MemoryUtil.memFree(upload);upload=null;}invalidate();}
 

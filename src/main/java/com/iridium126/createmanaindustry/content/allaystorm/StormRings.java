@@ -156,12 +156,12 @@ final class StormRings {
         }
     }
 
-    void dead(int member, BitSet reserved) {
+    void dead(int member, StormMemberRegistry reserved) {
         for (Ring ring : rings) if (ring != null) {
             for (int rank = 0; rank < MEMBERS; rank++) {
                 if (ring.roster[rank] == member && !ring.released.get(rank)) {
                     ring.released.set(rank);
-                    reserved.clear(member);
+                    reserved.release(ring.id, member);
                     return;
                 }
             }
@@ -169,7 +169,7 @@ final class StormRings {
     }
 
     void tick(ServerLevel level, AllayStormData data, Vec3 stormCenter, List<ServerPlayer> observers,
-              List<ServerPlayer> due, BitSet reserved, StormMemberReturns.Release released,
+              List<ServerPlayer> due, StormMemberRegistry reserved, StormMemberReturns.Release released,
               Supplier<StormNearbyRoster> nearby, IntSupplier ids,
               Consumer<ClientboundStormRingPacket> send) {
         long now = level.getGameTime();
@@ -204,7 +204,7 @@ final class StormRings {
                 if (handoff) drill(ring.drill);
                 else if (ring.drill != null && (!ring.submitted || ring.drillResult != null))
                     ring.drill.completion().accept(ring.drillResult);
-                StormAttackMembers.releaseUnfinished(reserved, ring.roster, ring.released);
+                reserved.releaseUnfinished(ring.id, ring.roster, ring.released);
                 if (ring.loot != null) ring.loot.release(ring.roster,ring.released,ring.center,released);
                 else for (int rank = 0; !ring.logical && rank < MEMBERS; rank++) if (!ring.released.get(rank))
                     released.accept(ring.roster[rank], ring.center, 2);
@@ -256,10 +256,10 @@ final class StormRings {
     }
 
     private void scheduleDrills(ServerLevel level, StormRingNavigation.Terrain live, AllayStormData data, Vec3 stormCenter,
-                                List<ServerPlayer> observers, BitSet reserved, Supplier<StormNearbyRoster> nearby,
+                                List<ServerPlayer> observers, StormMemberRegistry reserved, Supplier<StormNearbyRoster> nearby,
                                 IntSupplier ids, long now, Frame[] changed) {
         if (drills.isEmpty()) return;
-        int available = StormAttackMembers.available(data.count, data.dead, reserved);
+        int available = StormAttackMembers.available(data.count, data.dead, reserved.mask());
         int activeDrills = 0;
         for (Ring ring : rings) if (ring != null && ring.drill != null) activeDrills++;
         for (var iterator = drills.values().iterator(); iterator.hasNext();) {
@@ -395,7 +395,7 @@ final class StormRings {
     }
 
     private void schedule(ServerLevel level, AllayStormData data, Vec3 stormCenter, List<ServerPlayer> due,
-                          BitSet reserved, Supplier<StormNearbyRoster> nearby, IntSupplier ids, long now, Frame[] changed) {
+                          StormMemberRegistry reserved, Supplier<StormNearbyRoster> nearby, IntSupplier ids, long now, Frame[] changed) {
         int available = -1;
         int active = 0;
         for (Ring ring : rings) if (ring != null && ring.drill == null) active++;
@@ -404,7 +404,7 @@ final class StormRings {
                 stats.count(StormAttackStats.Reason.CAPACITY);
                 break;
             }
-            if (available < 0) available = StormAttackMembers.available(data.count, data.dead, reserved);
+            if (available < 0) available = StormAttackMembers.available(data.count, data.dead, reserved.mask());
             if (available < MEMBERS) {
                 stats.count(data.aliveCount() < MEMBERS ? StormAttackStats.Reason.TOO_FEW : StormAttackStats.Reason.RESERVED);
                 break;
@@ -437,7 +437,7 @@ final class StormRings {
     }
 
     private boolean assemble(ServerLevel level, AllayStormData data, int slot, Vec3 center, Vec3 target, UUID player,
-                             StormRingDrill drill, StormRingDrill.Approach approach, BitSet reserved,
+                             StormRingDrill drill, StormRingDrill.Approach approach, StormMemberRegistry reserved,
                              Supplier<StormNearbyRoster> nearby, IntSupplier ids, long now, Frame[] changed,
                              List<Vec3> route, boolean logical) {
         Vec3 delta = target.subtract(approach == null ? center : approach.stop());
@@ -447,7 +447,7 @@ final class StormRings {
         int[] roster;
         double farthest = 0;
         if (logical) {
-            roster = StormAttackMembers.selectExact(data.count, data.dead, reserved, MEMBERS, seed);
+            roster = StormAttackMembers.selectExact(data.count, data.dead, reserved.mask(), MEMBERS, seed);
         } else {
             var slots = new Vec3[MEMBERS];
             for (int rank = 0; rank < MEMBERS; rank++) slots[rank] = center.add(offset(axis, right, rank, 0));
@@ -465,7 +465,7 @@ final class StormRings {
         ring.logical = logical;
         if (logical) ring.logicalFire = now + logicalFlightTicks(center, approach.stop());
         rings[slot] = ring;
-        StormAttackMembers.reserve(reserved, ring.roster);
+        reserved.reserve(ring.id, ring.roster);
         if (!logical) changed[slot] = ring.frame(true);
         return true;
     }

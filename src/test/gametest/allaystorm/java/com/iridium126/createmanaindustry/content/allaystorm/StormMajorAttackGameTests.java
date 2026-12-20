@@ -20,7 +20,7 @@ public final class StormMajorAttackGameTests {
     private static final int TERRAIN_VARIANTS = 8;
     private static Object field(Object object,String name){try{var f=object.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(object);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
     private static void set(Object object,String name,Object value){try{var f=object.getClass().getDeclaredField(name);f.setAccessible(true);f.set(object,value);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
-    private static Object call(String name,Object... args){try{for(var method:AllayStormManager.class.getDeclaredMethods())if(method.getName().equals(name)&&method.getParameterCount()==args.length){method.setAccessible(true);return method.invoke(null,args);}throw new NoSuchMethodException(name);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
+    private static Object call(String name,Object... args){try{for(var type:List.of(AllayStormManager.class, StormAttackScheduler.class))for(var method:type.getDeclaredMethods())if(method.getName().equals(name)&&method.getParameterCount()==args.length){method.setAccessible(true);return method.invoke(null,args);}throw new NoSuchMethodException(name);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
     private record Scene(Object wave,FakePlayer player,AllayStormData data,Object runtime){}
     private static void gatheredAttack(com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackGatheredPacket packet,
             net.neoforged.neoforge.network.handling.IPayloadContext context){
@@ -46,9 +46,12 @@ public final class StormMajorAttackGameTests {
         var level=h.getLevel();var ground=h.absolutePos(new BlockPos(2,30,2));level.setBlockAndUpdate(ground,Blocks.STONE.defaultBlockState());level.setBlockAndUpdate(ground.offset(4,4,0),Blocks.STONE.defaultBlockState());
         var player=new FakePlayer(level,new GameProfile(UUID.randomUUID(),"StormMajor"));player.setGameMode(GameType.SURVIVAL);player.setPos(Vec3.atBottomCenterOf(ground.above()));
         var data=new AllayStormData();data.active=true;data.count=members;data.stormSeed=123;data.createdAtGameTime=level.getGameTime();level.setData(com.iridium126.createmanaindustry.CMIAttachments.STORM_DATA.get(),data);
-        Object runtime=call("runtime",level);((List<?>)field(runtime,"waves")).clear();((StormAttackDraw)field(runtime,"draw")).reset();((BitSet)field(runtime,"waveReserved")).clear();
+        Object runtime=call("runtime",level);((List<?>)field(runtime,"waves")).clear();((StormAttackDraw)field(runtime,"draw")).reset();((StormMemberRegistry)field(runtime,"members")).clear();
         var tracks=(Map<UUID,Object>)field(runtime,"tracks");tracks.clear();
-        try{Class<?> track=Class.forName(AllayStormManager.class.getName()+"$Track");var constructor=track.getDeclaredConstructor();constructor.setAccessible(true);var value=constructor.newInstance();set(value,"active",true);set(value,"authority",true);tracks.put(player.getUUID(),value);}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}
+        var value = new StormRuntime.Track();
+        value.active = true;
+        value.authority = true;
+        tracks.put(player.getUUID(), value);
         set(runtime,"chaseX",player.getX()-12);set(runtime,"chaseZ",player.getZ()-12);
         if(evidence!=null&&kind==StormAttack.DOME){player.setPos(player.getX(),ServerConfig.stormChaseY-40-player.getBbHeight()/2.,player.getZ());set(runtime,"chaseX",player.getX());set(runtime,"chaseZ",player.getZ());}
         long begin=System.nanoTime();
@@ -79,7 +82,7 @@ public final class StormMajorAttackGameTests {
         gatheredAttack(new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackGatheredPacket(identity.dimension(),identity.epoch(),start.waveId(),readyMask.toLongArray(),eligibleMask.toLongArray(),DomeGatherState.EMPTY,referenceVersion,referenceSeconds),context);
         h.assertTrue((boolean)field(wave,"gathered"),"GPU feedback did not pass real handler");
         var finished=(BitSet)field(wave,"completed");h.assertTrue(finished.cardinality()==start.members().length-readyMask.cardinality(),"Unready participants were not released");
-        for(int rank=finished.nextSetBit(0);rank>=0;rank=finished.nextSetBit(rank+1))h.assertTrue(!((BitSet)field(runtime,"waveReserved")).get(start.members()[rank]),"Unready member remained reserved");
+        for(int rank=finished.nextSetBit(0);rank>=0;rank=finished.nextSetBit(rank+1))h.assertTrue(!((StormMemberRegistry)field(runtime,"members")).get(start.members()[rank]),"Unready member remained reserved");
         call(kind==StormAttack.HELIX?"advanceHelix":"advanceDome",level,runtime,wave,player,level.getGameTime()+10000,lock);
         h.assertTrue((boolean)field(wave,"locked"),"Major attack never LOCKed on rough ground");
         if(kind==StormAttack.HELIX){
@@ -98,9 +101,9 @@ public final class StormMajorAttackGameTests {
     }
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void forcedDomeStartsAndClosesOnRoughGround(GameTestHelper h){launch(h,StormAttack.DOME,16384);h.succeed();}
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void domeBodyOverlapIsRejectedBeforeSelectionAndReservation(GameTestHelper helper){
-        var scene=launch(helper,StormAttack.DOME,65536,null,true);var runtime=scene.runtime();var player=scene.player();var waves=(List<?>)field(runtime,"waves");var reserved=(BitSet)field(runtime,"waveReserved");waves.clear();reserved.clear();set(runtime,"chaseX",0.);set(runtime,"chaseZ",0.);player.setPos(0,ServerConfig.stormChaseY-16-player.getBbHeight()/2.,0);
+        var scene=launch(helper,StormAttack.DOME,65536,null,true);var runtime=scene.runtime();var player=scene.player();var waves=(List<?>)field(runtime,"waves");var reserved=(StormMemberRegistry)field(runtime,"members");waves.clear();reserved.clear();set(runtime,"chaseX",0.);set(runtime,"chaseZ",0.);player.setPos(0,ServerConfig.stormChaseY-16-player.getBbHeight()/2.,0);
         int counter=(int)field(runtime,"waveIdCounter");var track=((Map<?,?>)field(runtime,"tracks")).get(player.getUUID());int[] roster=java.util.stream.IntStream.range(0,12288).toArray();helper.assertTrue(!(boolean)call("launchDome",helper.getLevel(),runtime,scene.data(),player,helper.getLevel().getGameTime(),37,roster,track),"Direct Dome launch bypassed overlap rejection");
-        call("tryMajor",helper.getLevel(),runtime,scene.data(),List.of(player),StormAttackKind.DOME);helper.assertTrue(waves.isEmpty()&&reserved.isEmpty()&&(int)field(runtime,"waveIdCounter")==counter,"Overlapping Dome consumed a slot, attack ID, or reservation");helper.assertTrue(((StormAttackStats)field(runtime,"stats")).get(StormAttackStats.Reason.BODY_OVERLAP)>0,"Overlap rejection was not diagnosable");player.setPos(0,ServerConfig.stormChaseY-64-player.getBbHeight()/2.,0);call("tryMajor",helper.getLevel(),runtime,scene.data(),List.of(player),StormAttackKind.DOME);helper.assertTrue(waves.size()==1&&reserved.cardinality()==12288,"Clear Dome gathering volume was rejected");helper.succeed();
+        call("tryMajor",helper.getLevel(),runtime,scene.data(),List.of(player),StormAttackKind.DOME);helper.assertTrue(waves.isEmpty()&&reserved.mask().isEmpty()&&(int)field(runtime,"waveIdCounter")==counter,"Overlapping Dome consumed a slot, attack ID, or reservation");helper.assertTrue(((StormAttackStats)field(runtime,"stats")).get(StormAttackStats.Reason.BODY_OVERLAP)>0,"Overlap rejection was not diagnosable");player.setPos(0,ServerConfig.stormChaseY-64-player.getBbHeight()/2.,0);call("tryMajor",helper.getLevel(),runtime,scene.data(),List.of(player),StormAttackKind.DOME);helper.assertTrue(waves.size()==1&&reserved.mask().cardinality()==12288,"Clear Dome gathering volume was rejected");helper.succeed();
     }
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void domePrestartPauseCannotLaunchOrExtendItsBudget(GameTestHelper helper){
         var scene=launch(helper,StormAttack.DOME,16384,null,true);var wave=scene.wave();float deadline=(float)field(wave,"assemble");var identity=StormIdentity.of(helper.getLevel(),scene.data());var times=new float[66];Arrays.fill(times,-1);times[0]=0;var flows=new DomeGatherState(times);var ready=new BitSet();ready.set(0,12288);
@@ -130,12 +133,12 @@ public final class StormMajorAttackGameTests {
         var identity=StormIdentity.of(helper.getLevel(),scene.data());var ranks=new BitSet();ranks.set(0);ranks.set(12287);
         var packet=new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(identity.dimension(),identity.epoch(),(int)field(wave,"id"),ranks.toLongArray());
         var context=(net.neoforged.neoforge.network.handling.IPayloadContext)Proxy.newProxyInstance(StormMajorAttackGameTests.class.getClassLoader(),new Class[]{net.neoforged.neoforge.network.handling.IPayloadContext.class},(proxy,method,args)->method.getName().equals("player")?scene.player():null);
-        var tracks=(Map<?,?>)field(runtime,"tracks");var track=tracks.get(scene.player().getUUID());var reserved=(BitSet)field(runtime,"waveReserved");
+        var tracks=(Map<?,?>)field(runtime,"tracks");var track=tracks.get(scene.player().getUUID());var reserved=(StormMemberRegistry)field(runtime,"members");
         set(track,"authority",false);AllayStormManager.completeAttack(packet,context);helper.assertTrue(reserved.get(members[0]),"Non-authority retired a gathering member");set(track,"authority",true);
         AllayStormManager.completeAttack(new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(identity.dimension(),identity.epoch()-1,packet.id(),packet.ranks()),context);helper.assertTrue(reserved.get(members[0]),"Old epoch retired a gathering member");
         AllayStormManager.completeAttack(packet,context);helper.assertTrue(!reserved.get(members[0])&&!reserved.get(members[12287])&&!((BitSet)field(wave,"membership")).get(members[0]),"Gather retirement retained membership or reservation");
         var snapshot=(ClientboundStormWavePacket)call("wavePacket",wave,0,true,scene.player().getId());helper.assertTrue(BitSet.valueOf(snapshot.completedRanks()).equals(ranks),"Observer or authority handoff revived a retired rank");
-        reserved.set(members[0]);AllayStormManager.completeAttack(packet,context);helper.assertTrue(reserved.get(members[0]),"Duplicate gather completion released a replacement owner");feedbackTime(wave,helper,0);
+        reserved.hold(members[0]);AllayStormManager.completeAttack(packet,context);helper.assertTrue(reserved.get(members[0]),"Duplicate gather completion released a replacement owner");feedbackTime(wave,helper,0);
         var remaining=new BitSet();remaining.set(0,members.length);remaining.andNot(ranks);gatheredAttack(new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackGatheredPacket(identity.dimension(),identity.epoch(),packet.id(),remaining.toLongArray(),remaining.toLongArray()),context);
         helper.assertTrue((boolean)field(wave,"gathered")&&reserved.get(members[0]),"Readiness changed a replacement owner's reservation");
         float deadline=(helper.getLevel().getGameTime()&((1<<21)-1))/20f;call("advanceDome",helper.getLevel(),runtime,wave,scene.player(),helper.getLevel().getGameTime(),deadline);
@@ -145,12 +148,12 @@ public final class StormMajorAttackGameTests {
         var scene=launch(helper,StormAttack.DOME,16384,null,true);int[] members=(int[])field(scene.wave(),"members");var ranks=new BitSet();ranks.set(0,members.length);var identity=StormIdentity.of(helper.getLevel(),scene.data());
         var packet=new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(identity.dimension(),identity.epoch(),(int)field(scene.wave(),"id"),ranks.toLongArray());
         var context=(net.neoforged.neoforge.network.handling.IPayloadContext)Proxy.newProxyInstance(StormMajorAttackGameTests.class.getClassLoader(),new Class[]{net.neoforged.neoforge.network.handling.IPayloadContext.class},(proxy,method,args)->method.getName().equals("player")?scene.player():null);
-        AllayStormManager.completeAttack(packet,context);call("tickWaves",helper.getLevel(),scene.runtime(),scene.data(),List.of(scene.player()));var reserved=(BitSet)field(scene.runtime(),"waveReserved");
-        helper.assertTrue(((List<?>)field(scene.runtime(),"waves")).isEmpty()&&reserved.isEmpty(),"All-retired gathering Dome retained a slot");reserved.set(members[0]);AllayStormManager.completeAttack(packet,context);helper.assertTrue(reserved.get(members[0]),"Late gather completion released a replacement");helper.succeed();
+        AllayStormManager.completeAttack(packet,context);call("tickWaves",helper.getLevel(),scene.runtime(),scene.data());var reserved=(StormMemberRegistry)field(scene.runtime(),"members");
+        helper.assertTrue(((List<?>)field(scene.runtime(),"waves")).isEmpty()&&reserved.mask().isEmpty(),"All-retired gathering Dome retained a slot");reserved.hold(members[0]);AllayStormManager.completeAttack(packet,context);helper.assertTrue(reserved.get(members[0]),"Late gather completion released a replacement");helper.succeed();
     }
     private static Scene terrainScene(GameTestHelper helper,int population,int variant,float height){
         var scene=launch(helper,StormAttack.DOME,population,null,true);var runtime=scene.runtime();var player=scene.player();
-        ((List<?>)field(runtime,"waves")).clear();((BitSet)field(runtime,"waveReserved")).clear();scene.data().stormSeed=123+variant*977;
+        ((List<?>)field(runtime,"waves")).clear();((StormMemberRegistry)field(runtime,"members")).clear();scene.data().stormSeed=123+variant*977;
         player.setPos(0,ServerConfig.stormChaseY-height-player.getBbHeight()/2.,0);set(runtime,"chaseX",0.);set(runtime,"chaseZ",0.);
         int seed=37+variant*7919;int[] roster=AllayDome.select(population,new BitSet(),new BitSet(),12288,seed);
         var track=((Map<?,?>)field(runtime,"tracks")).get(player.getUUID());
@@ -190,7 +193,7 @@ public final class StormMajorAttackGameTests {
         for(var value:evidence){
             var entry=value.getAsJsonObject();
             var scene=terrainScene(helper,entry.get("population").getAsInt(),entry.get("variant").getAsInt(),entry.get("height").getAsFloat());
-            if(entry.has("overlapBlocked")&&entry.get("overlapBlocked").getAsBoolean()){helper.assertTrue(scene.wave()==null&&((BitSet)field(scene.runtime(),"waveReserved")).isEmpty(),"Overlapping Dome acquired a slot or members");continue;}helper.assertTrue(scene.wave()!=null,"Nonoverlapping production plan failed to start");var wave=scene.wave();var runtime=scene.runtime();var identity=StormIdentity.of(helper.getLevel(),scene.data());int id=(int)field(wave,"id");
+            if(entry.has("overlapBlocked")&&entry.get("overlapBlocked").getAsBoolean()){helper.assertTrue(scene.wave()==null&&((StormMemberRegistry)field(scene.runtime(),"members")).mask().isEmpty(),"Overlapping Dome acquired a slot or members");continue;}helper.assertTrue(scene.wave()!=null,"Nonoverlapping production plan failed to start");var wave=scene.wave();var runtime=scene.runtime();var identity=StormIdentity.of(helper.getLevel(),scene.data());int id=(int)field(wave,"id");
             var context=(net.neoforged.neoforge.network.handling.IPayloadContext)Proxy.newProxyInstance(StormMajorAttackGameTests.class.getClassLoader(),new Class[]{net.neoforged.neoforge.network.handling.IPayloadContext.class},(proxy,method,args)->method.getName().equals("player")?scene.player():null);
             var completed=gson.fromJson(entry.get("completed"),long[].class);AllayStormManager.completeAttack(new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(identity.dimension(),identity.epoch(),id,completed),context);
             var snapshot=(ClientboundStormWavePacket)call("wavePacket",wave,0,true,scene.player().getId());helper.assertTrue(BitSet.valueOf(snapshot.completedRanks()).equals(BitSet.valueOf(completed)),"Terrain retirement was lost during observer recovery");
@@ -208,19 +211,19 @@ public final class StormMajorAttackGameTests {
     }
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void helixAssemblesRelativeToStormThenImmediatelyAttacks(GameTestHelper h){launch(h,StormAttack.HELIX,16384);h.succeed();}
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void helixDeadlineRetiresSlotAndDoesNotReleaseReplacement(GameTestHelper helper){
-        var scene=launch(helper,StormAttack.HELIX,16384);var waves=(List<?>)field(scene.runtime(),"waves");var reserved=(BitSet)field(scene.runtime(),"waveReserved");
+        var scene=launch(helper,StormAttack.HELIX,16384);var waves=(List<?>)field(scene.runtime(),"waves");var reserved=(StormMemberRegistry)field(scene.runtime(),"members");
         float now=(helper.getLevel().getGameTime()&((1<<21)-1))/20f;
-        set(scene.wave(),"end",now+.05f);call("tickWaves",helper.getLevel(),scene.runtime(),scene.data(),List.of(scene.player()));helper.assertTrue(waves.size()==1,"Helix retired before deadline");
-        set(scene.wave(),"end",now-.05f);call("tickWaves",helper.getLevel(),scene.runtime(),scene.data(),List.of(scene.player()));helper.assertTrue(waves.isEmpty()&&reserved.isEmpty(),"Helix deadline retained slot or reservations");
-        int member=((int[])field(scene.wave(),"members"))[0];reserved.set(member);call("tickWaves",helper.getLevel(),scene.runtime(),scene.data(),List.of(scene.player()));helper.assertTrue(reserved.get(member),"Repeated deadline tick released new owner");helper.succeed();
+        set(scene.wave(),"end",now+.05f);call("tickWaves",helper.getLevel(),scene.runtime(),scene.data());helper.assertTrue(waves.size()==1,"Helix retired before deadline");
+        set(scene.wave(),"end",now-.05f);call("tickWaves",helper.getLevel(),scene.runtime(),scene.data());helper.assertTrue(waves.isEmpty()&&reserved.mask().isEmpty(),"Helix deadline retained slot or reservations");
+        int member=((int[])field(scene.wave(),"members"))[0];reserved.hold(member);call("tickWaves",helper.getLevel(),scene.runtime(),scene.data());helper.assertTrue(reserved.get(member),"Repeated deadline tick released new owner");helper.succeed();
     }
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void helixAllCompletedRetiresBeforeDeadline(GameTestHelper helper){
         var scene=launch(helper,StormAttack.HELIX,16384);var members=(int[])field(scene.wave(),"members");var completed=new BitSet();completed.set(0,members.length);var identity=StormIdentity.of(helper.getLevel(),scene.data());
         var packet=new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(identity.dimension(),identity.epoch(),(int)field(scene.wave(),"id"),completed.toLongArray());
         var context=(net.neoforged.neoforge.network.handling.IPayloadContext)Proxy.newProxyInstance(StormMajorAttackGameTests.class.getClassLoader(),new Class[]{net.neoforged.neoforge.network.handling.IPayloadContext.class},(proxy,method,args)->method.getName().equals("player")?scene.player():null);
-        AllayStormManager.completeAttack(packet,context);call("tickWaves",helper.getLevel(),scene.runtime(),scene.data(),List.of(scene.player()));
-        var reserved=(BitSet)field(scene.runtime(),"waveReserved");helper.assertTrue(((List<?>)field(scene.runtime(),"waves")).isEmpty()&&reserved.isEmpty(),"All-completed Helix waited for whole-wave deadline");
-        reserved.set(members[0]);AllayStormManager.completeAttack(packet,context);helper.assertTrue(reserved.get(members[0]),"Late full completion released new owner");helper.succeed();
+        AllayStormManager.completeAttack(packet,context);call("tickWaves",helper.getLevel(),scene.runtime(),scene.data());
+        var reserved=(StormMemberRegistry)field(scene.runtime(),"members");helper.assertTrue(((List<?>)field(scene.runtime(),"waves")).isEmpty()&&reserved.mask().isEmpty(),"All-completed Helix waited for whole-wave deadline");
+        reserved.hold(members[0]);AllayStormManager.completeAttack(packet,context);helper.assertTrue(reserved.get(members[0]),"Late full completion released new owner");helper.succeed();
     }
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void majorMemberThresholdsRemain(GameTestHelper h){launch(h,StormAttack.DOME,32);launch(h,StormAttack.HELIX,32);h.succeed();}
     @SuppressWarnings("unchecked")
@@ -235,28 +238,28 @@ public final class StormMajorAttackGameTests {
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void oldCompletionCannotReleaseReassignedMember(GameTestHelper h){
         var scene=launch(h,StormAttack.HELIX,16384);var rt=scene.runtime();var wave=scene.wave();var track=((Map<UUID,Object>)field(rt,"tracks")).get(scene.player().getUUID());set(track,"authority",true);
         var context=(net.neoforged.neoforge.network.handling.IPayloadContext)Proxy.newProxyInstance(StormMajorAttackGameTests.class.getClassLoader(),new Class[]{net.neoforged.neoforge.network.handling.IPayloadContext.class},(proxy,method,args)->method.getName().equals("player")?scene.player():null);
-        var mask=new BitSet();mask.set(0);var identity=StormIdentity.of(h.getLevel(),scene.data());int id=(int)field(wave,"id"),member=((int[])field(wave,"members"))[0];var reserved=(BitSet)field(rt,"waveReserved");
+        var mask=new BitSet();mask.set(0);var identity=StormIdentity.of(h.getLevel(),scene.data());int id=(int)field(wave,"id"),member=((int[])field(wave,"members"))[0];var reserved=(StormMemberRegistry)field(rt,"members");
         var packet=new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(identity.dimension(),identity.epoch(),id,mask.toLongArray());
-        AllayStormManager.completeAttack(packet,context);h.assertTrue(!reserved.get(member),"Completed member stayed reserved");reserved.set(member);
+        AllayStormManager.completeAttack(packet,context);h.assertTrue(!reserved.get(member),"Completed member stayed reserved");reserved.hold(member);
         AllayStormManager.completeAttack(packet,context);h.assertTrue(reserved.get(member),"Duplicate old completion released a new owner");
         call("releaseWave",rt,wave);h.assertTrue(reserved.get(member),"Old wave retirement released a reassigned member");h.succeed();
     }
 
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void unattendedColumnsReleaseTheirReservations(GameTestHelper h){
         var scene=launch(h,StormAttack.DOME,16384);var runtime=scene.runtime();var columns=(StarfallColumns)field(runtime,"columns");columns.clear();
-        var reserved=(BitSet)field(runtime,"waveReserved");reserved.clear();var sync=(StarfallSnapshotSync)field(runtime,"columnSnapshots");sync.clear();
+        var reserved=(StormMemberRegistry)field(runtime,"members");reserved.clear();var sync=(StarfallSnapshotSync)field(runtime,"columnSnapshots");sync.clear();
         int[] members=new int[64];for(int rank=0;rank<64;rank++)members[rank]=rank;
         var identity=StormIdentity.of(h.getLevel(),scene.data());
         var packet=new com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnPacket(identity.dimension(),identity.epoch(),999,false,1,0,4,20,25,40,0,64,0,120,0,0,16,members);
         columns.reserve(packet,reserved);sync.created(packet.id(),List.of(scene.player().getUUID()));
         call("tickColumnSnapshots",h.getLevel(),runtime,scene.data(),List.of());
-        h.assertTrue(columns.snapshots().isEmpty()&&reserved.isEmpty(),"Unattended column retained members");
+        h.assertTrue(columns.snapshots().isEmpty()&&reserved.mask().isEmpty(),"Unattended column retained members");
         h.succeed();
     }
 
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void columnSnapshotsRejectWrongStormSourceAndExpiredToken(GameTestHelper h){
         var scene=launch(h,StormAttack.DOME,16384);var runtime=scene.runtime();((List<?>)field(runtime,"waves")).clear();
-        var columns=(StarfallColumns)field(runtime,"columns");columns.clear();var reserved=(BitSet)field(runtime,"waveReserved");reserved.clear();
+        var columns=(StarfallColumns)field(runtime,"columns");columns.clear();var reserved=(StormMemberRegistry)field(runtime,"members");reserved.clear();
         var sync=(StarfallSnapshotSync)field(runtime,"columnSnapshots");sync.clear();var identity=StormIdentity.of(h.getLevel(),scene.data());
         int[] members=new int[64];for(int rank=0;rank<64;rank++)members[rank]=rank;
         var column=new com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnPacket(identity.dimension(),identity.epoch(),999,false,1,0,4,20,25,40,0,64,0,120,0,0,16,members);columns.reserve(column,reserved);
@@ -285,7 +288,7 @@ public final class StormMajorAttackGameTests {
         h.assertTrue(Arrays.equals(frozen,((AllayHelix.Flight)field(wave,"helix")).controls()),"Launched route followed a moving target");h.succeed();
     }
 
-    @GameTest(template="storm_combat_test",timeoutTicks=40) public static void deadHelixMemberDoesNotHoldReservation(GameTestHelper h){var scene=launch(h,StormAttack.HELIX,16384);int member=((int[])field(scene.wave(),"members"))[0];scene.data().dead.set(member);call("retireDeadMember",h.getLevel(),scene.runtime(),member,Vec3.ZERO);h.assertTrue(((BitSet)field(scene.wave(),"completed")).get(0),"Dead member blocked completion");h.assertTrue(!((BitSet)field(scene.runtime(),"waveReserved")).get(member),"Dead member stayed reserved");h.succeed();}
+    @GameTest(template="storm_combat_test",timeoutTicks=40) public static void deadHelixMemberDoesNotHoldReservation(GameTestHelper h){var scene=launch(h,StormAttack.HELIX,16384);int member=((int[])field(scene.wave(),"members"))[0];scene.data().dead.set(member);call("retireDeadMember",h.getLevel(),scene.runtime(),member,Vec3.ZERO);h.assertTrue(((BitSet)field(scene.wave(),"completed")).get(0),"Dead member blocked completion");h.assertTrue(!((StormMemberRegistry)field(scene.runtime(),"members")).get(member),"Dead member stayed reserved");h.succeed();}
 
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void domeDeathsRetireDuringGatherAndAfterLock(GameTestHelper h){
         for(boolean gathering:new boolean[]{true,false}){
@@ -293,21 +296,21 @@ public final class StormMajorAttackGameTests {
             set(wave,"locked",!gathering);set(wave,"gathered",false);
             int member=((int[])field(wave,"members"))[0];scene.data().dead.set(member);
             call("retireDeadMember",h.getLevel(),runtime,member,Vec3.ZERO);
-            var completed=(BitSet)field(wave,"completed");var reserved=(BitSet)field(runtime,"waveReserved");
+            var completed=(BitSet)field(wave,"completed");var reserved=(StormMemberRegistry)field(runtime,"members");
             h.assertTrue(completed.get(0)&&!reserved.get(member)&&!((BitSet)field(wave,"membership")).get(member),"Dome death retained rank or reservation");
             var snapshot=(ClientboundStormWavePacket)call("wavePacket",wave,0,true,scene.player().getId());
             h.assertTrue(BitSet.valueOf(snapshot.completedRanks()).get(0),"Observer snapshot revived a dead rank");
-            reserved.set(member);call("retireDeadMember",h.getLevel(),runtime,member,Vec3.ZERO);
-            h.assertTrue(reserved.get(member),"Duplicate death released a reassigned member");reserved.clear(member);
+            reserved.hold(member);call("retireDeadMember",h.getLevel(),runtime,member,Vec3.ZERO);
+            h.assertTrue(reserved.get(member),"Duplicate death released a reassigned member");reserved.drop(member);
             completed.set(0,((int[])field(wave,"members")).length);
-            call("tickWaves",h.getLevel(),runtime,scene.data(),List.of());
+            call("tickWaves",h.getLevel(),runtime,scene.data());
             h.assertTrue(((List<?>)field(runtime,"waves")).isEmpty(),"Completed Dome retained its major slot");
         }
         h.succeed();
     }
 
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void gatherCannotReleaseAPreviouslyFinishedMembersNewOwner(GameTestHelper h){
-        var scene=launch(h,StormAttack.HELIX,16384);var w=scene.wave();var rt=scene.runtime();int[] members=(int[])field(w,"members");var completed=(BitSet)field(w,"completed");int rank=completed.nextSetBit(0),member=members[rank];var reserved=(BitSet)field(rt,"waveReserved");reserved.set(member);
+        var scene=launch(h,StormAttack.HELIX,16384);var w=scene.wave();var rt=scene.runtime();int[] members=(int[])field(w,"members");var completed=(BitSet)field(w,"completed");int rank=completed.nextSetBit(0),member=members[rank];var reserved=(StormMemberRegistry)field(rt,"members");reserved.hold(member);
         set(w,"locked",false);set(w,"gathered",false);float now=(h.getLevel().getGameTime()&((1<<21)-1))/20f;set(w,"assemble",now+20);
         var selected=new BitSet();selected.set(0,members.length);selected.andNot(completed);var identity=StormIdentity.of(h.getLevel(),scene.data());
         var ctx=(net.neoforged.neoforge.network.handling.IPayloadContext)Proxy.newProxyInstance(StormMajorAttackGameTests.class.getClassLoader(),new Class[]{net.neoforged.neoforge.network.handling.IPayloadContext.class},(proxy,method,args)->method.getName().equals("player")?scene.player():null);
@@ -327,7 +330,7 @@ public final class StormMajorAttackGameTests {
         var scene=launch(h,StormAttack.DOME,16384);var w=scene.wave();var rt=scene.runtime();var track=((Map<UUID,Object>)field(rt,"tracks")).get(scene.player().getUUID());set(track,"authority",true);
         var ctx=(net.neoforged.neoforge.network.handling.IPayloadContext)Proxy.newProxyInstance(StormMajorAttackGameTests.class.getClassLoader(),new Class[]{net.neoforged.neoforge.network.handling.IPayloadContext.class},(proxy,method,args)->method.getName().equals("player")?scene.player():null);
         var identity=StormIdentity.of(h.getLevel(),scene.data());var bits=new BitSet();bits.set(12287);int id=(int)field(w,"id"),member=((int[])field(w,"members"))[12287];AllayStormManager.completeAttack(new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(identity.dimension(),identity.epoch(),id,bits.toLongArray()),ctx);
-        h.assertTrue(!((BitSet)field(rt,"waveReserved")).get(member),"Rank 12287 failed to release");set(w,"locked",false);set(w,"gathered",false);float deadline=(float)field(w,"assemble");boolean advanced=(boolean)call("advanceDome",h.getLevel(),rt,w,scene.player(),h.getLevel().getGameTime()+2000,deadline+.25f);h.assertTrue(!advanced&&!(boolean)field(w,"locked"),"Unqualified Dome did not cancel at timeout");h.succeed();
+        h.assertTrue(!((StormMemberRegistry)field(rt,"members")).get(member),"Rank 12287 failed to release");set(w,"locked",false);set(w,"gathered",false);float deadline=(float)field(w,"assemble");boolean advanced=(boolean)call("advanceDome",h.getLevel(),rt,w,scene.player(),h.getLevel().getGameTime()+2000,deadline+.25f);h.assertTrue(!advanced&&!(boolean)field(w,"locked"),"Unqualified Dome did not cancel at timeout");h.succeed();
     }
 
     @SuppressWarnings("unchecked")
@@ -344,9 +347,9 @@ public final class StormMajorAttackGameTests {
     }
     @SuppressWarnings("unchecked")
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void dome12287AvailableSkipsBut12288Launches(GameTestHelper h){
-        var scene=launch(h,StormAttack.DOME,16384);var rt=scene.runtime();var waves=(List<?>)field(rt,"waves");waves.clear();var reserved=(BitSet)field(rt,"waveReserved");reserved.set(0,16384);reserved.clear(0,12287);{
+        var scene=launch(h,StormAttack.DOME,16384);var rt=scene.runtime();var waves=(List<?>)field(rt,"waves");waves.clear();var reserved=(StormMemberRegistry)field(rt,"members");reserved.clear();for (int i=12287;i<16384;i++)reserved.hold(i);{
             call("tryMajor",h.getLevel(),rt,scene.data(),List.of(scene.player()),StormAttackKind.DOME);h.assertTrue(waves.isEmpty(),"12287 available members launched Dome");
-            reserved.clear(12287);
+            reserved.drop(12287);
             call("tryMajor",h.getLevel(),rt,scene.data(),List.of(scene.player()),StormAttackKind.DOME);h.assertTrue(waves.size()==1&&((int[])field(waves.getFirst(),"members")).length==12288,"12288 available members did not launch");
         }h.succeed();
     }
@@ -433,9 +436,9 @@ public final class StormMajorAttackGameTests {
                 int boundaryRank=evidence.get("injectedBoundaryMember").getAsInt(),boundaryMember=members[boundaryRank];var completed=new BitSet();completed.set(boundaryRank);
                 var authority=(net.neoforged.neoforge.network.handling.IPayloadContext)Proxy.newProxyInstance(StormMajorAttackGameTests.class.getClassLoader(),new Class[]{net.neoforged.neoforge.network.handling.IPayloadContext.class},(proxy,method,args)->method.getName().equals("player")?scene.player():null);
                 var completion=new com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket(identity.dimension(),identity.epoch(),id,completed.toLongArray());AllayStormManager.completeAttack(completion,authority);
-                var reserved=(BitSet)field(scene.runtime(),"waveReserved");h.assertTrue(((BitSet)field(scene.wave(),"completed")).get(boundaryRank)&&!reserved.get(boundaryMember)&&!((BitSet)field(scene.wave(),"membership")).get(boundaryMember),"GPU boundary completion did not release server ownership");
+                var reserved=(StormMemberRegistry)field(scene.runtime(),"members");h.assertTrue(((BitSet)field(scene.wave(),"completed")).get(boundaryRank)&&!reserved.get(boundaryMember)&&!((BitSet)field(scene.wave(),"membership")).get(boundaryMember),"GPU boundary completion did not release server ownership");
                 victim.invulnerableTime=0;float after=victim.getHealth();AllayStormManager.handleWaveContact(new com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormWaveContactPacket(identity.dimension(),id,identity.epoch(),packet.sampleTick(),packet.sampleSec(),packet.relX(),packet.relY(),packet.relZ()),context);h.assertTrue(victim.getHealth()==after,"Duplicate batch contact settled damage");
-                reserved.set(boundaryMember);AllayStormManager.completeAttack(completion,authority);h.assertTrue(reserved.get(boundaryMember),"Duplicate boundary completion released a new owner");
+                reserved.hold(boundaryMember);AllayStormManager.completeAttack(completion,authority);h.assertTrue(reserved.get(boundaryMember),"Duplicate boundary completion released a new owner");
                 com.iridium126.createmanaindustry.CreateManaIndustry.LOGGER.info("Dome GPU boundary rank={} released; late contact and duplicate completion rejected",boundaryRank);
             }
             h.succeed();

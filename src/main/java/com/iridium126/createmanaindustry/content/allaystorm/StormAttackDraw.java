@@ -50,7 +50,7 @@ public final class StormAttackDraw {
         if (count == 0) return List.of();
         int slot = kind.ordinal();
         int first = Math.floorMod(cursors[slot]++, count);
-        List<T> due = new ArrayList<>();
+        List<T> due = null;
         for (int i = 0; i < count; i++) {
             T candidate = candidates.get((first + i) % count);
             long[] ticks = nextTick.computeIfAbsent(id.apply(candidate), ignored -> {
@@ -72,9 +72,10 @@ public final class StormAttackDraw {
                 stats.count(StormAttackStats.Reason.DRAW_MISSED);
                 continue;
             }
+            if (due == null) due = new ArrayList<>();
             due.add(candidate);
         }
-        return due;
+        return due == null ? List.of() : due;
     }
 
     /**

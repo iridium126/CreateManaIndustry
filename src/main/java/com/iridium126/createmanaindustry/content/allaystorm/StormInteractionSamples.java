@@ -59,7 +59,13 @@ final class StormInteractionSamples {
                 if (members.contains(demand.member)) return false;
                 return members.add(demand.member);
             }
-            if (regions.contains(demand.bounds)) return false;
+            // A higher priority region already samples this entire volume. Do not
+            // enlarge it, which could dilute exact hits under a truncated response.
+            var box = demand.bounds;
+            for (var region : regions)
+                if (region.minX <= box.minX && region.minY <= box.minY && region.minZ <= box.minZ
+                        && region.maxX >= box.maxX && region.maxY >= box.maxY && region.maxZ >= box.maxZ)
+                    return false;
             return regions.add(demand.bounds);
         }
     }
@@ -199,8 +205,12 @@ final class StormInteractionSamples {
         demands.add(demand);
     }
 
+    boolean due(long now) {
+        return identity != null && (lastBatch == Long.MIN_VALUE || now - lastBatch >= 2);
+    }
+
     void dispatch(long now, BiConsumer<UUID, Request> send) {
-        if (identity == null || lastBatch != Long.MIN_VALUE && now - lastBatch < 2) return;
+        if (!due(now)) return;
         lastBatch = now;
         sources.values().forEach(s -> s.expire(now));
         var groups = new java.util.LinkedHashMap<UUID, Batch>();

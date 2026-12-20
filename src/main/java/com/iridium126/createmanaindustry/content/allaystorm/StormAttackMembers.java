@@ -33,19 +33,6 @@ public final class StormAttackMembers {
         return Arrays.copyOf(chosen, size);
     }
 
-    public static void reserve(BitSet reserved, int[] members) {
-        for (int member : members) reserved.set(member);
-    }
-
-    public static void release(BitSet reserved, int[] members) {
-        for (int member : members) reserved.clear(member);
-    }
-
-    public static void releaseUnfinished(BitSet reserved, int[] members, BitSet finished) {
-        for (int rank = 0; rank < members.length; rank++)
-            if (!finished.get(rank)) reserved.clear(members[rank]);
-    }
-
     public static long epoch(long created, int seed) {
         return created * 0x9e3779b97f4a7c15L ^ Integer.toUnsignedLong(seed);
     }
