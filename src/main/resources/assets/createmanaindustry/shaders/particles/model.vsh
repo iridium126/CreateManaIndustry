@@ -47,7 +47,7 @@ uniform float uFadeDist;
 // steering pass and keygen's carrier sweep consume, so the sword can never
 // disagree with the motion or with the carrier partition.
 uniform float uWaveTier[4];  // held-sword material id per slot (0 = none)
-uniform vec4 uHeldItemUV[15]; // per-tier atlas rects {uvMin.xy, uvMax.xy}, slot 0 unused
+uniform vec4 uHeldItemUV[12]; // per-tier atlas rects {uvMin.xy, uvMax.xy}, slot 0 unused
 // fixed base of the held-item CARRIER region inside the sort buffer
 // (= the pool capacity; keygen appends carrier instances there)
 uniform uint uCarrierBase;
@@ -229,10 +229,9 @@ void main() {
     vec3 local = vec3(geo.v[vb], geo.v[vb + 1u], geo.v[vb + 2u]);
     vUv = vec2(geo.v[vb + 3u], geo.v[vb + 4u]);
     if (pid == 7) {
-        // Slots 1..6 are swords, 7..14 are the eight warehouse appearances.
-        int tier = clamp(int(itemId + 0.5), 0, 14);
+        // Slots 1..6 are swords, 7..11 are the five warehouse blocks.
+        int tier = clamp(int(itemId + 0.5), 0, 11);
         if (tier > 6) vUv.x += 2.;
-        if (tier > 11) local.z = .5;
         vUv = mix(uHeldItemUV[tier].xy, uHeldItemUV[tier].zw, vUv);
     }
     vec3 pm = (M * vec4(local, 1.0)).xyz / 16.0;   // vanilla per-part /16

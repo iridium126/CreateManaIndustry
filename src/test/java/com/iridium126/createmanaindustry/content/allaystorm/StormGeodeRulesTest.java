@@ -22,49 +22,7 @@ import net.neoforged.neoforge.network.connection.ConnectionType;
 import org.junit.jupiter.api.Test;
 
 class StormGeodeRulesTest {
-    @Test
-    void wheelTurnsFollowTheDriveAcrossZero() {
-        assertEquals(20f, StormGeodePackets.Parcel.turn(350,10,64));
-        assertEquals(-20f, StormGeodePackets.Parcel.turn(10,350,-64));
-        assertEquals(-340f, StormGeodePackets.Parcel.turn(350,10,-64));
-        assertEquals(27, StormGeodePackets.Parcel.ticks(-360,-64));
-    }
-
-    @Test void connectedWheelsRelayWithoutCrossingIncompatibleDrives() {
-        var nodes=new ArrayList<StormRoutes.Wheel>();
-        for (int i=0;i<7;i++) nodes.add(new StormRoutes.Wheel(UUID.randomUUID(),
-                new net.minecraft.world.phys.Vec3(i*10,0,0),i==6 ? 0 : i==5 ? 256 : -256));
-        var routes=new StormRoutes(nodes);
-        assertEquals(-1,routes.next(0,5));
-        assertEquals(-1,routes.next(0,6));
-        assertTrue(routes.next(0,4)>0 && routes.next(0,4)<4);
-        for (int i=0;i<5;i++) for (int j=0;j<5;j++) {
-            int pos=i;
-            for (int steps=0;steps<5 && pos!=j;steps++) pos=routes.next(pos,j);
-            assertEquals(j,pos);
-        }
-    }
-
-    @Test void chainSnapshotUsesLocalEndpointsAndOneClock() {
-        var identity=new StormIdentity(ResourceLocation.withDefaultNamespace("overworld"),29);
-        var a=UUID.randomUUID();
-        var b=UUID.randomUUID();
-        for (int speed : new int[]{-256,256,0}) {
-            var link=new StormGeodePackets.Link(identity,a,new BlockPos(-2,7,4),b,new BlockPos(3,-3,1),
-                    speed,java.util.List.of(new StormGeodePackets.Parcel(17,8_000_000_000L,175,true,
-                            ResourceLocation.withDefaultNamespace("box"),StormGeodePackets.Leg.WAIT,
-                            75,-110,3,new BlockPos(-3,-4,0))));
-            var bytes=new RegistryFriendlyByteBuf(Unpooled.buffer(),RegistryAccess.EMPTY,ConnectionType.OTHER);
-            try {
-                StormGeodePackets.Link.CODEC.encode(bytes,link);
-                assertTrue(bytes.readableBytes()<=144);
-                assertEquals(link,StormGeodePackets.Link.CODEC.decode(bytes));
-                assertFalse(bytes.isReadable());
-            } finally { bytes.release(); }
-        }
-    }
-
-    @org.junit.jupiter.api.Test void releasedWorkerReusedInSameRevisionNeedsSnapshot() {
+    @org.junit.jupiter.api.Test void releasedCarrierReusedInSameRevisionNeedsSnapshot() {
         var delta = new ArrayList<StormGeodePackets.Seat>();
         delta.add(new StormGeodePackets.Seat(65535, Vec3.ZERO,0,1,2,StormGeodePackets.RELEASED,List.of()));
         for (int i=2;i<=480;i++) delta.add(new StormGeodePackets.Seat(i,Vec3.ZERO,0,i));
@@ -134,48 +92,6 @@ class StormGeodeRulesTest {
         }
         members[1] = -1;
         assertEquals(7, StormArrival.live(reports.get(a), seats, members, BitSet.valueOf(new long[]{4})).cardinality());
-    }
-
-    @Test void taskAuthorityAndTimeoutUseActiveTicks() {
-        var a = new UUID(0, 1);
-        var b = new UUID(0, 2);
-        var work = new StormArrival.Work() {
-            public boolean valid() { return true; }
-            public int replacement(int expired) { return expired + 1; }
-            public void finish(StormArrival.Result result, int member, Vec3 seat, Vec3 port) {}
-        };
-        var job = new StormArrival.Dispatch(3, StormArrival.Role.CRANK, Vec3.ZERO, Vec3.ZERO, work);
-        job.elect(a);
-        job.report(a, true);
-        job.elect(null);
-        for (int i = 0; i < 700; i++)
-            assertEquals(StormArrival.Result.WAITING, job.advance(true, Vec3.ZERO, Vec3.ZERO));
-        job.elect(b);
-        job.report(a, true);
-        for (int i = 0; i < 599; i++)
-            assertEquals(StormArrival.Result.WAITING, job.advance(true, Vec3.ZERO, Vec3.ZERO));
-        job.elect(a);
-        job.report(a, true);
-        assertEquals(StormArrival.Result.TIMEOUT, job.advance(true, new Vec3(1.01, 0, 0), Vec3.ZERO));
-        assertTrue(job.retry(42));
-        assertEquals(4, job.member);
-        assertEquals(0, job.ticks);
-        assertFalse(job.seated);
-        for (var role : StormArrival.Role.values()) {
-            var point = new Vec3(1,0,0);
-            var test = new StormArrival.Dispatch(4, role, Vec3.ZERO, point, work);
-            var assignment = test.assignment(7, StormGeodePackets.CHASE);
-            boolean range = role == StormArrival.Role.STORAGE;
-            assertEquals(range ? Vec3.ZERO : point, assignment.local());
-            assertEquals(range ? StormGeodePackets.APPROACH : StormGeodePackets.CHASE, assignment.state());
-            assertEquals(StormGeodePackets.RELEASED, test.assignment(7, StormGeodePackets.RELEASED).state());
-            test.elect(a);
-            test.report(a, true);
-            var reach = role == StormArrival.Role.CRANK || role == StormArrival.Role.BURNER ? 1 : 8;
-            assertEquals(StormArrival.Result.WAITING, test.advance(true, new Vec3(reach+.01,0,0), Vec3.ZERO));
-            assertEquals(StormArrival.Result.ARRIVED, test.advance(true, new Vec3(reach,0,0), Vec3.ZERO));
-            assertEquals(StormArrival.Result.INVALID, test.advance(false, Vec3.ZERO, Vec3.ZERO));
-        }
     }
 
     @Test void thousandsOfCandidatesAcrossSitesShareOneChaseBudget() {
@@ -279,26 +195,6 @@ class StormGeodeRulesTest {
         } finally {
             bytes.release();
         }
-    }
-
-    @Test void glassCrankEntryUsesLocalMotionAndSurvivesDeltaCodec() {
-        var identity = new StormIdentity(ResourceLocation.withDefaultNamespace("overworld"), 1);
-        var entry = new StormGeodePackets.Entry(new Vec3(-4.5,2.5,.5),123);
-        var seat = new Vec3(1.5,2.5,.5);
-        assertEquals(6,entry.duration(seat));
-        assertEquals(entry.from(),entry.position(seat,121));
-        assertEquals(new Vec3(-1.5,2.5,.5),entry.position(seat,126));
-        assertEquals(seat,entry.position(seat,130));
-        var frame = new StormGeodePackets.Frame(identity,7,StormGeodePackets.CARRY,java.util.UUID.randomUUID(),
-                Vec3.ZERO,Vec3.ZERO,Vec3.ZERO,5,5,0,12,false,true,0,1,
-                List.of(new StormGeodePackets.Seat(3,seat,0,4,2,StormGeodePackets.OCCUPIED,List.of(),entry)));
-        var bytes = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY, ConnectionType.OTHER);
-        try {
-            StormGeodePackets.Frame.CODEC.encode(bytes,frame);
-            assertTrue(bytes.readableBytes()<=StormGeodeDelivery.byteBound(frame));
-            assertEquals(frame,StormGeodePackets.Frame.CODEC.decode(bytes));
-            assertEquals(0,bytes.readableBytes());
-        } finally { bytes.release(); }
     }
 
     @Test void snapshotKeepsTheAssignmentGenerationAndSparseSeatLanes() {
@@ -476,11 +372,4 @@ class StormGeodeRulesTest {
         assertEquals(1, restored.free(32, 0));
     }
 
-    @Test void preferEmptyThenRedundantThenIrreplaceable() {
-        int redundant=StormGeodeAttack.loss(3,3,false);
-        assertTrue(StormGeodeAttack.loss(0,3,false)<redundant);
-        assertTrue(redundant<StormGeodeAttack.loss(1,0,false));
-        assertTrue(redundant<StormGeodeAttack.loss(1,1,true));
-        assertTrue(StormGeodeAttack.loss(1,0,false)<StormGeodeAttack.loss(3,0,false));
-    }
 }

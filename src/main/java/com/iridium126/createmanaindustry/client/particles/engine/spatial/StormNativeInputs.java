@@ -210,7 +210,7 @@ public final class StormNativeInputs {
     public boolean hasGeodes(){return geodeCount!=0;}
     public void geode(int slot,StormGeodePackets.Frame frame,List<StormGeodePackets.Seat> seats,int phase,
                       Vec3 center,Vec3 anchor,java.util.Set<StormGeodePackets.Seat> initialSeats,
-                      List<StormGeodePackets.Seat> entering,long now,Quaternionfc rotation,Vec3 velocity,Vec3 angularVelocity){
+                      Quaternionfc rotation,Vec3 velocity,Vec3 angularVelocity){
         if(!active)return;
         long scope=StormControlJournal.Command.geodeScope(frame.id(),slot);
         geodeStates.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_STATE,0,1,phase==0?STORM_GEODE_PAUSED:phase,scope,
@@ -222,15 +222,6 @@ public final class StormNativeInputs {
                     new StormControlJournal.Float4(rotation.x(),rotation.y(),rotation.z(),rotation.w())));
             geodeMotion.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_MOTION,0,1,0,scope,vector(velocity,frame.revision()),
                     vector(angularVelocity,0)));
-        }
-        // Same rigid entry as OpenGL. Coalesce any commands still waiting for
-        // journal capacity, without rebuilding the whole roster each tick.
-        for(var seat:entering) {
-            if(!geodeSeats.isEmpty()) geodeSeats.removeIf(c->c.scope()==scope && c.member()==seat.member());
-            geodeSeats.addLast(new StormControlJournal.Command(STORM_CONTROL_GEODE_SEAT,seat.member(),1,
-                    seat.sector()|(seat.state()<<4)|64,scope,
-                    vector(seat.entry().position(seat.local(),now),seat.lane()),
-                    new StormControlJournal.Float4(seat.generation(),0,0,0)));
         }
         var previous=geodes[slot];
         if(previous==null)geodeCount++;
@@ -255,9 +246,9 @@ public final class StormNativeInputs {
         for(var seat:seats){
             var old=previousSeats.get(seat.member());
             if(seat.equals(old))continue;
-            int flags=seat.sector()|(seat.state()<<4)|(seat.entry()!=null || bootstrap && initialSeats.contains(seat) ? 64 : 0);
+            int flags=seat.sector()|(seat.state()<<4)|(bootstrap && initialSeats.contains(seat) ? 64 : 0);
             geodeSeats.addLast(new StormControlJournal.Command(STORM_CONTROL_GEODE_SEAT,seat.member(),1,flags,scope,
-                    vector(seat.entry()==null ? seat.local() : seat.entry().position(seat.local(),now),seat.lane()),new StormControlJournal.Float4(seat.generation(),seat.route().size(),0,0)));
+                    vector(seat.local(),seat.lane()),new StormControlJournal.Float4(seat.generation(),seat.route().size(),0,0)));
             for(int start=0;start<seat.route().size();start+=8){
                 float[] knots=new float[8];
                 for(int i=0;i<8&&start+i<seat.route().size();i++)knots[i]=Float.intBitsToFloat(seat.route().get(start+i));

@@ -50,7 +50,7 @@ final class StormGeodeDelivery {
     static int byteBound(Frame frame) {
         // ResourceLocation characters are ASCII. Fixed fields + worst-case VarInts and raw routes.
         int bytes = 144 + frame.identity().dimension().toString().length();
-        for (var seat : frame.seats()) bytes += 18 + 4 * seat.route().size() + (seat.entry()==null ? 0 : 14);
+        for (var seat : frame.seats()) bytes += 18 + 4 * seat.route().size();
         return bytes;
     }
 

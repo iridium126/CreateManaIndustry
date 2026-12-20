@@ -30,7 +30,7 @@ public record StormCargo(StormIdentity identity, boolean reset, int[] entries) i
         int[] entries = new int[size];
         for (int i = 0; i < size; i++) {
             int entry = in.readVarInt();
-            if ((entry >>> 4) >= 131072 || (entry & 15) > 8) throw new DecoderException("Invalid cargo appearance");
+            if ((entry >>> 4) >= 131072 || (entry & 15) > 5) throw new DecoderException("Invalid cargo appearance");
             entries[i] = entry;
         }
         return new StormCargo(id, reset, entries);
@@ -42,16 +42,13 @@ public record StormCargo(StormIdentity identity, boolean reset, int[] entries) i
         context.enqueueWork(() -> CLIENT.dispatch(packet));
     }
 
-    // Same order as the cargo strip in ParticleAtlas. First five are cubes.
+    // Same order as the cargo strip in ParticleAtlas. All five are cubes.
     static int appearance(Item item) {
         if (item == Items.COBBLESTONE) return 1;
         if (item == Items.GRAVEL) return 2;
         if (item == Items.SAND) return 3;
         if (item == Items.GLASS) return 4;
         if (item == Items.AMETHYST_BLOCK) return 5;
-        if (item == Items.IRON_NUGGET) return 6;
-        if (item == Items.FLINT) return 7;
-        if (item == Items.CLAY_BALL) return 8;
         return 0;
     }
 }

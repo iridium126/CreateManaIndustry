@@ -255,12 +255,6 @@ public final class StormGeodeSable {
         Vec3 rotationPoint() { return vec(sub.logicalPose().rotationPoint()); }
         BlockPos plotAnchor() { return sub.getPlot().getCenterBlock(); }
         boolean owns(BlockPos pos) { return sub.getPlot().contains(new net.minecraft.world.level.ChunkPos(pos)); }
-        List<net.minecraft.world.level.block.entity.BlockEntity> blockEntities() {
-            var result=new ArrayList<net.minecraft.world.level.block.entity.BlockEntity>();
-            for (var holder : sub.getPlot().getLoadedChunks())
-                result.addAll(holder.getChunk().getBlockEntities().values());
-            return result;
-        }
 
         List<BlockPos> blocks() { return blocks(false); }
         List<BlockPos> blocks(boolean includeLiquids) {

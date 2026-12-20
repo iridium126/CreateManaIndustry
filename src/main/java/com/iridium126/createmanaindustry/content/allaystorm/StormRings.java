@@ -244,7 +244,7 @@ final class StormRings {
         ring.submitted = true;
         StormRingDrill drill = ring.drill;
         if (drill != null && !ring.logical && collecting && inventory != null)
-            ring.loot = new StormDrillLoot(level,inventory,ring.id,ring.roster.length,() -> collecting);
+            ring.loot = new StormDrillLoot(level, inventory, ring.roster.length,() -> collecting);
         StormBlast.enqueueBeam(level, hit, drill == null ? unused -> true
                 : pos -> drill.valid().getAsBoolean() && drill.mask().test(pos), drill != null, ring.loot, result -> {
             if (ring.loot != null) ring.loot.complete(result.accepted());

@@ -429,15 +429,15 @@ public final class HeldItemGeometry {
     /**
      * Per-tier atlas UV rects for the vertex-shader remap
      * {@code uv = mix(uvMin, uvMax, canonical)} — {@code uHeldItemUV[t]} with
-     * t the held-item id (1..6; slot 0 unused). Rects cover each native 16x16 sprite.
+     * t the held-item id (1..6 for swords, 7..11 for blocks, slot 0 unused). Rects cover each native 16x16 sprite.
      */
     public static float[] uvTable() {
         return UV_TABLE;
     }
 
     private static float[] buildUvTable() {
-        float[] t = new float[15 * 4];
-        for (int tier = 1; tier <= 14; tier++) {
+        float[] t = new float[12 * 4];
+        for (int tier = 1; tier <= 11; tier++) {
             System.arraycopy(ParticleAtlasLayout.model(tier <= 6 ? tier : tier + 1).uv(ParticleAtlasLayout.ALLAY_WIDTH,ParticleAtlasLayout.ALLAY_HEIGHT),0,t,tier*4,4);
         }
         return t;

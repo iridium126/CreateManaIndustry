@@ -175,7 +175,7 @@ public final class ParticleAtlas {
 
     private static void bakeCargo(NativeImage canvas, net.minecraft.server.packs.resources.ResourceManager rm) {
         String[] files = {"block/cobblestone", "block/gravel", "block/sand", "block/glass",
-                "block/amethyst_block", "item/iron_nugget", "item/flint", "item/clay_ball"};
+                "block/amethyst_block"};
         for (int i = 0; i < files.length; i++) {
             var id = ResourceLocation.withDefaultNamespace("textures/" + files[i] + ".png");
             var rect = ParticleAtlasLayout.model(8 + i);

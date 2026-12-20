@@ -29,7 +29,8 @@ class ParticleAtlasLayoutTest {
     }
     @Test void everyHeldItemTierMapsExactlySixteenOriginalPixels() {
         var uv=HeldItemGeometry.uvTable();
-        for(int tier=1;tier<=14;tier++){
+        assertEquals(12 * 4, uv.length);
+        for(int tier=1;tier<=11;tier++){
             var rect=ParticleAtlasLayout.model(tier<=6?tier:tier+1);
             assertArrayEquals(rect.uv(ParticleAtlasLayout.ALLAY_WIDTH,64),Arrays.copyOfRange(uv,tier*4,tier*4+4));
             assertEquals(16,(uv[tier*4+2]-uv[tier*4])*ParticleAtlasLayout.ALLAY_WIDTH,.00001);

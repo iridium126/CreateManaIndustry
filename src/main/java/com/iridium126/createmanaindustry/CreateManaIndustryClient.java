@@ -108,8 +108,6 @@ public class CreateManaIndustryClient {
         if (CreateManaIndustry.SABLE_ACTIVE)
         com.iridium126.createmanaindustry.content.allaystorm.StormCargo.install(
                 com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE::cargo);
-        com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Link.install(
-                com.iridium126.createmanaindustry.client.allaystorm.StormChainRenderer::accept);
         com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.install(
                 com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.INSTANCE::accept);
         com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket.installClientHandler(com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE::completeAttack);
@@ -189,8 +187,6 @@ public class CreateManaIndustryClient {
         var stage = event.getStage();
         if(stage==RenderLevelStageEvent.Stage.AFTER_ENTITIES)
             com.iridium126.createmanaindustry.client.packages.feedback.PackageLightClient.render(event);
-        if(stage==RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES)
-            com.iridium126.createmanaindustry.client.allaystorm.StormChainRenderer.render(event);
         if(stage==RenderLevelStageEvent.Stage.AFTER_PARTICLES)
             com.iridium126.createmanaindustry.client.allaystorm.StormGeodeEffects.render(event);
         // ALLVR terrain is rendered by Sodium's normal terrain pass.  There is
@@ -212,7 +208,6 @@ public class CreateManaIndustryClient {
 
     @SubscribeEvent
     private static void onChainTick(ClientTickEvent.Pre event) {
-        com.iridium126.createmanaindustry.client.allaystorm.StormChainRenderer.tick();
     }
 
     /**

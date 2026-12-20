@@ -369,7 +369,7 @@ public final class AllayStormManager {
         rt.geodes.resumeFlights(data, stormCenter,
                 rt.waveReserved, () -> nextAttackId(rt), frame -> broadcastGeode(level, frame),
                 (member, point, margin) -> offerOrReturn(rt,data,level.getGameTime(),member,point,margin));
-        rt.warehouse.compact();
+        rt.warehouse.tick();
         rt.outer.configure(data.count,data.finalCount,data.aliveCount(),data.growthPerSecond);
         var batch=rt.outer.tick(member->member<data.count&&!data.dead.get(member),rt.waveReserved,rt.chaseX,ServerConfig.stormChaseY,rt.chaseZ,AllayStormData.vortexRadius(data.count));
         if(!batch.isEmpty())broadcastOuter(level,rt,com.iridium126.createmanaindustry.content.allaystorm.network.StormOuterPacket.batch(level.dimension().location(),StormIdentity.of(level,data).epoch(),0,batch));
@@ -1488,40 +1488,6 @@ public final class AllayStormManager {
         }
     }
 
-    // Same single-use record as a hand capture, with Trickster's reversible removal.
-    static boolean enterBurner(ServerLevel level, int index, Vec3 at,
-                               com.iridium126.createmanaindustry.content.burner.AllayBurnerBlockEntity burner) {
-        var proxy = interactionProxy(level, new StormInteractionPackets.Sample(index,at,Vec3.ZERO), false);
-        if (proxy == null || burner.stormBound() || burner.capturedAllay() != null) return false;
-        var original = interactionData(level).originalAllays.getOrDefault(index,proxy.getUUID());
-        var state = proxy.capturedState();
-        burner.bindStorm(index);
-        if (!burner.stormBound()) return false;
-        if (!removeInteractionMember(proxy,true)) {
-            burner.releaseStorm();
-            return false;
-        }
-        burner.bindCapture(proxy.getUUID(),BurnerCaptures.get(level).add(original,state));
-        return true;
-    }
-
-    public static void leaveBurner(ServerLevel level, UUID id, UUID token, Vec3 at, boolean taken) {
-        var captures = BurnerCaptures.get(level);
-        var saved = captures.find(token);
-        if (saved == null) return;
-        if (taken) {
-            if (pausedInteractionMember(level,id)) {
-                var data = interactionData(level);
-                var member = StormInteractionSamples.Member.decode(StormIdentity.of(level,data),id);
-                data.originalAllays.remove(member.index());
-                finishStorageTransfer(level,id);
-            }
-        } else {
-            restoreInteractionMember(level,id,at,saved.state());
-            captures.consume(token);
-        }
-    }
-
     static boolean removeInteractionMember(StormMemberProxy proxy, boolean paused) {
         var level = (ServerLevel) proxy.level();
         var member = proxy.member();
@@ -1988,8 +1954,7 @@ public final class AllayStormManager {
         lines.add("attack major : "+rt.stats);
         lines.add("attack columns : "+rt.columns.stats);
         lines.add("attack rings : "+rt.rings.active()+" active, "+rt.rings.stats);
-        lines.add("factory "+(rt.warehouse==null ? "inactive" : rt.warehouse.production));
-        if (rt.warehouse!=null) rt.geodes.factoryStatus(lines);
+        if (rt.warehouse != null) lines.add(rt.warehouse.status());
         return lines;
     }
 

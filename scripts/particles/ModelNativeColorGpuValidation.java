@@ -57,7 +57,7 @@ public class ModelNativeColorGpuValidation {
             GL20.glUniform1i(GL20.glGetUniformLocation(p,"uStarfallEnabled"),1);
             float[] roster=new float[131089];
             roster[4]=Float.intBitsToFloat(131088);
-            for(int item : new int[]{1,5,6,8,0,-1}){
+            for(int item : new int[]{1,2,3,4,5,0,-1}){
                 roster[131088]=Float.intBitsToFloat(Math.max(item,0));
                 upload(buffers[5],roster);
                 GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,26,buffers[5]);
@@ -91,6 +91,8 @@ public class ModelNativeColorGpuValidation {
         long window=GpuValidationSupport.open("Native MODEL color");if(window==0)throw new AssertionError("GL context");
         try{
             com.mojang.blaze3d.systems.RenderSystem.initRenderThread();
+            cargo();
+            System.out.println("All five warehouse blocks and sword mesh isolation passed");
             var field=AllayModelGeometry.class.getDeclaredField("VERTICES");field.setAccessible(true);float[] mesh=(float[])field.get(null);int vertices=mesh.length/AllayModelGeometry.VERTEX_FLOATS;
             int vao=GL30.glGenVertexArrays();GL30.glBindVertexArray(vao);int[] buffers=new int[5];GL15.glGenBuffers(buffers);int a=program(true),b=program(false);long words=0;
             try{
@@ -105,8 +107,19 @@ public class ModelNativeColorGpuValidation {
                     upload(buffers[0],particle);upload(buffers[1],header);
                     int[] original=capture(a,buffers[4],vertices),candidate=capture(b,buffers[4],vertices);
                     if(original[4]==0||original[3]!=Float.floatToRawIntBits(1))throw new AssertionError("Native oracle produced no valid vertex");
-                    if(!Arrays.equals(original,candidate))throw new AssertionError("Native MODEL mismatch count="+count+" life="+life+" pose="+pose);
-                    words+=original.length;
+                    for (int at = 0; at < original.length; at += 11) {
+                        // Early exits write only the clip sentinel. The other varyings are undefined.
+                        boolean clipped = original[at] == 0 && original[at + 1] == 0
+                                && original[at + 2] == Float.floatToRawIntBits(2)
+                                && original[at + 3] == Float.floatToRawIntBits(1);
+                        int end = at + (clipped ? 4 : 11);
+                        int mismatch = Arrays.mismatch(original, at, end, candidate, at, end);
+                        if (mismatch >= 0) throw new AssertionError("Native MODEL mismatch count=" + count
+                                + " life=" + life + " pose=" + pose + " vertex=" + at / 11
+                                + " channel=" + mismatch + " expected=" + Float.intBitsToFloat(original[at + mismatch])
+                                + " actual=" + Float.intBitsToFloat(candidate[at + mismatch]));
+                        words += end - at;
+                    }
                 }
                 GL11.glDisable(GL30.GL_RASTERIZER_DISCARD);if(GL11.glGetError()!=0)throw new AssertionError("Native GL state");
                 System.out.println("Native MODEL keyframes: "+words+" exact transform-feedback words passed");

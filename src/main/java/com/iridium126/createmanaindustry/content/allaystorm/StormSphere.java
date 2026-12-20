@@ -4,8 +4,6 @@ import java.util.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 
 /** Integer lattice shared by the readiness denominator, debit and plot writer. */
 final class StormSphere {
@@ -31,11 +29,10 @@ final class StormSphere {
     StormSphere(StormWarehouse stock) { this.stock = stock; }
 
     boolean reserve() {
-        if (committed || !materials.isEmpty() || stock.total(Items.AMETHYST_BLOCK) < CELLS.size()) return false;
+        if (committed || !materials.isEmpty() || stock.available() < CELLS.size()) return false;
         int left = CELLS.size();
-        var port = new StormWarehouse.Port(operation,0,0,-1);
         while (left > 0 && materials.size() < SEATS.size()) {
-            var job = stock.delivery(port,new ItemStack(Items.AMETHYST_BLOCK,left));
+            var job = stock.reserveAmethyst(left);
             if (job == null) break;
             left -= job.amount();
             materials.add(job);
@@ -72,7 +69,7 @@ final class StormSphere {
     void charge() {
         if (committed || !valid()) throw new IllegalStateException("Lost sphere reservation");
         for (var job : materials) {
-            stock.consume(job,job.amount());
+            stock.consume(job);
             charged++;
         }
     }

@@ -15,7 +15,6 @@ final class StormDrillLoot {
     private final List<StormWarehouse.Job> jobs = new ArrayList<>();
     private final ServerLevel level;
     private final StormWarehouse inventory;
-    private final StormWarehouse.Port port;
     private final BooleanSupplier active;
     private int capacity;
     private boolean ended, done, closed;
@@ -23,11 +22,10 @@ final class StormDrillLoot {
     private Vec3 center;
     private static final ItemStack SAMPLE = Items.COBBLESTONE.getDefaultInstance();
 
-    StormDrillLoot(ServerLevel level, StormWarehouse inventory, int ring, int size, BooleanSupplier active) {
+    StormDrillLoot(ServerLevel level, StormWarehouse inventory, int size, BooleanSupplier active) {
         this.level = level;
         this.inventory = inventory;
         this.active = active;
-        port = new StormWarehouse.Port(UUID.randomUUID(),ring,0,0);
         capacity = Math.min(StormWarehouse.LIMIT,size)*SAMPLE.getMaxStackSize();
     }
 
@@ -47,7 +45,7 @@ final class StormDrillLoot {
         int needed = (done ? 0 : capacity) + drops.stream().mapToInt(d -> d.stack.getCount()).sum();
         for (int i = 0; i < roster.length; i++) if (!gone.get(i)) {
             var job = closed || needed <= 0 || !active.getAsBoolean() ? null
-                    : inventory.pickup(port,SAMPLE.copyWithCount(size),roster[i],false);
+                    : inventory.reservePickup(roster[i]);
             if (job == null) callback.accept(roster[i],center,2);
             else {
                 jobs.add(job);
@@ -72,18 +70,13 @@ final class StormDrillLoot {
         int left = drops.stream().mapToInt(d -> d.stack.getCount()).sum();
         for (var job : jobs) {
             int n = closed || !active.getAsBoolean() || left == 0 ? 0 :
-                    inventory.receive(job,port,SAMPLE.copyWithCount(Math.min(left,job.amount())));
+                    inventory.receive(job, left);
             if (n == 0) {
                 inventory.cancel(job);
                 callback.accept(job.member(),center,2);
             } else left -= n;
         }
         jobs.clear();
-        // At the item quota even the last partial hand can still take real drops.
-        if (!closed && active.getAsBoolean() && left>0) {
-            var topUp=inventory.pickup(port,SAMPLE.copyWithCount(left),-1);
-            if (topUp!=null) left-=inventory.receive(topUp,port,SAMPLE.copyWithCount(topUp.amount()));
-        }
         for (var drop : drops.reversed()) {
             if (left <= 0) break;
             var stack = drop.stack.split(Math.min(left,drop.stack.getCount()));

@@ -2,7 +2,6 @@ package com.iridium126.createmanaindustry.content.allaystorm;
 
 import com.iridium126.createmanaindustry.infrastructure.network.ClientPayloadHandler;
 import com.iridium126.createmanaindustry.content.allaystorm.network.StormRanks;
-import net.minecraft.core.BlockPos;
 import io.netty.handler.codec.DecoderException;
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -36,20 +35,7 @@ public final class StormGeodePackets {
 
     public record Shaft(Vec3 mouth, float radius) {}
 
-    /** Short rigid transfer, one local block per tick. A zero length transfer seeds
-     * an already confirmed crank even if a client missed the start delta. */
-    public record Entry(Vec3 from, long start) {
-        public int duration(Vec3 seat) { return (int)Math.ceil(from.distanceTo(seat)); }
-        public Vec3 position(Vec3 seat, double now) {
-            int ticks = duration(seat);
-            return ticks==0 || now>=start+ticks ? seat : from.lerp(seat,Math.max(0,(now-start)/ticks));
-        }
-    }
-
-    public record Seat(int member, Vec3 local, int sector, int lane, int generation, int state, List<Integer> route, Entry entry) {
-        public Seat(int member, Vec3 local, int sector, int lane, int generation, int state, List<Integer> route) {
-            this(member,local,sector,lane,generation,state,route,null);
-        }
+    public record Seat(int member, Vec3 local, int sector, int lane, int generation, int state, List<Integer> route) {
         public Seat(int member, Vec3 local, int sector, int lane) {
             this(member, local, sector, lane, 1, APPROACH, List.of());
         }
@@ -98,76 +84,6 @@ public final class StormGeodePackets {
         }
     }
 
-    // Each hop includes its entry turn. Only a terminal loop or a catch needs another update.
-    public enum Leg { HOP, WAIT, CATCH }
-    public record Parcel(int id, long start, int duration, boolean reverse, ResourceLocation model,
-                         Leg leg, float angle, float sweep, int turnTicks, BlockPos port) {
-        public static final int HANG = 6, ANIMATION = 10;
-        public static float turn(float from, float to, int rpm) {
-            float sign = Math.signum(rpm);
-            return sign * (((to - from) * sign % 360 + 360) % 360);
-        }
-        public static int ticks(float sweep, int rpm) {
-            return Math.max(1,(int)Math.ceil(Math.abs(sweep * Math.PI * 1.5 / rpm)));
-        }
-        public long arrival() { return start + turnTicks; }
-    }
-    public record Link(StormIdentity identity, UUID source, BlockPos from, UUID destination, BlockPos to,
-                       int speed, List<Parcel> parcels) implements CustomPacketPayload {
-        private static final ClientPayloadHandler<Link> SINK = new ClientPayloadHandler<>();
-        public static final Type<Link> TYPE = new Type<>(key("storm_chain"));
-        public static final StreamCodec<RegistryFriendlyByteBuf, Link> CODEC = StreamCodec.of((out,p) -> {
-            StormGeodePackets.identity(out,p.identity);
-            out.writeUUID(p.source);
-            out.writeBlockPos(p.from);
-            out.writeUUID(p.destination);
-            out.writeBlockPos(p.to);
-            out.writeShort(p.speed);
-            out.writeVarInt(p.parcels.size());
-            for (var box : p.parcels) {
-                out.writeVarInt(box.id);
-                out.writeLong(box.start);
-                out.writeEnum(box.leg);
-                out.writeFloat(box.angle);
-                out.writeFloat(box.sweep);
-                out.writeVarInt(box.turnTicks);
-                out.writeBoolean(box.port!=null);
-                if (box.port!=null) out.writeBlockPos(box.port);
-                out.writeVarInt(box.duration);
-                out.writeBoolean(box.reverse);
-                out.writeResourceLocation(box.model);
-            }
-        }, in -> {
-            var id=StormGeodePackets.identity(in);
-            var a=in.readUUID();
-            var from=in.readBlockPos();
-            var b=in.readUUID();
-            var to=in.readBlockPos();
-            int rpm=in.readShort(), count=in.readVarInt();
-            if (count<0 || count>128) throw new DecoderException("Storm chain overload");
-            var parcels=new ArrayList<Parcel>(count);
-            for (int i=0;i<count;i++) {
-                int serial=in.readVarInt();
-                long start=in.readLong();
-                Leg leg=in.readEnum(Leg.class);
-                float angle=in.readFloat(), sweep=in.readFloat();
-                int turn=in.readVarInt();
-                BlockPos port=in.readBoolean() ? in.readBlockPos() : null;
-                int duration=in.readVarInt();
-                if (turn<1 || duration<1 || !Float.isFinite(angle) || !Float.isFinite(sweep)
-                        || leg!=Leg.HOP && port==null) throw new DecoderException("Invalid storm parcel");
-                parcels.add(new Parcel(serial,start,duration,in.readBoolean(),in.readResourceLocation(),
-                        leg,angle,sweep,turn,port));
-            }
-            return new Link(id,a,from,b,to,rpm,parcels);
-        });
-        @Override public Type<Link> type() { return TYPE; }
-        public static void install(Consumer<? super Link> handler) { SINK.install(handler); }
-        public static void handle(Link packet, IPayloadContext context) {
-            context.enqueueWork(() -> SINK.dispatch(packet));
-        }
-    }
-
     public record Arrival(int id, int revision, long[] seats) {}
 
     public record Ready(StormIdentity identity, List<Arrival> arrivals) implements CustomPacketPayload {
@@ -210,13 +126,7 @@ public final class StormGeodePackets {
             out.writeShort((int) Math.round(seat.local.y * 64));
             out.writeShort((int) Math.round(seat.local.z * 64));
             boolean compact = compactRoute(seat.route);
-            out.writeByte(seat.sector | seat.state << 3 | (compact ? 32 : 0) | (seat.entry!=null ? 64 : 0));
-            if (seat.entry!=null) {
-                out.writeShort((int)Math.round(seat.entry.from.x*64));
-                out.writeShort((int)Math.round(seat.entry.from.y*64));
-                out.writeShort((int)Math.round(seat.entry.from.z*64));
-                out.writeLong(seat.entry.start);
-            }
+            out.writeByte(seat.sector | seat.state << 3 | (compact ? 32 : 0));
             out.writeShort(seat.lane);
             out.writeVarInt(seat.generation);
             out.writeByte(seat.route.size());
@@ -277,12 +187,9 @@ public final class StormGeodePackets {
             int flags = in.readUnsignedByte();
             int sector = flags & 7, state = (flags >>> 3) & 3;
             boolean compact = (flags & 32) != 0;
-            Entry entry = (flags&64)==0 ? null : new Entry(
-                    new Vec3(in.readShort()/64d,in.readShort()/64d,in.readShort()/64d),in.readLong());
             int lane = in.readUnsignedShort();
             int generation = in.readVarInt(), points = in.readUnsignedByte();
-            if (member < 0 || member >= StormAttackMembers.MAX_MEMBERS || flags >= 128 || members.get(member)
-                    || entry!=null && (phase!=CARRY || state!=OCCUPIED || entry.duration(local)>96)
+            if (member < 0 || member >= StormAttackMembers.MAX_MEMBERS || flags >= 64 || members.get(member)
                     || lane >= MAX_SEATS || lanes.get(lane) || generation <= 0 || state > RELEASED
                     || state == RELEASED && !delta
                     || points > MAX_WAYPOINTS || points != 0 && phase != GATHER)
@@ -303,7 +210,7 @@ public final class StormGeodePackets {
                 route.add(point);
                 last = point;
             }
-            seats.add(new Seat(member, local, sector, lane, generation, state, List.copyOf(route),entry));
+            seats.add(new Seat(member, local, sector, lane, generation, state, List.copyOf(route)));
         }
         return new Frame(identity, id, phase, body, center, entrance, naturalAnchor,
                 radius, shaftRadius, power, revision, initial, delta, part, parts, List.copyOf(seats));
