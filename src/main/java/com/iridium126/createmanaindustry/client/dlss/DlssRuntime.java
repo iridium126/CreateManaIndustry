@@ -405,6 +405,7 @@ public final class DlssRuntime {
         var settings = ClientConfig.dlss();
         if (!settings.enabled() || Platform.get() != Platform.WINDOWS) {
             close();
+            if (rejected != null) DlssNative.BUNDLE.retryFailedPreparation();
             rejected = null;
             reportedIris = reportedInterop = false;
             return false;
@@ -447,7 +448,12 @@ public final class DlssRuntime {
             if (!request.equals(configured)) {
                 close();
                 configured = request;
-                open(client, request);
+                var directory = DlssNative.load(client.gameDirectory.toPath());
+                if (directory == null) {
+                    configured = null;
+                    return false;
+                }
+                open(directory, request);
                 XessFgRuntime.resetDlssFrameGeneration();
             }
             slot = -1;
@@ -498,8 +504,7 @@ public final class DlssRuntime {
         return result;
     }
 
-    private void open(Minecraft client, Request request) throws IOException {
-        var directory = DlssNative.load(client.gameDirectory.toPath());
+    private void open(java.nio.file.Path directory, Request request) throws IOException {
         session = DlssNative.create(request.luid, request.width, request.height, request.outputWidth, request.outputHeight,
                 request.encoding.hdr, directory.toString(), Files.createDirectories(directory.resolve("ngx")).toString());
         scene = new TextureTarget(rasterContainer(request.width, request.rasterScale),

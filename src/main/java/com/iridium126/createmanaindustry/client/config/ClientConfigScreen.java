@@ -122,7 +122,7 @@ public final class ClientConfigScreen {
             var choices = new LinkedHashMap<String, Component>();
             choices.put(XessFgGpu.AUTO, Component.translatable(GPU_TRANSLATION + ".auto"));
             try {
-                for (var device : XessFgAdapters.discover(minecraft.gameDirectory.toPath())) {
+                for (var device : XessFgAdapters.discover()) {
                     var gpu = device.selection();
                     String value = gpu.id().equals(selected.id()) ? current : gpu.value();
                     choices.put(value, Component.literal(gpu.label()));

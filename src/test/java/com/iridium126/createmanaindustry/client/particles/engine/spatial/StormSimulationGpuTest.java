@@ -26,8 +26,8 @@ class StormSimulationGpuTest {
     @Test void hidingTheRendererPreservesOtherCardsOfTheSameModelAndSavedPins() {
         var first = StormSimulationGpu.parse("PNP-" + "a".repeat(64) + "|Arc A750");
         var second = StormSimulationGpu.parse("PNP-" + "b".repeat(64) + "|Arc A750");
-        var renderer = new StormGpuDevices.Device(first, "01:00.0", 1, true, "");
-        var sameModel = new StormGpuDevices.Device(second, "02:00.0", 2, true, "");
+        var renderer = new StormGpuDevices.Device(first, "01:00.0", 1, true, "", 0x8086, 0x56a1);
+        var sameModel = new StormGpuDevices.Device(second, "02:00.0", 2, true, "", 0x8086, 0x56a1);
         assertFalse(renderer.visible(1, ""));
         assertTrue(renderer.visible(1, first.uuid()));
         assertTrue(renderer.visible(0, ""));

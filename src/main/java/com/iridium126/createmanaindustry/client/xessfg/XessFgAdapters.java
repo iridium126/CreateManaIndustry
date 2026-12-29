@@ -3,7 +3,6 @@ package com.iridium126.createmanaindustry.client.xessfg;
 import com.iridium126.createmanaindustry.client.particles.engine.spatial.StormGpuDevices;
 import com.iridium126.createmanaindustry.infrastructure.config.XessFgGpu;
 import java.io.IOException;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -23,20 +22,25 @@ public final class XessFgAdapters {
 
     private XessFgAdapters() {}
 
-    public static synchronized List<Adapter> discover(Path gameDirectory) throws IOException {
+    public static synchronized List<Adapter> discover() throws IOException {
         if (adapters != null) return adapters;
-        XessFgNative.load(gameDirectory);
         var found = new ArrayList<Adapter>();
         for (var device : StormGpuDevices.discoverWindowsAdapters()) {
-            int pci = XessFgNative.adapter(device.luid());
-            if (pci != 0) {
-                var selection = new XessFgGpu(device.selection().uuid(), device.selection().label());
-                found.add(new Adapter(selection, device.luid(), pci >>> 16, pci & 0xffff));
-            }
+            var selection = new XessFgGpu(device.selection().uuid(), device.selection().label());
+            found.add(new Adapter(selection, device.luid(), device.vendorId(), device.deviceId()));
         }
         adapters = found.stream().sorted(Comparator.comparingInt(XessFgAdapters::autoRank)
                 .thenComparing(adapter -> adapter.selection().id())).toList();
         return adapters;
+    }
+
+    // Capability probes create real XeSS and XeLL contexts. Never run them for the config screen.
+    private static List<Adapter> supported;
+
+    static Adapter selectSupported(XessFgGpu selection) throws IOException {
+        if (supported == null) supported = discover().stream()
+                .filter(adapter -> XessFgNative.adapter(adapter.luid()) != 0).toList();
+        return select(supported, selection);
     }
 
     static Adapter select(List<Adapter> devices, XessFgGpu selection) {

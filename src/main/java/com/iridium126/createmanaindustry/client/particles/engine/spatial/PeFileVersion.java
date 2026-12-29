@@ -3,7 +3,7 @@ package com.iridium126.createmanaindustry.client.particles.engine.spatial;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.file.Files;
+import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 
 /** Reads the Windows VERSIONINFO resource without loading the DLL or hashing it. */
@@ -11,12 +11,18 @@ public final class PeFileVersion {
     private PeFileVersion() {}
 
     public static String read(Path file) throws IOException {
-        return read(Files.readAllBytes(file));
+        try (var channel = FileChannel.open(file)) {
+            return read(channel.map(FileChannel.MapMode.READ_ONLY, 0, channel.size()));
+        }
     }
 
     static String read(byte[] bytes) throws IOException {
+        return read(ByteBuffer.wrap(bytes));
+    }
+
+    private static String read(ByteBuffer b) throws IOException {
         try {
-            var b=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+            b.order(ByteOrder.LITTLE_ENDIAN);
             if(b.getShort(0)!=(short)0x5a4d)throw new IOException("Not a Windows module");
             int pe=b.getInt(0x3c);
             if(b.getInt(pe)!=0x4550)throw new IOException("Invalid PE header");
@@ -30,7 +36,7 @@ public final class PeFileVersion {
             entry=resourceEntry(b,resource,entry,-1);
             int version=rva(b,b.getInt(entry),table,sections);
             int length=Short.toUnsignedInt(b.getShort(version));
-            if(length<52||version+(long)length>bytes.length)throw new IOException("Invalid VERSIONINFO length");
+            if(length<52||version+(long)length>b.limit())throw new IOException("Invalid VERSIONINFO length");
             String key="VS_VERSION_INFO";
             for(int i=0;i<key.length();i++)if(b.getChar(version+6+i*2)!=key.charAt(i))throw new IOException("Invalid VERSIONINFO key");
             if(b.getChar(version+6+key.length()*2)!=0)throw new IOException("Invalid VERSIONINFO terminator");

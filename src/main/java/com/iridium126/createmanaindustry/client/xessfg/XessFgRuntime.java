@@ -146,6 +146,7 @@ public final class XessFgRuntime {
         if (!next.enabled()) {
             close();
         } else if (previous == null || !previous.enabled()) {
+            XessFgNative.BUNDLE.retryFailedPreparation();
             failed = false;
         }
     }
@@ -349,7 +350,8 @@ public final class XessFgRuntime {
         if (renderAdapter.luid() == 0 || renderAdapter.nodes() != 1) {
             throw new IOException("Minecraft's OpenGL hardware adapter could not be identified");
         }
-        var adapter = XessFgAdapters.select(XessFgAdapters.discover(minecraft.gameDirectory.toPath()), ClientConfig.xessFg().gpu());
+        if (!XessFgNative.load(minecraft.gameDirectory.toPath())) return false;
+        var adapter = XessFgAdapters.selectSupported(ClientConfig.xessFg().gpu());
         renderLuid = renderAdapter.luid();
         generationLuid = adapter.luid();
         boolean crossAdapter = renderLuid != generationLuid;

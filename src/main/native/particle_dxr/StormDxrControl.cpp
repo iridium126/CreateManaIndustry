@@ -396,18 +396,20 @@ JNIEXPORT jstring JNICALL STORM_JNI(gpuModel)(JNIEnv* env,jclass,jlong handle) {
 JNIEXPORT jobjectArray JNICALL STORM_JNI(devices)(JNIEnv* env,jclass,jboolean probe) {
     try {
         auto devices=adapters(probe);
-        jobjectArray result=env->NewObjectArray(jsize(devices.size()*5),env->FindClass("java/lang/String"),nullptr);
+        jobjectArray result=env->NewObjectArray(jsize(devices.size()*7),env->FindClass("java/lang/String"),nullptr);
         auto set=[&](jsize index,jstring value) {
             env->SetObjectArrayElement(result,index,value);
             env->DeleteLocalRef(value);
         };
         for (jsize i=0;i<jsize(devices.size());++i) {
             const auto& device=devices[i];
-            set(i*5,env->NewStringUTF(device.id.c_str()));
-            set(i*5+1,env->NewString(reinterpret_cast<const jchar*>(device.model.data()),jsize(device.model.size())));
-            set(i*5+2,env->NewStringUTF(device.pci.c_str()));
-            set(i*5+3,env->NewStringUTF(adapterLuid(device.luid).c_str()));
-            set(i*5+4,env->NewStringUTF(device.dxr ? "true" : "false"));
+            set(i*7,env->NewStringUTF(device.id.c_str()));
+            set(i*7+1,env->NewString(reinterpret_cast<const jchar*>(device.model.data()),jsize(device.model.size())));
+            set(i*7+2,env->NewStringUTF(device.pci.c_str()));
+            set(i*7+3,env->NewStringUTF(adapterLuid(device.luid).c_str()));
+            set(i*7+4,env->NewStringUTF(device.dxr ? "true" : "false"));
+            set(i*7+5,env->NewStringUTF(std::to_string(device.vendorId).c_str()));
+            set(i*7+6,env->NewStringUTF(std::to_string(device.deviceId).c_str()));
         }
         return result;
     } catch (const std::exception& cause) { fail(env,cause);return nullptr; }

@@ -1,24 +1,17 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
 import com.iridium126.createmanaindustry.CreateManaIndustry;
+import com.iridium126.createmanaindustry.infrastructure.natives.NativeInstaller;
+import static com.iridium126.createmanaindustry.infrastructure.natives.NativeInstaller.checksum;
+import static com.iridium126.createmanaindustry.infrastructure.natives.NativeInstaller.digest;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
-import java.security.DigestInputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.Properties;
 import net.neoforged.fml.loading.FMLPaths;
 
 /** Loads CMI's independent DLL and checks the already loaded Sable image before passing a scene. */
 public final class StormGeodeNative {
-    private static final String ROOT = "/native/sable_lift/windows-x86_64/";
     private static final String DLL = "cmi_sable_lift.dll";
     private static final String STOCK_DLL = "sable_rapier_x86_64_windows.dll";
 
@@ -47,14 +40,11 @@ public final class StormGeodeNative {
         if (!Boolean.parseBoolean(System.getProperty("cmi.geode.sableExtension", "true"))) {
             throw new IOException("disabled by cmi.geode.sableExtension");
         }
-        if (!System.getProperty("os.name", "").startsWith("Windows")
-                || !System.getProperty("os.arch", "").matches("(?i)amd64|x86_64")) {
-            throw new IOException("the extension requires Windows x64");
-        }
-
+        NativeInstaller.requireWindowsX64();
         var release = verifiedRelease(rapier, version);
         Path gameDir = FMLPaths.GAMEDIR.get().toAbsolutePath();
-        Path extension = install(gameDir, checksum(release, "companion.dll.sha256"));
+        release.setProperty(DLL, checksum(release, "companion.dll.sha256"));
+        Path extension = NativeInstaller.prepare(gameDir, "sable_lift", "sable-lift", release, DLL).resolve(DLL);
         System.load(extension.toString());
 
         String loaded = loadedRapierPath();
@@ -73,10 +63,7 @@ public final class StormGeodeNative {
     }
 
     private static Properties verifiedRelease(Class<?> rapier, String version) throws IOException {
-        var release = new Properties();
-        try (var input = resource("release.properties")) {
-            release.load(input);
-        }
+        var release = NativeInstaller.release("sable_lift");
         if (!version.equals(release.getProperty("sable.version"))) {
             throw new IOException("Sable " + version + " is outside the validated native ABI");
         }
@@ -86,56 +73,6 @@ public final class StormGeodeNative {
             }
         }
         return release;
-    }
-
-    private static Path install(Path gameDir, String expected) throws IOException {
-        Path directory = gameDir.resolve(".cache/cmi-sable-lift").resolve(expected);
-        Path library = directory.resolve(DLL);
-        Files.createDirectories(directory);
-        try (var lockFile = FileChannel.open(directory.resolve("install.lock"),
-                     StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-             var lock = lockFile.lock()) {
-            if (Files.isRegularFile(library)) {
-                try (var input = Files.newInputStream(library)) {
-                    if (digest(input).equals(expected)) return library;
-                }
-            }
-            Path staged = Files.createTempFile(directory, "extension", ".tmp");
-            try {
-                try (var input = resource(DLL)) {
-                    Files.copy(input, staged, StandardCopyOption.REPLACE_EXISTING);
-                }
-                try (var input = Files.newInputStream(staged)) {
-                    if (!digest(input).equals(expected)) throw new IOException("invalid CMI extension checksum");
-                }
-                Files.move(staged, library, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } finally {
-                Files.deleteIfExists(staged);
-            }
-        }
-        return library;
-    }
-
-    private static InputStream resource(String name) throws IOException {
-        InputStream stream = StormGeodeNative.class.getResourceAsStream(ROOT + name);
-        if (stream == null) throw new IOException("missing CMI native resource " + name);
-        return stream;
-    }
-
-    private static String checksum(Properties release, String key) throws IOException {
-        String value = release.getProperty(key, "");
-        if (!value.matches("[0-9a-f]{64}")) throw new IOException("invalid CMI checksum entry " + key);
-        return value;
-    }
-
-    private static String digest(InputStream input) throws IOException {
-        try {
-            var digest = MessageDigest.getInstance("SHA-256");
-            new DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream());
-            return HexFormat.of().formatHex(digest.digest());
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException(impossible);
-        }
     }
 
     private static native String loadedRapierPath();

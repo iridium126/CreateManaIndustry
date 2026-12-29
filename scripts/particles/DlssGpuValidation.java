@@ -36,7 +36,8 @@ public final class DlssGpuValidation {
             require(DlssInterop.supported(), "GL shared textures or fences unavailable");
             var adapter = StormGpuDevices.renderAdapter();
             require(adapter.luid() != 0 && adapter.nodes() == 1, "Invalid OpenGL adapter LUID");
-            Path directory = DlssNative.load(Path.of("build/dlss-hardware-probe"));
+            Path directory;
+            while ((directory = DlssNative.load(Path.of("build/dlss-hardware-probe"))) == null) Thread.sleep(10);
             Path cache = Files.createDirectories(directory.resolve("ngx"));
             verify(adapter.luid(), directory, cache, 640, 360, 960, 540, null);
             verify(adapter.luid(), directory, cache, 642, 362, 963, 543, null);

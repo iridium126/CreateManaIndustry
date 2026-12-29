@@ -1,17 +1,9 @@
 package com.iridium126.createmanaindustry.client.xessfg;
 
+import com.iridium126.createmanaindustry.infrastructure.natives.NativeBundle;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
-import org.lwjgl.system.Platform;
 
 final class XessFgNative {
     static final int GEOMETRY_SLOTS = 4, SLOT_COUNT = GEOMETRY_SLOTS + 1;
@@ -21,50 +13,19 @@ final class XessFgNative {
     static final int GPU_HUD_COPY_ROUTE = 19;
     static final int CONSTANT_BYTES = 152;
     static final int REPROJECTION_BYTES = 144;
-    private static final String ROOT = "/native/xessfg/windows-x86_64/";
     private static final String[] LIBRARIES = {"libxell.dll", "libxess_fg.dll", "CmiXessFg.dll"};
+    static final NativeBundle BUNDLE = new NativeBundle("xessfg", "3.0.2", LIBRARIES);
     private static boolean loaded;
 
     private XessFgNative() {}
 
-    static synchronized void load(Path gameDir) throws IOException {
-        if (loaded) return;
-        if (Platform.get() != Platform.WINDOWS || !System.getProperty("os.arch", "").matches("(?i)amd64|x86_64")) {
-            throw new IOException("XeSS-FG requires Windows x64");
-        }
-        byte[][] binaries = new byte[LIBRARIES.length][];
-        MessageDigest digest;
-        try {
-            digest = MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException(impossible);
-        }
-        for (int i = 0; i < LIBRARIES.length; i++) {
-            try (InputStream input = XessFgNative.class.getResourceAsStream(ROOT + LIBRARIES[i])) {
-                if (input == null) throw new IOException("XeSS-FG component is missing: " + LIBRARIES[i]);
-                binaries[i] = input.readAllBytes();
-            }
-            digest.update(binaries[i]);
-        }
-        Path directory = gameDir.toAbsolutePath().resolve(".cache/cmi-xessfg").resolve(HexFormat.of().formatHex(digest.digest()));
-        Files.createDirectories(directory);
-        try (var lockFile = FileChannel.open(directory.resolve("install.lock"),
-                StandardOpenOption.CREATE, StandardOpenOption.WRITE); var lock = lockFile.lock()) {
-            for (int i = 0; i < LIBRARIES.length; i++) {
-                Path target = directory.resolve(LIBRARIES[i]);
-                if (Files.exists(target) && MessageDigest.isEqual(digest.digest(Files.readAllBytes(target)),
-                        digest.digest(binaries[i]))) continue;
-                Path temporary = Files.createTempFile(directory, "install", ".tmp");
-                try {
-                    Files.write(temporary, binaries[i]);
-                    Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-                } finally {
-                    Files.deleteIfExists(temporary);
-                }
-            }
-        }
+    static synchronized boolean load(Path gameDir) throws IOException {
+        if (loaded) return true;
+        Path directory = BUNDLE.poll(gameDir);
+        if (directory == null) return false;
         for (String library : LIBRARIES) System.load(directory.resolve(library).toString());
         loaded = true;
+        return true;
     }
 
     static native int adapter(long luid);

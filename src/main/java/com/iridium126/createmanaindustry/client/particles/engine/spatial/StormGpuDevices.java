@@ -16,7 +16,8 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.system.MemoryStack;
 
 public final class StormGpuDevices {
-    public record Device(StormSimulationGpu selection, String pci, long luid, boolean dxr, String cudaUuid) {
+    public record Device(StormSimulationGpu selection, String pci, long luid, boolean dxr, String cudaUuid,
+                         int vendorId, int deviceId) {
         public boolean visible(long renderLuid, String savedId) {
             return renderLuid == 0 || luid != renderLuid || selection.uuid().equals(savedId);
         }
@@ -60,7 +61,7 @@ public final class StormGpuDevices {
                 var optix = cuda.get(device.luid());
                 if (device.dxr() || optix != null)
                     devices.add(new Device(device.selection(), device.pci(), device.luid(), device.dxr(),
-                            optix == null ? "" : optix.uuid()));
+                            optix == null ? "" : optix.uuid(), device.vendorId(), device.deviceId()));
             }
             return List.copyOf(devices);
         } catch (IOException | RuntimeException | LinkageError unavailable) {
@@ -157,10 +158,13 @@ public final class StormGpuDevices {
     private static List<Device> windowsDevices(boolean probe) throws IOException {
         StormDxrNative.load();
         String[] fields = StormDxrNative.devices(probe);
-        var devices = new ArrayList<Device>(fields.length / 5);
-        for (int i = 0; i < fields.length; i += 5)
+        final int stride = 7;
+        if (fields.length % stride != 0) throw new IOException("Unexpected DXR adapter layout");
+        var devices = new ArrayList<Device>(fields.length / stride);
+        for (int i = 0; i < fields.length; i += stride)
             devices.add(new Device(new StormSimulationGpu(fields[i], shortModel(fields[i + 1])), fields[i + 2],
-                    luid(fields[i + 3]), Boolean.parseBoolean(fields[i + 4]), ""));
+                    luid(fields[i + 3]), Boolean.parseBoolean(fields[i + 4]), "",
+                    Integer.parseUnsignedInt(fields[i + 5]), Integer.parseUnsignedInt(fields[i + 6])));
         return devices;
     }
 

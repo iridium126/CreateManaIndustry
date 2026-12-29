@@ -1,17 +1,12 @@
 package com.iridium126.createmanaindustry.client.particles.engine.spatial;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.file.*;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PeFileVersionTest {
-    @TempDir Path directory;
     static byte[] module(String version,boolean wide){
         var b=ByteBuffer.allocate(2048).order(ByteOrder.LITTLE_ENDIAN);
         int pe=0x80,optional=pe+24,table=optional+(wide?240:224),root=0x400,data=0x500;
@@ -52,20 +47,5 @@ class PeFileVersionTest {
         assertThrows(IOException.class,()->PeFileVersion.read(missing));
         var invalid=module("12.1.0.0",true);ByteBuffer.wrap(invalid).order(ByteOrder.LITTLE_ENDIAN).putInt(0x448,0x7fffffff);
         assertThrows(IOException.class,()->PeFileVersion.read(invalid));
-    }
-    @Test void matchingVersionDoesNotOpenTheBundledDllAgain() throws IOException {
-        var opens=new AtomicInteger();
-        ParticleNativeModules.Resource source=()->{opens.incrementAndGet();return new ByteArrayInputStream(module(ParticleNativeModules.OPTIX_VERSION,true));};
-        Path first=ParticleNativeModules.install(directory,source);long time=Files.getLastModifiedTime(first).toMillis();
-        assertEquals(first,ParticleNativeModules.install(directory,()->{throw new AssertionError("Matching native module was extracted again");}));
-        assertEquals(1,opens.get());assertEquals(time,Files.getLastModifiedTime(first).toMillis());
-    }
-    @Test void replacementUsesVersionAndRejectsAnIncompatibleBundledDll() throws IOException {
-        Path target=directory.resolve(ParticleNativeModules.OPTIX_FILE);Files.write(target,module("11.0.0.0",true));
-        assertThrows(IOException.class,()->ParticleNativeModules.install(directory,()->new ByteArrayInputStream(module("11.0.0.0",true))));
-        assertEquals("11.0.0.0",PeFileVersion.read(target));
-        ParticleNativeModules.install(directory,()->new ByteArrayInputStream(module(ParticleNativeModules.OPTIX_VERSION,true)));
-        assertEquals(ParticleNativeModules.OPTIX_VERSION,PeFileVersion.read(target));
-        try(var files=Files.list(directory)){assertFalse(files.anyMatch(p->p.getFileName().toString().endsWith(".tmp")));}
     }
 }

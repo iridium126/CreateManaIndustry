@@ -310,11 +310,6 @@ public class CreateManaIndustryClient {
             CreateManaIndustry.LOGGER.info(CMILog.ALLVR + "Sodium terrain bridge inactive: {}", sodium.reason());
         }
         event.enqueueWork(() -> {
-            try {
-                com.iridium126.createmanaindustry.client.particles.engine.spatial.ParticleNativeModules.prepareOptix();
-            } catch (java.io.IOException | RuntimeException | LinkageError failure) {
-                CreateManaIndustry.LOGGER.warn(CMILog.PARTICLES + "RT native preparation unavailable: {}",failure.toString());
-            }
             PonderIndex.addPlugin(new CMIPonderPlugin());
 
             // Render Coolant through the translucent pass like Minecraft water.

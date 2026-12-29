@@ -16,6 +16,7 @@ struct Adapter {
     std::string pci;
     LUID luid;
     bool dxr;
+    UINT vendorId, deviceId;
 };
 
 void check(HRESULT result, const char* operation);

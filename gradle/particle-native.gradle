@@ -38,6 +38,7 @@ def prepareParticleNativeResources = tasks.register('prepareParticleNativeResour
                 throw new GradleException("Invalid prebuilt ${backend} release. Rebuild and publish ${module.dll}.")
             java.nio.file.Files.copy(dll.toPath(), new File(output, module.dll).toPath(),
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            properties.append(module.dll).append('=').append(sha256).append('\n')
             properties.append(backend).append('Version=').append(version).append('\n')
         }
         new File(output, 'release.properties').setText(properties.toString(), 'UTF-8')

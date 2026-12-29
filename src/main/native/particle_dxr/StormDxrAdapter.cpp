@@ -105,7 +105,7 @@ std::vector<Adapter> adapters(bool probe) {
         DXGI_ADAPTER_DESC1 desc{};
         check(dxgi->GetDesc1(&desc), "Reading the Storm adapter descriptor");
         if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0) continue;
-        Adapter adapter{dxgi, {}, desc.Description, {}, desc.AdapterLuid, false};
+        Adapter adapter{dxgi, {}, desc.Description, {}, desc.AdapterLuid, false, desc.VendorId, desc.DeviceId};
         if (probe) {
             try {
                 device(adapter);

@@ -56,10 +56,11 @@ public final class XessFgDlssValidation implements AutoCloseable {
         this.height = height;
         try {
             Path root = Path.of("build/dlss-hardware-probe");
-            long arc = XessFgAdapters.discover(root).stream().filter(XessFgAdapters.Adapter::arcA750)
+            while (!XessFgNative.load(root)) Thread.sleep(10);
+            long arc = XessFgAdapters.discover().stream().filter(XessFgAdapters.Adapter::arcA750)
                     .findFirst().orElseThrow(() -> new IllegalStateException("Arc A750 is unavailable")).luid();
             session = XessFgNative.create(GLFWNativeWin32.glfwGetWin32Window(window), render, arc, width, height, 1,
-                    true, (width + 1) / 2, (height + 1) / 2, 2);
+                    true, (width + 1) / 2, (height + 1) / 2, 2, 0, 0);
             for (int i = 0; i < slots.length; i++) slots[i] = new XessFgTransport(session, i);
             require(slots[0].color.sharedInputs, "Arc shared RGB24 transport is unavailable");
             capture = new XessFgCapture(Files.readString(Path.of(
