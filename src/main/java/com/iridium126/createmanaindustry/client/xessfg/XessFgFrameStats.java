@@ -34,7 +34,7 @@ public final class XessFgFrameStats implements AutoCloseable {
     private final Map<Long, Frame> frames = new LinkedHashMap<>();
     private final Map<Long, XessFgClockTimeline> clocks = new LinkedHashMap<>();
     private GpuTimestampRing gl;
-    private ByteBuffer nativeOutput, gpuOutput, clockOutput;
+    private ByteBuffer nativeOutput, gpuOutput, clockOutput, cameraOutput;
     private Frame previous;
     private long gpuSession;
     private int pendingGpu, pendingPresent;
@@ -49,7 +49,8 @@ public final class XessFgFrameStats implements AutoCloseable {
         private final long id;
         private final long[] cpu = new long[Stage.values().length];
         private final long[] gpu = new long[3];
-        private long[] nativeData;
+        long earlyProducerWait = UNAVAILABLE;
+        private long[] nativeData, camera;
         private long nextTickIntervalNs = UNAVAILABLE;
         long presentId = UNAVAILABLE, sequence = UNAVAILABLE, sleepStatus = UNAVAILABLE, queued = UNAVAILABLE;
         long sessionId = UNAVAILABLE;
@@ -152,12 +153,38 @@ public final class XessFgFrameStats implements AutoCloseable {
         return samples;
     }
 
+    private static final String[] WARP_FIELDS = {
+            "requested_yaw_deg", "applied_yaw_deg", "requested_pitch_deg", "applied_pitch_deg",
+            "clamped", "residual_deg", "outside_ratio", "history_fill_ratio", "fallback_ratio",
+            "draw_ms", "queue_ms", "compensation_ratio", "pose_jump_deg", "ready_wait_ms",
+            "sample_to_submit_ms", "pose_only", "snapshot_ms", "writer_wait_ms", "flip_wait_ms",
+            "guard_base_bytes"
+    };
+    private static final int FLIP_DATA = 6 + WARP_FIELDS.length;
+
+    void recordFlips(long sessionId, java.nio.LongBuffer records, int flips) {
+        for (int i = 0; i < flips; ++i) {
+            Frame sample = frames.get(records.get());
+            long presentId = records.get();
+            int ordinal = (int) records.get();
+            if (sample == null || sample.sessionId != sessionId || sample.presentId != presentId || ordinal < 0 || ordinal >= 4) {
+                records.position(records.position() + FLIP_DATA);
+                continue;
+            }
+            if (sample.camera == null) sample.camera = new long[4 * FLIP_DATA];
+            records.get(sample.camera, ordinal * FLIP_DATA, FLIP_DATA);
+        }
+    }
+
     public void poll(long session, long sessionId, boolean finishing) {
         if (gl != null) gl.poll();
         switchSession(session == 0 ? 0 : sessionId);
         if (session == 0) return;
         if (clocks.containsKey(sessionId)) sampleClocks(session, sessionId, finishing);
         if (gpuOutput == null) return;
+        if (cameraOutput == null) cameraOutput = directBuffer(64 * (3 + FLIP_DATA));
+        int flips = XessFgNative.pollCamera(session, cameraOutput);
+        if (flips > 0) recordFlips(sessionId, cameraOutput.asLongBuffer(), flips);
         int completed = XessFgNative.pollPresents(session, nativeOutput);
         var results = nativeOutput.asLongBuffer();
         for (int i = 0; i < completed; i++) {
@@ -222,6 +249,26 @@ public final class XessFgFrameStats implements AutoCloseable {
         return ByteBuffer.allocateDirect(longs * Long.BYTES).order(ByteOrder.nativeOrder());
     }
 
+    // Keep in sync with WarpSkip in CameraTimeline.h. Positive QPC is a mouse report.
+    private static String warpReason(long report) {
+        if (report >= 0) return "warped";
+        return switch ((int) report) {
+            case -2 -> "missing_view";
+            case -3 -> "input_mode";
+            case -4 -> "missing_baseline";
+            case -5 -> "projection";
+            case -6 -> "missing_color_pair";
+            case -7 -> "focus";
+            case -8 -> "missing_reading";
+            case -9 -> "stale";
+            case -10 -> "history";
+            case -11 -> "invalid_rotation";
+            case -12 -> "stationary";
+            case -13 -> "disabled";
+            default -> "unknown";
+        };
+    }
+
     public void write(BufferedWriter out) throws IOException {
         out.write("frame,route,next_tick_interval_ns,present_id,sequence,render_luid,generation_luid,sleep_status,early_slot,slots_in_use,"
                 + "disabled_checks,interpolate,reset_history,queued,session_open_ns,xell_sleep_ns,early_slot_ns,slot_wait_ns,"
@@ -239,7 +286,13 @@ public final class XessFgFrameStats implements AutoCloseable {
                 + "arc_geometry_dma_start_qpc,arc_geometry_dma_end_qpc,arc_input_prepare_start_qpc,"
                 + "transport,pending_present_at_enqueue,fg_gameplay_eligible,fg_skip_reason,"
                 + "fg_geometry_width,fg_geometry_height,producer_hudless_gpu_ns,hud_copy_route,"
-                + "arc_hud_base_unpack_gpu_ns,arc_hud_base_ready_qpc\n");
+                + "arc_hud_base_unpack_gpu_ns,arc_hud_base_ready_qpc,gl_color_observed_qpc,early_producer_wait_ns");
+        for (int i = 1; i <= 4; ++i) {
+            out.write(",flip_" + i + "_qpc,base_" + i + "_qpc,mouse_" + i + "_qpc,late_" + i
+                    + "_qpc,warp_mouse_" + i + "_qpc,warp_" + i + "_gpu_ns,warp_" + i + "_reason");
+            for (String field : WARP_FIELDS) out.write(",warp_" + i + "_" + field);
+        }
+        out.newLine();
         for (Frame frame : frames.values()) {
             out.write(frame.id + "," + frame.route);
             column(out, frame.nextTickIntervalNs);
@@ -291,6 +344,26 @@ public final class XessFgFrameStats implements AutoCloseable {
             });
             column(out, frame.nativeGpu[HUD_BASE_UNPACK]);
             column(out, calibratedTick(clock, frame, HUD_BASE_END_TICK, XessFgClockTimeline.ARC_PREPARE));
+            column(out, frame.nativeGpu[21]);
+            column(out, frame.earlyProducerWait);
+            for (int offset = 0; offset < 4 * FLIP_DATA; offset += FLIP_DATA) {
+                var data = frame.camera;
+                boolean valid = data != null && data[offset] > 0;
+                for (int i = 0; i < 6; ++i) {
+                    long value = valid ? data[offset+i] : 0;
+                    if (i == 4 && value < 0) value = -1;
+                    column(out, value == 0 ? UNAVAILABLE : value);
+                }
+                out.write(',');
+                if (valid) out.write(warpReason(data[offset+4]));
+                for (int i = 0; i < WARP_FIELDS.length; ++i) {
+                    out.write(',');
+                    if (!valid || (data[offset+4] < 0 && i < 16)) continue;
+                    long value = data[offset+6+i];
+                    if (value != UNAVAILABLE)
+                        out.write(i == 4 || i == 19 ? Long.toString(value) : Double.toString(value / 1_000_000.0));
+                }
+            }
             out.newLine();
         }
     }

@@ -71,6 +71,10 @@ final class XessFgCapture implements AutoCloseable {
         }
     }
 
+    void setSceneCrop(float x, float y) {
+        glProgramUniform2f(program, glGetUniformLocation(program, "sceneCrop"), x, y);
+    }
+
     boolean canReproject(XessFgTransport slot, XessFgView current, XessFgView previous) {
         return slot.geometry.sharedInputs && current.coordinates().warp() == XessFgCoordinates.Warp.NONE
                 && previous.coordinates().warp() == XessFgCoordinates.Warp.NONE;
@@ -216,6 +220,11 @@ final class XessFgCapture implements AutoCloseable {
         // JOML stores column-vector matrices by column. XeSS consumes the equivalent
         // row-vector matrices by row, so their serialized floats have the same order.
         matrix.get(offset, buffer);
+    }
+
+    static Matrix4f centerProjection(Matrix4fc projection, float sx, float sy) {
+        var sdk = dxProjection(projection);
+        return sdk.m00(sdk.m00() * sx).m11(sdk.m11() * sy);
     }
 
     static Matrix4f dxProjection(Matrix4fc projection) {

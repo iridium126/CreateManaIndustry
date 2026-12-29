@@ -114,6 +114,89 @@ def percentiles(samples):
             for p in (50, 95, 99)}
 
 
+WARP_FIELDS = ("requested_yaw_deg", "applied_yaw_deg", "requested_pitch_deg", "applied_pitch_deg",
+               "clamped", "residual_deg", "outside_ratio", "history_fill_ratio", "fallback_ratio",
+               "draw_ms", "queue_ms", "compensation_ratio", "pose_jump_deg", "ready_wait_ms",
+               "sample_to_submit_ms", "pose_only", "snapshot_ms", "writer_wait_ms", "flip_wait_ms",
+               "guard_base_bytes")
+CAMERA_METRICS = ("camera_sample_to_display_ms", "mouse_report_to_display_ms",
+                  "late_sample_to_display_ms", "camera_sample_gain_ms", "warp_gpu_ms") + tuple(
+                      "warp_" + name for name in WARP_FIELDS)
+
+
+def camera_latency(app, presents, matched, frequency, annotations):
+    """Only attribute mouse reports to confirmed application images or an actual warp."""
+    samples = defaultdict(list)
+    last_report = {}
+    counts = Counter()
+    reasons = {"real": Counter(), "generated": Counter()}
+    for index in sorted(matched, key=lambda i: presents[i]["qpc"]):
+        present = presents[index]
+        frame = app[matched[index][0]]
+        display = present["display"]
+        if display is None or present["address"] != int(frame["proxy_swap_chain_address"]):
+            continue
+        candidates = []
+        for i in range(1, 5):
+            flip = optional_int(frame.get(f"flip_{i}_qpc"))
+            if flip and 0 <= present["qpc"] - flip <= frequency // 500:
+                candidates.append((flip, i))
+        if not candidates:
+            continue
+        flip, i = max(candidates)
+        base, event, late, warped_event = (
+            optional_int(frame.get(f"{name}_{i}_qpc")) for name in ("base", "mouse", "late", "warp_mouse"))
+        warped = bool(base and late and base <= late <= flip and warped_event != -1)
+        kind = present["type"]
+        if kind not in ("Application", "Intel XeSS-FG"):
+            continue
+        group = "real" if kind == "Application" else "generated"
+        reason = frame.get(f"warp_{i}_reason")
+        if reason and flip <= display:
+            reasons[group][reason] += 1
+            annotations.setdefault(index, {}).update(camera_output_ordinal=i, camera_warp_reason=reason,
+                                                    camera_warped=int(warped))
+        if not base or not 0 < base <= flip <= display:
+            continue
+        counts[group] += 1
+        fields = annotations.setdefault(index, {})
+        fields.update(camera_output_ordinal=i, camera_warped=int(warped))
+        for name in WARP_FIELDS:
+            value = frame.get(f"warp_{i}_{name}")
+            if value and (warped or name in ("snapshot_ms", "writer_wait_ms", "flip_wait_ms", "guard_base_bytes")):
+                fields["warp_" + name] = float(value)
+        if warped:
+            counts[group + "_warped"] += 1
+            gpu_ns = optional_int(frame.get(f"warp_{i}_gpu_ns"))
+            if gpu_ns and gpu_ns > 0:
+                fields["warp_gpu_ms"] = gpu_ns / 1_000_000
+            fields["late_sample_to_display_ms"] = milliseconds(display - late, frequency)
+            fields["camera_sample_gain_ms"] = milliseconds(late - base, frequency)
+            event = warped_event
+        sample = late if warped else base
+        # A copied generated frame has queue telemetry but no single input timestamp.
+        if warped or group == "real":
+            fields["camera_sample_to_display_ms"] = milliseconds(display - sample, frequency)
+        else:
+            event = None
+        session = frame["session_id"]
+        # QPC conversion jitter can give the same report slightly different stamps.
+        if event and 0 < event <= sample and event > last_report.get(session, 0) + frequency // 20000:
+            last_report[session] = event
+            fields["mouse_report_to_display_ms"] = milliseconds(display - event, frequency)
+        for metric in CAMERA_METRICS:
+            if metric in fields:
+                samples[group, metric].append(fields[metric])
+    result = {"displayed": dict(counts), "reasons": reasons}
+    for group in ("real", "generated"):
+        result[group] = {metric: {"samples": len(samples[group, metric]), **percentiles(samples[group, metric])}
+                         for metric in CAMERA_METRICS}
+        clamped = samples[group, "warp_clamped"]
+        if clamped:
+            result[group]["warp_clamp_rate"] = sum(clamped) / len(clamped)
+    return result
+
+
 def refresh_steps(ticks, period):
     steps = round(ticks / period)
     # Leave non-quantized samples out of the fixed-refresh histogram.
@@ -453,6 +536,7 @@ def merge(metadata_path, presentmon_path, refresh_hz=None, multiplier=None):
     effective_multiplier = recorded_multiplier if recorded_multiplier is not None else multiplier
     expected = effective_multiplier - 1 if effective_multiplier in (2, 3, 4) else None
     pacing_fields, pacing = display_pacing(app, presents, matched, frequency, refresh_hz, expected)
+    pacing["camera"] = camera_latency(app, presents, matched, frequency, pacing_fields)
     per_frame = defaultdict(list)
     for row, (frame, method) in matched.items():
         per_frame[frame].append((row, method))
@@ -481,7 +565,9 @@ def merge(metadata_path, presentmon_path, refresh_hz=None, multiplier=None):
               "generated_gpu_ready_minus_midpoint_ms",
               "refresh_split", "arc_inputs_to_generated_ms", "arc_inputs_to_midpoint_ms",
               "fg_gameplay_eligible", "fg_skip_reason", "fg_geometry_width", "fg_geometry_height",
-              "producer_hudless_gpu_ns", "hud_copy_route", "arc_hud_base_unpack_gpu_ns", "arc_hud_base_ready_qpc")
+              "producer_hudless_gpu_ns", "hud_copy_route", "arc_hud_base_unpack_gpu_ns", "arc_hud_base_ready_qpc",
+              "early_producer_wait_ns", "gl_color_observed_qpc", "submit_to_gl_observed_ms", "gl_observed_to_rtx_start_ms",
+              "camera_output_ordinal", "camera_warped", "camera_warp_reason", *CAMERA_METRICS)
     with output.open("w", encoding="utf-8", newline="") as target:
         writer = csv.DictWriter(target, fields)
         writer.writeheader()
@@ -496,7 +582,10 @@ def merge(metadata_path, presentmon_path, refresh_hz=None, multiplier=None):
             rtx_start = optional_int(frame.get("rtx_color_copy_start_qpc"))
             rtx_end = optional_int(frame.get("rtx_color_copy_end_qpc"))
             arc_start = optional_int(frame.get("arc_color_dma_start_qpc"))
-            base.update(publish_to_rtx_start_ms=milliseconds(delta(rtx_start, submit), frequency),
+            observed = optional_int(frame.get("gl_color_observed_qpc"))
+            base.update(submit_to_gl_observed_ms=milliseconds(delta(observed, submit), frequency),
+                        gl_observed_to_rtx_start_ms=milliseconds(delta(rtx_start, observed), frequency),
+                        publish_to_rtx_start_ms=milliseconds(delta(rtx_start, submit), frequency),
                         rtx_copy_ms=milliseconds(delta(rtx_end, rtx_start), frequency),
                         rtx_end_to_arc_start_ms=milliseconds(delta(arc_start, rtx_end), frequency),
                         arc_dma_ms=milliseconds(delta(dma, arc_start), frequency),

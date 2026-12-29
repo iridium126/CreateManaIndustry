@@ -16,6 +16,13 @@ layout(std430, binding = 1) readonly buffer HudlessTransport {
 };
 
 uniform ivec2 extent;
+// Geometry covers only the displayed rectangle. Motion stays in full-view
+// grid units until the SDK applies its per-axis motionVectorScale.
+uniform vec2 sceneCrop = vec2(1.0);
+vec2 worldUv(ivec2 pixel) {
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(extent);
+    return (uv - 0.5) * sceneCrop + 0.5;
+}
 uniform ivec2 sourceSize;
 uniform ivec2 winnerSize;
 uniform ivec4 offsets;
@@ -217,7 +224,7 @@ void main() {
         if (all(lessThan(outputPixel, extent))) {
             ivec2 glPixel = ivec2(outputPixel.x, extent.y - 1 - outputPixel.y);
             vec2 sourceExtent = vec2(sourceSize) * sourceScale;
-            vec2 uv = (vec2(glPixel) + 0.5) / vec2(extent);
+            vec2 uv = worldUv(glPixel);
             ivec2 center = clamp(ivec2(uv * sourceExtent + currentJitter), ivec2(0),
                                  max(ivec2(sourceExtent) - 1, ivec2(0)));
             words[outputPixel.y * rowWords + outputPixel.x] = floatBitsToUint(texelFetch(sourceTexture, center, 0).r);
@@ -236,7 +243,7 @@ void main() {
     if (mode == SHARED_GEOMETRY) {
         if (any(greaterThanEqual(outputPixel, extent))) return;
         ivec2 worldPixel = ivec2(outputPixel.x, extent.y - 1 - outputPixel.y);
-        vec2 uv = (vec2(worldPixel) + 0.5) / vec2(extent);
+        vec2 uv = worldUv(worldPixel);
         vec2 scene = sceneCoordinate(uv, warpTypes.x, warpParameters.xy, 0);
         vec2 sourceExtent = vec2(sourceSize);
         ivec2 samplePixel = clamp(ivec2(scene * sourceExtent + currentJitter), ivec2(0), sourceSize - 1);
@@ -258,7 +265,7 @@ void main() {
     if (applyMotion) {
         if (all(lessThan(outputPixel, extent))) {
             ivec2 glPixel = ivec2(outputPixel.x, extent.y - 1 - outputPixel.y);
-            vec2 uv = (vec2(glPixel) + 0.5) / vec2(extent);
+            vec2 uv = worldUv(glPixel);
             vec2 scene = sceneCoordinate(uv, warpTypes.x, warpParameters.xy, 0);
             ivec2 samplePixel = clamp(ivec2(scene * vec2(extent)), ivec2(0), extent - 1);
             vec4 sampleMotion = gpuMotion ? gpuMotionSample(samplePixel) : texelFetch(sourceTexture, samplePixel, 0);
@@ -294,7 +301,7 @@ void main() {
 
     // OpenGL textures start at the lower left. The transfer footprint starts at the upper left.
     ivec2 glPixel = ivec2(outputPixel.x, extent.y - 1 - outputPixel.y);
-    vec2 uv = (vec2(glPixel) + 0.5) / vec2(extent);
+    vec2 uv = worldUv(glPixel);
     int address = outputPixel.y * rowWords + outputPixel.x;
 
     vec2 scene = sceneCoordinate(uv, warpTypes.x, warpParameters.xy, 0);

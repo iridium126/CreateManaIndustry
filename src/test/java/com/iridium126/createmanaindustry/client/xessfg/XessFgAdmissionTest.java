@@ -35,6 +35,26 @@ class XessFgAdmissionTest {
     }
 
     @Test
+    void presentRecoveryRequiresThreeDistinctCleanRetirements() {
+        var admission = new XessFgAdmission();
+        admission.update(false, false, true, 0);
+        for (long progress : new long[]{0, 1, 1, 2, 3, 4, 5})
+            assertEquals(XessFgAdmission.PRESENT_PRESSURE,
+                    admission.update(false, progress == 3, progress == 0, progress));
+        assertEquals(XessFgAdmission.NONE, admission.update(false, false, false, 6));
+    }
+
+    @Test
+    void batchedPresentRecoveryStillRequiresTwoCleanSamples() {
+        var admission = new XessFgAdmission();
+        admission.update(false, false, true, 0);
+        admission.update(false, false, true, 0);
+        assertEquals(XessFgAdmission.PRESENT_PRESSURE, admission.update(false, false, false, 4));
+        assertEquals(XessFgAdmission.PRESENT_PRESSURE, admission.update(false, false, false, 4));
+        assertEquals(XessFgAdmission.NONE, admission.update(false, false, false, 5));
+    }
+
+    @Test
     void resumesAfterEightAdvancingFrames() {
         var admission = new XessFgAdmission();
         admission.update(true, false, false, 0);

@@ -14,6 +14,24 @@ class XessFgInputsTest {
     private static final String ARC = "PNP-" + "b".repeat(64);
 
     @Test
+    void centerProjectionPreservesDisplayFocalLengthWithoutChangingWorldView() {
+        for (int width : new int[]{2560, 1283}) {
+            int height = width == 2560 ? 1600 : 719;
+            int paddedWidth = width + 2 * ((width * 8 + 99) / 100);
+            int paddedHeight = height + 2 * ((height + 19) / 20);
+            var display = new Matrix4f().perspective(1.3f, (float) width / height, .1f, 100);
+            var world = new Matrix4f(display).m00(display.m00() * width / paddedWidth)
+                    .m11(display.m11() * height / paddedHeight);
+            var before = new Matrix4f(world);
+            var sdk = XessFgCapture.centerProjection(world, (float) paddedWidth / width, (float) paddedHeight / height);
+            assertEquals(before, world);
+            assertTrue(sdk.equals(XessFgCapture.dxProjection(display), .000001f));
+            assertEquals(world.m00() * paddedWidth, sdk.m00() * width, .001f);
+            assertEquals(world.m11() * paddedHeight, sdk.m11() * height, .001f);
+        }
+    }
+
+    @Test
     void choosesA750ForAutoAndKeepsAnExplicitAdapter() {
         var rtx = new XessFgAdapters.Adapter(new XessFgGpu(RTX, "RTX 4070 Laptop"), 100, 0x10de, 0x2820);
         var arc = new XessFgAdapters.Adapter(new XessFgGpu(ARC, "Arc A750"), 200, 0x8086, 0x56a1);

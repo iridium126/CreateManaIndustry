@@ -22,13 +22,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class XessFgWorldMixin {
     @Shadow private boolean renderHand;
 
+    @Inject(method = "getProjectionMatrix", at = @At("RETURN"))
+    private void cmi$expandWorld(double fov, org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Matrix4f> result) {
+        XessFgRuntime.expandProjection(result.getReturnValue());
+    }
+
     @WrapOperation(method = "render", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/renderer/GameRenderer;renderLevel(Lnet/minecraft/client/DeltaTracker;)V"))
     private void cmi$renderDlssScene(GameRenderer game, DeltaTracker delta, Operation<Void> original) {
         boolean rendered = false;
         try {
             if (DlssRuntime.requested()) DlssRuntime.renderWorld(Minecraft.getInstance(), () -> original.call(game, delta));
-            else original.call(game, delta);
+            else XessFgRuntime.renderWorld(() -> original.call(game, delta));
             rendered = true;
         } finally {
             if (com.iridium126.createmanaindustry.CreateManaIndustry.SABLE_ACTIVE)

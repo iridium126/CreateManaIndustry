@@ -44,6 +44,58 @@ public final class XessFgRuntime {
     private ByteBuffer constants, reprojectionConstants;
     private long session, sessionId, window, sequence, frameStart, previousFrameStart;
     private int skipReason;
+    private boolean warpOnly, colorPair;
+    private int producerWaits;
+    private int cameraSupport;
+    private RenderTarget guard, sceneOverride;
+    private boolean guardRendered;
+    private int padX, padY;
+
+    public static int guardX() { return INSTANCE.guard == null ? 0 : INSTANCE.padX; }
+    public static int guardY() { return INSTANCE.guard == null ? 0 : INSTANCE.padY; }
+    public static RenderTarget worldTarget() { return INSTANCE.sceneOverride; }
+
+    public static void expandProjection(Matrix4f projection) {
+        var owner = INSTANCE;
+        var scene = owner.sceneOverride;
+        if (scene == null) return;
+        projection.m00(projection.m00() * owner.width / scene.width);
+        projection.m11(projection.m11() * owner.height / scene.height);
+    }
+
+    public static void renderWorld(Runnable draw) {
+        var owner = INSTANCE;
+        var scene = owner.guard;
+        if (scene == null || owner.servicingWindow || owner.sceneOverride != null) {
+            draw.run();
+            return;
+        }
+        RenderTarget screen = Minecraft.getInstance().getMainRenderTarget();
+        try {
+            owner.sceneOverride = scene;
+            scene.clear(Minecraft.ON_OSX);
+            scene.bindWrite(true);
+            draw.run();
+            if (screen.width == owner.width && screen.height == owner.height) {
+                owner.copyCenter(scene, screen, true);
+                owner.guardRendered = owner.guard == scene;
+            }
+        } finally {
+            owner.sceneOverride = null;
+            if (owner.guard != scene) scene.destroyBuffers();
+            screen.bindWrite(true);
+        }
+    }
+
+    // Color-only, exact texel copy. The normal framebuffer remains the HUD and screenshot target.
+    private void copyCenter(RenderTarget guard, RenderTarget screen, boolean crop) {
+        var src = crop ? guard : screen;
+        var dst = crop ? screen : guard;
+        org.lwjgl.opengl.GL43C.glCopyImageSubData(src.getColorTextureId(), org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0,
+                crop ? padX : 0, crop ? padY : 0, 0, dst.getColorTextureId(), org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0,
+                crop ? 0 : padX, crop ? 0 : padY, 0, width, height, 1);
+    }
+
     private int frame, width, height, slot = -1, cameraMode, previousCameraMode;
     private long irisGeneration, previousIrisGeneration;
     private boolean failed, eligible, slotDeferred, depthReady, hudReady, reset, iris, fullInputs;
@@ -111,6 +163,10 @@ public final class XessFgRuntime {
         INSTANCE.beginFrame(minecraft, render);
     }
 
+    public static boolean cameraWarpActive() {
+        return INSTANCE.cameraSupport == 2;
+    }
+
     public static void pollProfile(XessFgFrameStats profile, boolean finishing) {
         if (INSTANCE.servicingWindow) return;
         profile.poll(INSTANCE.session, INSTANCE.sessionId, finishing);
@@ -123,7 +179,7 @@ public final class XessFgRuntime {
         sharedGeometry = false;
         worldScope = geometryStaged = motionOverrides = false;
         stagedReprojection = null;
-        slotDeferred = depthReady = hudReady = iris = fullInputs = false;
+        guardRendered = slotDeferred = depthReady = hudReady = iris = fullInputs = colorPair = warpOnly = false;
         deferredBlit = null;
         irisGeneration = 0;
         if (!requested()) return;
@@ -137,8 +193,11 @@ public final class XessFgRuntime {
             level = null;
             return;
         }
+        boolean expand = ClientConfig.cameraWarp() && !DlssRuntime.requested();
+        int px = expand ? (w * 8 + 99) / 100 : 0;
+        int py = expand ? (h + 19) / 20 : 0;
         long geometry = geometrySize(w, h);
-        if (window != handle || width != w || height != h || topLevel != usePopup(target) || geometrySize != geometry) close();
+        if (padX != px || padY != py || window != handle || width != w || height != h || topLevel != usePopup(target) || geometrySize != geometry) close();
         level = minecraft.level;
         cameraMode = minecraft.options.getCameraType().ordinal();
         eligible = render && gameplayActive(minecraft);
@@ -147,6 +206,7 @@ public final class XessFgRuntime {
         try {
             if (session == 0) {
                 long start = XessFgFrameStats.Frame.start(profile);
+                padX = px; padY = py;
                 if (!open(minecraft, handle, w, h, usePopup(target), geometry)) return;
                 if (profile != null) profile.complete(SESSION_OPEN, start);
             }
@@ -164,7 +224,11 @@ public final class XessFgRuntime {
                 previous = null;
             }
             motion.begin();
-            slotDeferred = eligible && slots[0].geometry.sharedInputs;
+            // During presentation recovery move the producer fence before mouse sampling.
+            // Transfer saturation retains the dedicated final-only escape slot.
+            warpOnly = cameraSupport == 2 && eligible && skipReason != 0
+                    && skipReason != XessFgAdmission.TRANSFER_PRESSURE && (state & 1L) == 0;
+            slotDeferred = eligible && !warpOnly && slots[0].geometry.sharedInputs;
             if (!slotDeferred && !acquireSlot(minecraft, profile)) {
                 close();
                 return;
@@ -188,6 +252,18 @@ public final class XessFgRuntime {
                 CreateManaIndustry.LOGGER.warn("[CMI/XeSS-FG] XeLL skipped pacing for frame {} (Intel SDK status {}). Continuing presentation.",
                         Integer.toUnsignedLong(frame), sleepStatus);
             }
+            // Shift up to two existing fence waits ahead of input sampling. Keep the
+            // deferred slot and CPU/GPU overlap when the last frame had no long wait.
+            if (producerWaits > 0 && slotDeferred && !colorOnly()) {
+                long before = System.nanoTime();
+                for (int attempt = 0; attempt < producerWaits; ++attempt) {
+                    if (waitForWindow(minecraft, WaitFor.OPENGL_PRODUCER)) continue;
+                    close();
+                    return;
+                }
+                if (profile != null) profile.earlyProducerWait = System.nanoTime() - before;
+            }
+            producerWaits = 0;
             frameStart = System.nanoTime();
             XessFgNative.marker(session, frame, SIMULATION_START);
         } catch (IOException | RuntimeException | LinkageError failure) {
@@ -200,16 +276,24 @@ public final class XessFgRuntime {
         long next = sequence + 1;
         long captureFrame = profile == null ? 0 : profile.id();
         if (profile != null) profile.slotsInUse = XessFgNative.slotsInUse(session);
-        boolean colorOnly = !eligible || skipReason != 0;
+        boolean colorOnly = colorOnly();
         slot = XessFgNative.acquire(session, next, captureFrame, colorOnly);
         if (slot < 0 && slotDeferred) glFlush();
+        long producerStart = 0;
         while (slot < 0) {
             boolean producer = slot == XessFgNative.PRODUCER_BACKPRESSURE;
+            if (producer && producerStart == 0 && cameraSupport == 2 && slotDeferred && !colorOnly)
+                producerStart = System.nanoTime();
             long waitStart = XessFgFrameStats.Frame.start(profile);
             boolean active = waitForWindow(minecraft, producer ? WaitFor.OPENGL_PRODUCER : WaitFor.TRANSFER_SLOT);
             if (profile != null) profile.accumulate(producer ? PRODUCER_WAIT : SLOT_WAIT, waitStart);
             if (!active) return false;
             slot = XessFgNative.acquire(session, next, captureFrame, colorOnly);
+            if (producerStart != 0 && slot != XessFgNative.PRODUCER_BACKPRESSURE) {
+                long blocked = System.nanoTime() - producerStart;
+                producerWaits = blocked >= 10_000_000L ? 2 : blocked >= 6_000_000L ? 1 : 0;
+                producerStart = 0;
+            }
         }
         sequence = next;
         slots[slot].color.acquire();
@@ -272,11 +356,12 @@ public final class XessFgRuntime {
         var transport = crossAdapter ? ClientConfig.xessFg().transport() : XessFgTransportMode.RGBA8;
         int multiplier = ClientConfig.xessFg().multiplier();
         capture = new XessFgCapture();
+        capture.setSceneCrop((float) w / (w + 2 * padX), (float) h / (h + 2 * padY));
         windowInterrupted = false;
         servicingWindow = true;
         try {
-            session = XessFgNative.create(GLFWNativeWin32.glfwGetWin32Window(handle), renderAdapter.luid(), adapter.luid(), w, h,
-                    transport.nativeId(), popup, (int) (geometry >>> 32), (int) geometry, multiplier);
+            session = XessFgNative.create(GLFWNativeWin32.glfwGetWin32Window(handle), renderAdapter.luid(), adapter.luid(), w + 2 * padX, h + 2 * padY,
+                    transport.nativeId(), popup, (int) (geometry >>> 32), (int) geometry, multiplier, padX, padY);
         } finally {
             servicingWindow = false;
         }
@@ -288,6 +373,10 @@ public final class XessFgRuntime {
         if (windowInterrupted || minecraft.level != level || !surfaceMatches(minecraft.getWindow())) {
             close();
             return false;
+        }
+        if (padX > 0) {
+            guard = new com.mojang.blaze3d.pipeline.TextureTarget(w + 2 * padX, h + 2 * padY, true, Minecraft.ON_OSX);
+            minecraft.getMainRenderTarget().bindWrite(true);
         }
         ++sessionId;
         // DLSS keeps these motion resources alive while XeSS-FG is disabled; release them before
@@ -303,6 +392,9 @@ public final class XessFgRuntime {
         if (slots[0].geometry.sharedInputs) {
             reprojectionConstants = ByteBuffer.allocateDirect(XessFgNative.REPROJECTION_BYTES).order(ByteOrder.nativeOrder());
         }
+        cameraSupport = XessFgNative.configureCamera(session, GLFWNativeWin32.glfwGetWin32Window(handle), ClientConfig.cameraWarp());
+        CreateManaIndustry.LOGGER.info("[CMI/XeSS-FG] Camera input={}, rotation warp={}, guard={}x{} per side",
+                cameraSupport > 0, cameraSupport == 2, padX, padY);
         reportedSleepRejection = false;
         CreateManaIndustry.LOGGER.info("[CMI/XeSS-FG] render={} (LUID {}), generation={} (PCI {}, LUID {}), transport={} ({}), surface={}, Arc shared inputs={}, XMX-capable Arc={}, requested multiplier={}x, interpolated frames={}",
                 StormGpuDevices.renderer(), Long.toUnsignedString(renderAdapter.luid(), 16), adapter.selection().label(),
@@ -313,10 +405,33 @@ public final class XessFgRuntime {
         return true;
     }
 
+    // Snapshot at the GLFW poll boundary. Movement after this point has not reached MouseHandler.
+    public static void cameraPoll() {
+        var owner = INSTANCE;
+        if (owner.session == 0 || owner.cameraSupport == 0 ||
+                (owner.cameraSupport != 2 && XessFgFrameStats.current() == null)) return;
+        var mc = Minecraft.getInstance();
+        XessFgNative.cameraPoll(owner.session, gameplayActive(mc) && mc.mouseHandler.isMouseGrabbed());
+    }
+
+    private void cameraStart() {
+        if (cameraSupport == 0 || (cameraSupport != 2 && XessFgFrameStats.current() == null)) return;
+        var mc = Minecraft.getInstance();
+        var options = mc.options;
+        boolean active = cameraSupport == 2 && eligible && gameplayActive(mc) && mc.mouseHandler.isMouseGrabbed()
+                && mc.player != null && mc.getCameraEntity() == mc.player && options.getCameraType().isFirstPerson()
+                && !mc.player.isScoping() && !mc.player.isSleeping() && !options.smoothCamera
+                && GLFW.glfwGetInputMode(window, GLFW.GLFW_RAW_MOUSE_MOTION) == GLFW.GLFW_TRUE;
+        double f = options.sensitivity().get() * 0.6 + 0.2;
+        float scale = active ? (float) (f * f * f * 8 * 0.15) : 0;
+        XessFgNative.cameraStart(session, frame, scale, options.invertYMouse().get() ? -scale : scale);
+    }
+
     public static void renderStart() {
         var owner = INSTANCE;
         if (owner.servicingWindow || owner.session == 0 || (owner.slot < 0 && !owner.slotDeferred)) return;
         try {
+            owner.cameraStart();
             XessFgNative.marker(owner.session, owner.frame, SIMULATION_END);
             XessFgNative.marker(owner.session, owner.frame, RENDER_START);
         } catch (RuntimeException | LinkageError failure) {
@@ -326,7 +441,7 @@ public final class XessFgRuntime {
 
     public static void worldView(Camera camera, Matrix4fc view, Matrix4fc projection) {
         var owner = INSTANCE;
-        if ((owner.canCapture() || owner.dlssMotion) && !RiftRenderFrame.auxiliary()) {
+        if ((owner.needsView() || owner.dlssMotion) && !RiftRenderFrame.auxiliary()) {
             owner.worldScope = true;
             var coordinates = DlssRuntime.coordinates();
             if (!owner.iris) owner.current = new XessFgView(new Matrix4f(view), new Matrix4f(projection),
@@ -536,7 +651,7 @@ public final class XessFgRuntime {
     public static void irisBegin(long generation, XessFgCoordinates coordinates, Camera camera, int width, int height,
                                  boolean terrainHistory) {
         var owner = INSTANCE;
-        if (!owner.canCapture() && !owner.dlssMotion) return;
+        if (!owner.needsView() && !owner.dlssMotion) return;
         owner.iris = true;
         owner.irisGeneration = generation;
         owner.current = null;
@@ -549,9 +664,10 @@ public final class XessFgRuntime {
 
     public static void irisDepth(WorldFrameInputs.WorldDepth input) {
         var owner = INSTANCE;
-        if (!owner.canCapture() || !owner.iris) return;
+        if (!owner.needsView() || !owner.iris) return;
         owner.current = new XessFgView(input.modelView(), DlssRuntime.stableProjection(input.projection()),
                 input.camera(), input.coordinates());
+        if (owner.warpOnly) return;
         owner.far = WorldFrameInputs.INSTANCE.far();
         if (owner.far != null && !owner.far.temporal()) owner.far = null;
         if (DlssRuntime.irisActive()) return;
@@ -671,16 +787,28 @@ public final class XessFgRuntime {
         }
     }
 
+    private boolean colorOnly() {
+        return !eligible || (skipReason != 0 && !warpOnly);
+    }
+
+    private boolean needsView() {
+        return canCapture() || (warpOnly && !servicingWindow && session != 0 && slot >= 0);
+    }
+
     private boolean canCapture() {
         return !servicingWindow && session != 0 && (slot >= 0 || slotDeferred) && eligible && skipReason == 0;
     }
 
     public static void hudless(RenderTarget target) {
         var owner = INSTANCE;
-        if (!owner.canCapture()) return;
+        if (!owner.needsView() || owner.hudReady) return;
+        if (owner.guard != null) {
+            if (!owner.guardRendered) return;
+            target = owner.guard;
+        }
         owner.worldScope = false;
-        if (!owner.iris) owner.finishGeometry(target.getDepthTextureId());
-        if (!owner.depthReady) return;
+        if (!owner.warpOnly && !owner.iris) owner.finishGeometry(target.getDepthTextureId());
+        if (owner.warpOnly ? owner.current == null : !owner.depthReady) return;
         try {
             owner.captureColor(target, XessFgCapture.HUDLESS, HUDLESS);
             var base = owner.slots[owner.slot].hudBase;
@@ -700,7 +828,7 @@ public final class XessFgRuntime {
         boolean gpu = profile != null && profile.startGpu(stage);
         boolean success = false;
         try {
-            capture.color(slots[slot], target.getColorTextureId(), target.viewWidth, target.viewHeight, plane, fullInputs);
+            capture.color(slots[slot], target.getColorTextureId(), target.viewWidth, target.viewHeight, plane, colorPair);
             success = true;
         } finally {
             if (profile != null) {
@@ -723,6 +851,7 @@ public final class XessFgRuntime {
         }
         boolean gameplay = client.level == level && gameplayActive(client);
         fullInputs = canCapture() && depthReady && hudReady && gameplay;
+        colorPair = fullInputs || (warpOnly && current != null && hudReady && gameplay);
         var profile = XessFgFrameStats.current();
         if (profile != null) {
             if (!depthReady) profile.disabledChecks |= 8;
@@ -731,13 +860,21 @@ public final class XessFgRuntime {
         }
         try {
             if (!ensureSlot(client, profile)) return false;
-            captureColor(target, XessFgCapture.FINAL, FINAL_COLOR);
+            if (guard != null) {
+                if (!guardRendered) {
+                    guard.clear(Minecraft.ON_OSX);
+                    target.bindWrite(true);
+                }
+                copyCenter(guard, target, false);
+            }
+            captureColor(guard == null ? target : guard, XessFgCapture.FINAL, FINAL_COLOR);
+            if (colorPair && cameraSupport == 2) writeCamera();
             if (fullInputs) writeConstants();
             long start = XessFgFrameStats.Frame.start(profile);
             slots[slot].color.publish(sequence);
             if (profile != null) profile.complete(GL_PUBLISH, start);
             start = XessFgFrameStats.Frame.start(profile);
-            XessFgNative.submitColor(session, slot, sequence, fullInputs);
+            XessFgNative.submitColor(session, slot, sequence, colorPair);
             if (profile != null) profile.complete(COLOR_SUBMIT, start);
             deferredBlit = target;
             return true;
@@ -823,26 +960,38 @@ public final class XessFgRuntime {
         servicingWindow = true;
         try {
             switch (wait) {
-                case TRANSFER_SLOT -> XessFgNative.waitForSlot(session, !eligible || skipReason != 0);
-                case OPENGL_PRODUCER -> XessFgNative.waitForProducer(session, !eligible || skipReason != 0);
+                case TRANSFER_SLOT -> XessFgNative.waitForSlot(session, colorOnly());
+                case OPENGL_PRODUCER -> XessFgNative.waitForProducer(session, colorOnly());
                 case PRESENT_QUEUE -> XessFgNative.waitForPresentSpace(session);
             }
             GLFW.glfwPollEvents();
+            cameraPoll();
         } finally {
             servicingWindow = false;
         }
         return !windowInterrupted && minecraft.level == level && surfaceMatches(minecraft.getWindow());
     }
 
+    private void writeCamera() {
+        var camera = Minecraft.getInstance().gameRenderer.getMainCamera();
+        var projection = current.projection();
+        boolean supported = current.coordinates().warp() == XessFgCoordinates.Warp.NONE
+                && Math.abs(projection.m20()) < .01f && Math.abs(projection.m21()) < .01f;
+        XessFgNative.cameraView(session, camera.getYRot(), camera.getXRot(),
+                supported ? projection.m00() : 0, projection.m11());
+    }
+
     private void writeConstants() {
         XessFgCapture.matrix(constants, 0, current.sdkView());
-        XessFgCapture.matrix(constants, 64, XessFgCapture.dxProjection(current.projection()));
+        float sx = (float) (width + 2 * padX) / width;
+        float sy = (float) (height + 2 * padY) / height;
+        XessFgCapture.matrix(constants, 64, XessFgCapture.centerProjection(current.projection(), sx, sy));
         var coords = current.coordinates();
         boolean nativeGrid = coords.warp() == XessFgCoordinates.Warp.NONE && coords.scaleX() < 1 && coords.scaleY() < 1;
         constants.putFloat(128, nativeGrid ? coords.jitterX() : 0);
         constants.putFloat(132, nativeGrid ? -coords.jitterY() : 0);
-        constants.putFloat(136, 1);
-        constants.putFloat(140, 1);
+        constants.putFloat(136, sx);
+        constants.putFloat(140, sy);
         constants.putInt(144, reset ? 1 : 0);
         constants.putFloat(148, reset ? 0 : (frameStart - previousFrameStart) / 1_000_000f);
     }
@@ -865,7 +1014,13 @@ public final class XessFgRuntime {
             windowInterrupted = true;
             return;
         }
+        if (guard != null) {
+            if (guard != sceneOverride) guard.destroyBuffers();
+            guard = null;
+        }
+        guardRendered = false;
         if (session != 0) {
+            cameraSupport = 0;
             long closing = session;
             session = 0;
             servicingWindow = true;
@@ -895,6 +1050,7 @@ public final class XessFgRuntime {
         deferredBlit = null;
         window = sequence = 0;
         topLevel = slotDeferred = false;
+        producerWaits = 0;
         slot = -1;
         skipReason = admission.reset();
         frameStart = previousFrameStart = 0;

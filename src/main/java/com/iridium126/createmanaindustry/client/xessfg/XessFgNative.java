@@ -17,7 +17,7 @@ final class XessFgNative {
     static final int GEOMETRY_SLOTS = 4, SLOT_COUNT = GEOMETRY_SLOTS + 1;
     static final int PRODUCER_BACKPRESSURE = -2;
     static final int GEOMETRY = 0, COLOR = 1, HUD_BASE = 2;
-    static final int GPU_PROFILE_FIELDS = 22, CLOCK_PROFILE_FIELDS = 10, PRESENT_RESULT_CAPACITY = SLOT_COUNT * 4;
+    static final int GPU_PROFILE_FIELDS = 23, CLOCK_PROFILE_FIELDS = 10, PRESENT_RESULT_CAPACITY = SLOT_COUNT * 4;
     static final int GPU_HUD_COPY_ROUTE = 19;
     static final int CONSTANT_BYTES = 152;
     static final int REPROJECTION_BYTES = 144;
@@ -69,7 +69,7 @@ final class XessFgNative {
 
     static native int adapter(long luid);
     static native long create(long hwnd, long renderLuid, long generationLuid, int width, int height, int transport,
-                              boolean topLevel, int geometryWidth, int geometryHeight, int multiplier);
+                              boolean topLevel, int geometryWidth, int geometryHeight, int multiplier, int padX, int padY);
     static native long[] exportGroup(long session, int slot, int group);
     static native void closeHandle(long handle);
     static native int acquire(long session, long sequence, long captureFrame, boolean colorOnly);
@@ -86,6 +86,11 @@ final class XessFgNative {
     static native void submitHudless(long session, int slot, long sequence);
     static native void submitColor(long session, int slot, long sequence, boolean full);
     static native boolean discard(long session, int slot, long sequence);
+    static native int configureCamera(long session, long hwnd, boolean enable);
+    static native void cameraPoll(long session, boolean active);
+    static native void cameraStart(long session, int frame, float scaleX, float scaleY);
+    static native void cameraView(long session, float yaw, float pitch, float fx, float fy);
+    static native int pollCamera(long session, ByteBuffer output);
     static native int sleep(long session, int frameId);
     static native void marker(long session, int frameId, int marker);
     static native boolean enqueuePresent(long session, int slot, int frameId, long sequence, boolean interpolate,

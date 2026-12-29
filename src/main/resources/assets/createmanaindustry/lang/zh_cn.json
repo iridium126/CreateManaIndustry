@@ -693,6 +693,8 @@
   "createmanaindustry.configuration.xessFg.tooltip": "在两帧之间插入生成的中间帧，以提高显示帧率。需要 Windows 和支持 XeSS 帧生成的 Intel 显卡。",
   "createmanaindustry.configuration.xessFg.enabled": "启用帧生成",
   "createmanaindustry.configuration.xessFg.enabled.tooltip": "开启后在真实画面之间插入生成帧，提高显示帧率。关闭会立即恢复原生呈现。",
+  "createmanaindustry.configuration.xessFg.cameraWarp": "逐帧相机旋转重投影（实验性）",
+  "createmanaindustry.configuration.xessFg.cameraWarp.tooltip": "在每张输出画面显示前按最新鼠标输入修正第一人称视角。需开启原始鼠标输入。重新开启帧生成后生效。",
   "createmanaindustry.configuration.xessFg.multiplier": "帧生成倍率",
   "createmanaindustry.configuration.xessFg.multiplier.tooltip": "2×、3×、4× 分别表示每张真实画面额外生成 1、2、3 张中间画面。倍率越高帧率越高，但对显卡要求也越高。重启游戏后生效。",
   "createmanaindustry.configuration.xessFg.gpu": "帧生成显卡",

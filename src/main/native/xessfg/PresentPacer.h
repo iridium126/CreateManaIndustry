@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include "CameraTimeline.h"
 #include <algorithm>
 #include <cstdint>
 
@@ -47,6 +48,10 @@ struct OutputGroup {
     unsigned captured = 0, submitted = 0, expected = 0;
     bool confirmed = false, profiled = false, interpolate = false, reset = false;
     std::array<unsigned, MaxFrames> images{};
+
+    CameraFrame previous, camera;
+    int64_t captureFrame = 0;
+    unsigned snapshot = 0, history = 0;
 
     bool acceptsImage() const { return !confirmed || captured < expected; }
     bool completed() const { return confirmed && submitted == expected; }

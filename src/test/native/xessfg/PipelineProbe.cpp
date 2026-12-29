@@ -1,5 +1,6 @@
 // The probe exercises the same queue and resource code as JNI on two physical adapters.
 #define CMI_XESSFG_PROBE_TRACE
+#define CMI_XESSFG_SYNTHETIC_CAMERA
 #include "XessFg.cpp"
 #include <algorithm>
 #include <chrono>
@@ -24,12 +25,12 @@ void verifyPendingCapacity() {
     session.sequence = 1;
     session.activeSlot = 0;
     session.slots[0].colorSubmitted = true;
-    session.slots[0].fullColor = true;
+    session.slots[0].geometrySubmitted = session.slots[0].fullColor = true;
     require(session.enqueue({0, 1, 1, true, true, false, {}, 0, 0}), "Submitting first pending frame");
     session.sequence = 2;
     session.activeSlot = 1;
     session.slots[1].colorSubmitted = true;
-    session.slots[1].fullColor = true;
+    session.slots[1].geometrySubmitted = session.slots[1].fullColor = true;
     PresentJob second{1, 2, 2, true, true, false, {}, 0, 0};
     require(!session.enqueue(second) && !session.enqueue(second), "Accepted two pending frames");
     require(session.waiting->sequence == 1 && session.waiting->interpolate && session.activeSlot == 1,
@@ -343,7 +344,7 @@ void markSyntheticFrame(Session& session, uint32_t frame) {
     recordMarker(session.ll, frame, XELL_RENDERSUBMIT_START);
 }
 
-enum class ProbePresent { Discard, Interpolate, RealOnly };
+enum class ProbePresent { Discard, Interpolate, RealOnly, LateBypass };
 
 void verifySharedGeometry(Session& session, bool reconstruct, HudCoverage coverage, bool overrides = false,
                           ProbePresent present = ProbePresent::Discard, bool delayedPublication = false) {
@@ -351,77 +352,79 @@ void verifySharedGeometry(Session& session, bool reconstruct, HudCoverage covera
     const int index = session.acquire(sequence, static_cast<int64_t>(sequence));
     require(index >= 0, "Acquiring shared-input frame");
     auto& slot = session.slots[index];
-    const auto& motion = session.footprints[Motion];
-    const auto bytes = reconstruct && !overrides ? motion.Offset : session.groupBytes[Geometry];
-    auto input = hostBuffer(session.renderGpu.Get(), bytes, D3D12_HEAP_TYPE_UPLOAD);
-    const D3D12_RANGE empty{0, 0};
-    void* mapped = nullptr;
-    check(input->Map(0, &empty, &mapped), "Mapping shared geometry");
-    const auto format = session.footprints[Depth].Footprint;
-    require(format.RowPitch == motion.Footprint.RowPitch, "Depth and motion footprints differed");
-    constexpr uint32_t sky = 0x3f800000, ground = 0x3e800000;
-    constexpr uint32_t skyMotion = 0xbc004000, groundMotion = 0x3c00c000;
-    constexpr uint32_t packedMotion = 0xbda03a01;
-    for (unsigned y = 0; y < session.geometryHeight; ++y) {
-        auto* row = static_cast<uint8_t*>(mapped) + UINT64(y) * format.RowPitch;
-        for (unsigned x = 0; x < session.geometryWidth; ++x) {
-            reinterpret_cast<uint32_t*>(row)[x] = x < 37 ? sky : ground;
-            if (!reconstruct || overrides) {
-                reinterpret_cast<uint32_t*>(row + motion.Offset)[x] =
-                    !reconstruct || x == 20 ? packedMotion : 0x7e007e00u;
+    if (present != ProbePresent::RealOnly) {
+        const auto& motion = session.footprints[Motion];
+        const auto bytes = reconstruct && !overrides ? motion.Offset : session.groupBytes[Geometry];
+        auto input = hostBuffer(session.renderGpu.Get(), bytes, D3D12_HEAP_TYPE_UPLOAD);
+        const D3D12_RANGE empty{0, 0};
+        void* mapped = nullptr;
+        check(input->Map(0, &empty, &mapped), "Mapping shared geometry");
+        const auto format = session.footprints[Depth].Footprint;
+        require(format.RowPitch == motion.Footprint.RowPitch, "Depth and motion footprints differed");
+        constexpr uint32_t sky = 0x3f800000, ground = 0x3e800000;
+        constexpr uint32_t skyMotion = 0xbc004000, groundMotion = 0x3c00c000;
+        constexpr uint32_t packedMotion = 0xbda03a01;
+        for (unsigned y = 0; y < session.geometryHeight; ++y) {
+            auto* row = static_cast<uint8_t*>(mapped) + UINT64(y) * format.RowPitch;
+            for (unsigned x = 0; x < session.geometryWidth; ++x) {
+                reinterpret_cast<uint32_t*>(row)[x] = x < 37 ? sky : ground;
+                if (!reconstruct || overrides) {
+                    reinterpret_cast<uint32_t*>(row + motion.Offset)[x] =
+                        !reconstruct || x == 20 ? packedMotion : 0x7e007e00u;
+                }
             }
         }
-    }
-    input->Unmap(0, nullptr);
-    Commands fill;
-    fill.create(session.renderGpu.Get(), D3D12_COMMAND_LIST_TYPE_COPY);
-    fill.begin()->CopyBufferRegion(slot.groups[Geometry].glBuffer.Get(), 0, input.Get(), 0, bytes);
-    fill.submit(session.copyQueue.Get());
-    check(session.copyQueue->Signal(session.glWritten.Get(), transferToken(sequence, Geometry)), "Publishing shared geometry");
-    const float dx = 4.0f / session.geometryWidth;
-    const float dy = 2.0f / session.geometryHeight;
-    const Reprojection reprojection{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -dx, -dy, 0, 1,
-                                    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, dx, dy, 0, 1, 0.25f, -0.25f, float(session.geometryWidth), float(session.geometryHeight)};
-    session.submitGeometry(index, sequence, reconstruct ? &reprojection : nullptr, overrides);
-    require(slot.geometryBytes == bytes, "Incorrect cross-adapter geometry byte count");
-    const auto total = session.groupBytes[Geometry];
-    auto readback = hostBuffer(session.generationGpu.Get(), total, D3D12_HEAP_TYPE_READBACK);
-    Commands read;
-    read.create(session.generationGpu.Get(), D3D12_COMMAND_LIST_TYPE_COMPUTE);
-    auto* cmd = read.begin();
-    auto& planes = session.inputsFor(sequence).planes;
-    for (auto plane : {Depth, Motion})
-        readTexture(session, cmd, planes[plane].Get(), readback.Get(), plane, session.inputState(plane));
-    read.submit(session.prepareQueue.Get());
-    ComPtr<ID3D12Fence> done;
-    check(session.generationGpu->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&done)), "Creating geometry readback fence");
-    check(session.prepareQueue->Signal(done.Get(), 1), "Completing geometry readback");
-    require(waitForFence(done.Get(), 1), "Timed out reading shared geometry");
-    const D3D12_RANGE range{0, total};
-    check(readback->Map(0, &range, &mapped), "Mapping prepared geometry");
-    bool matches = true;
-    for (unsigned y = 0; y < session.geometryHeight; ++y) {
-        auto* row = static_cast<const uint8_t*>(mapped) + UINT64(y) * format.RowPitch;
-        for (unsigned x = 0; x < session.geometryWidth; ++x) {
-            const auto receivedDepth = reinterpret_cast<const uint32_t*>(row)[x];
-            const bool rebuilt = reconstruct && !(overrides && x == 20);
-            const auto expected = rebuilt ? (x < 37 ? skyMotion : groundMotion) : packedMotion;
-            const auto receivedMotion = reinterpret_cast<const uint32_t*>(row + motion.Offset)[x];
-            // Permit one adjacent half-float value after the GPU projection and quantization.
-            const bool motionMatches = rebuilt
-                ? std::abs(int(receivedMotion & 0xffff) - int(expected & 0xffff)) <= 1
-                    && std::abs(int(receivedMotion >> 16) - int(expected >> 16)) <= 1
-                : receivedMotion == expected;
-            if (matches && (receivedDepth != (x < 37 ? sky : ground) || !motionMatches)) {
-                std::fprintf(stderr, "Shared geometry %s at (%u,%u), depth %08x, motion %08x expected %08x\n",
-                             reconstruct ? "reprojection" : "packed", x, y, receivedDepth, receivedMotion, expected);
-                matches = false;
+        input->Unmap(0, nullptr);
+        Commands fill;
+        fill.create(session.renderGpu.Get(), D3D12_COMMAND_LIST_TYPE_COPY);
+        fill.begin()->CopyBufferRegion(slot.groups[Geometry].glBuffer.Get(), 0, input.Get(), 0, bytes);
+        fill.submit(session.copyQueue.Get());
+        check(session.copyQueue->Signal(session.glWritten.Get(), transferToken(sequence, Geometry)), "Publishing shared geometry");
+        const float dx = 4.0f / session.geometryWidth;
+        const float dy = 2.0f / session.geometryHeight;
+        const Reprojection reprojection{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -dx, -dy, 0, 1,
+                                        1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, dx, dy, 0, 1, 0.25f, -0.25f, float(session.geometryWidth), float(session.geometryHeight)};
+        session.submitGeometry(index, sequence, reconstruct ? &reprojection : nullptr, overrides);
+        require(slot.geometryBytes == bytes, "Incorrect cross-adapter geometry byte count");
+        const auto total = session.groupBytes[Geometry];
+        auto readback = hostBuffer(session.generationGpu.Get(), total, D3D12_HEAP_TYPE_READBACK);
+        Commands read;
+        read.create(session.generationGpu.Get(), D3D12_COMMAND_LIST_TYPE_COMPUTE);
+        auto* cmd = read.begin();
+        auto& planes = session.inputsFor(sequence).planes;
+        for (auto plane : {Depth, Motion})
+            readTexture(session, cmd, planes[plane].Get(), readback.Get(), plane, session.inputState(plane));
+        read.submit(session.prepareQueue.Get());
+        ComPtr<ID3D12Fence> done;
+        check(session.generationGpu->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&done)), "Creating geometry readback fence");
+        check(session.prepareQueue->Signal(done.Get(), 1), "Completing geometry readback");
+        require(waitForFence(done.Get(), 1), "Timed out reading shared geometry");
+        const D3D12_RANGE range{0, total};
+        check(readback->Map(0, &range, &mapped), "Mapping prepared geometry");
+        bool matches = true;
+        for (unsigned y = 0; y < session.geometryHeight; ++y) {
+            auto* row = static_cast<const uint8_t*>(mapped) + UINT64(y) * format.RowPitch;
+            for (unsigned x = 0; x < session.geometryWidth; ++x) {
+                const auto receivedDepth = reinterpret_cast<const uint32_t*>(row)[x];
+                const bool rebuilt = reconstruct && !(overrides && x == 20);
+                const auto expected = rebuilt ? (x < 37 ? skyMotion : groundMotion) : packedMotion;
+                const auto receivedMotion = reinterpret_cast<const uint32_t*>(row + motion.Offset)[x];
+                // Permit one adjacent half-float value after the GPU projection and quantization.
+                const bool motionMatches = rebuilt
+                    ? std::abs(int(receivedMotion & 0xffff) - int(expected & 0xffff)) <= 1
+                        && std::abs(int(receivedMotion >> 16) - int(expected >> 16)) <= 1
+                    : receivedMotion == expected;
+                if (matches && (receivedDepth != (x < 37 ? sky : ground) || !motionMatches)) {
+                    std::fprintf(stderr, "Shared geometry %s at (%u,%u), depth %08x, motion %08x expected %08x\n",
+                                 reconstruct ? "reprojection" : "packed", x, y, receivedDepth, receivedMotion, expected);
+                    matches = false;
+                }
             }
         }
+        readback->Unmap(0, &empty);
+        require(matches, "Shared geometry was incorrect before color publication");
+        require(session.prepared->GetCompletedValue() < sequence, "Geometry made the entire frame ready without color");
     }
-    readback->Unmap(0, &empty);
-    require(matches, "Shared geometry was incorrect before color publication");
-    require(session.prepared->GetCompletedValue() < sequence, "Geometry made the entire frame ready without color");
     verifyPackedColor(session, index, coverage, delayedPublication);
     std::array<int64_t, GpuProfileFields * SlotCount> profile{};
     const auto rows = session.pollProfile(profile.data());
@@ -431,14 +434,15 @@ void verifySharedGeometry(Session& session, bool reconstruct, HudCoverage covera
         : coverage == HudCoverage::OneTile ? 1 : coverage == HudCoverage::Fragmented ? 66 : 0;
     const auto colorBytes = session.linearColorBytes + session.hudMaskBytes() + copiedTiles * ColorTileBytes;
     const auto denseBytes = session.linearColorBytes + session.hudMaskBytes() + session.colorTileCount() * ColorTileBytes;
-    const auto reported = static_cast<UINT64>(profile[GpuProfileFields - 5]);
-    const auto route = static_cast<HudCopyRoute>(profile[GpuProfileFields - 3]);
+    const auto reported = static_cast<UINT64>(profile[GpuProfileFields - 6]);
+    const auto route = static_cast<HudCopyRoute>(profile[GpuProfileFields - 4]);
     require(rows == 1 && profile.front() == sequence && (reported == colorBytes || reported == denseBytes),
             "RGB24 profile disagreed with the tile or deadline fallback byte count");
+    require(profile[GpuProfileFields - 1] > 0, "Missing GL publication observation");
     if (delayedPublication) {
         require(reported == colorBytes && route == HudCopyRoute::Sparse,
                 "Delayed GL publication caused a sparse HUD to fall back to full color");
-        const auto earlyEnd = profile[GpuProfileFields - 1];
+        const auto earlyEnd = profile[GpuProfileFields - 2];
         require(earlyEnd > 0 && earlyEnd < profile[7], "Arc seed did not finish before the final patch");
         std::puts("  Arc HUD-less preparation completed before final color; RGB24 stayed sparse after a 24 ms producer delay");
     }
@@ -465,8 +469,23 @@ void verifySharedGeometry(Session& session, bool reconstruct, HudCoverage covera
         constants.scaleX = constants.scaleY = 1;
         constants.frameMs = 32;
         constants.resetHistory = sequence == 1;
-        require(session.enqueue({static_cast<unsigned>(index), frame, sequence, present == ProbePresent::Interpolate, false, false,
-                                 constants, static_cast<int64_t>(sequence), 0}), "Enqueuing synthetic proxy present");
+        PresentJob job{static_cast<unsigned>(index), frame, sequence, present == ProbePresent::Interpolate,
+                       false, false, constants, static_cast<int64_t>(sequence), 0};
+        const auto now = cmi::xessfg::pacing::counter();
+        const auto handle = reinterpret_cast<jlong>(&session);
+        session.polled = {0,0,now,now};
+        JAVA(cameraStart)(nullptr,nullptr,handle,frame,.15f,.15f);
+        JAVA(cameraView)(nullptr,nullptr,handle,0,0,1,1.5f);
+        require(session.camera.enabled && session.camera.mouse.sampled == now && !session.polled.sampled,
+                "JNI lost the mouse baseline or failed to consume it");
+        job.camera = session.camera;
+        if (sequence == 1) {
+            JAVA(cameraStart)(nullptr,nullptr,handle,frame,.15f,.15f);
+            require(!session.camera.enabled && session.camera.skip == cmi::xessfg::pacing::NoBaseline,
+                    "A second JNI start reused a consumed baseline");
+            session.output->active(true);
+        }
+        require(session.enqueue(job), "Enqueuing synthetic proxy present");
     } else {
         queueDiscard(session, index, sequence);
     }
@@ -704,10 +723,18 @@ void verifyPopup(jlong render, jlong arc, bool requireDisplay, UINT multiplier) 
     require(owner, "Creating popup owner");
     try {
         Session session;
-        session.start(owner, render, arc, width, height, Rgb24, true, true, true,
+        session.padX = 64;
+        session.padY = 31;
+        session.start(owner, render, arc, width + 128, height + 62, Rgb24, true, true, true,
                       (width + 1) / 2, (height + 1) / 2, true, multiplier);
         require(session.interpolatedFrames == multiplier - 1, "The proxy did not apply the requested multiplier");
+        auto sdkSize = session.backBuffers[0]->GetDesc();
+        require(sdkSize.Width == width && sdkSize.Height == height, "SDK saw padded pixels");
         std::printf("  proxy initialized at %ux\n", multiplier);
+        const int support = session.output->configureCamera(owner, true);
+        std::printf("  camera capability %d\n", support);
+        require(support == 2, "GameInput or D3D12 warp pipeline unavailable");
+        session.output->active(true);
         const auto wnd = session.surface;
         const auto styles = GetWindowLongPtrW(wnd, GWL_STYLE);
         const auto extended = GetWindowLongPtrW(wnd, GWL_EXSTYLE);
@@ -734,7 +761,8 @@ void verifyPopup(jlong render, jlong arc, bool requireDisplay, UINT multiplier) 
         verifySharedGeometry(session, true, HudCoverage::OneTile, true, ProbePresent::RealOnly);
         for (int i = 0; i < 2; ++i) verifySharedGeometry(session, true, HudCoverage::OneTile, true, ProbePresent::Interpolate);
         verifyColorOnlyPresent(session, true);
-        constexpr int ExpectedRows = 8;
+        verifySharedGeometry(session, true, HudCoverage::OneTile, true, ProbePresent::LateBypass);
+        constexpr int ExpectedRows = 9;
         std::array<int64_t, ResultCapacity * PresentResultFields> results{};
         int rows = 0;
         for (int attempt = 0; rows < ExpectedRows && attempt < 50; ++attempt) {
@@ -748,7 +776,7 @@ void verifyPopup(jlong render, jlong arc, bool requireDisplay, UINT multiplier) 
         for (int i = 0; i < rows; ++i) {
             const auto* row = results.data() + i * PresentResultFields;
             const bool colorOnly = i == 3 || i == 7;
-            const bool lateBypass = i == 4;
+            const bool lateBypass = i == 4 || i == 8;
             const bool interpolate = !colorOnly && !lateBypass;
             const bool sync = interpolate || i == 7;
             require(row[0] == i + 1 && row[3 + SyncInterval] == (sync ? 1 : 0),
@@ -764,7 +792,7 @@ void verifyPopup(jlong render, jlong arc, bool requireDisplay, UINT multiplier) 
                     "Synthetic proxy present returned an unexpected DXGI result");
             if (!interpolate) require(row[1] <= 1, "Real-only frame generated an image");
             if (colorOnly) require(row[3 + GeometryBytes] == 0, "Color-only frame transferred geometry");
-            if (lateBypass) require(row[3 + GeometryBytes] > 0 && row[3 + ColorBytes] == Unavailable,
+            if (lateBypass) require((i == 4 ? row[3 + GeometryBytes] == 0 : row[3 + GeometryBytes] > 0) && row[3 + ColorBytes] == Unavailable,
                                     "Late bypass lost the shared-input transfer accounting");
             reset = !interpolate || row[1] == 0;
             require(row[1] <= multiplier, "Present reported more frames than the selected multiplier");
@@ -777,6 +805,32 @@ void verifyPopup(jlong render, jlong arc, bool requireDisplay, UINT multiplier) 
             std::puts("Display coverage unavailable: DXGI marked the proxy window occluded");
         }
         if (requireDisplay) std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        if (generated) {
+            int64_t flips[64*29]{};
+            unsigned mask = 0, warped = 0;
+            bool realOnlyWarped = false;
+            const auto all = (1u << multiplier) - 1;
+            for (int attempt = 0; attempt < 60 && (mask != all || !realOnlyWarped); ++attempt) {
+                const int count = session.output->pollCamera(flips);
+                for (int i = 0; i < count; ++i) {
+                    const auto* row = flips + i * 29;
+                    if (row[7] <= 0 || row[8] <= 0) continue;
+                    require(row[9] && row[10] && row[11] && row[12] && !row[13] && !row[14]
+                            && row[15] == row[16]+row[17] && row[18] > 0 && row[19] != INT64_MIN
+                            && row[20] == 1000000 && row[22] >= 0 && row[23] >= 0
+                            && (row[2] || row[25]>0) && row[26]>=0 && row[27]>=0 && (session.sharedInputs ? row[28]>0 : row[28]==INT64_MIN),
+                            "Invalid warp angle, coverage or timing record");
+                    require(row[4] <= row[6] && row[6] <= row[3], "Invalid late sample order");
+                    if (row[1] == 5) realOnlyWarped = true;
+                    if (row[1] == 2 || row[1] == 3 || row[1] == 7) mask |= 1u << row[2];
+                    ++warped;
+                }
+                if (mask != all || !realOnlyWarped) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            require(realOnlyWarped, "Real-only HUD pair did not warp");
+            require(mask == all, "Missing warped ordinal or GPU timestamp");
+            std::printf("  observed %d warped synthetic flips\n", warped);
+        }
         require(SetWindowPos(owner, nullptr, 0, 0, width - 1, height, SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER),
                 "Resizing the popup owner");
         require(!session.positionPopup() && !IsWindowVisible(wnd), "Popup showed a stale size while its owner resized");
@@ -838,6 +892,73 @@ void verifyOffline() {
     require(hiddenGroup.confirm(0, 4) && hiddenGroup.completed() && !hiddenGroup.acceptsImage(),
             "An occluded group left pending output");
 
+    {
+        using namespace cmi::xessfg::pacing;
+        CameraFrame a{{0,0,990,1000},179,0,.15f,.15f,1,1.6f,true};
+        auto b = a;
+        b.mouse.sampled = 1016;
+        b.yaw = -179;
+        WarpTransform r{};
+        require(rotation(a,b,0,4,{0,0,0,1020},1000,r) && std::abs(r.yawSin-.026177f)<.00001f,
+                "Generated camera did not follow shortest yaw arc");
+        require(r.historyValid && !r.real && std::abs(r.historySin-.0348995f)<.00001f,
+                "History lookup did not use the previous real pose");
+        WarpSkip why = NoView;
+        require(!rotation(a,b,3,4,{0,0,0,1020},1000,r,&why) && why == Stationary,
+                "Stationary real frame should be copied");
+        require(rotation({},b,0,1,{1,0,0,1020},1000,r) && r.real && !r.historyValid,
+                "Standalone real output incorrectly depended on history");
+        require(rotation({},b,0,1,{600,150,0,1020},1000,r,nullptr,2970,1760,205,80)
+                && r.appliedYaw > 4 && r.appliedYaw < r.requestYaw
+                && std::abs(r.appliedPitch*4-r.appliedYaw)<1e-4f
+                && std::max({r.left,r.right,r.top,r.bottom}) <= .08501f,
+                "Corner fit lost direction or exceeded shoulder");
+        int64_t regions[3]{};
+        coverage(r,regions);
+        require(regions[0] > 0 && regions[0] == regions[2], "Invalid fallback coverage");
+        for (int dx : {-500,-12,0,12,500}) for (int dy : {-200,0,200}) {
+            if (!dx && !dy) continue;
+            require(rotation({},b,0,1,{dx,dy,0,1020},1000,r,nullptr,2970,1760,205,80),
+                    "Guard rotation was lost");
+            require(std::abs(r.cropX*2970-2560)<.001f && std::abs(r.cropY*1760-1600)<.001f,
+                    "Guard changed center resolution");
+            for (float excess : {r.left,r.right,r.top,r.bottom}) {
+                float half = .5f/2970, e = excess+half, last = -1;
+                for (int i=0;i<=1000;++i) {
+                    float uv = -excess+(.5f+excess)*(i/1000.f);
+                    float t = std::clamp((2*e+half-uv)/(3*e),0.f,1.f);
+                    float safe = uv+e*t*t;
+                    require(safe>last && safe>=half-1e-6f && safe<=.50001f,
+                            "Edge compression folded or duplicated a border");
+                    last = safe;
+                }
+            }
+        }
+        auto pan = b;
+        pan.yaw = 224;
+        pan.mouse.x = 300;
+        require(rotation(a,pan,0,2,{1200,0,1019,1020},1000,r) && !r.historyValid &&
+                r.poseTrusted && r.compensation>0 && r.compensation<1, "Continuous pan lost generated pose");
+        require(rotation(a,pan,1,2,{1200,0,1019,1020},1000,r) && r.real,
+                "Continuous pan lost real pose");
+        pan.mouse.x = 0;
+        require(!rotation(a,pan,0,2,{0,0,1019,1020},1000,r), "Camera cut accepted as pan");
+        require(!rotation(a,pan,1,2,{900,0,1019,1020},1000,r), "Untracked input spike accepted");
+        auto zoom = a;
+        zoom.fx += .05f;
+        require(rotation(zoom,b,0,2,{0,0,0,1020},1000,r) && !r.historyValid && r.poseTrusted,
+                "Small FOV change lost interpolated pose");
+        zoom.fx += .2f;
+        require(rotation(zoom,b,0,1,{1,0,0,1020},1000,r) && !r.historyValid,
+                "Zoom change reused invalid edge history");
+        require(rotation(a,b,3,4,{5,-4,0,1020},1000,r) && r.yawSin>0 && r.targetSin<0,
+                "Late relative movement was lost");
+        require(!rotation(a,b,0,4,{1,1,0,1200},1000,r), "Stale camera was accepted");
+        require(!rotation({},b,0,2,{1,1,0,1020},1000,r), "Missing history was accepted");
+        ComPtr<ID3DBlob> vs, ps;
+        require(SUCCEEDED(FrameWarp::compile("vs","vs_5_0",&vs)) &&
+                SUCCEEDED(FrameWarp::compile("ps","ps_5_0",&ps)), "Warp shader compilation failed");
+    }
     verifyPendingCapacity();
     require(interpolationCount(2, 1) == 1 && interpolationCount(3, 3) == 2 && interpolationCount(4, 3) == 3,
             "Multiplier did not map to the configured number of generated frames");
@@ -859,7 +980,7 @@ void verifyOffline() {
             == DXGI_ERROR_DEVICE_REMOVED, "Device removal was masked as a transient condition");
     require(ColorDecoder::compile(false) && ColorDecoder::compile(true), "Input shaders did not compile");
     require(ColorTileBytes == 3072, "RGB24 tile layout changed");
-    std::puts("PASS: queue ordering, multiplier selection, bounded Present retry and D3D12 input shaders");
+    std::puts("PASS: queue ordering, multiplier selection, bounded Present retry, camera rotation and D3D12 shaders");
 }
 
 int main(int argc, char** argv) {

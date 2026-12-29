@@ -9,6 +9,49 @@ merge = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(merge)
 
 
+class CameraLatencyTest(unittest.TestCase):
+    def test_missing_baseline_keeps_skip_reason_without_latency(self):
+        frame = dict(proxy_swap_chain_address="8", flip_1_qpc="10000", warp_1_reason="missing_baseline")
+        row = dict(qpc=10050, display=11500, address=8, type="Application")
+        annotations = {}
+        result = merge.camera_latency([frame], [row], {0: (0, "exact")}, 1000000, annotations)
+        self.assertEqual(result["reasons"]["real"]["missing_baseline"], 1)
+        self.assertEqual(annotations[0]["camera_warped"], 0)
+        self.assertEqual(result["real"]["camera_sample_to_display_ms"]["samples"], 0)
+
+    def test_displayed_flips_only_and_first_use_of_mouse_report(self):
+        frame = dict(session_id="7", proxy_swap_chain_address="8", warp_3_gpu_ns="255000",
+                     warp_3_clamped="1", warp_3_residual_deg="2.75", warp_3_queue_ms="-0.002",
+                     warp_1_snapshot_ms="0.33", warp_3_ready_wait_ms="2.4", warp_3_compensation_ratio="0.6",
+                     warp_3_pose_only="1", warp_3_pose_jump_deg="5", warp_3_guard_base_bytes="3481600",
+                     warp_4_clamped="0", warp_4_fallback_ratio="0")
+        for i in range(1, 5):
+            flip = i * 10000
+            frame.update({f"flip_{i}_qpc": str(flip), f"base_{i}_qpc": "5000", f"mouse_{i}_qpc": "4000",
+                          f"late_{i}_qpc": str(flip - 500), f"warp_mouse_{i}_qpc": "-1" if i == 1 else "18000"})
+        rows = [dict(qpc=i*10000+50, display=None if i == 2 else i*10000+1500, address=8,
+                     type="Application" if i == 4 else "Intel XeSS-FG") for i in range(1, 5)]
+        annotations = {}
+        report = merge.camera_latency([frame], rows, {i: (0, "exact") for i in range(4)}, 1000000, annotations)
+        self.assertNotIn(1, annotations)
+        self.assertNotIn("camera_sample_to_display_ms", annotations[0])
+        self.assertEqual(annotations[2]["mouse_report_to_display_ms"], 13.5)
+        self.assertEqual(report["real"]["mouse_report_to_display_ms"]["samples"], 0)
+        self.assertEqual(report["real"]["late_sample_to_display_ms"]["p95"], 2)
+        self.assertEqual(report["generated"]["camera_sample_gain_ms"]["p50"], 24.5)
+        self.assertEqual(report["generated"]["warp_gpu_ms"]["p50"], .255)
+        self.assertEqual(report["generated"]["warp_clamp_rate"], 1)
+        self.assertEqual(report["real"]["warp_clamp_rate"], 0)
+        self.assertEqual(annotations[2]["warp_residual_deg"], 2.75)
+        self.assertEqual(annotations[2]["warp_queue_ms"], -.002)
+        self.assertEqual(annotations[0]["warp_snapshot_ms"], .33)
+        self.assertEqual(annotations[2]["warp_compensation_ratio"], .6)
+        self.assertEqual(annotations[2]["warp_guard_base_bytes"], 3481600)
+        self.assertEqual(report["generated"]["warp_ready_wait_ms"]["p95"], 2.4)
+        self.assertEqual(annotations[3]["warp_fallback_ratio"], 0)
+        self.assertNotIn("warp_residual_deg", annotations[3])
+
+
 class ProxyTimingTest(unittest.TestCase):
     def test_overlapping_dxgi_calls_are_clipped_and_counted_once(self):
         frame = {"session_id": "1", "present_enter_qpc": "100", "present_exit_qpc": "120"}

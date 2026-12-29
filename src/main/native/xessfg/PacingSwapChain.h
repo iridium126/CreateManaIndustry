@@ -78,7 +78,9 @@ public:
 
     HRESULT STDMETHODCALLTYPE GetDesc(DXGI_SWAP_CHAIN_DESC* desc) override {
         auto status = real_->GetDesc(desc);
-        if (SUCCEEDED(status)) desc->BufferCount = output_->size();
+        if (SUCCEEDED(status)) {
+            desc->BufferCount = output_->size();
+        }
         return status;
     }
 
@@ -108,7 +110,9 @@ public:
     // IDXGISwapChain1
     HRESULT STDMETHODCALLTYPE GetDesc1(DXGI_SWAP_CHAIN_DESC1* desc) override {
         auto status = real_->GetDesc1(desc);
-        if (SUCCEEDED(status)) desc->BufferCount = output_->size();
+        if (SUCCEEDED(status)) {
+            desc->BufferCount = output_->size();
+        }
         return status;
     }
 

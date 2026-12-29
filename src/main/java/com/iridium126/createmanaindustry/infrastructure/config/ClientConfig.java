@@ -64,7 +64,7 @@ public final class ClientConfig {
     private static ModConfigSpec.EnumValue<ModelWingSegments> WING_SEGMENTS;
     private static ModConfigSpec.EnumValue<StormSimulationBackend> STORM_BACKEND;
     private static ModConfigSpec.ConfigValue<String> STORM_GPU;
-    private static final ModConfigSpec.BooleanValue XESS_FG_ENABLED;
+    private static final ModConfigSpec.BooleanValue XESS_FG_ENABLED, XESS_FG_CAMERA_WARP;
     public static final java.util.List<Integer> XESS_FG_MULTIPLIERS = java.util.List.of(2, 3, 4);
     private static final ModConfigSpec.IntValue XESS_FG_MULTIPLIER;
     private static final ModConfigSpec.ConfigValue<String> XESS_FG_GPU;
@@ -113,6 +113,9 @@ public final class ClientConfig {
         XESS_FG_ENABLED = BUILDER.comment("Generate intermediate frames between real frames to raise the displayed frame rate. Requires Windows and a supported Intel GPU. Takes effect immediately.")
                 .translation("createmanaindustry.configuration.xessFg.enabled")
                 .define("enabled", false);
+        XESS_FG_CAMERA_WARP = BUILDER.comment("Experimental late first-person rotation. Requires raw mouse input. Reopen the XeSS-FG session to apply.")
+                .translation("createmanaindustry.configuration.xessFg.cameraWarp")
+                .define("cameraWarp", false);
         XESS_FG_MULTIPLIER = BUILDER.comment("Frame generation multiplier: 2x, 3x, or 4x. Restart the game to apply.")
                 .translation("createmanaindustry.configuration.xessFg.multiplier")
                 .defineInRange("multiplier", 2, XESS_FG_MULTIPLIERS.getFirst(),
@@ -239,6 +242,10 @@ public final class ClientConfig {
     public record XessFg(boolean enabled, XessFgGpu gpu, XessFgTransportMode transport, XessFgSurfaceMode surface, int multiplier) {}
     private static volatile XessFg xessFg = new XessFg(false, XessFgGpu.parse(XessFgGpu.AUTO), XessFgTransportMode.RGB24,
             DEFAULT_XESS_FG_SURFACE, 2);
+
+    public static boolean cameraWarp() {
+        return XESS_FG_CAMERA_WARP.get();
+    }
 
     public static XessFg xessFg() {
         return xessFg;

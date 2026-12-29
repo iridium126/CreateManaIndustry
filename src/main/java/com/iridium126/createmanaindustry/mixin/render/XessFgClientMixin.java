@@ -17,6 +17,7 @@ abstract class XessFgClientMixin {
     @Inject(method = "getMainRenderTarget", at = @At("HEAD"), cancellable = true)
     private void cmi$dlssSceneTarget(CallbackInfoReturnable<RenderTarget> result) {
         var world = DlssRuntime.worldTarget();
+        if (world == null) world = XessFgRuntime.worldTarget();
         if (world != null) result.setReturnValue(world);
     }
     @Inject(method = "runTick(Z)V", at = @At("HEAD"))

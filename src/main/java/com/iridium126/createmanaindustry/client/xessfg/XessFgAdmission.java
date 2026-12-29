@@ -7,7 +7,7 @@ final class XessFgAdmission {
     // Must match AdmissionState in XessFg.cpp.
     private static final long TRANSFER_FULL = 1, WAITING_STALE = 2, PRESENT_BUSY = 4;
     private static final int STATE_BITS = 3;
-    private static final int PRESSURE_SAMPLES = 2, RECOVERY_FRAMES = 8;
+    private static final int PRESSURE_SAMPLES = 2, RECOVERY_FRAMES = 8, PRESENT_RECOVERY = 3;
 
     private int consecutiveFull, consecutivePresentPressure, recoveredFrames, reason;
     private long lastProgress = Long.MIN_VALUE;
@@ -19,10 +19,12 @@ final class XessFgAdmission {
 
     int update(boolean full, boolean stale, boolean rejected, long progress) {
         if (reason != NONE) {
-            boolean progressed = progress != lastProgress;
+            long advance = progress - lastProgress;
+            int credit = reason == PRESENT_PRESSURE && advance >= 2 ? 2 : 1;
             lastProgress = progress;
-            if (full || rejected || (stale && !progressed)) recoveredFrames = 0;
-            else if (progressed && ++recoveredFrames >= RECOVERY_FRAMES) reset();
+            if (full || rejected || stale) recoveredFrames = 0;
+            else if (advance > 0 && (recoveredFrames += credit) >= (reason == PRESENT_PRESSURE ? PRESENT_RECOVERY : RECOVERY_FRAMES))
+                reset();
             return reason;
         }
         consecutiveFull = full ? Math.min(consecutiveFull + 1, PRESSURE_SAMPLES) : 0;

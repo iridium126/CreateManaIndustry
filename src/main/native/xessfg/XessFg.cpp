@@ -240,6 +240,7 @@ struct Slot {
     UINT64 glFenceAtSubmit = 0;
     UINT64 geometryBytes = 0;
     std::atomic<UINT64> copiedColorBytes{0};
+    std::atomic<int64_t> glObserved{0};
     std::atomic<HudCopyRoute> hudCopyRoute{HudCopyRoute::Sparse};
     std::optional<Reprojection> reprojection;
     bool motionOverrides = false;
@@ -249,6 +250,7 @@ struct Slot {
 
 struct PreparedInput {
     std::array<ComPtr<ID3D12Resource>, PlaneCount> planes;
+    ComPtr<ID3D12Resource> sdkWorld;
     Commands present;
     D3D12_GPU_DESCRIPTOR_HANDLE colorUavs{};
     UINT64 preparedAfter = 0; // Producer thread owns the texture reuse sequence.
@@ -259,7 +261,7 @@ struct PreparedInput {
 
 constexpr unsigned ProducerGeometry = 1, ProducerColor = 2, UploadGeometry = 4, UploadColor = 8, LocalTextures = 16,
                    ColorUnpack = 32, CopiedColorBytes = 64, ProducerHud = 128, HudBaseUnpack = 256;
-constexpr unsigned GpuProfileFields = 22;
+constexpr unsigned GpuProfileFields = 23;
 constexpr unsigned ClockProfileFields = 10;
 
 constexpr int64_t Unavailable = std::numeric_limits<int64_t>::min();
@@ -313,48 +315,7 @@ struct PresentProfile {
     }
 };
 
-struct TimestampProbe {
-    ComPtr<ID3D12QueryHeap> heap;
-    ComPtr<ID3D12Resource> readback;
-    UINT64 frequency = 0;
-
-    bool initialize(ID3D12Device* gpu, ID3D12CommandQueue* commands, D3D12_QUERY_HEAP_TYPE type, unsigned rows = SlotCount) {
-        if (FAILED(commands->GetTimestampFrequency(&frequency)) || !frequency) return false;
-        D3D12_QUERY_HEAP_DESC query{type, 2 * rows, 0};
-        if (FAILED(gpu->CreateQueryHeap(&query, IID_PPV_ARGS(&heap)))) return false;
-        auto memory = defaultMemory();
-        memory.Type = D3D12_HEAP_TYPE_READBACK;
-        auto storage = buffer(2 * rows * sizeof(UINT64));
-        if (SUCCEEDED(gpu->CreateCommittedResource(&memory, D3D12_HEAP_FLAG_NONE, &storage,
-                D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback)))) return true;
-        heap.Reset();
-        return false;
-    }
-
-    void begin(ID3D12GraphicsCommandList* list, UINT slot) {
-        list->EndQuery(heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * 2);
-    }
-
-    void end(ID3D12GraphicsCommandList* list, UINT slot) {
-        list->EndQuery(heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * 2 + 1);
-        list->ResolveQueryData(heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * 2, 2,
-                               readback.Get(), slot * 2 * sizeof(UINT64));
-    }
-
-    int64_t read(UINT slot, int64_t* endTick = nullptr, int64_t* startTick = nullptr) {
-        void* mapped = nullptr;
-        D3D12_RANGE range{slot * 2 * sizeof(UINT64), (slot * 2 + 2) * sizeof(UINT64)};
-        if (FAILED(readback->Map(0, &range, &mapped))) return Unavailable;
-        const auto ticks = static_cast<const UINT64*>(mapped) + slot * 2;
-        if (endTick) *endTick = static_cast<int64_t>(ticks[1]);
-        if (startTick) *startTick = static_cast<int64_t>(ticks[0]);
-        const auto elapsed = ticks[1] >= ticks[0] ? static_cast<int64_t>((ticks[1] - ticks[0]) * 1.0e9 / frequency)
-                                                : Unavailable;
-        const D3D12_RANGE written{0, 0};
-        readback->Unmap(0, &written);
-        return elapsed;
-    }
-};
+using cmi::xessfg::pacing::TimestampProbe;
 
 struct TimestampProbes {
     TimestampProbe producer, upload, local, unpack, hud, hudBaseUnpack, proxyCopy;
@@ -388,7 +349,7 @@ RWTexture2D<float2> motionImage : register(u3);
 cbuffer Layout : register(b0) {
     uint width, height, packedStride, packedPlane, mode;
 #if SHARED_INPUTS
-    uint3 padding;
+    uint padding; float2 sceneCrop;
     float4x4 currentToPrevious, skyToPrevious;
     float2 jitter, sourceExtent;
 #endif
@@ -435,7 +396,7 @@ void reconstructMotion(uint2 pixel, bool overrides) {
     }
     const float2 size = float2(width, height);
     const float2 uv = (float2(pixel.x, height - 1 - pixel.y) + 0.5) / size;
-    const float2 sourcePixel = clamp(floor(uv * sourceExtent + jitter), 0, floor(sourceExtent) - 1);
+    const float2 sourcePixel = clamp(floor(((uv - 0.5) * sceneCrop + 0.5) * sourceExtent + jitter), 0, floor(sourceExtent) - 1);
     const float2 currentNdc = ((sourcePixel + 0.5 - jitter) / sourceExtent) * 2 - 1;
     const float4 currentClip = float4(currentNdc, depth * 2 - 1, 1);
     const float4 previous = depth >= 1 ? mul(skyToPrevious, currentClip) : mul(currentToPrevious, currentClip);
@@ -571,6 +532,7 @@ struct PresentJob {
     int64_t colorSubmitQpc = Unavailable;
     UINT64 glFenceAtSubmit = 0;
 
+    cmi::xessfg::pacing::CameraFrame camera{};
     bool canInterpolate() const { return !discard && interpolate && !constants.resetHistory; }
 };
 
@@ -654,6 +616,7 @@ HRESULT retryPresent(Present present, Wait wait) {
 }
 
 struct Session {
+    UINT padX = 0, padY = 0;
     UINT width = 0, height = 0, geometryWidth = 0, geometryHeight = 0;
     UINT64 sequence = 0, slotWaitSequence = 0;
     UINT64 previousProducerColor = 0, latestProducerColor = 0, producerWaitToken = 0;
@@ -681,6 +644,10 @@ struct Session {
     ComPtr<ID3D12Fence> geometryReleased, geometryOut, geometryIn;
     ComPtr<IDXGISwapChain4> swap;
     std::shared_ptr<cmi::xessfg::pacing::AsyncOutput> output;
+    // Game-thread only. Each job owns a value copy, never the mutable input cursor.
+    cmi::xessfg::pacing::MousePoint polled{};
+    cmi::xessfg::pacing::CameraFrame camera{};
+    uint32_t cameraFrame = 0;
     ComPtr<cmi::xessfg::pacing::PacingFactory> outputFactory;
     std::unique_ptr<TimestampProbes> profileProbes;
     std::array<ComPtr<ID3D12Resource>, BackBufferCount> backBuffers;
@@ -867,10 +834,14 @@ struct Session {
             return false;
         }
         auto& slot = active(job.slot, job.sequence);
-        if (!job.discard && (!slot.colorSubmitted || (job.interpolate && !slot.fullColor)))
+        if (!job.discard && (!slot.colorSubmitted || (job.interpolate && (!slot.fullColor || !slot.geometrySubmitted))))
             throw std::logic_error("Missing XeSS-FG inputs for presentation");
         if (!slot.colorSubmitted) discardTransfer(slot, job.sequence);
         job.fullColor = slot.fullColor;
+        if (job.camera.enabled && !job.fullColor) {
+            job.camera.enabled = false;
+            job.camera.skip = cmi::xessfg::pacing::NoPair;
+        }
         if (job.canInterpolate() || job.captureFrame > 0) job.enqueuedAt = qpc();
         if (job.captureFrame > 0) {
             job.geometryBytes = slot.geometryBytes;
@@ -972,13 +943,13 @@ struct Session {
     bool positionPopup() {
         RECT bounds{};
         if (!IsWindowVisible(host) || IsIconic(host) || !clientOnScreen(host, bounds)
-                || bounds.right - bounds.left != static_cast<LONG>(width)
-                || bounds.bottom - bounds.top != static_cast<LONG>(height)) {
+                || bounds.right - bounds.left != static_cast<LONG>(width-2*padX)
+                || bounds.bottom - bounds.top != static_cast<LONG>(height-2*padY)) {
             hideSurface();
             return false;
         }
         if (!surfaceShown || !EqualRect(&bounds, &popupBounds)) {
-            if (!SetWindowPos(surface, nullptr, bounds.left, bounds.top, width, height,
+            if (!SetWindowPos(surface, nullptr, bounds.left, bounds.top, width-2*padX, height-2*padY,
                     SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_SHOWWINDOW))
                 check(HRESULT_FROM_WIN32(GetLastError()), "Positioning the borderless XeSS-FG surface");
             popupBounds = bounds;
@@ -1127,8 +1098,8 @@ struct Session {
             factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &canTear, sizeof(canTear));
         tearing = canTear != FALSE;
         DXGI_SWAP_CHAIN_DESC1 desc{};
-        desc.Width = width;
-        desc.Height = height;
+        desc.Width = width - 2*padX;
+        desc.Height = height - 2*padY;
         desc.Format = Formats[Final];
         desc.SampleDesc.Count = 1;
         desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
@@ -1140,7 +1111,11 @@ struct Session {
         // Give the proxy a separate surface while GLFW retains focus and input.
         traceProbe("Creating presentation surface");
         surface = createPresentationSurface(hwnd, topLevel);
-        output = std::make_shared<cmi::xessfg::pacing::AsyncOutput>(multiplier, refreshTicks, qpcFrequency, traceOutput);
+        output = std::make_shared<cmi::xessfg::pacing::AsyncOutput>(multiplier, refreshTicks, qpcFrequency, traceOutput, padX, padY);
+        if (sharedInputs) {
+            const auto row = alignUp(((UINT64(width-2*padX)+3)/4)*12, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
+            output->guardBaseBytes = linearColorBytes - alignUp(row*(height-2*padY), D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+        }
         outputFactory.Attach(new cmi::xessfg::pacing::PacingFactory(factory, output));
         traceProbe("Initializing proxy swap chain");
         sdk(xefgSwapChainD3D12InitFromSwapChainDesc(fg, surface, &desc, nullptr, presentQueue.Get(),
@@ -1252,6 +1227,11 @@ struct Session {
             if (transport != Rgba8 && (i <= Hudless || sharedInputs)) desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
             check(generationGpu->CreateCommittedResource(&memory, D3D12_HEAP_FLAG_NONE, &desc, inputState(static_cast<Plane>(i)), nullptr,
                 IID_PPV_ARGS(&input.planes[i])), "Allocating local XeSS-FG input");
+        }
+        if (padX || padY) {
+            const auto desc = texture(Formats[Hudless], width-2*padX, height-2*padY);
+            check(generationGpu->CreateCommittedResource(&memory, D3D12_HEAP_FLAG_NONE, &desc,
+                inputState(Hudless), nullptr, IID_PPV_ARGS(&input.sdkWorld)), "Allocating cropped XeSS-FG world");
         }
         if (transport != Rgba8) decoder.bindTextures(generationGpu.Get(), input, index, sharedInputs);
     }
@@ -1403,12 +1383,12 @@ struct Session {
             profileProbes->mask |= UploadGeometry | UploadColor;
         if (hudQueue && copyTimestamps(profileProbes->hud, renderGpu.Get(), hudQueue.Get()))
             profileProbes->mask |= ProducerHud;
-        if (profileProbes->local.initialize(generationGpu.Get(), prepareQueue.Get(), D3D12_QUERY_HEAP_TYPE_TIMESTAMP))
+        if (profileProbes->local.initialize(generationGpu.Get(), prepareQueue.Get(), D3D12_QUERY_HEAP_TYPE_TIMESTAMP, SlotCount))
             profileProbes->mask |= LocalTextures;
         if (transport != Rgba8 && profileProbes->unpack.initialize(generationGpu.Get(), prepareQueue.Get(),
-                D3D12_QUERY_HEAP_TYPE_TIMESTAMP)) profileProbes->mask |= ColorUnpack;
+                D3D12_QUERY_HEAP_TYPE_TIMESTAMP, SlotCount)) profileProbes->mask |= ColorUnpack;
         if (sharedInputs && profileProbes->hudBaseUnpack.initialize(generationGpu.Get(), prepareQueue.Get(),
-                D3D12_QUERY_HEAP_TYPE_TIMESTAMP)) profileProbes->mask |= HudBaseUnpack;
+                D3D12_QUERY_HEAP_TYPE_TIMESTAMP, SlotCount)) profileProbes->mask |= HudBaseUnpack;
         if (swap) profileProbes->proxyCopy.initialize(generationGpu.Get(), presentQueue.Get(),
                 D3D12_QUERY_HEAP_TYPE_TIMESTAMP, InputCount);
     }
@@ -1458,6 +1438,7 @@ struct Session {
             int64_t hudBaseEnd = Unavailable;
             *output++ = mask & HudBaseUnpack ? profileProbes->hudBaseUnpack.read(i, &hudBaseEnd) : Unavailable;
             *output++ = hudBaseEnd;
+            *output++ = mask & CopiedColorBytes ? slot.glObserved.load(std::memory_order_acquire) : Unavailable;
             slot.pendingQueries = 0;
             ++rows;
         }
@@ -1506,6 +1487,9 @@ struct Session {
                     if (completedMask == UINT64_MAX) throw std::runtime_error("XeSS-FG HUD mask device removed");
                     const bool ready = completedMask >= pendingMask->token;
                     if (ready || (maskDeadline && qpc() >= maskDeadline)) {
+                        // A completed mask also proves the GL wait retired. This is an upper bound.
+                        if (pendingMask->countBytes && !maskDeadline)
+                            slots[pendingMask->slot].glObserved.store(qpc(), std::memory_order_release);
                         copyFrame(*pendingMask, ready);
                         pendingMask.reset();
                         continue;
@@ -1513,7 +1497,12 @@ struct Session {
                     if (!maskDeadline) {
                         const auto published = glWritten->GetCompletedValue();
                         if (published == UINT64_MAX) throw std::runtime_error("XeSS-FG OpenGL producer device removed");
-                        if (published >= pendingMask->token) maskDeadline = qpc() + refreshTicks / 2;
+                        if (published >= pendingMask->token) {
+                            const auto observed = qpc();
+                            if (pendingMask->countBytes)
+                                slots[pendingMask->slot].glObserved.store(observed, std::memory_order_release);
+                            maskDeadline = observed + refreshTicks / 2;
+                        }
                         else glTarget = pendingMask->token;
                     }
                 }
@@ -1765,7 +1754,7 @@ struct Session {
 
     void submitHudless(unsigned index, UINT64 next) {
         auto& slot = active(index, next);
-        if (!sharedInputs || index >= GeometrySlots || !slot.geometrySubmitted || slot.hudSubmitted || slot.colorSubmitted)
+        if (!sharedInputs || index >= GeometrySlots || slot.hudSubmitted || slot.colorSubmitted)
             throw std::logic_error("Invalid XeSS-FG HUD-less submission");
         auto& base = slot.hudBase;
         check(hudQueue->Wait(hudWritten.Get(), next), "Waiting for OpenGL HUD-less input");
@@ -1779,7 +1768,9 @@ struct Session {
         }
         base.producer.submit(hudQueue.Get());
         check(hudQueue->Signal(hudCopied.Get(), next), "Publishing HUD-less input to Arc");
-        // Geometry has already acquired the SDK input slot on this queue. Seed both
+        // A HUD-only group skips geometry. Acquire the SDK slot here in that case.
+        if (!slot.geometrySubmitted) waitForInputReuse(inputsFor(next));
+        // Seed both
         // color images while OpenGL draws the HUD and the worker copies its changes.
         check(prepareQueue->Wait(hudReady.Get(), next), "Acquiring HUD-less input on Arc");
         auto* unpack = slot.prepareHudBase.begin();
@@ -1796,7 +1787,7 @@ struct Session {
 
     void submitColor(unsigned index, UINT64 next, bool full) {
         auto& slot = active(index, next);
-        if (slot.colorSubmitted || (full && (!slot.geometrySubmitted || (sharedInputs && !slot.hudSubmitted))))
+        if (slot.colorSubmitted || (full && (index >= GeometrySlots || (sharedInputs && !slot.hudSubmitted))))
             throw std::logic_error("XeSS-FG color submitted out of order");
         if (slot.captureFrame > 0) {
             slot.colorSubmitQpc = qpc();
@@ -1863,7 +1854,11 @@ struct Session {
                             static_cast<UINT>(footprints[Motion].Offset), mode};
         decoder.bind(cmd, input);
         cmd->SetComputeRoot32BitConstants(0, 5, layout, 0);
-        if (slot.reprojection) cmd->SetComputeRoot32BitConstants(0, ReprojectionWords, slot.reprojection->data(), 8);
+        if (slot.reprojection) {
+            const float crop[]{float(width-2*padX)/width, float(height-2*padY)/height};
+            cmd->SetComputeRoot32BitConstants(0, 2, crop, 6);
+            cmd->SetComputeRoot32BitConstants(0, ReprojectionWords, slot.reprojection->data(), 8);
+        }
         const auto address = sourceFor(slot, Depth)->GetGPUVirtualAddress();
         cmd->SetComputeRootShaderResourceView(1, address);
         cmd->Dispatch((geometryWidth + 15) / 16, (geometryHeight + 7) / 8, 1);
@@ -1923,7 +1918,7 @@ struct Session {
         const auto token = transferToken(next, Color);
         waitForTransfer(token);
         // Shared geometry already waited on this input slot on the same prepare queue.
-        if (!sharedInputs || !slot.geometrySubmitted) waitForInputReuse(input);
+        if (!sharedInputs || (!slot.geometrySubmitted && !slot.hudSubmitted)) waitForInputReuse(input);
         auto* cmd = slot.prepare.begin();
         const unsigned timing = slot.captureFrame > 0 ? profileProbes->mask : 0;
         if (transport != Rgba8) {
@@ -1932,7 +1927,7 @@ struct Session {
             if (timing & ColorUnpack) profileProbes->unpack.end(cmd, index);
         }
         const unsigned fullPlaneCount = directGeometry || sharedInputs ? Depth : PlaneCount;
-        const unsigned count = full ? fullPlaneCount : 1;
+        const unsigned count = full ? (slot.geometrySubmitted ? fullPlaneCount : Depth) : 1;
         const unsigned first = transport == Rgba8 ? Final : Depth;
         const bool copyTimed = first < count && (timing & LocalTextures);
         if (copyTimed) profileProbes->local.begin(cmd, index);
@@ -2030,7 +2025,24 @@ struct Session {
             && TraceLoggingProviderEnabled(presentTrace, TRACE_LEVEL_VERBOSE, 0);
         if (traceCopy) profileProbes->proxyCopy.begin(cmd, inputIndex);
         transition(cmd, backBuffer, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST);
-        cmd->CopyResource(backBuffer, local.planes[Final].Get());
+        auto center = [&](ID3D12Resource* dest, ID3D12Resource* src) {
+            D3D12_TEXTURE_COPY_LOCATION from{src, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+            D3D12_TEXTURE_COPY_LOCATION to{dest, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+            D3D12_BOX region{padX,padY,0,width-padX,height-padY,1};
+            cmd->CopyTextureRegion(&to,0,0,0,&from,&region);
+        };
+        if (local.sdkWorld) {
+            center(backBuffer, local.planes[Final].Get());
+            if (interpolate) {
+                auto* src = local.planes[Hudless].Get();
+                auto* dst = local.sdkWorld.Get();
+                transition(cmd,src,inputState(Hudless),D3D12_RESOURCE_STATE_COPY_SOURCE);
+                transition(cmd,dst,inputState(Hudless),D3D12_RESOURCE_STATE_COPY_DEST);
+                center(dst,src);
+                transition(cmd,dst,D3D12_RESOURCE_STATE_COPY_DEST,inputState(Hudless));
+                transition(cmd,src,D3D12_RESOURCE_STATE_COPY_SOURCE,inputState(Hudless));
+            }
+        } else cmd->CopyResource(backBuffer, local.planes[Final].Get());
         transition(cmd, backBuffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PRESENT);
         if (traceCopy) {
             profileProbes->proxyCopy.end(cmd, inputIndex);
@@ -2044,8 +2056,8 @@ struct Session {
                 xefg_swapchain_d3d12_resource_data_t data{};
                 data.type = types[i - Hudless];
                 data.validity = XEFG_SWAPCHAIN_RV_UNTIL_NEXT_PRESENT;
-                data.resourceSize = {i >= Depth ? geometryWidth : width, i >= Depth ? geometryHeight : height};
-                data.pResource = local.planes[i].Get();
+                data.resourceSize = {i >= Depth ? geometryWidth : width-2*padX, i >= Depth ? geometryHeight : height-2*padY};
+                data.pResource = i == Hudless && local.sdkWorld ? local.sdkWorld.Get() : local.planes[i].Get();
                 data.incomingState = inputState(static_cast<Plane>(i));
                 sdk(xefgSwapChainD3D12TagFrameResource(fg, cmd, frame, &data), "Tagging XeSS-FG frame texture");
             }
@@ -2059,6 +2071,17 @@ struct Session {
             constants.resetHistory = input.resetHistory;
             constants.frameRenderTime = input.frameMs;
             sdk(xefgSwapChainTagFrameConstants(fg, frame, &constants), "Tagging XeSS-FG frame constants");
+        }
+        auto reserveOutput = [&] {
+            const auto reservation = output->reserve(job.sequence, frame, interpolate, input.resetHistory != 0,
+                profile != nullptr, [&](HANDLE ready) { return waitToRetryPresent(ready); }, job.camera, job.captureFrame);
+            check(reservation, "Reserving XeSS-FG output");
+            return reservation == S_OK;
+        };
+        const bool snapshot = job.camera.enabled && job.fullColor;
+        if (snapshot) {
+            if (!reserveOutput()) return {};
+            output->snapshot(presentQueue.Get(), cmd, local.planes[Final].Get(), local.planes[Hudless].Get());
         }
         local.present.submit(presentQueue.Get());
         {
@@ -2091,10 +2114,7 @@ struct Session {
             profile->fields[GlFenceAtEnter] = glWritten->GetCompletedValue();
             if (cross) sampleColorTransferFence(*profile, TransferFenceAtEnter, token);
         }
-        const auto reservation = output->reserve(job.sequence, frame, interpolate, input.resetHistory != 0,
-            profile != nullptr, [&](HANDLE ready) { return waitToRetryPresent(ready); });
-        check(reservation, "Reserving XeSS-FG output");
-        if (reservation != S_OK) return {};
+        if (!snapshot && !reserveOutput()) return {};
         {
             std::lock_guard guard(xellMutex);
             recordMarker(ll, frame, XELL_PRESENT_START);
@@ -2203,12 +2223,16 @@ JNIEXPORT jint JNICALL JAVA(adapter)(JNIEnv*, jclass, jlong id) {
 }
 
 JNIEXPORT jlong JNICALL JAVA(create)(JNIEnv* env, jclass, jlong hwnd, jlong render, jlong generate, jint w, jint h,
-                                    jint transport, jboolean topLevel, jint geometryWidth, jint geometryHeight, jint multiplier) {
+                                    jint transport, jboolean topLevel, jint geometryWidth, jint geometryHeight, jint multiplier, jint padX, jint padY) {
     try {
         if (!hwnd || !render || !generate || w <= 0 || h <= 0 || transport < Rgba8 || transport > Ycbcr422
                 || geometryWidth <= 0 || geometryHeight <= 0 || geometryWidth > w || geometryHeight > h)
             throw std::invalid_argument("Invalid XeSS-FG session configuration");
         auto owner = std::make_unique<Session>();
+        if (padX < 0 || padY < 0 || padX > (w-1)/2 || padY > (h-1)/2)
+            throw std::invalid_argument("Invalid guard dimensions");
+        owner->padX = padX;
+        owner->padY = padY;
         const auto mode = static_cast<Transport>(transport);
         owner->start(reinterpret_cast<HWND>(hwnd), render, generate, w, h, mode, topLevel != 0, mode != Rgba8, true,
                      geometryWidth, geometryHeight, true, multiplier);
@@ -2323,6 +2347,45 @@ JNIEXPORT jboolean JNICALL JAVA(discard)(JNIEnv* env, jclass, jlong ptr, jint in
     catch (const std::exception& error) { report(env, error); return false; }
 }
 
+JNIEXPORT jint JNICALL JAVA(configureCamera)(JNIEnv* env, jclass, jlong ptr, jlong window, jboolean enable) {
+    try { return session(ptr).output->configureCamera(reinterpret_cast<HWND>(window), enable); }
+    catch (const std::exception& error) { report(env, error); return 0; }
+}
+
+JNIEXPORT void JNICALL JAVA(cameraPoll)(JNIEnv*, jclass, jlong ptr, jboolean active) {
+    auto& s = session(ptr);
+    s.output->active(active);
+    s.polled = active ? s.output->mouse() : cmi::xessfg::pacing::MousePoint{};
+}
+
+JNIEXPORT void JNICALL JAVA(cameraStart)(JNIEnv*, jclass, jlong ptr, jint frame, jfloat scaleX, jfloat scaleY) {
+    auto& s = session(ptr);
+    s.cameraFrame = frame;
+    s.camera = {s.polled, 0, 0, scaleX, scaleY};
+    s.polled = {};
+    s.camera.enabled = scaleX != 0 && s.camera.mouse.sampled != 0;
+    if (!s.camera.enabled) s.camera.skip = !scaleX ? cmi::xessfg::pacing::Inactive : cmi::xessfg::pacing::NoBaseline;
+    s.output->active(s.camera.enabled);
+}
+
+JNIEXPORT void JNICALL JAVA(cameraView)(JNIEnv*, jclass, jlong ptr, jfloat yaw, jfloat pitch, jfloat fx, jfloat fy) {
+    auto& camera = session(ptr).camera;
+    camera.yaw = yaw;
+    camera.pitch = pitch;
+    camera.fx = fx;
+    camera.fy = fy;
+    if (camera.enabled && !(fx > 0 && fy > 0)) {
+        camera.enabled = false;
+        camera.skip = cmi::xessfg::pacing::Projection;
+    }
+}
+
+JNIEXPORT jint JNICALL JAVA(pollCamera)(JNIEnv* env, jclass, jlong ptr, jobject buffer) {
+    try {
+        return session(ptr).output->pollCamera(static_cast<int64_t*>(directBuffer(env, buffer, 64*29*sizeof(int64_t))));
+    } catch (const std::exception& error) { report(env, error); return 0; }
+}
+
 JNIEXPORT jint JNICALL JAVA(sleep)(JNIEnv* env, jclass, jlong ptr, jint frame) {
     try {
         auto& s = session(ptr);
@@ -2348,7 +2411,13 @@ JNIEXPORT jboolean JNICALL JAVA(enqueuePresent)(JNIEnv* env, jclass, jlong ptr, 
         PresentJob job{static_cast<unsigned>(index), static_cast<uint32_t>(frame), static_cast<UINT64>(sequence),
                        interpolate != 0, vsync != 0, false, {}, captureFrame, 0};
         if (interpolate) std::memcpy(&job.constants, directBuffer(env, constants, sizeof(Constants)), sizeof(Constants));
-        return session(ptr).enqueue(job);
+        auto& s = session(ptr);
+        if (s.cameraFrame == job.frame) job.camera = s.camera;
+        if (job.camera.enabled && !(job.camera.fx > 0 && job.camera.fy > 0)) {
+            job.camera.enabled = false;
+            job.camera.skip = cmi::xessfg::pacing::NoView;
+        }
+        return s.enqueue(job);
     } catch (const std::exception& error) { report(env, error); return false; }
 }
 

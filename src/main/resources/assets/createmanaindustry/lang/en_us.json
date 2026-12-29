@@ -693,6 +693,8 @@
   "createmanaindustry.configuration.xessFg.tooltip": "Generates intermediate frames between real frames to raise the displayed frame rate. Requires Windows and a supported Intel GPU.",
   "createmanaindustry.configuration.xessFg.enabled": "Enable frame generation",
   "createmanaindustry.configuration.xessFg.enabled.tooltip": "Inserts generated frames between real frames to raise the displayed frame rate. Turning it off restores normal rendering immediately.",
+  "createmanaindustry.configuration.xessFg.cameraWarp": "Late camera rotation (experimental)",
+  "createmanaindustry.configuration.xessFg.cameraWarp.tooltip": "Update the first-person view from recent mouse movement before each output. Requires raw mouse input. Toggle frame generation off and on to apply.",
   "createmanaindustry.configuration.xessFg.multiplier": "Frame generation multiplier",
   "createmanaindustry.configuration.xessFg.multiplier.tooltip": "2x, 3x and 4x generate 1, 2 or 3 additional frames per real frame. Higher multipliers raise frame rate but demand more from the GPU. Restart the game to apply.",
   "createmanaindustry.configuration.xessFg.gpu": "Frame generation GPU",
