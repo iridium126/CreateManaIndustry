@@ -1,5 +1,6 @@
 package com.iridium126.createmanaindustry.client.render.shaderpack;
 
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -31,16 +32,44 @@ final class EuclideanShadowDistortion implements ShadowDistortionConvention {
     }
 
     @Override
-    public PackShadowParams tryResolve(PackShaderSource pack) {
-        for (String text : pack.candidateTexts()) {
+    public boolean detects(List<String> texts) {
+        for (String text : texts) {
             String expr = valueOf(BIAS, text);
-            if (expr == null)
-                continue;
+            if (expr != null && biasShapeValid(expr)) return true;
+        }
+        return false;
+    }
+
+    @Override
+    public PackShadowParams resolve(List<String> texts) {
+        for (String text : texts) {
+            String expr = valueOf(BIAS, text);
+            if (expr == null) continue;
             Float bias = evaluateBias(expr);
-            if (bias!=null && bias>=0 && bias<1)
+            if (bias != null && bias >= 0 && bias < 1)
                 return PackShadowParams.radial(glslMode(), bias, 0.2F);
         }
-        return null;
+        throw new IllegalStateException("euclidean shadow distortion contract changed");
+    }
+
+    /** Option-dependent validity check mirroring {@link #evaluateBias(String)} without live shadow distance. */
+    private static boolean biasShapeValid(String expr) {
+        Matcher m = BIAS_EXPR.matcher(expr);
+        if (m.find()) {
+            try {
+                Float.parseFloat(m.group(1));
+                Float.parseFloat(m.group(2));
+                return true;
+            } catch (NumberFormatException ignored) {
+                // fall through to literal
+            }
+        }
+        try {
+            float bias = Float.parseFloat(expr);
+            return bias >= 0 && bias < 1;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     /**

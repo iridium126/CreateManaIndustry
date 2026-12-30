@@ -3,14 +3,19 @@ package com.iridium126.createmanaindustry.client.render.shaderpack;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.iridium126.createmanaindustry.client.particles.shaderpack.ShadowReceiverContract;
+import com.iridium126.createmanaindustry.client.particles.shaderpack.StormMaterialInputs;
 import com.iridium126.createmanaindustry.client.xessfg.XessFgPack;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.TreeMap;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -19,6 +24,69 @@ import org.junit.jupiter.api.io.TempDir;
 /** Explicit local samples runner; archives are never embedded in the mod or required by normal tests. */
 @Tag("shaderpack-samples")
 class ShaderPackSamplesTest {
+    private record Golden(String coloredFamily,String coloredDigest,String riftFamily,String riftDigest,
+            String cloudFamily,String cloudDigest,XessFgPack xess,String dlssDigest) {}
+
+    private static final Map<String,Golden> GOLDEN=Map.of(
+        "807b51800a84e402fca2e7ae0f5b8c60f3f84c75b4fc90cd3b57e51b056dd628",new Golden(
+            "block-data","f57c897187665699be4da398719af21f15dbc65ba65bca94053899a83354e5e5",
+            "bliss","dbcd304b9dbb0f83d3ce396efd59018d28c4735f9804192a74f8e93c315ddc9a",
+            "bliss","15f7d0e95c54e829cf03abe58388ed1ebf86e0da3b4ec3f880f4ec3760d1830a",
+            XessFgPack.BLISS,"491da521da0f28c1da9c554923caa1bb0987e591adcc24246a03231280cb1902"),
+        "58ea9d5b9c7c4fd4dd2a210a75729d791768cbb81c04d291f90c555c68438646",new Golden(
+            "unclassified","-",
+            "bsl","5a619fd7bed79e7a95de80c86bf3ec5d83caeaf1846a0d6a13ccf74ef4e88c34",
+            "bsl","322e3aab7eacc3c0e5e041b2ac2b0b7a5eb30d29ffc6afaa1e680dbbb4f67d39",
+            XessFgPack.BSL,"231091cfb6ccbba22fb6e71198e6105bba8da4b67b6cab6406f06acef3b97ab7"),
+        "da43d77bf336ce3b0b6e818b48cb6146bc6679bdbaa84dbd0287a150d71f2142",new Golden(
+            "voxel-id","c682fb3b78bec08e0e9cc3a5793c315bf59c4cdb145304e29a1438ffe741d5a5",
+            "complementary","fa653b089487a2dcbaebbfdaa91e2facde2ede68d4e45b8d18177b2568585dd7",
+            "complementary","a41736faefb36cfff60ee99d4706535f0e4581c7e19a08ed1b6a21a771fb87f3",
+            XessFgPack.COMPLEMENTARY,"b0d18e9b9ce5d5b0e6fa4d8f2f0ca334a5f8cdf705ad6dad6885ae7e553124a0"),
+        "abc648a9d5eea50059a71bfdebda4606dfcf53f2dfdce62ef702f1cd82fee408",new Golden(
+            "curve-encoded","-",
+            "iteration-rp","003d58c16a109dee411996c29a93030d5e88e4739da0f201c110d8545f0bdbc2",
+            "iteration-rp","1fd2867a2c20f606a72fcef54d6458957e75bc8c2dac441b1ebe7c24c2178b56",
+            XessFgPack.ITERATION_RP,"a526e9e42a0ebc34759259fb3de981f42cc5b01106cbe69c9e19cd264c3c364d"),
+        "9caab82da28453bda5ac4f9e4d88bedf3bbc01c3fbea5b9e2d095f81ecf96943",new Golden(
+            "curve-encoded","b1998b959260d593ea6bf67b8c279015a9413b6b5d4f18c881e6f7c6a0ab7bd2",
+            "iteration","71834779e8b3ee1ab1d80819296c0f37ca2b823613a69dfcf4907368d12371da",
+            "iteration","f42b1e3ee6491f091d49fdabbe412469bea057f73964b21edbae70875add833d",
+            XessFgPack.ITERATION,"9a85d618e5fb3026a26238c696950af894a8897e6d493cd7e5e27ae1ea7baa7d"),
+        "8dc071d0c4e6700283f5092c744092b8bf6793054456d2caf47256ce150758b8",new Golden(
+            "lpv-lut","ab41534e956eced8fc6c6078be39687b680b71de92e4b6c9e4c9ef549f351359",
+            "photon","476d5585b6e534f1483a6f650a36762e2be2204479ecab769c815efde7ecab21",
+            "photon","8c726767b5a959c648e2e7405b09aa239b6e6d6000835c054274233e845ce6bc",
+            XessFgPack.PHOTON,"705eadf2e1448bcd2f0e41616805b4e34ba0650000c7d133e66bd8f74dd5a5c8"),
+        "a44e1d16845cecfe616e148c081bb0239ee4b377b6b03fe9a02cb41e13267764",new Golden(
+            "unclassified","-",
+            "sildur","f7a702ecfa1c49f017adf2a5d89227c99ab50e281bcd0d1c11f26136b5b86098",
+            "sildur","75b0482aa57247e6abb42b595136e276ed177d4f1711fbe8032185da7e6285f9",
+            XessFgPack.SILDUR,"2f9bdd4aa954554839947ced300d923917841eb68281010a5cd7cf20babaf1c6"),
+        "006360226d5eb97b9c6d3e2ac8f98ed72f1a788459d82f9fee3f6a3abf1bbd34",new Golden(
+            "unclassified","-",
+            "solas","167b1904caf42b16002fab7ec15370de21d6aaed5b834efc659e0f72b9629be1",
+            "solas","34358325a40c52fa9d03cb0a7a0d31a91af40a755ef8f0b70d5aa833c7c1fdd4",
+            XessFgPack.SOLAS,"81c6ce397b7d7ac73b578022f87b4c69aa5f01d0112994e54d1aa3944044b925"),
+        "3b4e3c249e052d6dd2f7250d2b66f15b39906a76c124b865d77bf9589add8219",new Golden(
+            "unclassified","-",
+            "sundial-lite","bbb5af2709f9f4dcdd878bfed5d3fe51ac9ca984db81982812232378def42cbe",
+            "sundial-lite","9c7059d74b1739a0d01596f28c73d14e798070f4d037f94600ab27d15e3131b8",
+            XessFgPack.SUNDIAL,"0f627b8fed07a802492f457195d41571c8e4ba9dbe8492e0ae5a2306ffffa8df"));
+
+    private static String editsDigest(Map<String,String> edits) {
+        try {
+            var hash=MessageDigest.getInstance("SHA-256");
+            for (var entry:new TreeMap<>(edits).entrySet()) {
+                hash.update(entry.getKey().getBytes(StandardCharsets.UTF_8));hash.update((byte)0);
+                hash.update(entry.getValue().getBytes(StandardCharsets.UTF_8));hash.update((byte)0);
+            }
+            return HexFormat.of().formatHex(hash.digest());
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
     @Test void sourceProfilesAndPatchesSurviveArchiveRenameAndUnpacking(@TempDir Path temp) throws IOException {
         Path directory = Path.of(System.getProperty("cmi.shaderpack.samples", "run/shaderpacks"));
         assertTrue(Files.isDirectory(directory), "Missing shader-pack sample directory: " + directory);
@@ -73,6 +141,27 @@ class ShaderPackSamplesTest {
                 assertFalse(ShadowReceiverContract.resolve(ShaderPackInventory.of(modified)).forward(), receiver.pack());
             }
             var nativeSky = verifyNativeRiftAndClouds(file, inventory, plan, sky.family());
+            var resolved = ShaderPackProfile.resolve(inventory);
+            assertEquals(plan.family(), resolved.coloredLight().family(), file.toString());
+            assertEquals(plan.edits(), resolved.coloredLight().edits(), file.toString());
+            assertEquals(nativeSky.family(), resolved.rift().family(), file.toString());
+            assertEquals(nativeSky.edits(), resolved.rift().edits(), file.toString());
+            assertTrue(resolved.clouds().enabled(), file + ": profile clouds " + resolved.clouds().reason());
+            assertEquals(caps, resolved.capabilities(), file.toString());
+            assertEquals(profile, resolved.xessFg(), file.toString());
+            assertEquals(receiver, resolved.receiver(), file.toString());
+            assertEquals(StormMaterialInputs.supported(receiver.pack()), resolved.materialInterfaceSupported(), file.toString());
+            assertEquals(StormMaterialInputs.tileBodies(receiver.pack()), resolved.tileBodies(), file.toString());
+            var golden=GOLDEN.get(inventory.digest());
+            assertNotNull(golden,file.toString());
+            assertEquals(golden.coloredFamily(),resolved.coloredLight().family(),file.toString());
+            assertEquals(golden.coloredDigest(),resolved.coloredLight().edits().isEmpty()?"-":editsDigest(resolved.coloredLight().edits()),file.toString());
+            assertEquals(golden.riftFamily(),resolved.rift().family(),file.toString());
+            assertEquals(golden.riftDigest(),editsDigest(resolved.rift().edits()),file.toString());
+            assertEquals(golden.cloudFamily(),resolved.clouds().family(),file.toString());
+            assertEquals(golden.cloudDigest(),editsDigest(resolved.clouds().edits()),file.toString());
+            assertEquals(golden.xess(),resolved.xessFg(),file.toString());
+            assertEquals(golden.dlssDigest(),resolved.dlss()==null?"-":editsDigest(resolved.dlss().sources()),file.toString());
             riftReport.append('|').append(file.getFileName()).append('|').append(nativeSky.family()).append('|')
                     .append(nativeSky.reason()).append('|').append(nativeSky.edits().keySet()).append("|\n");
 

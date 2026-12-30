@@ -1,7 +1,6 @@
 package com.iridium126.createmanaindustry.client.render.scene;
 import com.iridium126.createmanaindustry.client.gpu.state.GpuComputeState;
 import com.iridium126.createmanaindustry.client.particles.engine.*;
-import com.iridium126.createmanaindustry.client.particles.shaderpack.ShadowReceiverContract;
 import com.iridium126.createmanaindustry.client.particles.shaderpack.StormMaterialInputs;
 import com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession;
 
@@ -314,11 +313,9 @@ public final class ClientGpuScene {
                     com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE.active() &&
                     dev.engine_room.flywheel.lib.util.ShadersModHelper.isShaderPackInUse();
             modelDisplay.captureCounts(trackStorm);
-            if (iris && trackStorm && modelDisplay.stormGhostCount()>=StormMaterialInputs.TILE_MIN_MEMBERS) {
-                var inventory=ShaderPackSession.current().inventory();
-                var pack=ShadowReceiverContract.resolve(inventory).pack();
-                if (StormMaterialInputs.tileBodies(pack))
-                    modelDisplay.prepareBodyTiles(ParticleBuffers.INSTANCE,levelCamera);
+            if (iris && trackStorm && modelDisplay.stormGhostCount()>=StormMaterialInputs.TILE_MIN_MEMBERS
+                    && ShaderPackSession.current().profile().tileBodies()) {
+                modelDisplay.prepareBodyTiles(ParticleBuffers.INSTANCE,levelCamera);
             }
         } finally {
             computeState.restore();

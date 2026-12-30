@@ -30,7 +30,7 @@ public final class RiftIrisUniforms {
         net.irisshaders.iris.gl.state.ValueUpdateNotifier use=listener->{};
         dynamic.uniform1i("CmiVisibilityGuard",()->!net.irisshaders.iris.shadows.ShadowRenderingState.areShadowsCurrentlyBeingRendered()&&com.iridium126.createmanaindustry.client.allaystorm.rift.RiftVisibility.guarded()?1:0,use);
         dynamic.uniform1i("CmiTargetClip",()->NativeSkyView.clippingFrame()?1:0,use);
-        dynamic.uniform1i("CmiSkyClipSampling",()->{var contract=ShaderPackSession.current().rift();return com.iridium126.createmanaindustry.client.allaystorm.rift.RiftVisibility.clipping()&&contract!=null&&contract.family().equals("complementary")?1:0;},use);
+        dynamic.uniform1i("CmiSkyClipSampling",()->{var contract=ShaderPackSession.current().profile().rift();return com.iridium126.createmanaindustry.client.allaystorm.rift.RiftVisibility.clipping()&&contract!=null&&contract.family().equals("complementary")?1:0;},use);
         dynamic.uniformMatrix("CmiSkyViewProjection",com.iridium126.createmanaindustry.client.allaystorm.rift.JuliaProjection::viewProjection,use);
         dynamic.uniformMatrix("CmiTargetInverseViewProjection",()->{var f=RiftRenderFrame.current();return f==null?com.iridium126.createmanaindustry.client.allaystorm.rift.JuliaProjection.viewProjection():f.inverseViewProjection();},use);
         dynamic.uniform4f("CmiRift",()->AllaySkyProvider.rift(camera(),partial()),use);

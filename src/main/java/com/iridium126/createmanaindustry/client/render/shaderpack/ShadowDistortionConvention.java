@@ -1,6 +1,6 @@
 package com.iridium126.createmanaindustry.client.render.shaderpack;
 
-import org.jetbrains.annotations.Nullable;
+import java.util.List;
 
 /**
  * One shaderpack's shadow-map distortion convention. The mist Tyndall sampling
@@ -20,9 +20,9 @@ public interface ShadowDistortionConvention {
     /** Short human-readable name for logging. */
     String displayName();
 
-    /**
-     * Returns the resolved parameters if this pack uses the convention, or
-     * {@code null} if the pack's shaders do not declare it.
-     */
-    @Nullable PackShadowParams tryResolve(PackShaderSource pack);
+    /** Pure source-shape detection; must not read options, Iris state or live shadow distance. */
+    boolean detects(List<String> texts);
+
+    /** Resolves effective parameters for an already-detected convention. */
+    PackShadowParams resolve(List<String> texts);
 }

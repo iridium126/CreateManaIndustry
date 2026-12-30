@@ -172,8 +172,8 @@ public final class WorldEffectRenderer {
     private static void bindShadowTransmission(WorldEffectProgram shader,boolean iterationRp,PackCapabilities.WorldPath path){
         int opaque=IrisShadowTextures.getOpaqueDepthTextureId();
         if(!GL11.glIsTexture(opaque))return;
-        boolean stained=iterationRp?ActivePackOptions.isEnabled("VFOG_STAINED")
-                :path==PackCapabilities.WorldPath.TRANSLUCENT&&ActivePackOptions.isEnabled("TRANSLUCENT_COLORED_SHADOWS");
+        boolean stained=iterationRp?ActivePackOptions.isEnabled(PackOptionBindings.VFOG_STAINED)
+                :path==PackCapabilities.WorldPath.TRANSLUCENT&&ActivePackOptions.isEnabled(PackOptionBindings.TRANSLUCENT_COLORED_SHADOWS);
         if(iterationRp){
             bind(shader,"ShadowMap1",4,opaque);
             setInt(shader,"ShadowMap1Bound",1);
@@ -205,7 +205,7 @@ public final class WorldEffectRenderer {
                     0,0,0,1);
         var source=net.irisshaders.iris.shadows.ShadowRenderer.MODELVIEW;
         float roll=(float)(1.107148718-Math.atan2(source.m11(),source.m10()));
-        float yaw=(float)Math.toRadians(ActivePackOptions.doubleValue("SUNRISE_ROTATION",0));
+        float yaw=(float)Math.toRadians(ActivePackOptions.doubleValue(PackOptionBindings.SUNRISE_ROTATION));
         // Same order and XY normalization as the pack's shadowModelView0/1/2 expressions.
         return new org.joml.Matrix4f().scaling(.7071067812f,.7071067812f,1)
                 .rotateZ(roll).mul(source).rotateY(yaw);

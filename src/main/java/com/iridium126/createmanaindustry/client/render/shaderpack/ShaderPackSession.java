@@ -21,13 +21,7 @@ public final class ShaderPackSession {
     private final long generation=++sequence;
     private final Path root;
     private final ShaderPackInventory inventory;
-    private final ShaderPatchPlan patch;
-    private final NativeRiftPatchPlan rift;
-    private final StormCloudDensityPatchPlan clouds;
-    private final PackCapabilities capabilities;
-    private final XessFgPack xessFgPack;
-    private final DlssPack dlssPack;
-    private final boolean xessFgHandDeformation;
+    private final ShaderPackProfile profile;
     private boolean terrainMotion;
     private ShaderPackOptions options;
     private Object pipeline;
@@ -83,16 +77,7 @@ public final class ShaderPackSession {
     private ShaderPackSession(Path root,ShaderPackInventory inventory,boolean bypass){this(root,inventory,bypass,false);}
     private ShaderPackSession(Path root,ShaderPackInventory inventory,boolean bypass,boolean omitClouds) {
         this.root=root;this.inventory=inventory;
-        patch=bypass?ShaderPatchPlan.disabled("unmodified retry"):ShaderPatchPlan.prepare(inventory);
-        var combined=new TreeMap<>(inventory.sources());combined.putAll(patch.edits());
-        rift=bypass?NativeRiftPatchPlan.disabled("unmodified retry"):NativeRiftPatchPlan.prepare(ShaderPackInventory.of(combined));
-        combined.putAll(rift.edits());
-        clouds=(bypass||omitClouds)?StormCloudDensityPatchPlan.disabled(omitClouds?"density candidate excluded after compilation failure; sky retained":"unmodified retry"):StormCloudDensityPatchPlan.prepare(ShaderPackInventory.of(combined),rift.family());
-        combined.putAll(clouds.edits());
-        capabilities=PackCapabilities.detect(inventory,patch);
-        xessFgPack = XessFgPack.detect(inventory, rift.family());
-        dlssPack = bypass ? null : DlssPack.detect(ShaderPackInventory.of(combined), xessFgPack);
-        xessFgHandDeformation = xessFgPack != null && xessFgPack.hasHandDeformation(inventory);
+        profile=ShaderPackProfile.resolve(inventory,bypass,omitClouds);
     }
     private static ShaderPackSession empty(){return new ShaderPackSession(null,ShaderPackInventory.of(Map.of()),true);}
     public static ShaderPackSession current(){return current;}
@@ -105,20 +90,22 @@ public final class ShaderPackSession {
         try {current=new ShaderPackSession(root,ShaderPackInventory.read(root),bypass,omitClouds);}
         catch(Exception failure){current=empty();current.failure="inventory unavailable: "+failure.getMessage();}
         if(bypass||omitClouds)current.failure=cause;
-        CreateManaIndustry.LOGGER.info(CMILog.SHADERPACK + "generation {}: {} ({})",current.generation,current.capabilities.family(),current.patch.reason());
+        CreateManaIndustry.LOGGER.info(CMILog.SHADERPACK + "generation {}: {} ({})",current.generation,current.profile.capabilities().family(),current.profile.coloredLight().reason());
     }
     public static void options(ShaderPackOptions options){current.options=options;}
     public long generation(){return generation;}
     public long revision(){return generation*1_000_003L+revision;}
     public long pipelineRevision(){return generation*1_000_003L+pipelineRevision;}
     public ShaderPackInventory inventory(){return inventory;}
-    public ShaderPatchPlan patch(){return patch;}
-    public NativeRiftPatchPlan rift(){return rift;}
-    public StormCloudDensityPatchPlan clouds(){return clouds;}
-    public boolean riftReady(){return rift.enabled()&&riftReady;}
-    public String riftReason(){return rift.enabled()?riftReason:rift.reason();}
+    public ShaderPackProfile profile(){return profile;}
+    public ShaderPatchPlan patch(){return profile.coloredLight();}
+    public NativeRiftPatchPlan rift(){return profile.rift();}
+    public StormCloudDensityPatchPlan clouds(){return profile.clouds();}
+    public boolean riftReady(){return profile.rift().enabled()&&riftReady;}
+    public String riftReason(){return profile.rift().enabled()?riftReason:profile.rift().reason();}
     public void verifyRiftPrograms(net.irisshaders.iris.shaderpack.programs.ProgramSet programs) {
         riftReady=false;
+        var rift=profile.rift();
         if(!rift.enabled()){riftReason=rift.reason();return;}
         for(var requirement:rift.programs()) {
             var sources=programs.getComposite(net.irisshaders.iris.shaderpack.loading.ProgramArrayId.valueOf(requirement.array()));
@@ -133,11 +120,11 @@ public final class ShaderPackSession {
         }
         riftReady=true;riftReason="native "+rift.family()+" sky/celestial/cloud programs confirmed";
     }
-    public PackCapabilities capabilities(){return capabilities;}
+    public PackCapabilities capabilities(){return profile.capabilities();}
     public ShaderPackOptions options(){return options;}
-    public XessFgPack xessFgPack() { return xessFgPack; }
-    public DlssPack dlssPack() { return dlssPack; }
-    public boolean xessFgHandDeformation() { return xessFgHandDeformation; }
+    public XessFgPack xessFgPack() { return profile.xessFg(); }
+    public DlssPack dlssPack() { return profile.dlss(); }
+    public boolean xessFgHandDeformation() { return profile.xessFgHandDeformation(); }
     public void terrainMotionPatched() { terrainMotion = true; }
     public boolean terrainMotion() { return terrainMotion; }
     /** A cached inventory is not evidence that its pipeline is still rendering. */
@@ -152,7 +139,7 @@ public final class ShaderPackSession {
     public void verifyNativePrograms(net.irisshaders.iris.shaderpack.programs.ProgramSet programs){
         if(nativeRevision==revision())return;
         nativeRevision=revision();nativeReady=false;nativeGamma=1;
-        var contract=capabilities.nativeScene();
+        var contract=profile.capabilities().nativeScene();
         if(contract==null){nativeReady=true;nativeReason="existing native contract";return;}
         var composites=programs.getComposite(net.irisshaders.iris.shaderpack.loading.ProgramArrayId.Composite);
         int index=contract.compositeIndex();
@@ -163,13 +150,12 @@ public final class ShaderPackSession {
         if(!programs.getPackDirectives().getRenderTargetDirectives().getRenderTargetSettings().containsKey(contract.buffer())){nativeReason="native colortex"+contract.buffer()+" not declared by active pipeline";return;}
         nativeGamma=contract.effectiveGamma();nativeReady=true;nativeReason="effective composite"+index+" confirmed; colortex"+contract.buffer()+" gamma="+nativeGamma;
     }
-    public boolean nativeReady(){return capabilities.nativeScene()==null||nativeReady;}
+    public boolean nativeReady(){return profile.capabilities().nativeScene()==null||nativeReady;}
     int rtwWarp() {
         if(rtwRevision==pipelineRevision())return rtwWarp;
         rtwRevision=pipelineRevision();rtwWarp=0;
         if(!(pipeline instanceof com.iridium126.createmanaindustry.mixin.iris.NativeSkyPipelineAccess iris))return 0;
-        if(!inventory.containsCode("Lib/Uniform/ShadowTransforms.glsl","textureLod\\(rtwWarp1D")
-                ||!inventory.containsCode("Lib/RTWSM/SampleWarp.glsl","SampleRTWWarpSmooth"))return 0;
+        if(!profile.rtwWarpSource())return 0;
         for(var image:iris.cmi$images())
             if("rtwWarp1D".equals(image.getSamplerName())&&image.getTarget()==net.irisshaders.iris.gl.texture.TextureType.TEXTURE_2D)
                 rtwWarp=image.getId();
@@ -180,11 +166,12 @@ public final class ShaderPackSession {
     public String transform(Path path,String original) {
         if(root==null||!path.getFileSystem().equals(root.getFileSystem())||!path.normalize().startsWith(root.normalize()))return original;
         String relative=root.relativize(path).toString();
-        String effective = clouds.transform(relative,rift.transform(relative,patch.transform(relative,original)));
-        return dlssPack == null ? effective : dlssPack.transform(relative, effective);
+        String effective = profile.clouds().transform(relative,profile.rift().transform(relative,profile.coloredLight().transform(relative,original)));
+        return profile.dlss() == null ? effective : profile.dlss().transform(relative, effective);
     }
     /** Copies maps before validation. A rejection aborts this candidate, never publishes a partial map. */
     public BlockIdMapContext apply(BlockIdMapContext original) {
+        var patch=profile.coloredLight();
         if(!patch.enabled()||patch.donorId()<0)return original;
         var blocks=new Int2ObjectLinkedOpenHashMap<List<BlockEntry>>(original.blockProperties());
         var items=new Object2IntOpenHashMap<NamespacedId>(original.itemIds());items.defaultReturnValue(-1);
@@ -196,24 +183,26 @@ public final class ShaderPackSession {
     }
     private IllegalStateException reject(String reason){failure=reason;return new IllegalStateException("CMI shader patch rejected: "+reason);}
     public boolean requestUnmodifiedRetry() {
-        if((!patch.enabled()&&!rift.enabled()&&!clouds.enabled()&&dlssPack==null)||retryUsed)return false;
+        if(!profile.anySourcePatch()||retryUsed)return false;
         retryUsed=true;bypassNext=true;retryCause="candidate source/material loading failed; see Iris log";return true;
     }
     public static void finishRetry(){bypassNext=omitCloudsNext=false;retryCause="";}
     public ShaderPackStatusReport.Section packStatus(boolean active) {
         var state=!active?(Iris.getCurrentPack().isPresent()?ShaderPackStatusReport.State.PENDING:ShaderPackStatusReport.State.OFF):
                 !failure.isEmpty()?ShaderPackStatusReport.State.FALLBACK:ShaderPackStatusReport.State.ACTIVE;
+        var caps=profile.capabilities();
         return new ShaderPackStatusReport.Section("Pack",state,state==ShaderPackStatusReport.State.OFF?"none":Iris.getCurrentPackName(),active?failure:"",
                 ShaderPackStatusReport.field("session",generation+" / revision "+revision),
                 ShaderPackStatusReport.field("source",inventory.digest().substring(0,12)),
-                ShaderPackStatusReport.field("capability",capabilities.family()),
-                ShaderPackStatusReport.field("colored light",mapsApplied?"applied":patch.reason()),
+                ShaderPackStatusReport.field("capability",caps.family()),
+                ShaderPackStatusReport.field("colored light",mapsApplied?"applied":profile.coloredLight().reason()),
                 ShaderPackStatusReport.field("attachments",inventory.colorBuffers().stream().map(ShaderPackStatusReport::buffer).collect(java.util.stream.Collectors.joining(", "))),
-                ShaderPackStatusReport.field("scene encoding",capabilities.worldPath()+"; scene="+ShaderPackStatusReport.buffer(capabilities.sceneBuffer())+"; gamma="+nativeGamma),
+                ShaderPackStatusReport.field("scene encoding",caps.worldPath()+"; scene="+ShaderPackStatusReport.buffer(caps.sceneBuffer())+"; gamma="+nativeGamma),
                 ShaderPackStatusReport.field("native program",nativeReason));
     }
     public ShaderPackStatusReport.Section skyStatus(boolean active) {
         boolean failed=active&&!failure.isEmpty();
+        var rift=profile.rift();var clouds=profile.clouds();
         var fields=new ArrayList<ShaderPackStatusReport.Field>(List.of(
                 ShaderPackStatusReport.field("sky",riftReason()),
                 ShaderPackStatusReport.field("cloud",clouds.reason()),
@@ -231,11 +220,11 @@ public final class ShaderPackSession {
     /** Iris calls this factory later than source loading; compiled-program failure retries the original pack once. */
     public static void pipelineFailed() {
         ShaderPackSession failed=current;
-        if((!failed.patch.enabled()&&!failed.rift.enabled()&&!failed.clouds.enabled()&&failed.dlssPack==null)||failed.retryUsed)return;
+        if(!failed.profile.anySourcePatch()||failed.retryUsed)return;
         failed.retryUsed=true;
         net.minecraft.client.Minecraft.getInstance().tell(()->{
             if(current!=failed||Iris.getCurrentPack().isEmpty())return;
-            if(failed.clouds.enabled()){
+            if(failed.profile.clouds().enabled()){
                 omitCloudsNext=true;retryCause="density candidate pipeline compilation failed; retry sky without density; "+failed.failure;
             }else{
                 bypassNext=true;retryCause="candidate pipeline compilation failed; original pack restored; "+failed.failure;

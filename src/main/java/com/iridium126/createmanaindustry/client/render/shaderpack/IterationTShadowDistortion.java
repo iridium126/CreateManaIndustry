@@ -1,12 +1,10 @@
 package com.iridium126.createmanaindustry.client.render.shaderpack;
 
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import com.iridium126.createmanaindustry.CreateManaIndustry;
-
 import net.irisshaders.iris.shadows.ShadowRenderer;
-import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
 
 /**
  * iterationT shadow distortion — the classic linear length compression with a
@@ -48,13 +46,15 @@ final class IterationTShadowDistortion implements ShadowDistortionConvention {
     private static final Pattern BIAS_DEFINE = Pattern.compile(
             "#define\\s+SHADOW_MAP_BIAS\\s*([-+]?[0-9]*\\.?[0-9]+)");
 
-    /** Shipped default of the SHADOW_MAP_BIAS slider, used when unparseable. */
-    private static final float DEFAULT_BIAS = 0.9F;
     /**
      * Iris' default ortho z scale for the projection-null fallback: m22 of an
      * ortho over the default near 0.05 / far 256 planes.
      */
     private static final float DEFAULT_ORTHO_M22 = -2.0F / (256.0F - 0.05F);
+
+    private record Parsed(boolean signature, boolean margin, Float definedBias) {
+        boolean valid() { return signature && margin && definedBias != null; }
+    }
 
     @Override
     public int glslMode() {
@@ -66,12 +66,11 @@ final class IterationTShadowDistortion implements ShadowDistortionConvention {
         return "linear-margin (iterationT SHADOW_MAP_BIAS)";
     }
 
-    @Override
-    public PackShadowParams tryResolve(PackShaderSource pack) {
+    private static Parsed parse(List<String> texts) {
         boolean signature = false;
         boolean margin = false;
         Float definedBias = null;
-        for (String text : pack.candidateTexts()) {
+        for (String text : texts) {
             if (!signature && SIGNATURE.matcher(text).find())
                 signature = true;
             if (!margin && MARGIN.matcher(text).find())
@@ -79,18 +78,24 @@ final class IterationTShadowDistortion implements ShadowDistortionConvention {
             if (definedBias == null)
                 definedBias = floatValue(BIAS_DEFINE, text);
         }
+        return new Parsed(signature, margin, definedBias);
+    }
+
+    @Override
+    public boolean detects(List<String> texts) {
         // Both halves must be present: matching the curve without the margin
         // (or the reverse) would sample consistently wrong texels.
-        if (!signature || !margin || definedBias == null)
-            return null;
+        return parse(texts).valid();
+    }
 
-        float shippedBias = definedBias != null ? definedBias : DEFAULT_BIAS;
-        if (definedBias == null)
-            CreateManaIndustry.LOGGER.warn(
-                    CMILog.SHADERPACK + "iterationT SHADOW_MAP_BIAS not found; assuming shipped default {}", DEFAULT_BIAS);
+    @Override
+    public PackShadowParams resolve(List<String> texts) {
+        var parsed = parse(texts);
+        if (!parsed.valid()) throw new IllegalStateException("iterationT shadow distortion contract changed");
         // The bias is a user-facing slider; the persisted option file carries
         // non-default overrides just like the Bliss DH-shadowmap gate.
-        float bias = (float) ActivePackOptions.doubleValue("SHADOW_MAP_BIAS", shippedBias);
+        float shippedBias = parsed.definedBias();
+        float bias = (float) ActivePackOptions.doubleValue(PackOptionBindings.SHADOW_MAP_BIAS.key(), shippedBias);
         return PackShadowParams.radial(glslMode(), bias, depthScale());
     }
 

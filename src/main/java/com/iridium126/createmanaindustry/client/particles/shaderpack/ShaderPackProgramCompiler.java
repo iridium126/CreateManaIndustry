@@ -368,8 +368,9 @@ public final class ShaderPackProgramCompiler {
                               ModelShaderOptimization.Stages stages, boolean overlayExact, long session) {
         var properties = ((CMIIrisProgramProperties) programSet).cmi$shaderProperties();
 
-        var receiving=ShadowReceiverContract.resolve(com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession.current().inventory());
-        compactOverlay = overlayExact && StormMaterialInputs.supported(receiving.pack());
+        var profile=com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession.current().profile();
+        var receiving=profile.receiver();
+        compactOverlay = overlayExact && profile.materialInterfaceSupported();
         materialPack = receiving.pack();
         var inheritedAlpha = refProgram.getDirectives().getAlphaTestOverride()
                 .map(String::valueOf)

@@ -1,5 +1,6 @@
 package com.iridium126.createmanaindustry.client.render.shaderpack;
 
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -27,15 +28,20 @@ final class QuarticShadowDistortion implements ShadowDistortionConvention {
     }
 
     @Override
-    public PackShadowParams tryResolve(PackShaderSource pack) {
-        for (String text : pack.candidateTexts()) {
+    public boolean detects(List<String> texts) {
+        for (String text : texts) if (valueOf(DISTORTION, text) != null) return true;
+        return false;
+    }
+
+    @Override
+    public PackShadowParams resolve(List<String> texts) {
+        for (String text : texts) {
             Float bias = valueOf(DISTORTION, text);
-            if (bias == null)
-                continue;
+            if (bias == null) continue;
             Float depth = valueOf(DEPTH, text);
             return PackShadowParams.radial(glslMode(), bias, depth != null ? depth : 0.2F);
         }
-        return null;
+        throw new IllegalStateException("quartic shadow distortion contract changed");
     }
 
     private static Float valueOf(Pattern p, String text) {

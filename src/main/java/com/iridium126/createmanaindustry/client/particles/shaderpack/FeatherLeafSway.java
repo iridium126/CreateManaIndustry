@@ -45,7 +45,7 @@ public final class FeatherLeafSway {
     public static Plan terrain(ProgramSet programs, ProgramId pass) {
         String source = new ProgramFallbackResolver(programs).resolve(pass)
                 .flatMap(ProgramSource::getVertexSource).orElse("");
-        return resolve(ShaderPackSession.current().inventory(), source);
+        return ShaderPackSession.current().profile().leafSway(source);
     }
 
     public static String displaySource() {

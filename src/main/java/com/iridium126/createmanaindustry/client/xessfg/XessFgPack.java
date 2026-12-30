@@ -9,15 +9,7 @@ import org.joml.Vector4f;
 
 /** Screen-space conventions of the local shader pack samples. */
 public enum XessFgPack {
-    BLISS("bliss", "lib/TAA_jitter.glsl", "const vec2\\[8] offsets"),
-    BSL("bsl", "program/composite5.glsl", "void UnderwaterDistort"),
-    COMPLEMENTARY("complementary", "program/final.glsl", "WATER_REFRACTION_INTENSITY"),
-    ITERATION("iteration", "shaders.properties", "uniform.vec2.taaJitter"),
-    ITERATION_RP("iteration-rp", "shaders.properties", "taaJitterIndex \\* 0\\.754877666"),
-    PHOTON("photon", "program/gbuffers_all_solid.vsh", "clip_pos.xy \\+= taa_offset"),
-    SILDUR("sildur", "final.fsh", "fake_refract"),
-    SOLAS("solas", "lib/antialiasing/jitter.glsl", "offset \\*= 0.5"),
-    SUNDIAL("sundial-lite", "programs/composite/Composite14.frag", "DISTORTION_STRENGTH");
+    BLISS, BSL, COMPLEMENTARY, ITERATION, ITERATION_RP, PHOTON, SILDUR, SOLAS, SUNDIAL;
 
     public interface Options {
         boolean flag(String key, boolean fallback);
@@ -34,19 +26,9 @@ public enum XessFgPack {
     private static final int[] ITERATION_RP_FSR_PERIODS = {16, 18, 23, 32, 72};
     private static final double[] ITERATION_RP_FSR_SCALES = {1, .6667, .5882, .5, .3333};
 
-    private final String family, source, contract;
-
-    XessFgPack(String family, String source, String contract) {
-        this.family = family;
-        this.source = source;
-        this.contract = contract;
-    }
-
     public static XessFgPack detect(ShaderPackInventory inventory, String family) {
-        for (var pack : values()) {
-            if (pack.family.equals(family) && inventory.containsCode(pack.source, pack.contract)) return pack;
-        }
-        return null;
+        var resolved=com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackFamily.byId(family);
+        return resolved!=null&&resolved.matchesXess(inventory)?resolved.xessFg():null;
     }
 
     public boolean hasHandDeformation(ShaderPackInventory inventory) {

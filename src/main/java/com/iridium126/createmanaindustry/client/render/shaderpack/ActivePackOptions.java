@@ -3,6 +3,12 @@ package com.iridium126.createmanaindustry.client.render.shaderpack;
 /** Effective Iris options including shipped defaults. No option-file IO on draw paths. */
 public final class ActivePackOptions {
     private ActivePackOptions(){}
+    public static boolean isEnabled(PackOptionBinding binding) {
+        return isEnabled(binding.key());
+    }
+    public static double doubleValue(PackOptionBinding binding) {
+        return doubleValue(binding.key(),binding.fallbackNumber());
+    }
     public static boolean isEnabled(String key) {
         var options=ShaderPackSession.current().options();
         if(options==null||!options.getOptionSet().getBooleanOptions().containsKey(key))return false;

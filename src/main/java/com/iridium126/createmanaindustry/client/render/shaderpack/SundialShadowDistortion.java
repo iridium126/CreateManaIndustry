@@ -1,10 +1,8 @@
 package com.iridium126.createmanaindustry.client.render.shaderpack;
 
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-
-import com.iridium126.createmanaindustry.CreateManaIndustry;
-import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
 
 /**
  * Sundial Lite (GeForceLegend) shadow distortion — a logarithmic length
@@ -29,8 +27,8 @@ import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
  * {@code S = exp(SHADOW_DISTORTION_STRENGTH) - 1}; the shipped default is
  * {@code 4.0}, so S is about 53.6. Detection requires the pack's distinctive
  * distortion expression plus the strength define — the latter lives in
- * {@code settings/GlobalSettings.glsl}, which {@link PackShaderSource}
- * surfaces through its settings-directory scan.
+ * {@code settings/GlobalSettings.glsl}, which the inventory's settings-directory
+ * scan surfaces.
  */
 final class SundialShadowDistortion implements ShadowDistortionConvention {
 
@@ -40,11 +38,12 @@ final class SundialShadowDistortion implements ShadowDistortionConvention {
                     + "\\s*/\\s*log\\s*\\(\\s*distortionStrength\\s*\\+\\s*1\\.0\\s*\\)");
     private static final Pattern STRENGTH = Pattern.compile(
             "#define\\s+SHADOW_DISTORTION_STRENGTH\\s*([-+]?[0-9]*\\.?[0-9]+)");
-
-    /** Shipped default of SHADOW_DISTORTION_STRENGTH, used when unparseable. */
-    private static final float DEFAULT_STRENGTH = 4.0F;
     /** The pack's unconditional {@code gl_Position.z *= 0.2} in shadow.vsh. */
     private static final float Z_SCALE = 0.2F;
+
+    private record Parsed(boolean signature, Float strength) {
+        boolean valid() { return signature && strength != null; }
+    }
 
     @Override
     public int glslMode() {
@@ -56,25 +55,28 @@ final class SundialShadowDistortion implements ShadowDistortionConvention {
         return "log-tile (Sundial SHADOW_DISTORTION_STRENGTH)";
     }
 
-    @Override
-    public PackShadowParams tryResolve(PackShaderSource pack) {
+    private static Parsed parse(List<String> texts) {
         boolean signature = false;
         Float strength = null;
-        for (String text : pack.candidateTexts()) {
+        for (String text : texts) {
             if (!signature && SIGNATURE.matcher(text).find())
                 signature = true;
             if (strength == null)
                 strength = floatValue(STRENGTH, text);
         }
-        if (!signature || strength == null)
-            return null;
+        return new Parsed(signature, strength);
+    }
 
-        float defined = strength != null ? strength : DEFAULT_STRENGTH;
-        if (strength == null)
-            CreateManaIndustry.LOGGER.warn(
-                    CMILog.SHADERPACK + "Sundial SHADOW_DISTORTION_STRENGTH not found; assuming shipped default {}",
-                    DEFAULT_STRENGTH);
-        float s = (float) (Math.exp(defined) - 1.0);
+    @Override
+    public boolean detects(List<String> texts) {
+        return parse(texts).valid();
+    }
+
+    @Override
+    public PackShadowParams resolve(List<String> texts) {
+        var parsed = parse(texts);
+        if (!parsed.valid()) throw new IllegalStateException("sundial shadow distortion contract changed");
+        float s = (float) (Math.exp(parsed.strength()) - 1.0);
         return PackShadowParams.radial(glslMode(), s, Z_SCALE);
     }
 
