@@ -34,8 +34,7 @@
 //   world = feet + Ry(pi - yaw) * S(-1,-1,1) * T(0,-1.501,0) * partChain / 16
 // where model local -Z is the facing direction; facing yaw comes from the
 // horizontal velocity (slow particles fall back to a seed yaw with slow
-// drift). The model is fullbright (vanilla Allay uses block light 15); tint
-// comes from the emitter colour keyframes.
+// drift). The model is fullbright (vanilla Allay uses block light 15); the texture supplies its color.
 uniform mat4 ModelViewMat;
 uniform mat4 ProjMat;
 uniform vec3 uCamPos;
@@ -66,10 +65,9 @@ layout(std430, binding = BIND_MODELGEO) readonly buffer ModelGeo { float v[]; } 
 #pragma cmi_include chunks/allay_pose.glsl
 
 out vec2 vUv;
-out vec3 vColor;
 // bit 2 = translucent (blended) segment, bits 0..1 = storm traits. One flat
 // interpolant instead of two; vSeg/vStormTraits are not captured by any
-// transform-feedback fixture, vOverlay/vNormalView/vColor are and stay split.
+// transform-feedback fixture, vOverlay/vNormalView are and stay split.
 flat out int vFlags;
 flat out vec3 vNormalView; // view-space surface normal for vanilla-style diffuse
 flat out float vOverlay; // 1.0 = vanilla hurt overlay active (hurt timer or corpse)
@@ -98,7 +96,6 @@ void main() {
         gl_Position = ProjMat * ModelViewMat * position;
         vUv = vec2(geo.v[vb + 3u], geo.v[vb + 4u]);
         vNormalView = normalize(mat3(ModelViewMat) * normal);
-        vColor = vec3(1.0);
         vOverlay = 0.0;
         return;
     }
@@ -146,7 +143,6 @@ void main() {
         return;
     }
 
-    float life = clamp(p3.x / max(p3.y, 1e-5), 0.0, 1.0);
     uint eid = floatBitsToUint(p3.w);
     uint hb = eid * VEC4_PER_EMITTER;
 
@@ -262,23 +258,10 @@ void main() {
 
     gl_Position = ProjMat * ModelViewMat * vec4(relativePos, 1.0);
 
-    // colour keyframes as the fullbright tint (default presets stay white)
-    int cc = max(1, min(8, int(emitters.u[hb + 6u].z)));
-    vec4 tint;
-    if (cc <= 1) tint = emitters.u[hb + 8u];
-    else {
-        float x = life * float(cc - 1);
-        int i = min(cc - 2, int(floor(x)));
-        float f = fract(x);
-        vec4 c0 = emitters.u[hb + 8u + uint(i)];
-        vec4 c1 = emitters.u[hb + 8u + uint(min(cc - 1, i + 1))];
-        tint = mix(c0, c1, f);
-    }
-    vColor = tint.rgb * (stormMember ? vec3(1.) : p2.rgb);
     // vanilla hurt overlay flag (model.fsh applies the exact post-diffuse mix):
     // active while the hurt timer runs (p2.w, set to 1 per hit, decays over
     // 0.5 s = vanilla hurtTime 10 ticks) or the corpse countdown runs (hp <= 0
     // = deathTime > 0). The overlay is CONSTANT strength for the whole window
-    // and cuts off -- no fade; the keyframe tint above carries no red any more.
+    // and cuts off -- no fade.
     vOverlay = (p2.w > 0.0 || corpse) ? 1.0 : 0.0;
 }

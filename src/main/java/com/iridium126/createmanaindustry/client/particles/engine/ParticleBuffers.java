@@ -328,6 +328,8 @@ public final class ParticleBuffers implements com.iridium126.createmanaindustry.
     public static final int INDIRECT_UINTS = INDIRECT_COMMANDS * (INDIRECT_STRIDE / 4);
     /** instanceCount of cmd0 — additive billboards. */
     public static final int IDX_CNT_ADD = cmdField(0, 1);
+    /** Display only. DrawArraysIndirect consumes four words, leaving word five free. */
+    public static final int IDX_CNT_STORM_GHOST = cmdField(0, 4);
     /** instanceCount of cmd1 — OPAQUE cutout billboards. */
     public static final int IDX_CNT_SPRITE = cmdField(1, 1);
     /** instanceCount of cmd2 — model body-opaque segment. EXACT count of MODEL

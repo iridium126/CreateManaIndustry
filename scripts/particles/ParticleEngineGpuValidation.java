@@ -169,7 +169,10 @@ public final class ParticleEngineGpuValidation {
             var types=com.iridium126.createmanaindustry.client.particles.emitter.ParticleTypes.Material.values();
             for(int i=0;i<3;i++){
                 var header=com.iridium126.createmanaindustry.client.particles.emitter.EmitterSpec.builder().type(com.iridium126.createmanaindustry.client.particles.emitter.ParticleTypes.standard(types[i])).size(.1).life(100,100).build().packed();
-                if(i==2)header[18*4]=1;
+                if(i==2){
+                    gpu.setEmitterHeader(3,header.clone());
+                    header[18*4]=1;
+                }
                 gpu.setEmitterHeader(i,header);
             }gpu.uploadDirtyEmitters();
             var rows=bytes(4*64);for(int i=0;i<4;i++){int at=i*64;rows.putFloat(at,i*.1f).putFloat(at+8,-1).putFloat(at+12,1).putFloat(at+32,1).putFloat(at+36,1).putFloat(at+40,1).putFloat(at+44,1).putFloat(at+52,100).putInt(at+56,i+100).putInt(at+60,Math.min(i,2));}
@@ -208,6 +211,12 @@ public final class ParticleEngineGpuValidation {
             int frozenEmitter=gpu.particleDrawEmitterBufferId();check(frozenEmitter!=gpu.emitterBufferId(),"display owns emitter snapshot");var emitterSeed=read(frozenEmitter,64);GL45.glNamedBufferSubData(gpu.emitterBufferId(),0,bytes(64));check(read(frozenEmitter,64).equals(emitterSeed),"staged header cannot change rendered publication");
             int animationProbe=GpuShaderCompiler.compute("frozen animation binding","#version 450 core\nlayout(local_size_x=1)in;uniform usamplerBuffer cmi_AllayAnimation;layout(std430,binding=0)buffer Out{uvec4 row;};void main(){row=texelFetch(cmi_AllayAnimation,0);}");
             try{gpu.bindAllayAnimation(animationProbe);int old=GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);GL13.glActiveTexture(GL13.GL_TEXTURE0+SAMPLER_ANIMATION_DRAW);int texture=GL11.glGetInteger(GL31.GL_TEXTURE_BINDING_BUFFER);GL13.glActiveTexture(old);int frozenAnimation=GL45.glGetTextureLevelParameteri(texture,0,GL31.GL_TEXTURE_BUFFER_DATA_STORE_BINDING);check(frozenAnimation!=0&&frozenAnimation!=gpu.allayAnimation().buffer(gpu.allayAnimation().readBank()),"display owns candidate pose records");}finally{GL20.glDeleteProgram(animationProbe);}
+            // Reassign just the second model to an ordinary MODEL emitter.
+            GL45.glNamedBufferSubData(gpu.particleReadBufferId(),3*64+60,bytes(4).putInt(0,3));
+            var mixed=display.prepare(gpu,shaders,publication,null,.5f,1,camera,new org.joml.Matrix4f(),matrix);
+            var counts=read(mixed.commands(),ParticleBuffers.INDIRECT_UINTS*4);
+            check(counts.getInt(ParticleBuffers.IDX_CNT_GHOST*4)==2 &&
+                    counts.getInt(ParticleBuffers.IDX_CNT_STORM_GHOST*4)==1,"ordinary model excluded from storm Ghost count");
             gpu.clearDisplayResources();cases.add(Map.of("case","display complete publication","passed",true));
         }finally{shaders.delete();gpu.free();}
     }
@@ -265,7 +274,22 @@ public final class ParticleEngineGpuValidation {
             display.prepareMain(null,projection);
             var commands=read(frame.commands(),ParticleBuffers.INDIRECT_UINTS*4);
             check(commands.getInt(ParticleBuffers.IDX_CNT_MODELOP*4)==2,"deferred storm model draw count");
+            check(commands.getInt(ParticleBuffers.IDX_CNT_STORM_GHOST*4)==2,"visible storm Ghost count");
+            display.captureCounts(true);
+            GL11.glFinish();
+            display.captureCounts(true);
+            check(display.stormGhostCount()==2,"asynchronous storm Ghost count");
+            display.captureCounts(false);
+            check(display.stormGhostCount()==0,"inactive storm clears Ghost count");
             var sorted=read(frame.permutation(),(gpu.metaSlotIndex()+1)*8);
+            state.capture();
+            try{display.prepareBodyTiles(gpu,camera);}finally{state.restore();}
+            int tiled=display.bodyOrder(frame.permutation());
+            check(tiled!=frame.permutation(),"body uses private tile order");
+            var body=read(tiled,(gpu.metaSlotIndex()+1)*8);
+            check(body.getInt(gpu.metaSlotIndex()*8)==2,"tiled count");
+            check(Set.of(body.getLong(0),body.getLong(8)).equals(Set.of(sorted.getLong(0),sorted.getLong(8))),"tile preserves animation and index");
+            check(read(frame.permutation(),16).getLong(0)==sorted.getLong(0),"Ghost order unchanged");
             check(sorted.getInt(gpu.metaSlotIndex()*8)==2,"deferred main pass publishes the model draw list metadata");
             check(Set.of(sorted.getInt(4)>>>2,sorted.getInt(12)>>>2).equals(Set.of(2,3)),"deferred storm permutation contains both members");
             check(read(foreignFeathers,128).getInt(11*4)==77,"deferred main pass leaves foreign feather storage alone");

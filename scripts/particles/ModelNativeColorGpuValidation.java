@@ -15,9 +15,12 @@ public class ModelNativeColorGpuValidation {
     static int program(boolean frozen){
         int s=GL20.glCreateShader(GL20.GL_VERTEX_SHADER),p=GL20.glCreateProgram();
         try{
-            GL20.glShaderSource(s,"#version 450 core\n"+ParticlePrograms.commonPrelude()+source(frozen));GL20.glCompileShader(s);
+            String shader=source(frozen);
+            // The frozen starfall include predates relocation of this macro to the shared prelude.
+            String compat=frozen&&shader.contains("#define CMI_DOME_FLOW_STATE ")?"\n#undef CMI_DOME_FLOW_STATE\n":"";
+            GL20.glShaderSource(s,"#version 450 core\n"+ParticlePrograms.commonPrelude()+compat+shader);GL20.glCompileShader(s);
             if(GL20.glGetShaderi(s,GL20.GL_COMPILE_STATUS)==0)throw new AssertionError(GL20.glGetShaderInfoLog(s));
-            GL20.glAttachShader(p,s);GL30.glTransformFeedbackVaryings(p,new String[]{"gl_Position","vColor","vNormalView","vOverlay"},GL30.GL_INTERLEAVED_ATTRIBS);GL20.glLinkProgram(p);
+            GL20.glAttachShader(p,s);GL30.glTransformFeedbackVaryings(p,new String[]{"gl_Position","vNormalView","vOverlay"},GL30.GL_INTERLEAVED_ATTRIBS);GL20.glLinkProgram(p);
             if(GL20.glGetProgrami(p,GL20.GL_LINK_STATUS)==0)throw new AssertionError(GL20.glGetProgramInfoLog(p));return p;
         }finally{GL20.glDeleteShader(s);}
     }
@@ -28,7 +31,7 @@ public class ModelNativeColorGpuValidation {
         GL20.glUniform1f(GL20.glGetUniformLocation(p,"uFadeDist"),4096);
         GL30.glBindBufferBase(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,0,output);
         GL30.glBeginTransformFeedback(GL11.GL_POINTS);GL11.glDrawArrays(GL11.GL_POINTS,0,vertices);GL30.glEndTransformFeedback();
-        GL15.glBindBuffer(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,output);int[] result=new int[vertices*11];GL15.glGetBufferSubData(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,0,result);return result;
+        GL15.glBindBuffer(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,output);int[] result=new int[vertices*8];GL15.glGetBufferSubData(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,0,result);return result;
     }
     static void cargo() throws Exception {
         var field=AllayModelGeometry.class.getDeclaredField("VERTICES");
@@ -51,7 +54,7 @@ public class ModelNativeColorGpuValidation {
                     ParticleBuffers.SORTWRITE_BINDING,ParticleBuffers.MODELGEO_BINDING};
             for(int i=0;i<4;i++)GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,bindings[i],buffers[i]);
             GL15.glBindBuffer(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,buffers[4]);
-            GL15.glBufferData(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,vertices*44L,GL15.GL_STREAM_READ);
+            GL15.glBufferData(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,vertices*32L,GL15.GL_STREAM_READ);
             GL11.glEnable(GL30.GL_RASTERIZER_DISCARD);
             GL20.glUseProgram(p);
             GL20.glUniform1i(GL20.glGetUniformLocation(p,"uStarfallEnabled"),1);
@@ -72,7 +75,7 @@ public class ModelNativeColorGpuValidation {
                     int at=i*AllayModelGeometry.VERTEX_FLOATS;
                     if(mesh[at+5]!=7)continue;
                     boolean cargo=mesh[at+3]<0;
-                    boolean clipped=result[i*11+2]==Float.floatToRawIntBits(2);
+                    boolean clipped=result[i*8+2]==Float.floatToRawIntBits(2);
                     if(!clipped)drawn++;
                     if(!clipped!=(cargo?item>0:item<0))throw new AssertionError("Wrong held mesh for "+item);
                 }
@@ -91,6 +94,7 @@ public class ModelNativeColorGpuValidation {
         long window=GpuValidationSupport.open("Native MODEL color");if(window==0)throw new AssertionError("GL context");
         try{
             com.mojang.blaze3d.systems.RenderSystem.initRenderThread();
+            if(source(false).contains("out vec3 vColor;"))throw new AssertionError("Unexpected MODEL color varying");
             cargo();
             System.out.println("All five warehouse blocks and sword mesh isolation passed");
             var field=AllayModelGeometry.class.getDeclaredField("VERTICES");field.setAccessible(true);float[] mesh=(float[])field.get(null);int vertices=mesh.length/AllayModelGeometry.VERTEX_FLOATS;
@@ -98,7 +102,7 @@ public class ModelNativeColorGpuValidation {
             try{
                 upload(buffers[0],new float[16]);upload(buffers[1],new float[80]);upload(buffers[2],new float[4]);upload(buffers[3],mesh);
                 int[] bindings={ParticleBuffers.PARTICLE_BB_WRITE,ParticleBuffers.EMITTER_BB,ParticleBuffers.SORTWRITE_BINDING,ParticleBuffers.MODELGEO_BINDING};for(int i=0;i<4;i++)GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,bindings[i],buffers[i]);
-                GL15.glBindBuffer(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,buffers[4]);GL15.glBufferData(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,vertices*11L*4,GL15.GL_STREAM_READ);
+                GL15.glBindBuffer(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,buffers[4]);GL15.glBufferData(GL30.GL_TRANSFORM_FEEDBACK_BUFFER,vertices*8L*4,GL15.GL_STREAM_READ);
                 GL11.glEnable(GL30.GL_RASTERIZER_DISCARD);
                 for(int count=0;count<=9;count++)for(float life:new float[]{0,.125f,.5f,.999999f,1})for(int pose=0;pose<3;pose++){
                     float[] header=new float[80];header[22]=header[23]=.07f;header[24]=1;header[26]=count;header[70]=3;
@@ -106,23 +110,34 @@ public class ModelNativeColorGpuValidation {
                     float[] particle={0,0,0,1,1.5f,0,-1,0,1,.8f,.9f,pose==1?.4f:0,60*life,pose==2?-.25f:60,.6f,0};
                     upload(buffers[0],particle);upload(buffers[1],header);
                     int[] original=capture(a,buffers[4],vertices),candidate=capture(b,buffers[4],vertices);
-                    if(original[4]==0||original[3]!=Float.floatToRawIntBits(1))throw new AssertionError("Native oracle produced no valid vertex");
-                    for (int at = 0; at < original.length; at += 11) {
+                    if(original[3]!=Float.floatToRawIntBits(1))throw new AssertionError("Native oracle produced no valid vertex");
+                    for (int at = 0; at < original.length; at += 8) {
+                        // The frozen shader predates the negative-U cargo mesh. With sword
+                        // tier 3 it must now be clipped. cargo() exercises the visible cases.
+                        int offset=at/8*AllayModelGeometry.VERTEX_FLOATS;
+                        if(mesh[offset+5]==7 && mesh[offset+3]<0){
+                            if(candidate[at]!=0 || candidate[at+1]!=0 ||
+                                    candidate[at+2]!=Float.floatToRawIntBits(2) ||
+                                    candidate[at+3]!=Float.floatToRawIntBits(1))
+                                throw new AssertionError("Cargo leaked into sword draw");
+                            words+=4;
+                            continue;
+                        }
                         // Early exits write only the clip sentinel. The other varyings are undefined.
                         boolean clipped = original[at] == 0 && original[at + 1] == 0
                                 && original[at + 2] == Float.floatToRawIntBits(2)
                                 && original[at + 3] == Float.floatToRawIntBits(1);
-                        int end = at + (clipped ? 4 : 11);
+                        int end = at + (clipped ? 4 : 8);
                         int mismatch = Arrays.mismatch(original, at, end, candidate, at, end);
                         if (mismatch >= 0) throw new AssertionError("Native MODEL mismatch count=" + count
-                                + " life=" + life + " pose=" + pose + " vertex=" + at / 11
+                                + " life=" + life + " pose=" + pose + " vertex=" + at / 8
                                 + " channel=" + mismatch + " expected=" + Float.intBitsToFloat(original[at + mismatch])
                                 + " actual=" + Float.intBitsToFloat(candidate[at + mismatch]));
                         words += end - at;
                     }
                 }
                 GL11.glDisable(GL30.GL_RASTERIZER_DISCARD);if(GL11.glGetError()!=0)throw new AssertionError("Native GL state");
-                System.out.println("Native MODEL keyframes: "+words+" exact transform-feedback words passed");
+                System.out.println("Native MODEL geometry, normal and hurt overlay: "+words+" exact transform-feedback words passed");
             }finally{GL20.glDeleteProgram(a);GL20.glDeleteProgram(b);GL15.glDeleteBuffers(buffers);GL30.glDeleteVertexArrays(vao);}
         }finally{GpuValidationSupport.close(window);}
     }

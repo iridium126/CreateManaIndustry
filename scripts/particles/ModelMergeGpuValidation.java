@@ -467,6 +467,13 @@ public final class ModelMergeGpuValidation {
             String candidateMerged=new ParticleVertexInjector().patch(exact?uniform.matcher(v).replaceAll(""):v,(String)(variant.equals("aa")?deliveredBuild.invoke(delivered,exact):currentBuild.invoke(current,exact)),"model-draw-validation");
             candidateMerged=net.irisshaders.iris.shaderpack.preprocessor.JcppProcessor.glslPreprocessSource(candidateMerged,DEFINES);
             var candidateStages=new ModelShaderOptimization.Stages(candidateMerged,g,null,null,stages.fragment());
+            if(Boolean.getBoolean("cmi.storm.fragments")){
+                StormFragmentProbe.run(pack,root,inputs,candidateStages,alpha,allay,exact,
+                        com.iridium126.createmanaindustry.client.particles.shaderpack.ShadowReceiverContract.resolve(inventory).pack());
+                GL30.glBindVertexArray(vao);
+                packs++;
+                continue;
+            }
             int[] productionBaseline=new int[2],productionCandidate=new int[2];
             double[] baselineTimes=new double[2],candidateTimes=new double[2];double optimizationMs=0;
             Map<PatchShaderType,String> baselineBody=null,candidateBody=null;

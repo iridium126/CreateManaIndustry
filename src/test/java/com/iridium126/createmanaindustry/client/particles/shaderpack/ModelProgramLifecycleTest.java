@@ -28,13 +28,16 @@ class ModelProgramLifecycleTest {
     static void set(Object owner,String name,Object value)throws Exception{var field=owner.getClass().getDeclaredField(name);field.setAccessible(true);field.set(owner,value);}
     @Test void reloadRetiresSharedCarrierOnceAndDropsSourceCache()throws Exception{
         var compiler=new ShaderPackProgramCompiler();var owner=new Owner();var body=inertShader();var ghost=inertShader();var shadow=inertShader();
-        owner.live.addAll(List.of(body,ghost,shadow));set(compiler,"owningPipeline",owner);
+        var optimized = inertShader();
+        owner.live.addAll(List.of(body,ghost,shadow,optimized));set(compiler,"owningPipeline",owner);
+        set(compiler,"culledGhost",optimized);
         set(compiler,"entitiesShader",body);set(compiler,"carrierShader",body);set(compiler,"ghostShader",ghost);set(compiler,"shadowShader",shadow);
         set(compiler,"optimizationReport","old session");set(compiler,"featherOptimization","old feather plan");set(compiler,"packWritesFragmentDepth",true);compiler.reset();
-        assertEquals(3,owner.retired);assertTrue(owner.live.isEmpty());assertFalse(compiler.isReady());assertNull(compiler.carrierShader());
+        assertEquals(4,owner.retired);assertTrue(owner.live.isEmpty());assertFalse(compiler.isReady());assertNull(compiler.carrierShader());
+        assertNull(compiler.culledGhost());
         assertEquals(-1,compiler.carrierGtextureUnit());assertEquals("pending",compiler.optimizationReport());
         assertEquals("shared entity program; pending",compiler.featherOptimization());assertFalse(compiler.writesFragmentDepth());
-        compiler.reset();assertEquals(3,owner.retired);
+        compiler.reset();assertEquals(4,owner.retired);
     }
     @Test void failedCandidateReleasesAllSuccessfulPartialPrograms()throws Exception{
         var compiler=new ShaderPackProgramCompiler();var owner=new Owner();set(compiler,"owningPipeline",owner);

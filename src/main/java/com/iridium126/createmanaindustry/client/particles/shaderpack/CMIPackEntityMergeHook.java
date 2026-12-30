@@ -69,6 +69,7 @@ import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
  * in the mixin before this class is first touched).
  */
 public final class CMIPackEntityMergeHook {
+    private static final int GHOST_CULL_MIN_STORM_MEMBERS = 32_768;
 
     private static final ShaderPackProgramCompiler COMPILER = new ShaderPackProgramCompiler();
 
@@ -353,7 +354,9 @@ public final class CMIPackEntityMergeHook {
         var gpu = ParticleBuffers.INSTANCE;
         var anchored = com.iridium126.createmanaindustry.client.particles.engine.BurnerAllayGpu.INSTANCE;
 
-        bindSharedResources(gpu, publication);
+        int order=publication==null?-1:publication.permutation();
+        int bodyOrder=com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.bodyOrder(order);
+        bindOrder(gpu,bodyOrder);
         gpu.bindDrawIndirect();
 
         // Cutout segment: native solid-entity treatment -- no blending, depth
@@ -370,6 +373,9 @@ public final class CMIPackEntityMergeHook {
         RenderSystem.enableDepthTest();
         GL11.glEnable(GL11.GL_CULL_FACE);
         if(!net.irisshaders.iris.gl.blending.BlendModeStorage.isBlendLocked())RenderSystem.disableBlend();
+        // Pack-enforced blending must keep the original ordering.
+        if (bodyOrder!=order && (GL11.glIsEnabled(GL11.GL_BLEND) || COMPILER.writesFragmentDepth()))
+            bindOrder(gpu,order);
         RenderSystem.depthMask(true);
         bindAtlas(COMPILER.gtextureUnit());
         DRAW_TIMING.begin(ModelMergeTelemetry.Segment.BODY);boolean bodyDrawn=false;
@@ -427,8 +433,31 @@ public final class CMIPackEntityMergeHook {
 
         // Native MRT blend directives keep encoded metadata as overwrite outputs.
         // Packs without an attachment contract retain the legacy alpha fallback.
-        ShaderInstance ghost = COMPILER.ghostShader();
-        try {applyPackProgram(ghost, COMPILER.ghostGtextureUnit());
+        boolean guarded = publication != null && COMPILER.culledGhost() != null &&
+                com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.stormGhostCount()
+                        >= GHOST_CULL_MIN_STORM_MEMBERS;
+        try (var bindings = guarded ? new com.iridium126.createmanaindustry.client.gpu.state.GpuTexture2DState(
+                net.irisshaders.iris.gl.IrisRenderSystem::bindSamplerToUnit,
+                ShaderPackProgramCompiler.GHOST_DEPTH_UNIT, COMPILER.culledAtlas()) : null) {
+            drawGhost(combined, guarded);
+        }
+
+        RenderSystem.depthMask(true);
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.disableBlend();
+        GL30.glBindVertexArray(0);
+        GpuBindings.program(0);
+
+        gpu.unbindMergedTbos(ShaderPackProgramCompiler.MERGED_SAMPLER_UNIT_BASE);
+        RenderSystem.activeTexture(GL13.GL_TEXTURE0);
+    }
+
+    private static void drawGhost(boolean combined, boolean guarded) {
+        var gpu = ParticleBuffers.INSTANCE;
+        var anchored = com.iridium126.createmanaindustry.client.particles.engine.BurnerAllayGpu.INSTANCE;
+        ShaderInstance ghost = guarded ? COMPILER.culledGhost() : COMPILER.ghostShader();
+        int atlas = guarded ? COMPILER.culledAtlas() : COMPILER.ghostGtextureUnit();
+        try {applyPackProgram(ghost, atlas);
         int progId = ghost.getId();
         com.iridium126.createmanaindustry.client.xessfg.XessFgRuntime.gpuParticleMotion(progId, gpu);
         uploadSegmentUniforms(progId);
@@ -442,23 +471,24 @@ public final class CMIPackEntityMergeHook {
             RenderSystem.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA,GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
         }
         RenderSystem.depthMask(true);
-        bindAtlas(COMPILER.ghostGtextureUnit());
+        bindAtlas(atlas);
         DRAW_TIMING.begin(ModelMergeTelemetry.Segment.GHOST);boolean ghostDrawn=false;
         try {
+            if (guarded) {
+                int depth = COMPILER.ghostDepth.capture();
+                if (depth != 0) {
+                    int unit = ShaderPackProgramCompiler.GHOST_DEPTH_UNIT;
+                    org.lwjgl.opengl.GL33.glBindSampler(unit, 0);
+                    org.lwjgl.opengl.GL45.glBindTextureUnit(unit, depth);
+                }
+                setInt(progId, "cmi_GhostCull", depth != 0 ? 1 : 0);
+            }
             if (combined) anchored.drawGhost();
             else gpu.drawModelGhost();
             ghostDrawn = true;
         } finally { DRAW_TIMING.end(ModelMergeTelemetry.Segment.GHOST, ghostDrawn); }
         }finally{GpuPrograms.clearExternal(ghost);}
 
-        RenderSystem.depthMask(true);
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.disableBlend();
-        GL30.glBindVertexArray(0);
-        com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(0);
-
-        gpu.unbindMergedTbos(ShaderPackProgramCompiler.MERGED_SAMPLER_UNIT_BASE);
-        RenderSystem.activeTexture(GL13.GL_TEXTURE0);
     }
 
     private static void drawCarrier(ParticleBuffers gpu,int program,int textureUnit){
@@ -496,7 +526,10 @@ public final class CMIPackEntityMergeHook {
         // Merged programs read particle data through TBO views pinned to fixed
         // texture units; plain sampler declarations survive every in-game pass
         // where interface blocks demonstrably do not.
-        int permId = publication == null ? -1 : publication.permutation();
+        bindOrder(gpu,publication==null?-1:publication.permutation());
+    }
+
+    private static void bindOrder(ParticleBuffers gpu,int permId) {
         gpu.bindMergedTbos(ShaderPackProgramCompiler.MERGED_SAMPLER_UNIT_BASE,
                 gpu.particleDrawBufferId(),
                 permId >= 0 ? permId : gpu.sortBuffer(0));

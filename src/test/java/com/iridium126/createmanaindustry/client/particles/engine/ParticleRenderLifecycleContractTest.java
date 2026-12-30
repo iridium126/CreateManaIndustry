@@ -42,7 +42,8 @@ class ParticleRenderLifecycleContractTest {
 
     @Test void stagedKernelsFollowBackendAndShadowSelection() {
         for(boolean nativeBackend : new boolean[]{true,false}) for(boolean shadows : new boolean[]{true,false}) {
-            var expected=java.util.EnumSet.of(StormComputePrograms.DISPLAY, StormComputePrograms.POSE, StormComputePrograms.INTERACTION);
+            var expected=java.util.EnumSet.of(StormComputePrograms.DISPLAY, StormComputePrograms.POSE,
+                    StormComputePrograms.INTERACTION, StormComputePrograms.BODY_TILES);
             if(nativeBackend) expected.add(StormComputePrograms.PROJECTION);
             else expected.addAll(java.util.EnumSet.of(StormComputePrograms.MOTION, StormComputePrograms.BVH));
             if(shadows) expected.addAll(java.util.EnumSet.of(StormComputePrograms.SHADOW_PREPARE,

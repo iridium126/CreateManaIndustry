@@ -1,0 +1,43 @@
+// Private body order. Keep each 1024-instance depth interval and break tile ties
+// by original rank so repeated frames cannot acquire random atomic ordering.
+layout(local_size_x=256) in;
+layout(std430,binding=0) readonly buffer TilePool {vec4 rows[];} tilePool;
+layout(std430,binding=1) readonly buffer TileInput {uvec2 rows[];} tileInput;
+layout(std430,binding=2) writeonly buffer TileOutput {uvec2 rows[];} tileOutput;
+uniform uint uTileMeta;
+uniform vec3 uTileCamera;
+uniform mat4 uTileView;
+shared uint keys[1024];
+void main(){
+    uint count = tileInput.rows[uTileMeta].x;
+    uint start = gl_WorkGroupID.x*1024u;
+    uint lane = gl_LocalInvocationID.x;
+    if(start==0u && lane==0u)tileOutput.rows[uTileMeta]=uvec2(count,0u);
+    if(start>=count)return;
+    uint size = min(1024u,count-start);
+    for(uint i=lane;i<1024u;i+=256u){
+        uint key=0xffffffffu;
+        if(i<size){
+            uint id=tileInput.rows[start+i].y>>2u;
+            vec3 pos=mat3(uTileView)*(tilePool.rows[id*4u].xyz-uTileCamera);
+            uvec2 xy=uvec2(clamp(floor(pos.xy*(16.0/max(-pos.z,0.001)))+32.0,0.0,63.0));
+            key=((xy.y*64u+xy.x)<<10u)|i;
+        }
+        keys[i]=key;
+    }
+    barrier();
+    for(uint span=2u;span<=1024u;span*=2u){
+        for(uint stride=span/2u;stride>0u;stride/=2u){
+            for(uint j=lane;j<512u;j+=256u){
+                uint a=j+(j & ~(stride-1u)), b=a+stride;
+                uint x=keys[a],y=keys[b];
+                bool asc=(a&span)==0u;
+                keys[a]=asc?min(x,y):max(x,y);
+                keys[b]=asc?max(x,y):min(x,y);
+            }
+            barrier();
+        }
+    }
+    for(uint i=lane;i<size;i+=256u)
+        tileOutput.rows[start+i]=tileInput.rows[start+(keys[i]&1023u)];
+}

@@ -29,7 +29,8 @@ public final class ModelRenderPublication implements AutoCloseable {
     private static final class ProfileSlot {
         com.iridium126.createmanaindustry.client.gpu.buffer.GpuReadbackBuffer data;
         long fence,frame,generation;
-        boolean lod;
+        boolean lod, detailed;
+        long sequence;
     }
     private final ProfileSlot[] profiles={new ProfileSlot(),new ProfileSlot(),new ProfileSlot()};
     private final java.nio.ByteBuffer profileBytes=java.nio.ByteBuffer.allocate(PROFILE_BYTES).order(java.nio.ByteOrder.nativeOrder());
@@ -40,6 +41,8 @@ public final class ModelRenderPublication implements AutoCloseable {
     private final Vector4f plane=new Vector4f();
     private int program,capacity,carrierCapacity,nextSlot;
     private int frozenEmitters,sortScratch;
+    private int tileProgram;
+    private boolean tileFailed,bodyTilesReady;
     private long emitterRevision=-1,emitterEpoch=-1;
     private long identityEpoch=-1;
     private long publicationId;
@@ -247,6 +250,42 @@ public final class ModelRenderPublication implements AutoCloseable {
         gpu.displayFrozenInputs(frozenEmitters,animation,poses.stamp());
         gpu.beginBindings();
     }
+    // The final radix result lives in the frame slot. Once poses and carriers
+    // have consumed it, the other buffer is free until the next prepare().
+    // Only this frame's opaque draw may use the transient tile order.
+    public void prepareBodyTiles(ParticleBuffers gpu, Camera camera) {
+        if (selected==null || mainPreparation!=null || tileFailed || bodyTilesReady) return;
+        try {
+            if (tileProgram==0) tileProgram=StormComputePrograms.BODY_TILES.acquire(sources);
+            var pos=frame.origin().local(camera.getPosition());
+            gpu.beginBindings();
+            GpuBindings.program(tileProgram);
+            bind(0,selected.pool);
+            bind(1,selected.permutation);
+            bind(2,sortScratch);
+            ui(tileProgram,"uTileMeta",gpu.metaSlotIndex());
+            GpuUniforms.uniform3f(tileProgram,GpuUniforms.loc(tileProgram,"uTileCamera"),
+                    (float)pos.x,(float)pos.y,(float)pos.z);
+            GL41.glProgramUniformMatrix4fv(tileProgram,GpuUniforms.loc(tileProgram,"uTileView"),false,viewValues);
+            // The radix dispatch covers all MODEL + ALPHA items with at most
+            // 1024 per group. Excess groups return before reading the pool.
+            GpuBindings.bind(GL43.GL_DISPATCH_INDIRECT_BUFFER,selected.dispatch);
+            GpuReplayCommands.dispatchComputeIndirect(24);
+            barrier();
+            bodyTilesReady=true;
+        } catch (RuntimeException | LinkageError failure) {
+            tileFailed=true;
+            com.iridium126.createmanaindustry.CreateManaIndustry.LOGGER.warn(
+                    "Storm body tile ordering unavailable, retaining depth order",failure);
+        } finally {
+            gpu.beginBindings();
+        }
+    }
+
+    public int bodyOrder(int permutation) {
+        return bodyTilesReady && selected!=null && selected.permutation==permutation ? sortScratch : permutation;
+    }
+
     public void prepareShadowPoses(int commands,int instances){
         Slot s=selected;
         if(s!=null)poses.publish(ParticleBuffers.INSTANCE,s.pool,s.counter,frozenEmitters,
@@ -256,17 +295,33 @@ public final class ModelRenderPublication implements AutoCloseable {
     public void endFrame(){
         ParticleSpace.release(frame);
         frame=null;
+        bodyTilesReady=false;
         mainPreparation=null;
         if(selected!=null){selected.fence=GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE,0);selected=null;}
     }
+    private long countSequence,completedCountSequence;
+    private int stormGhostCount;
+    public int stormGhostCount(){return stormGhostCount;}
+
     /** Draw counts come from the frozen publication, independently of simulation cadence. */
-    public void captureCounts(){
+    public void captureCounts(boolean trackStorm){
+        if(!trackStorm) {
+            stormGhostCount=0;
+            completedCountSequence=countSequence;
+        }
         for(var slot:profiles)if(slot.fence!=0){
             int status=GL32.glClientWaitSync(slot.fence,0,0);
             if(status==GL32.GL_TIMEOUT_EXPIRED)continue;
             if(status!=GL32.GL_WAIT_FAILED){
-                profileBytes.clear();slot.data.readCompleted(0,PROFILE_BYTES,profileBytes);
-                ParticleDiagnostics.INSTANCE.displayCounts(slot.frame,slot.generation,
+                int offset=ParticleBuffers.IDX_CNT_STORM_GHOST*4;
+                profileBytes.clear();
+                if(!slot.detailed)profileBytes.position(offset);
+                slot.data.readCompleted(slot.detailed?0:offset,slot.detailed?PROFILE_BYTES:4,profileBytes);
+                if(slot.sequence>completedCountSequence){
+                    completedCountSequence=slot.sequence;
+                    stormGhostCount=profileBytes.getInt(offset);
+                }
+                if(slot.detailed) ParticleDiagnostics.INSTANCE.displayCounts(slot.frame,slot.generation,
                     profileBytes.getInt(ParticleBuffers.IDX_CNT_MODELOP*4),profileBytes.getInt(ParticleBuffers.IDX_CNT_CARRIER*4),
                     profileBytes.getInt(ParticleBuffers.IDX_CNT_GHOST*4),profileBytes.getInt(COMMAND_BYTES),
                     slot.lod?profileBytes.getInt(COMMAND_BYTES+8):0,slot.lod?profileBytes.getInt(COMMAND_BYTES+28):0,
@@ -274,14 +329,23 @@ public final class ModelRenderPublication implements AutoCloseable {
             }
             GL32.glDeleteSync(slot.fence);slot.fence=0;
         }
-        if(selected==null||(!ClientFrameCapture.INSTANCE.collecting()&&!ParticleDiagnostics.INSTANCE.enabled()))return;
+        boolean detailed=ClientFrameCapture.INSTANCE.collecting()||ParticleDiagnostics.INSTANCE.enabled();
+        if(selected==null||(!trackStorm&&!detailed))return;
         for(var slot:profiles)if(slot.fence==0){
             if(slot.data==null)slot.data=new com.iridium126.createmanaindustry.client.gpu.buffer.GpuReadbackBuffer(PROFILE_BYTES);
-            int target=slot.data.id(),lod=StormLodGpu.INSTANCE.displayCommands(selected.frozenGeneration);
+            int target=slot.data.id(),lod=detailed?StormLodGpu.INSTANCE.displayCommands(selected.frozenGeneration):0;
             GpuReplayCommands.memoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
-            GpuReplayCommands.copyNamedBufferSubData(selected.commands,target,0,0,COMMAND_BYTES);
-            GpuReplayCommands.copyNamedBufferSubData(selected.feathers,target,3*4,COMMAND_BYTES,4);
-            if(lod!=0)GpuReplayCommands.copyNamedBufferSubData(lod,target,0,COMMAND_BYTES+4,40);
+            slot.detailed=detailed;
+            slot.sequence=++countSequence;
+            if(!trackStorm)completedCountSequence=countSequence;
+            if(detailed){
+                GpuReplayCommands.copyNamedBufferSubData(selected.commands,target,0,0,COMMAND_BYTES);
+                GpuReplayCommands.copyNamedBufferSubData(selected.feathers,target,3*4,COMMAND_BYTES,4);
+                if(lod!=0)GpuReplayCommands.copyNamedBufferSubData(lod,target,0,COMMAND_BYTES+4,40);
+            }else{
+                int offset=ParticleBuffers.IDX_CNT_STORM_GHOST*4;
+                GpuReplayCommands.copyNamedBufferSubData(selected.commands,target,offset,offset,4);
+            }
             slot.frame=com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.renderFrameToken();
             slot.generation=selected.frozenGeneration;slot.lod=lod!=0;slot.fence=GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE,0);
             return;
@@ -289,6 +353,8 @@ public final class ModelRenderPublication implements AutoCloseable {
     }
     @Override public void close(){
         endFrame();poses.close();
+        stormGhostCount=0;
+        countSequence=completedCountSequence=0;
         for(var slot:profiles){if(slot.fence!=0)GL32.glDeleteSync(slot.fence);slot.fence=0;if(slot.data!=null)slot.data.close();slot.data=null;}
         for(Slot s:slots){
             if(s.fence!=0)GL32.glDeleteSync(s.fence);s.fence=0;
@@ -297,6 +363,7 @@ public final class ModelRenderPublication implements AutoCloseable {
         }
         GpuBufferNames.delete(sortScratch);sortScratch=0;
         GpuBufferNames.delete(frozenEmitters);frozenEmitters=0;emitterRevision=emitterEpoch=-1;
+        GpuPrograms.delete(tileProgram);tileProgram=0;tileFailed=false;
         GpuPrograms.delete(program);program=capacity=carrierCapacity=nextSlot=0;identityEpoch=-1;
     }
 }

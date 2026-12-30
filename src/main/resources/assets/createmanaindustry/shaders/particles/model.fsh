@@ -16,7 +16,6 @@
 uniform sampler2D uSprite;
 
 in vec2 vUv;
-in vec3 vColor;
 // bit 2 = translucent (blended) segment, bits 0..1 = storm traits
 flat in int vFlags;
 flat in vec3 vNormalView;
@@ -56,7 +55,7 @@ void main() {
     float diffuse = min(1.0, (max(dot(LIGHT0_DIR, n), 0.0)
                             + max(dot(LIGHT1_DIR, n), 0.0)) * MINECRAFT_LIGHT_POWER
                             + MINECRAFT_AMBIENT_LIGHT);
-    vec3 shaded = tex.rgb * vColor * (BASE_BRIGHTNESS * diffuse);
+    vec3 shaded = tex.rgb * (BASE_BRIGHTNESS * diffuse);
     // vanilla hurt overlay, exact: rendertype_entity fsh mixes the OVERLAY
     // TEXTURE in after the diffuse/color multiply — red texel (255,0,0) at
     // constant alpha 178/255 (OverlayTexture is a STATIC texture in 1.21.1):

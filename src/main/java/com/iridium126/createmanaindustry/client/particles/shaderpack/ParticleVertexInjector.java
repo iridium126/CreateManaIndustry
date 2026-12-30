@@ -60,7 +60,7 @@ import java.util.regex.Pattern;
  *       dump its merged vertex stage and check for such reads first;</li>
  *   <li>{@code ftransform()} -> {@code gl_ProjectionMatrix *
  *       gl_ModelViewMatrix * cmi_VertexLevel};</li>
- *   <li>{@code gl_Color} -> {@code cmi_Tint} (emitter colour keyframes);</li>
+ *   <li>{@code gl_Color} -> {@code cmi_Tint} (neutral white or fallback hurt overlay);</li>
  *   <li>{@code gl_MultiTexCoord0} -> {@code cmi_TexCoord0v} (baked atlas UV);</li>
  *   <li>{@code gl_MultiTexCoord1} -> {@code cmi_LightCoordv}, a full-bright
  *       constant (vanilla Allay renders at block light 15, see

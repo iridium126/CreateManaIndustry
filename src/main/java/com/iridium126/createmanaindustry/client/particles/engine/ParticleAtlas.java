@@ -164,7 +164,7 @@ public final class ParticleAtlas {
                 GL45.glTextureSubImage2D(texture, 0, 0, 0, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
             }
             // Stop before aligned 16x16 sword/body regions can blend together.
-            if (maxMip > 0) GL45.glGenerateTextureMipmap(texture);
+            if (maxMip > 0) AllayMipmaps.generate(texture, pixels);
             GpuGlErrors.check("Creating particle atlas");
             return texture;
         } catch (RuntimeException | LinkageError failure) {

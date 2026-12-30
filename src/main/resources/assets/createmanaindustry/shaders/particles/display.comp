@@ -67,6 +67,7 @@ void main(){
  if(phase==3u){
   if(i<32u)CMI_FEATHER_WORD(i)=0;
   if(i!=0u)return;displayCount.live=min(currentCount.live,capacity);displayCount.spare=0u;displayCount.census=0u;displayCount.items=0u;
+  commands.cmd[IDX_CNT_STORM_GHOST]=0u;
   commands.cmd[IDX_CNT_ADD]=0u;commands.cmd[IDX_CNT_SPRITE]=0u;commands.cmd[IDX_CNT_MODELOP]=0u;commands.cmd[IDX_CNT_CARRIER]=0u;commands.cmd[IDX_CNT_GHOST]=0u;commands.cmd[IDX_CNT_ALPHA]=0u;
   dispatchOut.args[0]=(cmiOrdinaryCount(displayCount.live)+63u)/64u;dispatchOut.args[1]=1u;dispatchOut.args[2]=1u;
   dispatchOut.args[3]=(min(population.modelCount,capacity)+63u)/64u;dispatchOut.args[4]=1u;dispatchOut.args[5]=1u;
@@ -81,6 +82,8 @@ void main(){
   // Display-only dispatch over the compact attached-feather ranks.
   CMI_FEATHER_WORD(24)=(CMI_FEATHER_WORD(2)+63)/64;CMI_FEATHER_WORD(25)=1;CMI_FEATHER_WORD(26)=1;
   dispatchOut.args[6]=(n+group-1u)/group;dispatchOut.args[7]=1u;dispatchOut.args[8]=1u;
+  // Convert the non-storm scratch counter to visible storm Ghost instances.
+  commands.cmd[IDX_CNT_STORM_GHOST]=commands.cmd[IDX_CNT_GHOST]-commands.cmd[IDX_CNT_STORM_GHOST];
   commands.cmd[IDX_CNT_CARRIER]=min(commands.cmd[IDX_CNT_CARRIER],carrierLimit);
   sortMeta.rows[metaSlot]=uvec2(commands.cmd[IDX_CNT_MODELOP],0);return;
  }

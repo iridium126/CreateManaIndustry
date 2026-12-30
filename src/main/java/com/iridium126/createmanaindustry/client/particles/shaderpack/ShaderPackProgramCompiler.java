@@ -143,8 +143,14 @@ public final class ShaderPackProgramCompiler {
     /** Preprocessed TBO sources, cached per overlay variant and resource generation. */
     private final String[] mergedVertexSources = new String[4];
 
+    private boolean compactOverlay;
+    private String materialPack="";
     private ShaderInstance entitiesShader;
     private ShaderInstance ghostShader;
+    private ShaderInstance culledGhost;
+    private int culledAtlas = -1;
+    static final int GHOST_DEPTH_UNIT = MERGED_SAMPLER_UNIT_BASE + MERGED_SAMPLER_UNIT_COUNT;
+    final GhostDepthSnapshot ghostDepth = new GhostDepthSnapshot();
     private ShaderInstance carrierShader;
     private final ShaderInstance[] receiverShaders=new ShaderInstance[3];
     private final int[] receiverSamplers=new int[3];
@@ -362,6 +368,9 @@ public final class ShaderPackProgramCompiler {
                               ModelShaderOptimization.Stages stages, boolean overlayExact, long session) {
         var properties = ((CMIIrisProgramProperties) programSet).cmi$shaderProperties();
 
+        var receiving=ShadowReceiverContract.resolve(com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession.current().inventory());
+        compactOverlay = overlayExact && StormMaterialInputs.supported(receiving.pack());
+        materialPack = receiving.pack();
         var inheritedAlpha = refProgram.getDirectives().getAlphaTestOverride()
                 .map(String::valueOf)
                 .orElse("none -> fallback " + FALLBACK_ALPHA_TEST);
@@ -416,8 +425,24 @@ public final class ShaderPackProgramCompiler {
                 throw new IllegalStateException("Iris returned no ghost shader instance");
             this.ghostGtextureUnit = findSamplerUnit(this.ghostShader);
         });
+        steps.add(() -> {
+            if (packWritesFragmentDepth) return;
+            try {
+                var guarded = GhostDepthShader.prepare(ghostStages);
+                if (guarded == null) return;
+                var shader = compileMerged(accessor, programSet, properties, guarded, refProgram,
+                        GHOST_SHADER_NAME + "_culled", ghostDirectives,
+                        blendPlan.nativeAttachments() ? null : GHOST_BLEND_OVERRIDE);
+                if (shader == null || GpuUniforms.loc(shader.getId(), GhostDepthShader.SAMPLER) < 0) return;
+                GpuUniforms.sampler(shader.getId(), GhostDepthShader.SAMPLER, GHOST_DEPTH_UNIT);
+                culledAtlas = findSamplerUnit(shader);
+                if (culledAtlas >= 0) culledGhost = shader;
+            } catch (Exception | LinkageError failure) {
+                CreateManaIndustry.LOGGER.warn(CMILog.PARTICLES + "Ghost depth optimization unavailable: {}",
+                        describeCompileFailure(failure));
+            }
+        });
 
-        var receiving=ShadowReceiverContract.resolve(com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession.current().inventory());
         receiverStatus=receiving.pack()+": "+receiving.reason();
         if (receiving.forward()) {
             var variants = new ModelShaderOptimization.Stages[]{bodyPlan.stages(), carrierPlan.stages(), ghostStages};
@@ -478,6 +503,9 @@ public final class ShaderPackProgramCompiler {
     public ShaderInstance ghostShader() {
         return unshadowed()?receiverShaders[2]:this.ghostShader;
     }
+
+    ShaderInstance culledGhost() { return unshadowed() ? null : culledGhost; }
+    int culledAtlas() { return culledAtlas; }
 
     /** The merged shadow-map program; null when the shadow track is down. */
     public ShaderInstance shadowShader() {
@@ -540,9 +568,10 @@ public final class ShaderPackProgramCompiler {
     /** Iris owns successful instances. Remove them from its set before closing,
      * including same-pipeline session rebuilds; aliases are retired only once. */
     private void releasePrograms(){
+        ghostDepth.close();
         releaseReceiverPrograms();
         var unique=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<ShaderInstance,Boolean>());
-        for(var shader:new ShaderInstance[]{entitiesShader,ghostShader,carrierShader,shadowShader})if(shader!=null)unique.add(shader);
+        for(var shader:new ShaderInstance[]{entitiesShader,ghostShader,culledGhost,carrierShader,shadowShader})if(shader!=null)unique.add(shader);
         unique.addAll(placeholderUniforms.keySet());
         try{
             if(owningPipeline instanceof com.iridium126.createmanaindustry.accessor.CMIPackageIrisPipeline owner)
@@ -551,6 +580,7 @@ public final class ShaderPackProgramCompiler {
             // These injected uniforms are absent from ShaderInstance.uniforms.
             placeholderUniforms.values().forEach(Uniform::close);placeholderUniforms.clear();
             entitiesShader=ghostShader=carrierShader=shadowShader=null;carrierGtextureUnit=-1;
+            culledGhost=null;culledAtlas=-1;
         }
     }
     private void releaseReceiverPrograms(){
@@ -709,6 +739,24 @@ public final class ShaderPackProgramCompiler {
                                          ModelShaderOptimization.Stages stages, ProgramSource refProgram, String name,
                                          net.irisshaders.iris.shaderpack.properties.ProgramDirectives directives,
                                          BlendModeOverride pinBlend) throws IOException {
+        var compact = StormMaterialInputs.prepare(stages, compactOverlay, true);
+        if (compact != stages) {
+            compact = StormMaterialInputs.neutralColor(compact,materialPack);
+            try {
+                var shader = linkMerged(accessor, programSet, properties, compact, name, directives, pinBlend);
+                if (shader != null) return shader;
+            } catch (IOException | RuntimeException | LinkageError failure) {
+                CreateManaIndustry.LOGGER.warn(CMILog.PARTICLES + "compact overlay failed for {}, retrying original", name, failure);
+            }
+        }
+        return linkMerged(accessor, programSet, properties, stages, name, directives, pinBlend);
+    }
+
+    private ShaderInstance linkMerged(CMIPackageIrisPipeline accessor, ProgramSet programSet,
+                                         net.irisshaders.iris.shaderpack.properties.ShaderProperties properties,
+                                         ModelShaderOptimization.Stages stages, String name,
+                                         net.irisshaders.iris.shaderpack.properties.ProgramDirectives directives,
+                                         BlendModeOverride pinBlend) throws IOException {
         var source = new ProgramSource(SHADER_NAME,stages.vertex(),stages.geometry(),stages.tessControl(),stages.tessEval(),
                 stages.fragment(),programSet,properties,null)
                 .withDirectiveOverride(directives);
@@ -722,7 +770,8 @@ public final class ShaderPackProgramCompiler {
             }
         }
         ShaderInstance shader;
-        try (var reservation = IrisSamplerReservation.open(MERGED_SAMPLER_UNIT_BASE, MERGED_SAMPLER_UNIT_COUNT)) {
+        int reserved = MERGED_SAMPLER_UNIT_COUNT + (name.equals(GHOST_SHADER_NAME + "_culled") ? 1 : 0);
+        try (var reservation = IrisSamplerReservation.open(MERGED_SAMPLER_UNIT_BASE, reserved)) {
             shader = accessor.cmi$createPackageShader(name, source, ProgramId.Entities,
                     FALLBACK_ALPHA_TEST, IrisVertexFormats.TERRAIN, FogMode.OFF,
                     false, false, false, false, false);
@@ -894,7 +943,7 @@ public final class ShaderPackProgramCompiler {
                 // here produced illegal ivec*float and failed the whole merge.
                 vec4 cmi_LightCoordv; // full-bright lightmap (block light 15)
                 vec3 cmi_NormalLevel;  // level-space pose normal
-                vec4 cmi_Tint;         // emitter colour keyframes x per-particle tint
+                vec4 cmi_Tint;         // neutral model color or fallback hurt overlay
                 uint cmi_FgSlot = 0xffffffffu;
                 uint cmi_FgMember = 0u;
                 uint cmi_FgEmitter = 0u;
@@ -1056,7 +1105,6 @@ public final class ShaderPackProgramCompiler {
                     vec4 geoA=texelFetch(cmi_Geo,gl_VertexID*2),geoB=texelFetch(cmi_Geo,gl_VertexID*2+1);
                     int pid=int(geoB.y),normalCode=int(geoB.z);
 
-                    float life = clamp(p3.x / max(p3.y, 1e-5), 0.0, 1.0);
                     uint eid = floatBitsToUint(p3.w);
                     uint hb = eid * VEC4_PER_EMITTER;
 
@@ -1172,20 +1220,7 @@ public final class ShaderPackProgramCompiler {
                     cmi_TexCoord0v = vec4(uv, 0.0, 1.0);
                     cmi_LightCoordv = vec4(240.0, 240.0, 0.0, 1.0); // block light 15 + full sky
 
-                    int cc = max(1, min(8, int(gone ? 1 : sizeAndColor.z)));
-                    vec4 tint = vec4(1.0);
-                    if (!gone) {
-                        if (cc <= 1) tint = texelFetch(cmi_Emitters, int(hb + 8u));
-                        else {
-                            float x = life * float(cc - 1);
-                            int i = min(cc - 2, int(floor(x)));
-                            float f = fract(x);
-                            vec4 c0 = texelFetch(cmi_Emitters, int(hb + 8u) + i);
-                            vec4 c1 = texelFetch(cmi_Emitters, int(hb + 8u) + min(cc - 1, i + 1));
-                            tint = mix(c0, c1, f);
-                        }
-                    }
-                    vec3 baseTint = tint.rgb * p2.rgb;
+                    const vec3 baseTint = vec3(1.0);
                 """);
         if (withEntityColor) {
             sb.append("""

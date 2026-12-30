@@ -277,6 +277,10 @@ void main() {
         uint slot = atomicAdd(counter.sortItems, 1u);
         sortOut.kv[slot] = uvec2(dkey | (animationSlot<<9u), (g << 2) | 0u);
         atomicAdd(indirect.cmd[IDX_CNT_GHOST], 1u);
+#ifdef CMI_DISPLAY_LOD_COVERAGE
+        // Count exceptions so the large storm adds no extra contended atomic.
+        if (!storm) atomicAdd(indirect.cmd[IDX_CNT_STORM_GHOST], 1u);
+#endif
         atomicAdd(indirect.cmd[IDX_CNT_MODELOP], 1u);
 
         // ---- held-item CARRIER sweep ------------------------------------

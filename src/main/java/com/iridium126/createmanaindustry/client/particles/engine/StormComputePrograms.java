@@ -14,7 +14,7 @@ public enum StormComputePrograms {
     PROJECTION("storm_projection.comp"), MOTION("spatial/motion_publication.comp"),
     BVH("spatial/bvh.comp"), INTERACTION("storm_interaction.comp"),
     SHADOW_PREPARE("model_shadow_prepare.comp"), SHADOW_COLLECT("model_shadow_collect.comp"),
-    SHADOW_FINISH("model_shadow_finish.comp");
+    SHADOW_FINISH("model_shadow_finish.comp"), BODY_TILES("storm_body_tiles.comp");
 
     private static final StormComputePrograms[] ORDER = values();
     private final String path;

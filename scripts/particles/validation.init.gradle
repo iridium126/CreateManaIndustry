@@ -780,6 +780,12 @@ allprojects {
             source 'scripts/particles/NativeAttachmentReplayGpuValidation.java'
             source 'scripts/particles/TargetSkyMaskReplayGpuValidation.java'
             source 'scripts/particles/ShadowDrawGpuValidation.java'
+            // Frozen reference compilers still import the old IrisVeil accessors.
+            classpath += fileTree('run/mods') { include 'irisveil-*.jar' }
+            source 'scripts/particles/StormFragmentProbe.java'
+            source 'scripts/particles/StormGhostProbe.java'
+            source 'scripts/particles/StormP1Probe.java'
+            source 'scripts/particles/StormVariantProbe.java'
             options.encoding = 'UTF-8'
         }
         tasks.register('validateShadowDrawGpu', JavaExec) {
@@ -796,6 +802,22 @@ allprojects {
                     !it.name.startsWith('glsl-transformer-')
                 } + files(packageIrisTransformer, layout.buildDirectory.file('package-iris-validation/jcpp-1.4.14.jar'))
                 mainClass = 'ModelMergeGpuValidation'
+                if (taskName == 'benchmarkShaderEfficiencyGpu' && project.hasProperty('stormFragments')) {
+                    systemProperty 'cmi.storm.fragments', 'true'
+                    if(project.hasProperty('stormCounts'))systemProperty 'cmi.storm.counts',project.property('stormCounts')
+                    if(project.hasProperty('stormTiles')) {
+                        if (!['stormP2','stormVariants','stormP1'].every { project.hasProperty(it) })
+                            throw new GradleException('stormTiles requires stormP2, stormVariants and stormP1')
+                        systemProperty 'cmi.storm.tiles',project.property('stormTiles')
+                    }
+                    if(project.hasProperty('stormP2'))systemProperty 'cmi.storm.p2','true'
+                    if(project.hasProperty('stormHit'))systemProperty 'cmi.storm.hit','true'
+                    if(project.hasProperty('stormVariants'))systemProperty 'cmi.storm.variants','true'
+                    if(project.hasProperty('stormP1'))systemProperty 'cmi.storm.p1','true'
+                    if(project.hasProperty('stormGhost')||project.hasProperty('stormP1'))systemProperty 'cmi.storm.ghost','true'
+                    systemProperty 'cmi.draw.production', 'true'
+                    classpath += fileTree('run/mods') { include 'irisveil-*.jar' }
+                }
                 if (project.hasProperty('xessTerrain')) systemProperty 'cmi.xess.history', 'true'
                 if(taskName.contains('ModelDraw')||taskName.contains('ShaderEfficiency')||taskName.contains('FeatherMerge')) systemProperty 'cmi.model.draw', 'true'
                 if(taskName.contains('FeatherMerge')) {systemProperty 'cmi.feather.merge','true';systemProperty 'cmi.feather.variant',project.findProperty('featherVariant') ?: 'branch'}

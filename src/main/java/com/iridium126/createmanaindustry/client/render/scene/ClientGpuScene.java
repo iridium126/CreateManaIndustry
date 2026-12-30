@@ -1,6 +1,9 @@
 package com.iridium126.createmanaindustry.client.render.scene;
 import com.iridium126.createmanaindustry.client.gpu.state.GpuComputeState;
 import com.iridium126.createmanaindustry.client.particles.engine.*;
+import com.iridium126.createmanaindustry.client.particles.shaderpack.ShadowReceiverContract;
+import com.iridium126.createmanaindustry.client.particles.shaderpack.StormMaterialInputs;
+import com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession;
 
 import java.util.Set;
 
@@ -50,6 +53,8 @@ public final class ClientGpuScene {
     private boolean mainPrepared;
     private long displayPublicationId=-1;
     public float displayTimeSec(){return displayTimeSec;}
+    public int bodyOrder(int permutation){return modelDisplay.bodyOrder(permutation);}
+    public int stormGhostCount(){return modelDisplay.stormGhostCount();}
     public long displayPublicationId(){return displayPublicationId;}
 
     // Fixed owners keep independent clocks; this root sequences their render transaction.
@@ -305,7 +310,16 @@ public final class ClientGpuScene {
             StormLodGpu.INSTANCE.prepare(particles.currentGeneration(),levelCamera,view,projection,
                     simulationClock.completedTick()-1,displayAlpha);
             StormLodGpu.INSTANCE.commit(particles.currentGeneration());
-            modelDisplay.captureCounts();
+            boolean trackStorm=ClientConfig.shaderPackIntegration &&
+                    com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE.active() &&
+                    dev.engine_room.flywheel.lib.util.ShadersModHelper.isShaderPackInUse();
+            modelDisplay.captureCounts(trackStorm);
+            if (iris && trackStorm && modelDisplay.stormGhostCount()>=StormMaterialInputs.TILE_MIN_MEMBERS) {
+                var inventory=ShaderPackSession.current().inventory();
+                var pack=ShadowReceiverContract.resolve(inventory).pack();
+                if (StormMaterialInputs.tileBodies(pack))
+                    modelDisplay.prepareBodyTiles(ParticleBuffers.INSTANCE,levelCamera);
+            }
         } finally {
             computeState.restore();
         }

@@ -289,6 +289,9 @@ public class ModelShadowGpuValidation {
                     particle.putFloat(16,0).putFloat(20,-6).putFloat(24,0);put(buffers[1],particle);
                 }
                 int nativeProgram=vertexProgram("#version 450 core\n"+ParticlePrograms.commonPrelude()+source("model.vsh"));
+                // The two-record fixture stores the model count in slot 1. Slot 0
+                // contains the animated sort key, not the reverse traversal count.
+                GL41.glProgramUniform1i(nativeProgram,GL20.glGetUniformLocation(nativeProgram,"cmi_MetaSlot"),1);
                 try{GL20.glUseProgram(nativeProgram);star.bind(nativeProgram,false);GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,1,buffers[1]);GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,5,buffers[2]);GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,7,buffers[3]);GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER,12,buffers[0]);
                     float[] identity=new org.joml.Matrix4f().get(new float[16]);GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(nativeProgram,"ModelViewMat"),false,identity);GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(nativeProgram,"ProjMat"),false,identity);GL20.glUniform1f(GL20.glGetUniformLocation(nativeProgram,"uTimeSec"),12);GL20.glUniform1f(GL20.glGetUniformLocation(nativeProgram,"uFadeDist"),1000);
                     GL11.glEnable(GL30.GL_RASTERIZER_DISCARD);GL30.glBeginTransformFeedback(GL11.GL_POINTS);GL31.glDrawArraysInstanced(GL11.GL_POINTS,0,1,1);GL30.glEndTransformFeedback();GL11.glDisable(GL30.GL_RASTERIZER_DISCARD);var nativePose=read(buffers[4],16);
