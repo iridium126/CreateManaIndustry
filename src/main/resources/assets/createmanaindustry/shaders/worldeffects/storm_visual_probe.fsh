@@ -6,6 +6,7 @@ uniform sampler2D ExposureSampler;
 uniform int ExposureBound;
 uniform int ExposureMode;
 uniform vec4 ExposureParams;
+uniform vec2 ExposureRange;
 uniform int OutputMode;
 uniform vec4 ProbeAnchor;
 uniform float ProbeTime;
@@ -36,8 +37,8 @@ void main() {
     if(OutputMode==3){fragColor=vec4(light*CmiRadianceScale,0.0);return;}
     if(OutputMode==2){fragColor=vec4(scene.rgb+light,scene.a);return;}
     if(OutputMode==1){
-        float exposure=ExposureBound==1?texelFetch(ExposureSampler,ivec2(10,37),0).r:1.0;
-        light*=0.1*clamp(1.0/max(exposure,0.001),0.125,32.0);
+        float exposure=ExposureBound==1?texelFetch(ExposureSampler,min(ivec2(int(ExposureParams.x),int(ExposureParams.y)),textureSize(ExposureSampler,0)-1),0).r:1.0;
+        light*=ExposureParams.z*clamp(1.0/max(exposure,0.001),ExposureRange.x,ExposureRange.y);
     } else if(ExposureMode==2)light*=ExposureParams.x;
     fragColor=vec4(cmiEncodeScene(cmiDecodeScene(scene.rgb)+light),scene.a);
 }

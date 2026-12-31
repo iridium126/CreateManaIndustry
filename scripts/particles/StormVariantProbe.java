@@ -10,7 +10,7 @@ final class StormVariantProbe {
     // Frozen P1 selection for the comparison harness.
     public static boolean useFlatHit(String pack) {
         return switch (pack) {
-            case "Complementary Unbound 5.9.3", "Sildur Vibrant 2.02 Extreme", "Solas 3.8" -> true;
+            case "complementary", "sildur", "solas" -> true;
             default -> false;
         };
     }

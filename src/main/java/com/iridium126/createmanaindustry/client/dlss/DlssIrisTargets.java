@@ -161,11 +161,14 @@ final class DlssIrisTargets implements AutoCloseable {
     }
 
     private static int[] fixedTexels(XessFgPack family, int buffer) {
-        return switch (family) {
-            case BLISS -> buffer == 4 ? BLISS_EXPOSURE : NO_METADATA;
-            case PHOTON -> buffer == 5 ? BOTTOM_LEFT : NO_METADATA;
-            case ITERATION -> buffer == 2 ? TOP_LEFT : NO_METADATA;
-            case SUNDIAL -> buffer == 6 || buffer == 7 ? OPPOSITE_CORNERS : NO_METADATA;
+        if (family == null) return NO_METADATA;
+        var rule = family.contract().dlss();
+        if (!rule.hasFixedTexel(buffer)) return NO_METADATA;
+        return switch (rule.fixedTexelKind()) {
+            case "BLISS_EXPOSURE" -> BLISS_EXPOSURE;
+            case "BOTTOM_LEFT" -> BOTTOM_LEFT;
+            case "TOP_LEFT" -> TOP_LEFT;
+            case "OPPOSITE_CORNERS" -> OPPOSITE_CORNERS;
             default -> NO_METADATA;
         };
     }

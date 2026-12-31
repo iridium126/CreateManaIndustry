@@ -1,5 +1,7 @@
 package com.iridium126.createmanaindustry.client.particles.shaderpack;
 
+import com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackCatalog;
+import com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackFamily;
 import com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackInventory;
 import com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession;
 import java.util.*;
@@ -88,7 +90,7 @@ public final class FeatherLeafSway {
             if(!pack.source("lib/materials/materialMethods/wavingBlocks.glsl").isEmpty()){
                 String wave=function(body,"DoWave");
                 require(wave,"DoWave_Leaves\\s*\\([^;]*?,\\s*1\\.0\\s*\\)");
-                return make("Complementary",10009,body.replace("lmCoord.y","cmiLeafSky"),
+                return make(ShaderPackFamily.COMPLEMENTARY,body.replace("lmCoord.y","cmiLeafSky"),
                         "vec3 p=world; DoWave_Leaves(p,world,1.0); return p-world;");
             }
             if(!pack.source("dimensions/all_solid.vsh").isEmpty()){
@@ -97,12 +99,12 @@ public final class FeatherLeafSway {
                         .replaceFirst("worldpos\\s*\\+\\s*cameraPosition","world").replace("lmtexcoord.w","cmiLeafSky");
                 String call=match(main,"(calcMoveLeaves\\s*\\(\\s*worldpos\\s*\\+\\s*cameraPosition[^;]+)\\*\\s*lmtexcoord\\.w")
                         .replaceFirst("worldpos\\s*\\+\\s*cameraPosition","leafSample");
-                return make("Bliss",56,body,"if(abs((gbufferModelView*vec4(world-cmi_CameraPos,1)).z)>=64.)return vec3(0); vec3 leafSample=world+"
+                return make(ShaderPackFamily.BLISS,body,"if(abs((gbufferModelView*vec4(world-cmi_CameraPos,1)).z)>=64.)return vec3(0); vec3 leafSample=world+"
                         +plants+"; return "+call+"*cmiLeafSky;");
             }
             if(!pack.source("lib/vertex/waving.glsl").isEmpty()){
                 String call=match(body,"blockID\\s*==\\s*105\\b[^;]+?(CalcMove\\s*\\([^;]+);");
-                return make("BSL",10500,body,"return "+call.replaceFirst("\\bworldPos\\b","world")+";");
+                return make(ShaderPackFamily.BSL,body,"return "+call.replaceFirst("\\bworldPos\\b","world")+";");
             }
             if(!pack.source("Lib/Programs/Gbuffers/Terrain_VS.glsl").isEmpty()){
                 if(!pack.source("Lib/IndividualFunctions/WavingPlants.glsl").isEmpty()
@@ -112,27 +114,27 @@ public final class FeatherLeafSway {
                 String time=match(body,"float\\s+tick\\s*=\\s*([^;]+);");
                 String weight=match(body,"float\\s+lightWeight\\s*=\\s*([^;]+);").replace("v_blockLight.y","cmiLeafSky");
                 String light = match(body, "v_blockLight\\s*=\\s*([^;]+);").replace("lmcoord", "nativeLight");
-                return make("iterationT",7030,body,"vec3 worldPos=world; float tick="+time+
+                return make(ShaderPackFamily.ITERATION,body,"vec3 worldPos=world; float tick="+time+
                         "; vec2 nativeLight=vec2(0., cmiLeafSky*(240./256.)+1./32.); cmiLeafSky=("+light+").y;"+
                         " float lightWeight="+weight+"; lightWeight*=lightWeight; lightWeight*=lightWeight;"+leaf+" return worldPos-world;");
             }
             if(!pack.source("include/vertex/displacement.glsl").isEmpty()){
                 String animate=function(body,"animate_vertex");
                 require(animate,"case\\s+5\\s*:[\\s\\S]*?get_wind_displacement\\s*\\(");
-                return make("Photon",10005,body,"return get_wind_displacement(world,0.3,cmiLeafSky*cmiLeafSky*(0.25+0.66*rainStrength)*0.5,false);");
+                return make(ShaderPackFamily.PHOTON,body,"return get_wind_displacement(world,0.3,cmiLeafSky*cmiLeafSky*(0.25+0.66*rainStrength)*0.5,false);");
             }
             if(pack.source("gbuffers_textured.vsh").contains("ENTITY_LEAVES")){
                 String call=match(function(body,"main"),"mc_Entity\\.x\\s*==\\s*10018(?:\\.0)?\\s*\\)\\s*position\\.xyz\\s*\\+=\\s*(funMove\\s*\\([^;]+);");
-                return make("Sildur’s",10018,body,"return "+call.replace("worldpos.xyz","world")+";");
+                return make(ShaderPackFamily.SILDUR,body,"return "+call.replace("worldpos.xyz","world")+";");
             }
             if(!pack.source("lib/pbr/waving.glsl").isEmpty()){
                 String call=match(function(body,"getWavingBlocks"),"mc_Entity\\.x\\s*==\\s*10314\\s*\\)\\s*wave\\s*\\+=\\s*(calculateMovement\\s*\\([^;]+);");
-                return make("Solas",10314,body,"vec3 worldPos=world-cmi_CameraPos; return "+call+"*cmiLeafSky;");
+                return make(ShaderPackFamily.SOLAS,body,"vec3 worldPos=world-cmi_CameraPos; return "+call+"*cmiLeafSky;");
             }
             if(!pack.source("programs/gbuffers/Terrain.vert").isEmpty()){
                 String wave=match(function(body,"main"),"(vec2\\s+waveNoise\\s*=\\s*vec2\\s*\\(\\s*smooth3DNoise[^;]+;)");
                 String offset=match(body,"vec3\\s+waveOffset\\s*=\\s*([^;]+);");
-                return make("Sundial Lite",16896,body,"vec3 mcPos=world; "+wave+" return -("+offset+");");
+                return make(ShaderPackFamily.SUNDIAL_LITE,body,"vec3 mcPos=world; "+wave+" return -("+offset+");");
             }
         }catch(IllegalArgumentException inactive){return null;}
         return null;
@@ -147,16 +149,18 @@ public final class FeatherLeafSway {
         var range=Pattern.compile("const float wavingRange\\s*=\\s*[^;]+;\\s*float dist\\s*=\\s*length\\(worldPos.xyz\\);").matcher(wave);
         String guard=range.find()?range.group()+" if (dist >= wavingRange) return vec3(0); ":"";
         String leaf=block(wave,"if\\s*\\(isLeaves\\)");
-        return make("IterationRP",4,terrain,"vec4 worldPos=vec4(world-cmi_CameraPos,1); "+guard+
+        return make(ShaderPackFamily.ITERATION_RP,terrain,"vec4 worldPos=vec4(world-cmi_CameraPos,1); "+guard+
                 "float lightmap=clamp((cmiLeafSky*240.-8.)/232.,0.,1.); "+setup+leaf+" return worldPos.xyz-world;");
     }
-    private static Plan make(String pack,int material,String terrain,String body){
+    private static Plan make(ShaderPackFamily family,String terrain,String body){
+        var profile=ShaderPackCatalog.leaf(family);
+        if(profile==null)throw new IllegalArgumentException("missing leaf profile "+family);
         List<Declaration> declarations=declarations(terrain);
         Set<String> needed=new HashSet<>();
         words(body,needed);
         // These entity programs leave clip coordinates unjittered, even
         // when their terrain vertex program adds jitter explicitly.
-        boolean terrainJitter = (pack.equals("Complementary") || pack.equals("Solas"))
+        boolean terrainJitter = profile.terrainJitter()
                 && Pattern.compile("gl_Position\\.xy\\s*=\\s*TAAJitter\\s*\\(").matcher(function(terrain,"main")).find();
         if (terrainJitter) needed.add("TAAJitter");
         Set<Declaration> selected=new LinkedHashSet<>();
@@ -179,7 +183,7 @@ public final class FeatherLeafSway {
         glsl.append("vec3 cmiLeafOffset(vec3 world,float sky){ cmiLeafSky=sky; ")
                 .append(rename(body,renamed)).append(" }\n");
         if (terrainJitter) glsl.append("vec2 cmiLeafJitter(){ return cmiLeaf_TAAJitter(vec2(0),1.0); }\n");
-        return new Plan(pack,material,glsl.toString(),terrainJitter);
+        return new Plan(profile.id(),profile.material(),glsl.toString(),terrainJitter);
     }
     private static void words(String text,Set<String> into){
         var tokens=WORD.matcher(text);

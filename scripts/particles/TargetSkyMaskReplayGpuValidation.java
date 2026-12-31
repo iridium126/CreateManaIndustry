@@ -77,7 +77,7 @@ public final class TargetSkyMaskReplayGpuValidation {
         check("2f845d3b8761".equals(ModelMergeGpuValidation.replayOptionHash),"exact R5 options");
         var plan=NativeRiftPatchPlan.prepare(inventory);check(plan.enabled()&&plan.family().equals("complementary"),"native contract");
         Path root=out.resolve("captured-pack");var sources=new TreeMap<>(inventory.sources());sources.putAll(plan.edits());
-        var cloud=StormCloudDensityPatchPlan.prepare(ShaderPackInventory.of(sources),plan.family());check(cloud.enabled(),cloud.reason());sources.putAll(cloud.edits());
+        var cloud=StormCloudDensityPatchPlan.prepare(ShaderPackInventory.of(sources));check(cloud.enabled(),cloud.reason());sources.putAll(cloud.edits());
         for(var entry:sources.entrySet()){var path=root.resolve(entry.getKey()).normalize();check(path.startsWith(root.normalize()),"safe source path");Files.createDirectories(path.getParent());Files.writeString(path,entry.getValue());}
         String f=ModelMaterialGpuValidation.preprocess(root,"world0/deferred1.fsh"),v=ModelMaterialGpuValidation.preprocess(root,"world0/deferred1.vsh");
         Files.writeString(out.resolve("active-terminal-fragment.glsl"),f);Files.writeString(out.resolve("active-terminal-vertex.glsl"),v);

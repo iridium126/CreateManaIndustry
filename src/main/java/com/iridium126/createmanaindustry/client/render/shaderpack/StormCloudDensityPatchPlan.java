@@ -5,34 +5,87 @@ import java.util.*;
 
 /** Independently atomic density candidates. Stock coordinates, occupancy and history stay intact. */
 public final class StormCloudDensityPatchPlan {
-    private final String family,reason;
+    private record Variant(String id,List<FileEdit> edits){}
+    private final String family,variant,reason;
     private final Map<String,String> originals,edits;
-    private StormCloudDensityPatchPlan(String family,String reason,Map<String,String> originals,Map<String,String> edits){
-        this.family=family;this.reason=reason;this.originals=Map.copyOf(originals);this.edits=Map.copyOf(edits);
+    private StormCloudDensityPatchPlan(String family,String variant,String reason,Map<String,String> originals,Map<String,String> edits){
+        this.family=family;this.variant=variant;this.reason=reason;this.originals=Map.copyOf(originals);this.edits=Map.copyOf(edits);
     }
-    public static StormCloudDensityPatchPlan disabled(String reason){return new StormCloudDensityPatchPlan("unknown",reason,Map.of(),Map.of());}
+    public static StormCloudDensityPatchPlan disabled(String reason){return new StormCloudDensityPatchPlan("unknown","",reason,Map.of(),Map.of());}
     public boolean enabled(){return !edits.isEmpty();}
     public String reason(){return reason;}
     public String family(){return family;}
+    public String variant(){return variant;}
     public Map<String,String> edits(){return edits;}
     public String transform(String path,String source){
         path=ShaderPackInventory.normalize(path);if(!edits.containsKey(path))return source;
-        ShaderPatchPlan.require(Objects.equals(originals.get(path),source),"density source changed during load: "+path);
+        ShaderPackInventory.require(Objects.equals(originals.get(path),source),"density source changed during load: "+path);
         return edits.get(path);
     }
-    public static StormCloudDensityPatchPlan prepare(ShaderPackInventory inventory,String family){
-        var resolved=ShaderPackFamily.byId(family);
-        if(resolved==null)return disabled("no unambiguous native density contract");
-        try {
-            var context=new ShaderRecipe.Context(inventory);
-            for(var edit:RECIPES.get(resolved))context.apply(edit);
-            return new StormCloudDensityPatchPlan(resolved.id(),"preflight: world-position density; below rift; stock noise/occupancy/history",inventory.sources(),context.edits());
-        } catch(RuntimeException error){return new StormCloudDensityPatchPlan(resolved.id(),"disabled: "+error.getMessage(),Map.of(),Map.of());}
+    public static StormCloudDensityPatchPlan prepare(ShaderPackInventory inventory) {
+        var candidates=new ArrayList<StormCloudDensityPatchPlan>();
+        var failures=new LinkedHashMap<ShaderPackFamily,String>();
+        for (var family:ShaderPackFamily.values()) {
+            var familyVariants=new ArrayList<Variant>();
+            var base=RECIPES.get(family);
+            if(base!=null)familyVariants.add(new Variant("default",base));
+            familyVariants.addAll(EXTRA_RECIPES.getOrDefault(family,List.of()));
+            for (var variant:familyVariants) {
+                try {
+                    var context=new ShaderRecipe.Context(inventory);
+                    for (var edit:variant.edits()) context.apply(edit);
+                    candidates.add(new StormCloudDensityPatchPlan(family.id(),variant.id(),
+                            "default".equals(variant.id())
+                                    ?"preflight: world-position density; below rift; stock noise/occupancy/history"
+                                    :"preflight: world-position density ["+variant.id()+"]; below rift; stock noise/occupancy/history",
+                            inventory.sources(),context.edits()));
+                } catch (RuntimeException error) {
+                    failures.putIfAbsent(family,error.getMessage());
+                }
+            }
+        }
+        if (candidates.size()==1) return candidates.getFirst();
+        if (candidates.size()>1) return disabled("ambiguous native density recipes: "
+                +candidates.stream().map(plan->plan.family()+(plan.variant().equals("default")?"":"["+plan.variant()+"]")).toList());
+        var detected=ShaderPackFamily.detect(inventory);
+        if (detected.size()==1) {
+            var family=detected.getFirst();
+            return new StormCloudDensityPatchPlan(family.id(),"","disabled: "+failureReason(failures,family),Map.of(),Map.of());
+        }
+        if (!detected.isEmpty())
+            return disabled("ambiguous native density contracts: "+detected.stream().map(ShaderPackFamily::id).toList());
+        return disabled("no unambiguous native density contract"+nearestFailure(inventory,failures));
+    }
+
+    private static String failureReason(Map<ShaderPackFamily,String> failures,ShaderPackFamily family) {
+        String reason=failures.get(family);
+        return reason!=null?reason:"no native density recipe for "+family.id();
+    }
+
+    private static String nearestFailure(ShaderPackInventory inventory,Map<ShaderPackFamily,String> failures) {
+        var near=ShaderPackFamily.nearMatches(inventory);
+        if (near.isEmpty()) return "";
+        var top=near.getFirst();
+        return "; nearest "+top.family().id()+" "+top.matched()+"/"+top.total()+" ("+failureReason(failures,top.family())+")";
     }
 
     private static FileEdit file(String path,Step... steps){return new FileEdit(path,List.of(steps));}
     private static final String PLANAR_PREFIX="Lib/IndividualFounctions/PlanarClouds.glsl";
     private static final String PLANAR_PREFIX_RP="Lib/IndividualFunctions/PlanarClouds.glsl";
+
+    /** Additional version/fork density variants per family. */
+    private static final Map<ShaderPackFamily,List<Variant>> EXTRA_RECIPES=Map.of(
+        ShaderPackFamily.COMPLEMENTARY,List.of(new Variant("rethinking",List.of(
+            file("lib/atmospherics/clouds/mainClouds.glsl",
+                new Prefix("{{riftSources}}\nvec3 cmiCloudCamera=vec3(0.0);\n"),
+                new After("vec4\\s+clouds\\s*=\\s*vec4\\s*\\(\\s*0\\.0\\s*\\)\\s*;","cmiCloudCamera=cameraPos;")),
+            file("lib/atmospherics/clouds/unboundClouds.glsl",
+                new Wrap("GetCloudNoise","float m=cmiStormCloudDensity(tracePos-cmiCloudCamera); if(m==0.0)return 0.0; return cmiStock_GetCloudNoise(tracePos,cloudAltitude,lTracePosXZ,cloudPlayerPosY)*m;")),
+            file("lib/atmospherics/clouds/reimaginedClouds.glsl",
+                new After("if\\s*\\(GetCloudNoise\\(tracePos,\\s*tracePosM,\\s*cloudAltitude\\)\\)\\s*\\{","float cmiDensity=cmiStormCloudDensity(tracePos-cmiCloudCamera); if(cmiDensity==0.0)continue;"),
+                new After("volumetricClouds\\.a\\s*=\\s*pow\\([^;]+;","volumetricClouds.a=cmiCloudOpacity(volumetricClouds.a,cmiDensity);"))
+        )))
+    );
 
     private static final Map<ShaderPackFamily,List<FileEdit>> RECIPES=Map.of(
         ShaderPackFamily.COMPLEMENTARY,List.of(
@@ -140,6 +193,16 @@ public final class StormCloudDensityPatchPlan {
             file("deferred.fsh",
                 new After("float\\s+cl\\s*=\\s*max[^;]+;","cl=cmiCloudOpacity(cl,cmiStormCloudDensity(intersection));"),
                 new After("float\\s+cloud\\s*=\\s*\\(1\\.0\\s*-\\s*pow\\(0\\.4[^;]+;","cloud*=cmiStormCloudDensity(progress_view-cameraPosition);"))
+        ),
+        ShaderPackFamily.MAKEUP,List.of(
+            file("common/deferred_fragment.glsl",
+                new Prefix("{{riftSources}}\n"),
+                new Before("blockColor\\.rgb\\s*=\\s*get_cloud\\s*\\(","cmiMainView = true;\n"),
+                new After("blockColor\\.rgb\\s*=\\s*get_cloud\\s*\\([^;]+;","cmiMainView = false;\n")),
+            file("lib/volumetric_clouds.glsl",
+                new Prefix("{{riftSources}}\n"),
+                new Before("if\\s*\\(\\s*current_opacity\\s*>\\s*0\\.0\\s*\\)\\s*\\{",
+                    "current_opacity *= cmiStormCloudDensity(intersection_pos - base_pos);\n"))
         )
     );
 }

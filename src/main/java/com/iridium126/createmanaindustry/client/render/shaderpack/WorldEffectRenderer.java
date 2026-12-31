@@ -108,7 +108,9 @@ public final class WorldEffectRenderer {
             int target=bindColorTarget(color);
             timed=timer!=null&&timer.begin(true,sourceFrame,-1);
             int exposure=-1;
-            if(path==PackCapabilities.WorldPath.TRANSLUCENT){exposure=com.iridium126.createmanaindustry.client.render.mist.MistExposureSource.acquireExposureTexture(ShaderPackSession.current().capabilities().exposureBuffer());GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER,target);if(!GL11.glIsTexture(exposure))return unavailable("native exposure texture unavailable");}
+            var effects=ShaderPackSession.current().capabilities().effects();
+            var exposureContract=effects.exposure();
+            if(exposureContract.mode()==1){exposure=com.iridium126.createmanaindustry.client.render.mist.MistExposureSource.acquireExposureTexture(exposureContract.buffer());GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER,target);if(!GL11.glIsTexture(exposure))return unavailable("native exposure texture unavailable");}
             RenderSystem.activeTexture(GL13.GL_TEXTURE0);int copy=linear?0:sceneCopy.capture(w,h,region);
             RenderSystem.viewport(0,0,rasterWidth,rasterHeight);
             GL30.glDisablei(GL11.GL_BLEND,0);
@@ -123,12 +125,19 @@ public final class WorldEffectRenderer {
             com.iridium126.createmanaindustry.client.gpu.state.GpuBindings.program(shader.id());
             if(!com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene.INSTANCE.applyWorldEffectCamera(shader))return unavailable("main camera snapshot unavailable");
             bind(shader,"DiffuseSampler0",0,copy);bind(shader,"DiffuseDepthSampler",1,depth);
-            setInt(shader,"ExposureMode",path==PackCapabilities.WorldPath.HDR?2:path==PackCapabilities.WorldPath.TRANSLUCENT?1:0);
+            setInt(shader,"ExposureMode",exposureContract.mode());
             setInt(shader,"ExposureBound",exposure>0?1:0);bind(shader,"ExposureSampler",3,Math.max(0,exposure));
-            var ep=shader.getUniform("ExposureParams");if(ep!=null)ep.setVector(path==PackCapabilities.WorldPath.HDR?SundialAutoExposure.compensationScale():1,0,0,0);
+            var ep=shader.getUniform("ExposureParams");
+            if(ep!=null){
+                if(exposureContract.mode()==1)ep.setVector(exposureContract.texelX(),exposureContract.texelY(),exposureContract.storageScale(),0);
+                else if(exposureContract.mode()==2)ep.setVector(exposureContract.compensationScale(),0,0,0);
+                else ep.setVector(1,0,0,0);
+            }
+            var exposureRange=shader.getUniform("ExposureRange");
+            if(exposureRange!=null)exposureRange.setVector(exposureContract.minScale(),exposureContract.maxScale(),0,0);
             setInt(shader,"MistTargetMode",linear?4:path==PackCapabilities.WorldPath.RAW?3:path==PackCapabilities.WorldPath.TRANSLUCENT?1:0);
             setInt(shader,"OutputMode",linear?3:path==PackCapabilities.WorldPath.RAW?2:path==PackCapabilities.WorldPath.TRANSLUCENT?1:0);
-            var radiance=shader.getUniform("CmiRadianceScale");if(radiance!=null)radiance.setFloat(packLinear?IterationRpRadiance.scale(pass):1);
+            var radiance=shader.getUniform("CmiRadianceScale");if(radiance!=null)radiance.setFloat(effects.radiance().scale(pass));
             var coordinates=shader.getUniform("CmiSceneRaster");
             if(coordinates!=null)coordinates.setVector(scaleX,scaleY,jitterX,jitterY);
             var sceneGamma=shader.getUniform("CmiSceneGamma");if(sceneGamma!=null)sceneGamma.setFloat(path==PackCapabilities.WorldPath.SCENE?ShaderPackSession.current().nativeGamma():1);
@@ -146,6 +155,7 @@ public final class WorldEffectRenderer {
                 if(warp!=0)bind(shader,"CmiRtwWarp",7,warp);
                 var bias=shader.getUniform("ShadowDistortion");if(bias!=null)bias.setFloat(p.bias());var scale=shader.getUniform("ShadowDepthScale");if(scale!=null)scale.setFloat(p.depthScale());
                 var log=shader.getUniform("ShadowLogParams");if(log!=null)log.setVector(p.logK(),p.logA(),p.logB(),p.depthScale());
+                var margin=shader.getUniform("ShadowMargin");if(margin!=null)margin.setFloat(p.margin());
                 var sm=shader.getUniform("ShadowModelView");
                 if(sm!=null)sm.setMatrix(warp!=0?iterationRpShadowView():net.irisshaders.iris.shadows.ShadowRenderer.MODELVIEW);
                 var sp=shader.getUniform("ShadowProjection");if(sp!=null)sp.setMatrix(net.irisshaders.iris.shadows.ShadowRenderer.PROJECTION);
@@ -156,7 +166,7 @@ public final class WorldEffectRenderer {
                 MistOcclusion.bind(shader);
                 if(!half)setInt(shader,"CmiMistPass",0);
                 GpuUniforms.uniform2i(shader.id(),GpuUniforms.loc(shader.id(),"CmiMistExtent"),rasterWidth,rasterHeight);
-                shader.getUniform("CmiMistEmissionScale").setFloat(packLinear?IterationRpRadiance.MIST_EMISSION_RATIO:1f);
+                shader.getUniform("CmiMistEmissionScale").setFloat(effects.radiance().mistEmissionScale());
                 GL45.glBindTextureUnit(6,mistTargets.uploadTiles(coverage));
                 GpuUniforms.sampler(shader.id(),"CmiMistTiles",6);
                 GpuUniforms.sampler(shader.id(),"CmiMistHalfVolume",8);

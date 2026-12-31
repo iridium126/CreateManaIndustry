@@ -18,6 +18,7 @@ uniform int ExposureMode;
 uniform sampler2D ExposureSampler;
 uniform int ExposureBound;
 uniform vec4 ExposureParams;
+uniform vec2 ExposureRange;
 
 in vec2 texCoord;
 out vec4 fragColor;
@@ -72,10 +73,10 @@ void main(){
         float impactAlpha=1.-trans;
         float scale=1.;
         if(ExposureBound==1){
-            float exposure=texelFetch(ExposureSampler,min(ivec2(10,37),textureSize(ExposureSampler,0)-1),0).r;
-            if(exposure>.001)scale=clamp(1./exposure,.125,32.);
+            float exposure=texelFetch(ExposureSampler,min(ivec2(int(ExposureParams.x),int(ExposureParams.y)),textureSize(ExposureSampler,0)-1),0).r;
+            if(exposure>.001)scale=clamp(1./exposure,ExposureRange.x,ExposureRange.y);
         }
-        vec3 outRGB=scene.rgb+(vol.rgb+spill*trans)*scale*.1*(1.-covA);
+        vec3 outRGB=scene.rgb+(vol.rgb+spill*trans)*scale*ExposureParams.z*(1.-covA);
         fragColor=vec4(outRGB,covA+impactAlpha*(1.-covA));
         return;
     }

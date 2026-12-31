@@ -3,6 +3,7 @@ package com.iridium126.createmanaindustry.client.dlss;
 import com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackInventory;
 import com.iridium126.createmanaindustry.client.render.shaderpack.ShaderRecipe;
 import com.iridium126.createmanaindustry.client.xessfg.XessFgPack;
+import com.iridium126.createmanaindustry.client.xessfg.XessFgRules;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,10 +31,15 @@ public record DlssPack(String pass, int color, Encoding encoding, Map<String, St
         FileRecipe(String file, String declaration, ShaderRecipe.Step... steps) { this(file, declaration, List.of(steps)); }
     }
 
-    private record FamilyRecipe(String pass, int color, Encoding encoding, List<FileRecipe> edits) {}
+    private record FamilyRecipe(String id,String pass, int color, Encoding encoding, List<FileRecipe> edits) {
+        FamilyRecipe(String pass,int color,Encoding encoding,List<FileRecipe> edits){this("default",pass,color,encoding,edits);}
+    }
 
     private static final String PHOTON_TAA_END = "result = texelFetch(colortex0, texel, 0);\n#endif";
     private static final String PHOTON_TAA_START = "#ifdef TAA\n#ifndef LOD_MOD_ACTIVE\n    vec3 closest";
+
+    /** Additional version/fork variants per XeSS family. */
+    private static final Map<XessFgPack,List<FamilyRecipe>> EXTRA_RECIPES = Map.of();
 
     private static final Map<XessFgPack, FamilyRecipe> RECIPES = Map.of(
             XessFgPack.BLISS, new FamilyRecipe("composite6", 3, Encoding.HDR, List.of(
@@ -107,26 +113,73 @@ public record DlssPack(String pass, int color, Encoding encoding, Map<String, St
                             new ShaderRecipe.ReplaceLiteral("solidColor = temporalAntiAliasing(texcoord, texel, velocity.st, solidColor, velocity.w);",
                                     "if (!cmi_DlssResolve) solidColor = temporalAntiAliasing(texcoord, texel, velocity.st, solidColor, velocity.w);")))));
 
-    public static DlssPack detect(ShaderPackInventory inventory, XessFgPack family) {
-        if (family == null) return null;
-        var recipe = RECIPES.get(family);
-        if (recipe == null) return null;
+    public record Detection(DlssPack pack,XessFgPack family,String reason) {}
+
+    public static Detection inspect(ShaderPackInventory inventory, XessFgPack family) {
+        if (family == null) return inspectWithoutIdentity(inventory);
+        return inspect(inventory,family,family);
+    }
+
+    public static Detection inspectWithoutIdentity(ShaderPackInventory inventory) {
+        var successes = new java.util.ArrayList<Detection>();
+        for (var candidate : XessFgRules.identities()) {
+            var result = inspect(inventory, candidate, candidate);
+            if (result.pack() != null) successes.add(result);
+        }
+        if (successes.size() == 1) return successes.getFirst();
+        if (successes.size() > 1)
+            return new Detection(null, null, "ambiguous DLSS source recipes: "
+                    + successes.stream().map(result -> result.family().name()).toList());
+        return new Detection(null, null, "no unambiguous XeSS source identity and no complete DLSS recipe");
+    }
+
+    private static Detection inspect(ShaderPackInventory inventory, XessFgPack family, XessFgPack identity) {
+        var recipes = new java.util.ArrayList<FamilyRecipe>();
+        var base = RECIPES.get(family);
+        if (base != null) recipes.add(base);
+        recipes.addAll(EXTRA_RECIPES.getOrDefault(family,List.of()));
+        if (recipes.isEmpty()) return new Detection(null,null,"no DLSS source recipe for "+family);
+        Detection success = null;
+        String firstFailure = null;
+        for (var recipe:recipes) {
+            var result = tryRecipe(inventory,recipe,identity);
+            if (result.pack()!=null) {
+                if (success!=null) return new Detection(null,null,"ambiguous DLSS source recipes for "+family);
+                success=result;
+            } else if (firstFailure==null) firstFailure=result.reason();
+        }
+        return success!=null?success:new Detection(null,null,firstFailure);
+    }
+
+    private static Detection tryRecipe(ShaderPackInventory inventory, FamilyRecipe recipe, XessFgPack identity) {
         var edits = new HashMap<String, String>();
         try {
             for (var edit : recipe.edits()) {
                 String source = inventory.source(edit.file()).replace("\r\n", "\n");
-                if (source.isEmpty()) return null;
+                if (source.isEmpty()) return new Detection(null,null,"disabled: missing "+edit.file());
                 String changed = source;
-                for (var step : edit.steps()) changed = ShaderRecipe.apply(step, changed);
+                for (int index=0; index<edit.steps().size(); index++) {
+                    try {
+                        changed = ShaderRecipe.apply(edit.steps().get(index), changed);
+                    } catch (RuntimeException failure) {
+                        return new Detection(null,null,"disabled: "+edit.file()+" step "+(index+1)+" ("
+                                +edit.steps().get(index)+"): "+failure.getMessage());
+                    }
+                }
                 changed = ShaderRecipe.apply(new ShaderRecipe.InjectBefore(edit.declaration(), "uniform bool " + RESOLVE + ";\n"), changed);
                 edits.put(edit.file(), changed);
             }
         } catch (RuntimeException failure) {
-            return null;
+            return new Detection(null,null,"disabled: "+failure.getMessage());
         }
-        return new DlssPack(recipe.pass(), recipe.color(), recipe.encoding(), Map.copyOf(edits));
+        String variant="default".equals(recipe.id())?"":" ["+recipe.id()+"]";
+        return new Detection(new DlssPack(recipe.pass(), recipe.color(), recipe.encoding(), Map.copyOf(edits)),
+                identity,"complete source recipe at "+recipe.pass()+variant);
     }
 
+    public static DlssPack detect(ShaderPackInventory inventory, XessFgPack family) {
+        return inspect(inventory,family).pack();
+    }
     public String transform(String file, String source) {
         return sources.getOrDefault(ShaderPackInventory.normalize(file), source);
     }

@@ -144,7 +144,6 @@ public final class ShaderPackProgramCompiler {
     private final String[] mergedVertexSources = new String[4];
 
     private boolean compactOverlay;
-    private String materialPack="";
     private ShaderInstance entitiesShader;
     private ShaderInstance ghostShader;
     private ShaderInstance culledGhost;
@@ -371,7 +370,6 @@ public final class ShaderPackProgramCompiler {
         var profile=com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession.current().profile();
         var receiving=profile.receiver();
         compactOverlay = overlayExact && profile.materialInterfaceSupported();
-        materialPack = receiving.pack();
         var inheritedAlpha = refProgram.getDirectives().getAlphaTestOverride()
                 .map(String::valueOf)
                 .orElse("none -> fallback " + FALLBACK_ALPHA_TEST);
@@ -742,7 +740,7 @@ public final class ShaderPackProgramCompiler {
                                          BlendModeOverride pinBlend) throws IOException {
         var compact = StormMaterialInputs.prepare(stages, compactOverlay, true);
         if (compact != stages) {
-            compact = StormMaterialInputs.neutralColor(compact,materialPack);
+            compact = StormMaterialInputs.neutralColor(compact);
             try {
                 var shader = linkMerged(accessor, programSet, properties, compact, name, directives, pinBlend);
                 if (shader != null) return shader;

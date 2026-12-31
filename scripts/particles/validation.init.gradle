@@ -703,6 +703,22 @@ allprojects {
             } + files(packageIrisTransformer, layout.buildDirectory.file('package-iris-validation/jcpp-1.4.14.jar'))
             mainClass = 'scripts/particles/ShaderPackPatchValidation.java'
         }
+        tasks.register('preflightShaderPack', JavaExec) {
+            dependsOn tasks.named('classes')
+            classpath = validationClasspath
+            mainClass = 'scripts/particles/ShaderPackPreflight.java'
+            def inputs = []
+            ['shaderPack','shaderPacks'].each { propertyName ->
+                if (project.hasProperty(propertyName)) {
+                    project.property(propertyName).toString().split(',').each { value ->
+                        def trimmed = value.trim()
+                        if (!trimmed.isEmpty()) inputs.add(trimmed)
+                    }
+                }
+            }
+            inputs.each { args it }
+            if (project.hasProperty('preflightReport')) args '--out=' + project.property('preflightReport').toString()
+        }
         tasks.register('validateNativeRiftPacks', JavaExec) {
             dependsOn tasks.named('classes'), tasks.named('extractPackageIrisTransformer'), 'compilePackageIrisHarness'
             classpath = files(layout.buildDirectory.dir('package-iris-validation/harness')) + (validationClasspath).filter {

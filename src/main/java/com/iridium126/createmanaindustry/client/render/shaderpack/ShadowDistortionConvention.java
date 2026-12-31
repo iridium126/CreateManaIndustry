@@ -20,9 +20,21 @@ public interface ShadowDistortionConvention {
     /** Short human-readable name for logging. */
     String displayName();
 
+    /** Pack family owning this convention for option-family resolution; null for shared conventions. */
+    default ShaderPackFamily family(){return null;}
+
     /** Pure source-shape detection; must not read options, Iris state or live shadow distance. */
     boolean detects(List<String> texts);
 
     /** Resolves effective parameters for an already-detected convention. */
     PackShadowParams resolve(List<String> texts);
+
+    /** View-based detection used by the registry so one masked source view serves all conventions. */
+    default boolean detects(SourceView view) {
+        return detects(view.entries().stream().map(SourceView.Entry::raw).toList());
+    }
+
+    default PackShadowParams resolve(SourceView view) {
+        return resolve(view.entries().stream().map(SourceView.Entry::raw).toList());
+    }
 }

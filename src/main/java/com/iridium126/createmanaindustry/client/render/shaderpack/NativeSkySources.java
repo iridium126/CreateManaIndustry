@@ -17,7 +17,7 @@ public final class NativeSkySources {
     public static String targetCloudFragment(String source){
         String declarations="\nuniform mat4 CmiTargetInverseViewProjection;\n";
         if(!Pattern.compile("uniform\\s+sampler2D\\s+CmiJuliaHit\\s*;").matcher(ShaderPackInventory.code(source)).find())declarations+="uniform sampler2D CmiJuliaHit;\n";
-        var main=ShaderPatchPlan.unique(ShaderPackInventory.code(source),"void\\s+main\\s*\\(\\s*(?:void)?\\s*\\)");
+        var main=ShaderPackInventory.unique(ShaderPackInventory.code(source),"void\\s+main\\s*\\(\\s*(?:void)?\\s*\\)");
         // Keep #extension directives before all added declarations on strict GLSL drivers.
         String next=source.substring(0,main.start())+declarations+"void cmiTargetCloudStock()"+source.substring(main.end());
         return next+"\nvoid main(){\nvec2 uv=gl_FragCoord.xy/vec2(textureSize(CmiJuliaHit,0)); float hit=texture(CmiJuliaHit,uv).r;\nvec4 p=CmiTargetInverseViewProjection*vec4(uv*2.0-1.0,gl_FragCoord.z*2.0-1.0,1.0);\nif(hit<=0.0||dot(p.xyz,p.xyz)<=hit*hit*p.w*p.w)discard;\ncmiTargetCloudStock();\n}\n";
@@ -34,7 +34,7 @@ public final class NativeSkySources {
             source=source.replaceAll("(?m)^\\s*imageAtomicMin\\(img_depthtexS,\\s*ivec2\\(gl_FragCoord.xy\\),\\s*floatBitsToUint\\(gl_FragCoord.z\\)\\)\\s*;", "");
         }
         String next=readOnly(source);
-        if(family.equals("complementary")&&source.contains("cmiRiftMain_complementary"))next=clipTerminal(next);
+        if(family.equals("complementary")&&source.contains("cmiRiftMain_"))next=clipTerminal(next);
         next=body(next,"cmiStormCloudActive","return false;");
         next=body(next,"cmiRayActive","return false;");
         next=body(next,"cmiCloudVisible","return true;");
@@ -46,7 +46,7 @@ public final class NativeSkySources {
         // native denseFogColor[isEyeInWater-2] expressions fail some drivers' static bounds checks.
         next=next.replaceAll("\\bisEyeInWater\\b","cmiTargetEyeInWater");
         if(family.equals("bliss")&&Pattern.compile("color\\s*\\*=\\s*vl\\.a\\s*\\*\\s*cloudAlpha\\s*;").matcher(ShaderPackInventory.code(next)).find()) {
-            var anchor=ShaderPatchPlan.unique(ShaderPackInventory.code(next),"color\\s*\\+=\\s*vl\\.rgb\\s*;");
+            var anchor=ShaderPackInventory.unique(ShaderPackInventory.code(next),"color\\s*\\+=\\s*vl\\.rgb\\s*;");
             next=next.substring(0,anchor.end())+"\ngl_FragData[0]=vec4(1.0); gl_FragData[1]=vec4(clamp(color,0.0,68000.0),1.0); return;\n"+next.substring(anchor.end());
         }
         if(family.equals("iteration"))next=next.replaceAll("\\bLinearToCurve\\s*\\(\\s*finalComposite\\s*\\)","finalComposite");
@@ -60,7 +60,7 @@ public final class NativeSkySources {
         return next;
     }
     public static String clipTerminal(String source){
-        var main=ShaderPatchPlan.unique(ShaderPackInventory.code(source),"void\\s+main\\s*\\(\\s*(?:void)?\\s*\\)");
+        var main=ShaderPackInventory.unique(ShaderPackInventory.code(source),"void\\s+main\\s*\\(\\s*(?:void)?\\s*\\)");
         String declaration="\nuniform int CmiTargetClip;\n";
         return source.substring(0,main.start())+declaration+"void cmiTargetUnclipped()"+source.substring(main.end())+"""
 
@@ -81,14 +81,14 @@ void main(){
         var matcher=Pattern.compile("\\b(?:bool|float|vec3)\\s+"+name+"\\s*\\([^)]*\\)\\s*\\{").matcher(code);
         if(!matcher.find())return source;
         int start=matcher.end(),end=balanced(code,start-1,'{','}');
-        ShaderPatchPlan.require(!matcher.find(),"duplicate target sky helper "+name);
+        ShaderPackInventory.require(!matcher.find(),"duplicate target sky helper "+name);
         return source.substring(0,start)+body+source.substring(end);
     }
     public static String readOnly(String source) {
         String code=ShaderPackInventory.code(source);
         // Selected native sky programs may read the pack's resources but must never publish into them.
         String writableCode=code.replaceAll("\\breadonly\\s+buffer\\b", "");
-        ShaderPatchPlan.require(!Pattern.compile("\\b(?:imageAtomic\\w*|atomicCounter\\w*|buffer)\\b").matcher(writableCode).find(),"target sky has unsupported shared storage writes");
+        ShaderPackInventory.require(!Pattern.compile("\\b(?:imageAtomic\\w*|atomicCounter\\w*|buffer)\\b").matcher(writableCode).find(),"target sky has unsupported shared storage writes");
         var matcher=Pattern.compile("\\bimageStore\\s*\\(").matcher(code);var edits=new ArrayList<int[]>();
         while(matcher.find())edits.add(new int[]{matcher.start(),balanced(code,matcher.end()-1,'(',')')+1});
         var next=new StringBuilder(source);for(int i=edits.size()-1;i>=0;i--)next.delete(edits.get(i)[0],edits.get(i)[1]);

@@ -48,7 +48,7 @@ public class ShadowDrawGpuValidation {
                     String identity=ShadowReceiverContract.resolve(inventory).pack();
                     // This frozen differential predates IterationRP; its current raster has
                     // a dedicated coverage fixture in ModelMaterialGpuValidation.
-                    if(identity.equals("unknown/modified")||identity.startsWith("IterationRP ")||packs.contains(identity))continue;
+                    if(identity.equals("unknown")||identity.equals("iteration-rp")||packs.contains(identity))continue;
                     String pack=zip.getFileName().toString().replace(',','_');
                     Path root=out.resolve(inventory.digest().substring(0,12));Files.createDirectories(root);
                     for(var entry:inventory.sources().entrySet()){Path p=root.resolve(entry.getKey());Files.createDirectories(p.getParent());Files.writeString(p,entry.getValue());}
