@@ -38,8 +38,6 @@ public final class GeodeImpactIrisHook {
         if (volume == 0) return;
         GpuBindings.texture(4, GL11.GL_TEXTURE_2D, volume);
         GL33.glBindSampler(4, 0);
-        double size = GeodeImpactPreset.BOX_SIZE;
-        setVector(shader, "CmiBox", size, size, size);
         lightPlacement(shader, 0, runtime.lightFrame(0));
         lightPlacement(shader, 1, runtime.lightFrame(1));
     }
@@ -55,6 +53,7 @@ public final class GeodeImpactIrisHook {
         GpuBindings.texture(unit, GL12.GL_TEXTURE_3D, light.texture());
         GL33.glBindSampler(unit, 0);
         origin.setVector((float) light.originX(), (float) light.originY(), (float) light.originZ(), light.gain());
+        setVector(shader, index == 0 ? "CmiBox[0]" : "CmiBox[1]", light.side(), light.side(), light.side());
         setVector(shader, index == 0 ? "CmiBlast[0]" : "CmiBlast[1]", light.blastX(), light.blastY(), light.blastZ());
     }
 

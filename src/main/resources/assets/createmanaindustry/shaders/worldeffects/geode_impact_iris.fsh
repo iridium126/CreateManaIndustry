@@ -10,7 +10,7 @@ uniform sampler2D DiffuseDepthSampler;
 uniform sampler2D CmiVolume;
 uniform sampler3D CmiLightFar[2];
 uniform vec4 CmiOriginGain[2];
-uniform vec3 CmiBox;
+uniform vec3 CmiBox[2];
 uniform vec3 CmiBlast[2];
 uniform int CmiVolumeReady;
 uniform int OutputMode;
@@ -22,9 +22,9 @@ uniform vec4 ExposureParams;
 in vec2 texCoord;
 out vec4 fragColor;
 
-vec3 surfaceSpill(sampler3D field,vec4 originGain,vec3 blast,vec3 position,vec3 normal){
+vec3 surfaceSpill(sampler3D field,vec4 originGain,vec3 blast,vec3 box,vec3 position,vec3 normal){
     if(originGain.w<=0.)return vec3(0.);
-    vec3 uvw=(position-originGain.xyz)/CmiBox;
+    vec3 uvw=(position-originGain.xyz)/box;
     vec3 lf=texture(field,clamp(uvw,vec3(0.),vec3(1.))).xyz;
     vec3 delta=blast-position;
     vec3 toFire=delta*inversesqrt(max(dot(delta,delta),1e-6));
@@ -51,8 +51,8 @@ void main(){
     vec3 spill=vec3(0.);
     if(sceneDepth<1.&&area2>1e-12){
         vec3 normal=area*inversesqrt(area2);
-        spill=surfaceSpill(CmiLightFar[0],CmiOriginGain[0],CmiBlast[0],world,normal)
-            +surfaceSpill(CmiLightFar[1],CmiOriginGain[1],CmiBlast[1],world,normal);
+        spill=surfaceSpill(CmiLightFar[0],CmiOriginGain[0],CmiBlast[0],CmiBox[0],world,normal)
+            +surfaceSpill(CmiLightFar[1],CmiOriginGain[1],CmiBlast[1],CmiBox[1],world,normal);
     }
     if(trans==1.&&all(equal(vol.rgb+spill,vec3(0.)))){
         if(OutputMode==3)discard;

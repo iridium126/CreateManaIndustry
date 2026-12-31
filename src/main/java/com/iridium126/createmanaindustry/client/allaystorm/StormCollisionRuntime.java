@@ -368,6 +368,11 @@ public final class StormCollisionRuntime implements AutoCloseable {
         bindMoving(program);
     }
     /** Impact only samples stationary terrain and the existing edit overlay. */
+    public static long impactRevision() {
+        if (current == null || !current.error.isEmpty()) return -1;
+        return current.gpu.revision() << 32 ^ (current.edits.publishedRevision() & 0xffffffffL);
+    }
+
     public static void bindImpact(int program){
         bindStaticBounds(program);
         boolean available=current!=null&&current.error.isEmpty();

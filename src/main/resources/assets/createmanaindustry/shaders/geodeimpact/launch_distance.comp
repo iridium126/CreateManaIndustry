@@ -1,0 +1,29 @@
+#version 450 core
+// Squared Euclidean distance to the union of occupied unit boxes. Each pass replaces
+// one integer block axis by a finer lattice. Only the final pass needs a square root.
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=11) uniform usampler3D uSolidMask;
+layout(binding=0,r16f) readonly uniform image3D uPrevious;
+layout(binding=1,r16f) writeonly uniform image3D uNext;
+uniform int uAxis,uPad;
+uniform float uSamples;
+uniform vec3 uPitch;
+
+void main(){
+    ivec3 c=ivec3(gl_GlobalInvocationID);
+    ivec3 blocks=textureSize(uSolidMask,0);
+    ivec3 limit=imageSize(uNext);
+    if(uAxis==0)limit.yz=blocks.yz;
+    if(any(greaterThanEqual(c,limit)))return;
+    float q=float(c[uAxis]-uPad)/uSamples;
+    int count=blocks[uAxis];
+    float best=4096.;
+    for(int i=0;i<count;i++){
+        ivec3 src=c;
+        src[uAxis]=i;
+        float d=max(abs(q-(float(i)+.5))-.5,0.)*uPitch[uAxis];
+        float prev=uAxis==0 ? (texelFetch(uSolidMask,src,0).r!=0u ? 0. : 4096.) : imageLoad(uPrevious,src).r;
+        best=min(best,prev+d*d);
+    }
+    imageStore(uNext,c,vec4(uAxis==2?sqrt(best):best));
+}

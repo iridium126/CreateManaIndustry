@@ -130,6 +130,24 @@ allprojects {
             classpath = validationClasspath
             mainClass = 'scripts/particles/WorldEffectsGpuValidation.java'
         }
+        def launchHarness = tasks.register('compileGeodeLaunchHarness', JavaCompile) {
+            dependsOn tasks.named('classes')
+            source = files('scripts/particles/GeodeLaunchGpuValidation.java', 'scripts/particles/GeodeImpactGpuValidation.java')
+            classpath = validationClasspath
+            destinationDirectory = layout.buildDirectory.dir('geode-launch-harness')
+            options.encoding = 'UTF-8'
+        }
+        tasks.register('validateGeodeLaunchGpu', JavaExec) {
+            dependsOn launchHarness
+            classpath = files(launchHarness) + validationClasspath
+            mainClass = 'com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeLaunchGpuValidation'
+        }
+        tasks.register('validateGeodeImpactGpu', JavaExec) {
+            dependsOn launchHarness
+            classpath = files(launchHarness) + validationClasspath
+            mainClass = 'com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeLaunchGpuValidation'
+            args '--impact'
+        }
         tasks.register('validateAmethystPlumeGpu', JavaExec) {
             dependsOn tasks.named('classes')
             classpath = validationClasspath

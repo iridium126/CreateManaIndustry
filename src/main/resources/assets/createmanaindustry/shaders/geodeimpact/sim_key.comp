@@ -1,21 +1,33 @@
 #version 450 core
 #pragma cmi_include sim_common.glsl
+#pragma cmi_include launch_optics.glsl
+#pragma cmi_include impact_optics.glsl
+#pragma cmi_include launch_voxels.glsl
 // Transmittance toward a cool key light, gives smoke its billow shading.
 layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
 layout(binding=12) uniform sampler3D uGas;
-layout(binding=0,rgba16f) uniform image3D uKeyT;
+layout(binding=0,r16f) uniform image3D uKeyT;
 
 void main(){
     ivec3 c=ivec3(gl_GlobalInvocationID);
     if(any(greaterThanEqual(c,uVelGrid)))return;
     vec3 world=cmiWorldOf(c,uVelGrid);
-    float step=1.3;
+    int steps=uFlight==1||uStage==0?14:8;
+    float step=uFlight==1?.42:18./float(steps);
+    if(uFlight==1){
+        vec3 face;
+        if(tracePlot(plotCoord(world-uBlast),plotVector(CMI_KEY_DIR*(14.*step)),face)<1.){
+            imageStore(uKeyT,c,vec4(0.,0.,0.,1.));
+            return;
+        }
+    }
     float tau=0.;
-    for(int i=0;i<14;i++){
+    for(int i=0;i<steps;i++){
         vec3 at=world+CMI_KEY_DIR*(float(i)+.7)*step;
         vec3 uvw=cmiUvw(at);
         if(any(lessThan(uvw,vec3(0.)))||any(greaterThan(uvw,vec3(1.))))break;
-        tau+=cmiExtinction(texture(uGas,uvw));
+        vec4 gas=texture(uGas,uvw);
+        tau+=uFlight==1?launchExtinction(gas):impactExtinction(gas);
     }
     imageStore(uKeyT,c,vec4(exp(-tau*step*1.7),0.,0.,1.));
 }

@@ -7,6 +7,15 @@ import net.minecraft.core.BlockPos;
 import org.junit.jupiter.api.Test;
 
 class StormSphereAttackTest {
+    @Test void launchPreviewMatchesEveryCraftedPlotCell() {
+        var grid = com.iridium126.createmanaindustry.client.allaystorm.StormGeodeVoxels.preview();
+        int occupied = 0;
+        for (int z = 0; z < grid.depth; z++) for (int y = 0; y < grid.height; y++)
+            for (int x = 0; x < grid.width; x++) if (grid.solid(x, y, z)) occupied++;
+        assertEquals(StormSphere.CELLS.size(), occupied);
+        for (var p : StormSphere.CELLS) assertTrue(grid.solid(p.getX()+4, p.getY()+4, p.getZ()+4));
+    }
+
     @Test void fallbackHasItsOwnClockAndDoubleTheDefaultInterval() {
         var kind = StormAttackKind.SPHERE;
         assertEquals(2 * StormAttackKind.GEODE.minIntervalSeconds(), kind.minIntervalSeconds());

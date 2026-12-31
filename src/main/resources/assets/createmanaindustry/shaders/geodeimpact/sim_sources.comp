@@ -1,95 +1,136 @@
 #version 450 core
 #pragma cmi_include sim_common.glsl
-// Blast heat/fuel, combustion, fire-to-soot cooling and ground dust lift.
+#pragma cmi_include impact_shards.glsl
+// The chemical channels are continuous across the handoff: excitation, ions, hot mineral, condensate.
 uniform int uSteam;
 layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
 layout(binding=3) uniform sampler3D uVel;
+layout(binding=8) uniform usampler3D uBins;
 layout(binding=12) uniform sampler3D uGasIn;
-layout(binding=0,rgba16f) uniform image3D uGasOut;
+layout(binding=0,rgba16f) writeonly uniform image3D uGasOut;
+
+void trails(inout vec4 g,vec3 p,uint bits){
+    while(bits!=0u){
+        int id=findLSB(bits);
+        bits&=bits-1u;
+        Shard s=shard[id];
+        vec3 d=s.centre.xyz-s.previous.xyz;
+        vec3 rel=p-s.previous.xyz;
+        vec3 off=rel-d*clamp(dot(rel,d)/max(dot(d,d),1e-7),0.,1.);
+        float w=max(uBox.x/float(uGrid.x)*1.28,s.centre.w*1.45);
+        float pulse=exp(-dot(off,off)/(w*w));
+        float heat=incandescent(s);
+        float smoke=1.-smoothstep(.3,1.8,s.velocity.w);
+        g.xyz=max(g.xyz,pulse*heat*vec3(2.35,s.previous.w>=3.?.47:.06,1.22));
+        g.w+=pulse*smoke*(.8-.5*heat)*uDt*6.;
+    }
+}
 
 void main(){
     ivec3 c=ivec3(gl_GlobalInvocationID);
     if(any(greaterThanEqual(c,uGrid)))return;
-    vec3 w=cmiWorldOf(c,uGrid);
-    vec3 uvw=cmiUvw(w);
-    ivec3 vc=ivec3(uvw*vec3(uVelGrid));
-    if(cmiSolidCell(vc)){
+    vec3 uvw=(vec3(c)+.5)/vec3(uGrid);
+    vec3 p=uvw*uBox-uBlast;
+    ivec3 vc=c/2;
+    if(texelFetch(uSolidMask,vc,0).r!=0u){
         imageStore(uGasOut,c,vec4(0.));
         return;
     }
-    vec4 gs=texture(uGasIn,uvw);
-    float T=gs.x,soot=gs.y,dust=gs.z,fuel=gs.w;
+    vec4 g=texelFetch(uGasIn,c,0);
     float t=uTime;
-
-    vec3 off=w-uBlast;
-    float horizontal=length(off.xz);
-    float height=off.y+1.;
-    bool makesDust=t<1.35&&horizontal<uShape.w+.4;
-    float liftBody=smoothstep(.08,uPeak,t);
-    float radius=uShape.x*mix(.30,1.,smoothstep(0.,uPeak,t));
-    bool makesCore=t<1.1&&horizontal<radius*1.2;
-    if(!makesCore&&!makesDust&&all(equal(gs,vec4(0.)))){
+    float r=uBody.w;
+    vec3 shell=p-uBody.xyz;
+    uint material=0u;
+    float h=length(p.xz);
+    bool early=t<1.85&&uDissipate==0.;
+    bool reactor=early&&h<uShape.x*1.6;
+    bool ground=early&&h<uShape.w*1.1;
+    uint bits=uShardCount>0?texelFetch(uBins,c/8,0).r&0xfffffu:0u;
+    if(!reactor&&!ground&&bits==0u&&uBreaking==0&&all(lessThan(g,vec4(.00005)))){
         imageStore(uGasOut,c,vec4(0.));
         return;
     }
-    float intake=0.;
-    float gust=makesCore||makesDust?texture(uNoise,off*.028+vec3(t*.13,.6,.1)).x:0.;
-    if(makesCore){
-        float rise=uSteam==1?uShape.z*.24:uShape.y*.34;
-        float vertical=mix(radius*.75,max(radius*.8,rise),liftBody);
-        vec3 corePos=off-vec3(0.,rise*liftBody,0.);
-        float warp=texture(uNoise,off*.093+vec3(.14,-t*.19,.29)).x;
-        float shape=length(corePos/vec3(radius,vertical,radius));
-        shape+=(gust-.5)*.28+(warp-.5)*.13;
-        float core=1.-smoothstep(.19,1.,shape);
-        intake=core*(1.-smoothstep(uPeak,1.1,t))*(.74+.42*gust+.15*warp)*(1.-uDissipate);
+    vec3 noise=early?texture(uNoise,p*.083+cmiRand3(uSeed)+vec3(-t*.08,t*.09,.23)).rgb:vec3(.5);
+    float speed=length(uIncoming);
+    float kinetic=smoothstep(4.,34.,speed);
+
+    if(uBreaking!=0){
+        vec3 q=plotCoord(shell);
+        material=mineralAt(q);
+        if(material!=0u){
+            float age=t-breakTime(q,material);
+            if(age<0.){
+                imageStore(uGasOut,c,vec4(0.));
+                return;
+            }
+            // Newly failed cells release heat only at the travelling fracture front.
+            float burst=1.-smoothstep(.018,.105,age);
+            vec3 yield=material==1u?vec3(.045,.73,.48):
+                       material==2u?vec3(.12,.64,.27):
+                       material==4u?vec3(1.85,1.02,.09):vec3(1.16,1.37,.12);
+            g=max(g,vec4(2.76+.48*kinetic,yield)*burst);
+        }
     }
-    if(uSteam==0){
-        fuel=max(fuel,intake*.93);
-        T=max(T,intake*(2.15+.18*uStrength));
+    if(reactor){
+        // Heating starts at contact. Subsequent expansion feeds the rising, sheared vortex.
+        float lift=smoothstep(.08,1.55,t);
+        vec3 centre=mix(uBody.xyz,vec3(0.,uShape.y*.55,0.),lift);
+        centre.xz+=uIncoming.xz*(.072*(1.-exp(-3.4*t)));
+        float spread=smoothstep(.03,uPeak,t);
+        float radius=mix(r*.88,uShape.x*1.04,spread);
+        vec3 local=(p-centre)/max(.1,radius);
+        local.y*=mix(1.16,1.04,lift);
+        float d=length(local)+(noise.r-.5)*.38+(noise.g-.5)*.25;
+        float front=smoothstep(.1,.48,t);
+        float fade=1.-smoothstep(.85,1.8,t);
+        float k=front*fade*(1.-smoothstep(.24,1.12,d))*(.68+.64*noise.b);
+        float spark=(1.-smoothstep(.018,.22,t))*exp(-dot(p,p)/max(.05,.54*r*r));
+        float ionBand=exp(-48.*(d-.89)*(d-.89))*front*(1.-smoothstep(.35,1.28,t));
+        float ignite=max(k,spark);
+        g.x=max(g.x,(2.06+.16*kinetic)*sqrt(ignite)+.47*ionBand);
+        // The contact flash ionises air. Inside the collapsing plot the mineral
+        // yield already supplies the ions, especially sparse in the basalt shell.
+        g.y=max(g.y,.081*k+(material==0u?1.28:.18)*spark+ionBand*.57);
+        g.z=max(g.z,(1.16+.36*noise.g)*ignite);
+    }
+
+    if(ground){
+        float reach=uShape.w*(.055+.88*(1.-exp(-2.65*t)))*(.89+.19*noise.r);
+        float width=.37+.37*t;
+        float ring=(h-reach)/width;
+        float dust=exp(-ring*ring)*(1.-smoothstep(.95,1.85,t));
+        if(dust>.001){
+            // Use the actual terrain surface, including banks and raised ledges.
+            int dy=int(ceil(.86*float(uVelGrid.y)/uBox.y));
+            bool near=vc.y>=dy&&cmiSolidCell(vc-ivec3(0,dy,0));
+            float layer=uSteam==1?exp(-p.y*1.6):near?1.:exp(-abs(p.y)*2.)*.38;
+            g.w+=dust*layer*(.26+noise.b)*uDt*2.16*uStrength;
+        }
+    }
+    if(bits!=0u)trails(g,p,bits);
+    if(uSteam==1){
+        g.w=max(g.w,g.y*.6+g.z*1.45);
+        g.yz=vec2(0.);
+        g.x*=exp(-2.05*uDt);
+        g.w*=exp(-(.32+uDissipate*2.)*uDt);
     }else{
-        soot=max(soot,intake*1.85);
-        T=max(T,intake*.58);
+        float T=g.x;
+        float cool=1.-smoothstep(.34,1.15,T);
+        float condensed=g.z*(1.-exp(-(.15+1.24*cool)*uDt));
+        g.z-=condensed;
+        g.w+=condensed*(.47+.38*cool);
+        g.y*=exp(-(.84+2.1*cool)*uDt);
+        // Recombination and incandescent inclusions keep hot folds alight behind the front.
+        float afterburn=g.z*smoothstep(.38,.93,T)*.46*(1.-smoothstep(2.45,3.9,t));
+        g.x=max(0.,T+uDt*(afterburn-(.38+cool*.43+uDissipate*6.)*T-.071*T*T*T*T));
+        float settling=(1.-smoothstep(.0,4.,p.y))*(1.-smoothstep(.08,.45,T));
+        g.w*=exp(-(.15+settling*.42+uDissipate*2.)*uDt);
     }
-
-    vec3 vv=texture(uVel,uvw).xyz;
-    float speed=length(vv);
-    bool solidBelow=cmiSolidCell(vc+ivec3(0,-1,0));
-    int probe=max(1,int(ceil(.65*float(uVelGrid.y)/uBox.y)));
-    bool nearGround=vc.y>=probe&&cmiSolidCell(vc-ivec3(0,probe,0));
-    if(makesDust){
-        float reach=uShape.w*mix(.28,.91,smoothstep(0.,.85,t));
-        float ring=(horizontal-reach)/max(.55,uShape.w*.11);
-        float ground=uSteam==1?exp(-max(height,0.)*1.1)
-            : (nearGround?1.:solidBelow&&vc.y>0?.75:0.);
-        float limit=1.-smoothstep(uShape.w*.87,uShape.w+.4,horizontal);
-        float lift=(exp(-ring*ring)*1.7+max(length(vv.xz)-1.8,0.)*.32)*ground*gust;
-        dust+=lift*uDt*(1.-smoothstep(uPeak,1.35,t))*(1.-uDissipate)*limit*uStrength;
-    }
-
-    if(uSteam==0){
-        float burn=min(fuel,2.2*uDt*smoothstep(.1,.28,T));
-        fuel-=burn;
-        T+=burn*.85;
-        float slow=1.-smoothstep(3.,10.,speed);
-        float before=T;
-        T=T*exp(-(1.1*(slow*1.2+1.)+uDissipate*6.)*uDt)-T*T*T*T*uDt*.4;
-        T=max(T,0.);
-        soot+=(before-T)*(1.3*uStrength)*slow*(1.-smoothstep(.35,.95,T));
-        soot*=exp(-(.32+uDissipate*3.)*uDt);
-        dust*=exp(-(.35+uDissipate*3.+(nearGround||solidBelow?0.:1.2))*uDt);
-    }else{
-        T*=exp(-(2.2+uDissipate*6.)*uDt);
-        soot*=exp(-(.30+uDissipate*3.)*uDt);
-        dust*=exp(-(.22+uDissipate*3.)*uDt);
-    }
-    dust*=exp(-smoothstep(.9,4.5,height)*6.*uDt);
-    float above= smoothstep(uShape.z*.86,uShape.z+1.5,height);
-    soot*=exp(-above*2.5*uDt);
-    if(uSteam==0)T*=exp(-smoothstep(uShape.y*.86,uShape.y+1.,height)*4.*uDt);
-
-    float edge=min(min(uvw.x,1.-uvw.x),min(uvw.z,1.-uvw.z));
-    float keep=smoothstep(0.,.06,min(edge,1.-uvw.y));
-    vec4 outg=vec4(min(vec3(T,soot,dust),vec3(4.)),min(fuel,1.))*keep;
-    imageStore(uGasOut,c,outg);
+    float cap=smoothstep(uShape.z*.83,uShape.z+1.,p.y);
+    g*=exp(-cap*1.08*uDt);
+    vec3 edge=min(uvw,1.-uvw);
+    float side=min(edge.x,edge.z);
+    float keep=smoothstep(.004,.059,min(side,1.-uvw.y));
+    if(uSteam==0)keep*=smoothstep(0.,.036,uvw.y);
+    imageStore(uGasOut,c,clamp(g,0.,4.)*keep);
 }

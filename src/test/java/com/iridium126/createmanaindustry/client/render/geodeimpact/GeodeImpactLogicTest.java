@@ -66,7 +66,7 @@ class GeodeImpactLogicTest {
 
     @Test
     void lateEvictionKeepsTheCurrentOpacityAndFadesToZero() {
-        var state = new GeodeImpactState(1, Vec3.ZERO, 20f, 1, GeodeImpactMode.LAND, null, java.util.List.of());
+        var state = state(20, 10, GeodeImpactMode.LAND);
         state.simTime = 8.0;
         float before = state.visibility();
         state.dissipate(1.5);
@@ -96,65 +96,82 @@ class GeodeImpactLogicTest {
         }
     }
 
-    @Test
-    void authoredBlastTargetsGrowFasterNearFullPower() {
-        assertBlast(10, 3.5f, 6, 9, 5);
-        assertBlast(15, 5, 9, 13, 7.5f);
-        assertBlast(20, 8.5f, 16, 20, 11);
-        var low = GeodeImpactLook.of(14, GeodeImpactMode.LAND);
-        var high = GeodeImpactLook.of(18, GeodeImpactMode.LAND);
-        assertTrue(3.5f < low.fireRadius() && low.fireRadius() < 5f);
-        assertTrue(5f < high.fireRadius() && high.fireRadius() < 8.5f);
-        assertTrue(high.fireRadius() - 5f > low.fireRadius() - 3.5f);
-        assertEquals(GeodeImpactPreset.MAX_SPARKS, GeodeImpactLook.of(20, GeodeImpactMode.LAND).sparkCount());
+    private static GeodeImpactState state(float power, float radius, GeodeImpactMode mode) {
+        return new GeodeImpactState(1, Vec3.ZERO, GeodeImpactBody.sphere(radius),
+                GeodeImpactLook.of(power, radius, mode), 7, mode, null, java.util.List.of());
     }
 
-    private static void assertBlast(float power, float radius, float flame, float smoke, float dust) {
-        var look = GeodeImpactLook.of(power, GeodeImpactMode.LAND);
-        assertEquals(radius, look.fireRadius());
-        assertEquals(flame, look.flameHeight());
-        assertEquals(smoke, look.smokeHeight());
-        assertEquals(dust, look.dustRadius());
-
-        var steam = GeodeImpactLook.of(power, GeodeImpactMode.STEAM);
-        assertEquals(radius * .9f, steam.fireRadius());
-        assertEquals(smoke * .75f, steam.smokeHeight());
-        assertEquals(0f, steam.flameHeight());
-        assertEquals(0, steam.sparkCount());
-    }
-
-    @Test
-    void collisionBoxStaysCubicAndSteamSitsOnTheWaterSurface() {
-        var point = new Vec3(123.25, 67.875, -204.75);
-        var dry = GeodeImpactSim.boundsAt(point, GeodeImpactMode.LAND);
-        var water = GeodeImpactSim.boundsAt(point, GeodeImpactMode.STEAM);
-        assertEquals(point.x - 12, dry.minX);
-        assertEquals(point.z - 12, dry.minZ);
-        assertEquals(point.y - 2, dry.minY);
-        assertEquals(point.y, water.minY);
-        for (var box : java.util.List.of(dry, water)) {
-            assertEquals(24, box.getXsize());
-            assertEquals(24, box.getYsize());
-            assertEquals(24, box.getZsize());
+    @Test void geometryAndPowerIndependentlyAffectTheBlast() {
+        var small = state(11.44f, 4.5f, GeodeImpactMode.LAND);
+        var big = state(11.44f, 10, GeodeImpactMode.LAND);
+        var hot = state(20, 10, GeodeImpactMode.LAND);
+        assertEquals(4.5f, small.body.cells().visualRadius(small.body.pitch()));
+        assertTrue(small.look.fireRadius() >= 9 && small.look.fireRadius() <= 11.5f);
+        assertTrue(small.look.duration() >= 12 && small.look.duration() <= 14);
+        assertTrue(big.look.fireRadius() > small.look.fireRadius() * 2);
+        assertTrue(hot.look.fireRadius() > big.look.fireRadius());
+        assertTrue(hot.look.strength() > big.look.strength());
+        assertTrue(hot.look.duration() > 17 && hot.look.duration() <= 20);
+        assertEquals(GeodeImpactLook.MAX_FRAGMENTS, hot.fragmentCount());
+        assertTrue(small.fragmentCount() >= 10);
+        for (var state : java.util.List.of(small, big, hot)) {
+            assertTrue(state.look.dustRadius() < state.look.side() * .44);
+            assertTrue(state.look.smokeHeight() < state.look.side() * .75);
         }
     }
 
-    @Test
-    void fireAndSmokeFadeMonotonicallyAndSteamNeverLightsTerrain() {
-        var land = new GeodeImpactState(1, Vec3.ZERO, 16, 7, GeodeImpactMode.LAND, null, java.util.List.of());
-        var water = new GeodeImpactState(2, Vec3.ZERO, 16, 7, GeodeImpactMode.STEAM, null, java.util.List.of());
-        land.simTime = 2.0;
+    @Test void collisionBoxTracksRealSizeAndSteamSitsOnTheWaterSurface() {
+        var point = new Vec3(20000000.25, 67.875, -204.75);
+        for (float radius : new float[]{2,4.5f,8,12}) {
+            var look = GeodeImpactLook.of(16,radius,GeodeImpactMode.LAND);
+            var dry = GeodeImpactSim.boundsAt(point, GeodeImpactMode.LAND, look);
+            var water = GeodeImpactSim.boundsAt(point, GeodeImpactMode.STEAM, look);
+            assertEquals(point.x - look.side() / 2, dry.minX);
+            assertEquals(point.z - look.side() / 2, dry.minZ);
+            assertEquals(point.y - look.side() / 6, dry.minY);
+            assertEquals(point.y, water.minY);
+            for (var box : java.util.List.of(dry, water)) {
+                assertEquals(look.side(), box.getXsize(), 1e-6);
+                assertEquals(look.side(), box.getYsize(), 1e-6);
+                assertEquals(look.side(), box.getZsize(), 1e-6);
+            }
+        }
+    }
+
+    @Test void lateSmokeCostsLessAndMaintainsSimulationSeconds() {
+        var state = state(16, 7, GeodeImpactMode.LAND);
+        var preset = GeodeImpactPreset.of(GeodeImpactQuality.MED);
+        for(int i=0;i<4;i++) {
+            state.simTime = new double[]{0,3.61,6,10}[i];
+            state.stage = state.desiredStage();
+            assertEquals(i,state.stage);
+            assertEquals(new int[]{192,128,96,96}[i],preset.atStage(i).gas());
+            var clock = new GeodeImpactClock();
+            double dt = state.stepSeconds();
+            double advanced=0;
+            for(int frame=0;frame<120;frame++)advanced+=clock.advance(1./60,dt)*dt;
+            assertEquals(2,advanced,.0001);
+            if(i>0)assertEquals(0,state.fragmentCount());
+        }
+    }
+
+    @Test void fireAndSmokeFadeMonotonicallyAndSteamNeverLightsTerrain() {
+        var land = state(16, 7, GeodeImpactMode.LAND);
+        var water = state(16, 7, GeodeImpactMode.STEAM);
+        land.simTime = 3.25;
         assertEquals(1f, land.fireGain());
-        land.simTime = 2.5;
+        land.simTime = 4.375;
         assertEquals(.5f, land.fireGain());
-        land.simTime = 3.0;
+        land.simTime = 5.5;
         assertEquals(0f, land.fireGain());
         assertEquals(0f, water.spillGain());
-        land.simTime = 7.0;
+        assertEquals(0, water.sparkCount());
+        assertEquals(0, water.fragmentCount());
+        land.simTime = land.fadeStart;
         assertEquals(1f, land.visibility());
-        land.simTime = 8.5;
+        land.simTime = (land.fadeStart + land.endTime) * .5;
         assertEquals(.5f, land.visibility());
-        land.simTime = 10.0;
+        land.simTime = land.endTime;
         assertEquals(0f, land.visibility());
     }
 }

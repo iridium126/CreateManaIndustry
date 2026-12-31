@@ -230,6 +230,10 @@ public final class StormTerrainEdits implements AutoCloseable {
         uploadedSnapshot = source;
     }
 
+    long publishedRevision() {
+        return texture != 0 && uploadedSnapshot.revision() == revision ? revision : -1;
+    }
+
     public void bind(int program,long baseRevision) {
         boolean enabled = texture != 0 && uploadedSnapshot.revision() == revision && uploadedSnapshot.words()[0] != 0;
         GpuUniforms.setIntUniform(program, "uStormTerrainEdited", enabled ? 1 : 0);

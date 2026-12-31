@@ -1,0 +1,23 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+// One group per 8^3 brick. Include a halo so trilinear interpolation never leaks into skipped bricks.
+// Low bits are the fragment list. The top bit marks gas or an unbroken part of the geode.
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=12) uniform sampler3D uGas;
+layout(binding=0,r32ui) uniform uimage3D uTiles;
+shared uint occupied;
+void main(){
+    ivec3 tile=ivec3(gl_WorkGroupID);
+    if(gl_LocalInvocationIndex==0u)occupied=0u;
+    barrier();
+    for(int i=int(gl_LocalInvocationIndex);i<216;i+=64){
+        vec3 uvw=vec3(tile*8+2*ivec3(i%6,(i/6)%6,i/36)-1)/vec3(uGrid);
+        vec4 g=textureLod(uGas,uvw,0.);
+        if(dot(g.yzw,vec3(1.))>.00008 || (uBreaking!=0 && length(uvw*uBox-uBlast-uBody.xyz)<uBody.w*1.85+.8)){
+            atomicOr(occupied,0x80000000u);
+            break;
+        }
+    }
+    barrier();
+    if(gl_LocalInvocationIndex==0u)imageAtomicOr(uTiles,tile,occupied);
+}

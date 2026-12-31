@@ -1,0 +1,98 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+#pragma cmi_include impact_shards.glsl
+layout(local_size_x=32) in;
+layout(binding=3) uniform sampler3D uVelocity;
+layout(binding=0,r32ui) uniform uimage3D uBins;
+uniform float uScale;
+
+// Find the first real block along a randomly chosen column of the plot.
+bool pickFace(uint seed,out vec3 q,out uint m,out vec3 face){
+    ivec3 size=textureSize(uRock,0);
+    for(int trial=0;trial<18;trial++){
+        vec3 r=cmiRand3(seed+uint(trial)*997u);
+        int axis=trial%3;
+        ivec3 cell=min(ivec3(r*vec3(size)),size-1);
+        int signDir=r[axis]>.5?1:-1;
+        for(int j=0;j<size[axis];j++){
+            cell[axis]=signDir>0?size[axis]-1-j:j;
+            m=texelFetch(uRock,cell,0).r;
+            if(m==0u)continue;
+            q=vec3(cell)+.5;
+            vec3 n=vec3(0.);
+            n[axis]=float(signDir);
+            face=plotToTunnel()*n;
+            return true;
+        }
+    }
+    return false;
+}
+void main(){
+    uint id=gl_LocalInvocationID.x;
+    if(int(id)>=uShardCount)return;
+    uint seed=cmiMix(uSeed+id*0x9e3779b9u);
+    vec3 r=cmiRand3(seed);
+    Shard s=shard[id];
+    if(s.velocity.w<0.)return;
+    if(s.centre.w==0.){
+        if(uBreaking==0||uTime<.09+.36*r.y)return;
+        vec3 q,face;
+        uint mineral;
+        if(!pickFace(seed^0x27d4eb2du,q,mineral,face))return;
+        if(uTime<breakTime(q,mineral))return;
+        vec3 pos=blockCentre(q);
+        vec3 outward=normalize(pos-uBody.xyz+face*.72);
+        vec3 scatter=cmiRand3(seed^0xc2b2ae35u)-.5;
+        vec3 dir=outward+scatter*.64+vec3(0.,.3,0.);
+        dir.y=max(.15+.55*r.x,abs(dir.y)*.84);
+        dir=normalize(dir);
+        float radius=(id%3u==0u?.23+.10*r.z:.095+.085*r.z)*min(1.25,uBody.w*.50);
+        if(mineral==4u)radius*=.7;
+        pos+=dir*radius;
+        if(cmiSolidWorld(uBlast+pos))pos.y+=.65;
+        if(cmiSolidWorld(uBlast+pos))return;
+        vec3 v=dir*(7.7+5.9*r.z)*uStrength+.15*uIncoming+cross(uSpin,pos-uBody.xyz)*.46;
+        v.y=max(v.y,2.5+4.*r.x);
+        s.centre=vec4(pos,radius);
+        s.previous=vec4(pos,float(mineral));
+        s.velocity=vec4(v,0.);
+        s.rotation=vec4(normalize(scatter+vec3(0,.08,0)),r.x*6.28);
+    }
+    vec3 p=s.centre.xyz;
+    vec3 air=texture(uVelocity,cmiUvw(uBlast+p)).xyz;
+    vec3 v=mix(s.velocity.xyz,air,1.-exp(-uDt*(.38+.08/s.centre.w)));
+    v.y-=uDt*17./uScale;
+    // Sweep in substeps against the current crater mask. Stop at a solid face.
+    int n=clamp(int(ceil(length(v)*uDt*float(uVelGrid.x)/uBox.x*2.)),1,12);
+    s.previous.xyz=p;
+    for(int i=0;i<n;i++){
+        vec3 next=p+v*(uDt/float(n));
+        vec3 uvw=cmiUvw(uBlast+next);
+        if(any(lessThan(uvw,vec3(.025)))||any(greaterThan(uvw,vec3(.975)))){
+            shard[id].velocity.w=-1.;
+            return;
+        }
+        if(cmiSolidWorld(uBlast+next)){
+            v*=-.26;
+            v.y=abs(v.y);
+            s.velocity.w+=.16;
+            break;
+        }
+        p=next;
+    }
+    s.centre.xyz=p;
+    s.rotation.w+=uDt*(4.+10.*r.y);
+    s.velocity=vec4(v,s.velocity.w+uDt);
+    if(s.velocity.w>2.+r.x*.95||length(v)<.35){shard[id].velocity.w=-1.;return;}
+    shard[id]=s;
+
+    // Bins fit 20 fragment bits and a gas bit. A single writer per gas cell gathers
+    // overlapping swept segments without racing neighbouring shards or scattering floats.
+    vec3 reach=vec3(max(.68,2.7*s.centre.w)+uBox.x/float(uGrid.x));
+    ivec3 a=ivec3(cmiUvw(uBlast+min(p,s.previous.xyz)-reach)*vec3(uFarGrid));
+    ivec3 b=ivec3(cmiUvw(uBlast+max(p,s.previous.xyz)+reach)*vec3(uFarGrid));
+    for(int z=max(0,a.z);z<=min(uFarGrid.z-1,b.z);z++)
+    for(int y=max(0,a.y);y<=min(uFarGrid.y-1,b.y);y++)
+    for(int x=max(0,a.x);x<=min(uFarGrid.x-1,b.x);x++)
+        imageAtomicOr(uBins,ivec3(x,y,z),1u<<id);
+}

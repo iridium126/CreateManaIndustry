@@ -1,5 +1,6 @@
 #version 450 core
 #pragma cmi_include sim_common.glsl
+#pragma cmi_include launch_voxels.glsl
 // uPass 0: MacCormack forward (source -> tmp). uPass 1: error-corrected result (source,tmp -> dst).
 uniform int uPass;
 layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
@@ -16,6 +17,13 @@ vec3 backtrace(vec3 uvw){
     vec3 w=uvw*uBox;
     vec3 fine=cmiFlow(w,4.5,vec3(uTime*.09))+cmiFlow(w.zxy,2.3,vec3(uTime*-.13))*.7;
     float amp=(length(v1)*.06+.15)*8.;
+    if(uFlight==0)amp*=mix(.48,.18,smoothstep(2.,7.,uTime));
+    if(uFlight==1){
+        // Counter-rotate the old wake as the projectile turns. Keep the stagnation layer attached.
+        vec3 p=w-uBlast;
+        bt+=vec3(-dot(uWind.zw,p.yz),uWind.zw*p.x)*smoothstep(0.,4.,p.x)*scale;
+        amp*=mix(.2,1.,smoothstep(-1.,3.,p.x));
+    }
     return bt-fine*amp*scale;
 }
 
@@ -23,17 +31,20 @@ void main(){
     ivec3 c=ivec3(gl_GlobalInvocationID);
     if(any(greaterThanEqual(c,uGrid)))return;
     vec3 uvw=(vec3(c)+vec3(.5))/vec3(uGrid);
-    if(cmiSolidCell(ivec3(uvw*vec3(uVelGrid)))){
+    if(cmiSolidWorld(uvw*uBox)){
         imageStore(uGasDst,c,vec4(0.));
         return;
     }
     vec3 from=backtrace(uvw);
+    if(uFlight==1)from=clipAdvection(uvw,from);
     if(uPass==0){
         imageStore(uGasDst,c,texture(uGasSrc,from));
         return;
     }
     vec4 hat=texture(uGasTmp,uvw);
-    vec4 bar=texture(uGasTmp,uvw*2.-from);
+    vec3 reverse=uvw*2.-from;
+    if(uFlight==1)reverse=clipAdvection(uvw,reverse);
+    vec4 bar=texture(uGasTmp,reverse);
     vec4 src=texture(uGasSrc,uvw);
     vec4 fixedv=hat+(src-bar)*.5;
     ivec3 base=ivec3(floor(from*vec3(uGrid)-.5));

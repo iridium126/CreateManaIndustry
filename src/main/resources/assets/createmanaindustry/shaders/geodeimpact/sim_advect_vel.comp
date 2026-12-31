@@ -1,5 +1,6 @@
 #version 450 core
 #pragma cmi_include sim_common.glsl
+#pragma cmi_include launch_voxels.glsl
 // Semi-Lagrangian velocity advection: smooth flow, no grid-aligned plateaus.
 layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
 layout(binding=3) uniform sampler3D uVelSrc;
@@ -12,6 +13,8 @@ void main(){
     vec3 scale=uDt/uBox;
     vec3 v1=texture(uVelSrc,uvw).xyz;
     vec3 v2=texture(uVelSrc,uvw-v1*scale*.5).xyz;
-    vec4 v=texture(uVelSrc,uvw-v2*scale);
+    vec3 from=uvw-v2*scale;
+    if(uFlight==1)from=clipAdvection(uvw,from);
+    vec4 v=texture(uVelSrc,from);
     imageStore(uVelDst,c,vec4(v.xyz,0.));
 }

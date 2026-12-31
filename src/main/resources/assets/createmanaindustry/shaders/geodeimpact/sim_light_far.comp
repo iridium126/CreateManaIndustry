@@ -15,9 +15,12 @@ void main(){
     vec3 nx0=c.x==0?me*.6:imageLoad(uFarSrc,clamp(c-ivec3(1,0,0),ivec3(0),top)).xyz;
     vec3 ny1=c.y==top.y?me*.6:imageLoad(uFarSrc,clamp(c+ivec3(0,1,0),ivec3(0),top)).xyz;
     vec3 ny0=imageLoad(uFarSrc,clamp(c-ivec3(0,1,0),ivec3(0),top)).xyz;
+    if(uFlight==1&&c.y==0)ny0=me*.6;
     vec3 nz1=c.z==top.z?me*.6:imageLoad(uFarSrc,clamp(c+ivec3(0,0,1),ivec3(0),top)).xyz;
     vec3 nz0=c.z==0?me*.6:imageLoad(uFarSrc,clamp(c-ivec3(0,0,1),ivec3(0),top)).xyz;
     vec3 avg=(nx1+nx0+ny1+ny0+nz1+nz0)/6.;
     vec3 uvw=(vec3(c)+vec3(.5))/vec3(uFarGrid);
-    imageStore(uFarDst,c,vec4(texture(uLightNear,uvw).xyz*.02+avg*.995,1.));
+    vec3 light=texture(uLightNear,uvw).xyz*.02+avg*(uFlight==1?.995:.968);
+    if(cmiSolidWorld(uvw*uBox))light*=.12;
+    imageStore(uFarDst,c,vec4(light,1.));
 }

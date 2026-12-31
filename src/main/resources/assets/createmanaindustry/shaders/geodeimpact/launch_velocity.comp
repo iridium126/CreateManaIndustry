@@ -1,0 +1,48 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+#pragma cmi_include launch_voxels.glsl
+#pragma cmi_include launch_surface.glsl
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=3) uniform sampler3D uVelIn;
+layout(binding=12) uniform sampler3D uGas;
+layout(binding=0,rgba16f) writeonly uniform image3D uVelOut;
+
+void main(){
+    ivec3 c=ivec3(gl_GlobalInvocationID);
+    if(any(greaterThanEqual(c,uVelGrid)))return;
+    vec3 uvw=(vec3(c)+.5)/vec3(uVelGrid);
+    vec3 p=uvw*uBox-uBlast;
+    vec3 q=plotCoord(p);
+    if(plotOccupied(q)){
+        imageStore(uVelOut,c,vec4(0.));
+        return;
+    }
+    vec4 gas=texture(uGas,uvw);
+    vec3 v=texelFetch(uVelIn,c,0).xyz;
+    // Turn the incoming air along the actual wall. Recesses and the lee side are
+    // driven by pressure and advection rather than a prescribed through-flow.
+    vec3 surfaceUV;
+    float gap=surfaceGap(q,surfaceUV);
+    float skin=1.-smoothstep(0.,1.35,gap);
+    vec3 n=skin>0.?surfaceNormal(surfaceUV):vec3(0.);
+    vec3 wind=vec3(uWind.x,0.,0.);
+    vec3 wall=cross(uSpin,p);
+    vec3 relative=wind-wall;
+    vec3 tangent=relative-n*dot(relative,n);
+    vec3 slip=mix(wind,wall+1.42*tangent,skin);
+    vec3 face;
+    bool sheltered=skin>0. && tracePlot(q,plotVector(vec3(-uvw.x*uBox.x,0.,0.)),face)<1.;
+    float lee=smoothstep(.1,2.4,p.x);
+    vec3 edge=min(uvw,1.-uvw);
+    float boundary=1.-smoothstep(0.,.1,min(edge.x,min(edge.y,edge.z)));
+    float relax=1.35+skin*44.+(1.-lee)*10.;
+    if(!sheltered)v=mix(v,slip,uTime<=uDt ? 1. : max(boundary,1.-exp(-uDt*relax)));
+    float entrain=lee*(sheltered?1.-skin:1.);
+    v.x+=max(uWind.x-v.x,0.)*(1.-exp(-uDt*6.))*entrain;
+    v.yz-=p.yz*entrain*exp(-.12*dot(p.yz,p.yz))*uDt*12.;
+    v-=n*min(0.,dot(v-wall,n))*skin;
+    v-=n*skin*entrain*uDt*9.;
+    float expansion=(gas.y*.65+gas.z*.9)*gas.x*1.3;
+    float vmax=6.*uBox.x/(float(uGrid.x)*uDt);
+    imageStore(uVelOut,c,vec4(v*min(1.,vmax/max(length(v),.001)),expansion));
+}

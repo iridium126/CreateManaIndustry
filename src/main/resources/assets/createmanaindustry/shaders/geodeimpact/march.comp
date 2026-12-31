@@ -1,108 +1,163 @@
 #version 450 core
 #pragma cmi_include sim_common.glsl
-// Half-resolution raymarch of the gas, into premultiplied HDR radiance and transmittance.
+#pragma cmi_include launch_optics.glsl
+#pragma cmi_include impact_optics.glsl
+#pragma cmi_include impact_shards.glsl
+
 uniform ivec2 uMarchSize;
 uniform int uSteps;
 uniform uint uFrame;
 uniform mat4 uInvViewProj;
 uniform vec4 uRaster;
-uniform float uVisibility;
-uniform float uFireGain;
+uniform float uVisibility,uFireGain,uFlashEnd,uScale;
 uniform int uSteam;
-uniform float uFlashEnd;
 layout(local_size_x=8,local_size_y=8) in;
 layout(binding=3) uniform sampler2D uDepth;
+layout(binding=8) uniform usampler3D uBins;
 layout(binding=12) uniform sampler3D uGas;
 layout(binding=13) uniform sampler3D uLightNear;
 layout(binding=14) uniform sampler3D uLightFar;
 layout(binding=15) uniform sampler3D uKeyT;
-layout(binding=0,rgba16f) uniform image2D uOut;
+layout(binding=0,rgba16f) writeonly uniform image2D uOut;
 
-float smokeOf(vec4 s){
-    return uSteam==1?s.y*2.4+s.z*.9:s.y*1.9+s.z*.7;
+vec3 rotateAxis(vec3 v,vec3 axis,float c,float s){
+    return v*c+cross(axis,v)*s+axis*dot(axis,v)*(1.-c);
 }
-
-float densityOf(vec4 s){
-    float smoke=smokeOf(s);
-    float flame=uSteam==1?0.:smoothstep(.12,.34,s.x)*s.x*4.2;
-    return smoke*smoke/(smoke+.35)*.75+flame;
+vec3 rockColor(uint m){
+    if(m==1u)return vec3(.052,.041,.061);
+    if(m==2u)return vec3(.65,.6,.54);
+    return vec3(.24,.052,.43);
+}
+// Intersect faceted tumbling shards in the same ray interval as the gas. This
+// preserves front smoke, hides the back half of a trail and respects scene depth.
+bool shardHit(uint bits,vec3 p,vec3 rd,float segment,vec3 glow,out vec3 result){
+    bool hit=false;
+    while(bits!=0u){
+        int id=findLSB(bits);
+        bits&=bits-1u;
+        Shard s=shard[id];
+        vec3 toCentre=s.centre.xyz-p;
+        vec3 miss=toCentre-rd*clamp(dot(rd,toCentre),0.,segment);
+        if(dot(miss,miss)>2.8*s.centre.w*s.centre.w)continue;
+        float co=cos(s.rotation.w),si=sin(s.rotation.w);
+        vec3 axis=s.rotation.xyz;
+        vec3 ray=rotateAxis(rd,axis,co,-si);
+        vec3 local=rotateAxis(-toCentre,axis,co,-si);
+        vec3 inv=1./mix(ray,vec3(1e-6),lessThan(abs(ray),vec3(1e-6)));
+        vec3 ext=s.centre.w*vec3(.83,.66,s.previous.w>=3.?1.23:.94);
+        vec3 a=(-ext-local)*inv,b=(ext-local)*inv;
+        vec3 low=min(a,b),high=max(a,b);
+        float begin=max(max(low.x,low.y),low.z);
+        float end=min(min(high.x,high.y),high.z);
+        vec3 n=-step(vec3(begin),low)*sign(ray);
+        vec3 diag=normalize(vec3(1.,.7,1.));
+        float dv=dot(diag,ray),d0=dot(diag,local);
+        float v=(abs(dv)<1e-6?1e-6:dv);
+        float cut1=(-.9*s.centre.w-d0)/v,cut2=(.9*s.centre.w-d0)/v;
+        if(min(cut1,cut2)>begin){begin=min(cut1,cut2);n=-diag*sign(v);}
+        end=min(end,max(cut1,cut2));
+        if(max(0.,begin)>min(segment,end))continue;
+        vec3 side=rotateAxis(n,axis,co,si);
+        float key=.23+.65*max(dot(CMI_KEY_DIR,side),0.);
+        vec3 face=rockColor(uint(s.previous.w))*key;
+        vec3 q=abs((local+ray*begin)/ext);
+        float rim=smoothstep(.58,.95,max(min(q.x,q.y),max(min(q.x,q.z),min(q.y,q.z))));
+        vec3 ember=mix(vec3(1.,.19,.015),vec3(1.,.69,.27),rim);
+        result=face+incandescent(s)*ember*(.5+3.*rim)+glow*.18;
+        segment=max(0.,begin);
+        hit=true;
+    }
+    return hit;
 }
 
 void main(){
     ivec2 px=ivec2(gl_GlobalInvocationID.xy);
-    if(px.x>=uMarchSize.x||px.y>=uMarchSize.y)return;
-    ivec2 depthSize=textureSize(uDepth,0);
-    vec2 uv=(vec2(px)+vec2(.5))/vec2(uMarchSize);
-    vec2 viewUV=uv-uRaster.zw;
-    vec4 farP=uInvViewProj*vec4(viewUV*2.-1.,1.,1.);
-    vec3 rd=normalize(farP.xyz);
-    vec3 lo=uOrigin,hi=uOrigin+uBox;
-    vec3 inv=1./(rd+vec3(1e-6));
-    vec3 t0=lo*inv,t1=hi*inv;
-    vec3 ta=min(t0,t1),tb=max(t0,t1);
-    float tNear=max(max(max(ta.x,ta.y),ta.z),0.);
-    float tFar=min(min(tb.x,tb.y),tb.z);
-    float depth=texelFetch(uDepth,min(ivec2(uv*uRaster.xy*vec2(depthSize)),depthSize-1),0).r;
+    if(any(greaterThanEqual(px,uMarchSize)))return;
+    vec2 uv=(vec2(px)+.5)/vec2(uMarchSize);
+    vec2 ndc=(uv-uRaster.zw)*2.-1.;
+    vec3 rd=normalize((uInvViewProj*vec4(ndc,1.,1.)).xyz);
+    vec3 inv=1./mix(rd,vec3(1e-7),lessThan(abs(rd),vec3(1e-7)));
+    vec3 a=uOrigin*inv,b=(uOrigin+uBox)*inv;
+    vec3 lo=min(a,b),hi=max(a,b);
+    float tNear=max(max(lo.x,lo.y),max(lo.z,0.));
+    float tFar=min(min(hi.x,hi.y),hi.z);
+    const vec4 empty=vec4(0.,0.,0.,1.);
+    if(tFar<=tNear){imageStore(uOut,px,empty);return;}
+    ivec2 size=textureSize(uDepth,0);
+    float depth=texelFetch(uDepth,min(ivec2(uv*uRaster.xy*vec2(size)),size-1),0).r;
     if(depth<1.){
-        vec4 wp=uInvViewProj*vec4(viewUV*2.-1.,depth*2.-1.,1.);
-        tFar=min(tFar,length(wp.xyz/wp.w));
+        vec4 wp=uInvViewProj*vec4(ndc,depth*2.-1.,1.);
+        tFar=min(tFar,length(wp.xyz/wp.w)/uScale);
     }
-    if(tFar<=tNear){
-        imageStore(uOut,px,vec4(0.,0.,0.,1.));
-        return;
-    }
+    if(tFar<=tNear){imageStore(uOut,px,empty);return;}
     float dl=(tFar-tNear)/float(uSteps);
-    float ign=fract(dot(vec2(px),vec2(.06711056,.00583715))*52.9829189+float(uFrame)*.61803);
-    float t=tNear+dl*ign;
-    float white=1.-smoothstep(.018,uFlashEnd,uTime);
+    float jitter=fract(52.9829189*fract(dot(vec2(px),vec2(.06711056,.00583715)))+float(uFrame)*.618034);
+    float t=tNear+dl*jitter;
+    float flash=1.-smoothstep(.014,uFlashEnd,uTime);
     vec3 color=vec3(0.);
     float trans=1.;
-    for(int i=0;i<uSteps;i++){
+    vec3 brick=uBox/vec3(uFarGrid);
+    vec3 edge=step(vec3(0.),rd);
+    for(int i=0;i<uSteps&&t<tFar;i++){
         vec3 pos=rd*t;
         vec3 uvw=(pos-uOrigin)/uBox;
-        vec4 s=texture(uGas,uvw);
-        float sigma=densityOf(s);
-        if(sigma>.01){
-            vec3 close=texture(uLightNear,uvw).xyz;
-            close=close/(close.r*1.6+1.);
-            vec3 farv=texture(uLightFar,uvw).xyz;
-            float key=texture(uKeyT,uvw).x;
-            float e=max(.008,1./float(uGrid.x));
-            float rX=densityOf(texture(uGas,uvw+vec3(e,0,0)));
-            float rY=densityOf(texture(uGas,uvw+vec3(0,e,0)));
-            float rZ=densityOf(texture(uGas,uvw+vec3(0,0,e)));
-            vec3 slope=sigma-vec3(rX,rY,rZ);
-            vec3 nrm=slope*inversesqrt(max(dot(slope,slope),1e-5));
-            vec3 toBlast=uBlast-pos;
-            float facing=dot(nrm,toBlast*inversesqrt(max(dot(toBlast,toBlast),1e-6)))*.5+.5;
-            float view=max(dot(nrm,-rd),0.);
-            float keyFacing=dot(nrm,CMI_KEY_DIR)*.5+.5;
-            float lightFold=mix(1.,view*.35+keyFacing*.65,.74);
-            float fireFold=mix(1.,view*.35+facing*.65,.7);
-            vec3 lit,emit=vec3(0.);
-            if(uSteam==1){
-                // Steam stays a soft scattering medium with no heat emission or terrain spill.
-                lit=mix(CMI_STEAM_SHADE,CMI_STEAM_WHITE,key*lightFold)*(.25+.42*key*lightFold)
-                    +(close*.36+farv*.22)*lightFold;
+        vec3 p=pos-uBlast;
+        ivec3 tile=clamp(ivec3(uvw*vec3(uFarGrid)),ivec3(0),uFarGrid-1);
+        uint occupied=texelFetch(uBins,tile,0).r;
+        if(occupied==0u){
+            vec3 exitT=((vec3(tile)+edge)*brick-(pos-uOrigin))*inv;
+            t+=dl*max(1.,ceil(min(exitT.x,min(exitT.y,exitT.z))/dl));
+            continue;
+        }
+        vec3 close=texture(uLightNear,uvw).xyz;
+        vec3 face;
+        uint bits=occupied&0xfffffu;
+        if(bits!=0u&&shardHit(bits,p,rd,min(dl,tFar-t),close,face)){
+            color+=face*trans;
+            trans=0.;
+            break;
+        }
+        if(uBreaking!=0&&uSteam==0){
+            vec3 q=plotCoord(p-uBody.xyz);
+            uint m=mineralAt(q);
+            if(m!=0u&&uTime<breakTime(q,m)){
+                vec3 cracks=abs(fract(q)-.5);
+                float seam=smoothstep(.39,.5,max(min(cracks.x,cracks.y),max(min(cracks.x,cracks.z),min(cracks.y,cracks.z))));
+                vec3 grain=texture(uNoise,q*.51).rgb;
+                float heat=smoothstep(-.16,0.,uTime-breakTime(q,m)+.072*(grain.x-.5));
+                color+=trans*(rockColor(m)*(.3+grain.g)+close*.14+mix(vec3(.083,.37,1.),vec3(1.,.52,.12),heat)
+                              *(.065+seam*(.54+1.12*grain.b)+heat*(1.+grain.g)));
+                trans=0.;
+                break;
             }
-            else {
-                float sootFraction=s.y*1.9/max(smokeOf(s),1e-4);
-                vec3 soot=mix(CMI_SOOT_SHADE,CMI_SOOT_LIGHT,key*lightFold);
-                vec3 material=mix(CMI_DUST,soot,sootFraction);
-                float nearShare=1.-smoothstep(.18,.9,s.x);
-                vec3 scatter=(close*2.3+farv*1.6)*fireFold*nearShare*uFireGain;
-                lit=material*(.26+.45*lightFold*key)+scatter*.45;
-                emit=cmiFireColor(s.x,white)*8.2*uStrength*uFireGain*mix(.58,1.,fireFold);
-                if(uTime<uFlashEnd){
-                    float flash=white*(1.-smoothstep(uShape.x*.16,uShape.x*.64,length(toBlast)));
-                    emit+=flash*mix(CMI_WARM_WHITE,CMI_ROSE,smoothstep(.01,uFlashEnd,uTime))*8.5*uStrength;
-                }
+        }
+        vec4 s=texture(uGas,uvw);
+        float sigma=impactExtinction(s);
+        if(sigma>.001){
+            vec3 farLight=texture(uLightFar,uvw).xyz;
+            float key=texture(uKeyT,uvw).x;
+            vec3 e=1./vec3(uGrid);
+            vec3 grad=sigma-vec3(impactExtinction(texture(uGas,uvw+vec3(e.x,0.,0.))),
+                                  impactExtinction(texture(uGas,uvw+vec3(0.,e.y,0.))),
+                                  impactExtinction(texture(uGas,uvw+vec3(0.,0.,e.z))));
+            vec3 n=grad*inversesqrt(max(dot(grad,grad),1e-6));
+            float fold=.54+.26*max(0.,dot(n,-rd))+.2*dot(n,CMI_KEY_DIR);
+            vec3 scatter=close/(1.+.72*cmiPeak(close))+farLight*.41;
+            vec3 source;
+            if(uSteam==1){
+                source=sigma*(mix(CMI_STEAM_SHADE,CMI_STEAM_WHITE,key*fold)*(.48+.54*key)+scatter*.18);
+            }else{
+                vec3 ambient=mix(vec3(.031,.024,.037),vec3(.27,.24,.235),key*fold);
+                vec3 smoke=ambient*(.41+.59*fold)+scatter*(.68+.51*fold)*uFireGain;
+                vec3 emit=impactEmission(s)*(.48+.64*fold)*uFireGain*uStrength;
+                emit+=vec3(1.,.93,.82)*flash*10.*exp(-dot(p,p)/max(.06,uBody.w*uBody.w*.81))*sigma;
+                source=emit+smoke*(1.62*s.w+.12*s.z);
             }
             float seg=exp(-sigma*dl);
-            color+=(lit+emit)*(1.-seg)*trans;
+            color+=source*((1.-seg)/sigma)*trans;
             trans*=seg;
+            if(trans<.008)break;
         }
-        if(trans<.01)break;
         t+=dl;
     }
     imageStore(uOut,px,vec4(cmiHoldHue(color)*uVisibility,mix(1.,trans,uVisibility)));

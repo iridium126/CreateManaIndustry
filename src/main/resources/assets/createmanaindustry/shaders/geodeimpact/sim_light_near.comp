@@ -1,5 +1,7 @@
 #version 450 core
 #pragma cmi_include sim_common.glsl
+#pragma cmi_include launch_optics.glsl
+#pragma cmi_include impact_optics.glsl
 // Fire irradiance near the flames: emission diffuses and dims through soot.
 uniform int uSteam;
 layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
@@ -20,12 +22,17 @@ void main(){
         +imageLoad(uLightSrc,clamp(c+ivec3(0,0,1),ivec3(0),top)).xyz
         +imageLoad(uLightSrc,clamp(c-ivec3(0,0,1),ivec3(0),top)).xyz)/6.;
     float h=uBox.x/float(uLightGrid.x);
-    float dim=exp(-cmiExtinction(gs)*h*.1);
+    float dim=exp(-impactExtinction(gs)*h*.24);
     vec3 lit;
-    if(uSteam==1)lit=CMI_STEAM_SHADE*(gs.y*.5+gs.z*.25)*.15+avg*dim*.992;
+    if(uFlight==1){
+        lit=launchEmission(gs)*.06+avg*exp(-launchExtinction(gs)*h*.38)*.968;
+        if(cmiSolidWorld(uvw*uBox))lit*=.12;
+    }
+    else if(uSteam==1)lit=CMI_STEAM_SHADE*gs.w*.025+avg*dim*.946;
     else {
-        vec3 fire=cmiFireColor(gs.x,0.);
-        lit=mix(fire,CMI_ROSE*cmiPeak(fire),.45)*.2+avg*dim*.992;
+        vec3 fire=impactEmission(gs);
+        lit=fire*.081+avg*dim*.947;
+        if(cmiSolidWorld(uvw*uBox))lit*=.16;
     }
     imageStore(uLightDst,c,vec4(lit,1.));
 }

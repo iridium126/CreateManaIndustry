@@ -1,34 +1,27 @@
 package com.iridium126.createmanaindustry.client.render.geodeimpact;
 
-/** World-space targets and shared timing for the authored blast. Terrain can redirect the flow. */
+/** Physical dimensions are in blocks. Solve in a 24-unit cube to preserve optical depth and CFL. */
 record GeodeImpactLook(float fireRadius, float flameHeight, float smokeHeight, float dustRadius,
-                       float strength, int sparkCount) {
-    static final float FLASH_END = .15f;
-    static final float PEAK = .6f;
-    static final double FIRE_FADE_START = 2.0;
-    static final double FIRE_FADE_END = 3.0;
-    static final double SMOKE_FADE_START = 7.0;
-    static final double SMOKE_FADE_END = 10.0;
-    static final float SPARK_EMIT_END = .9f;
-    static final double SPARK_END = 2.4;
+                       float strength, int sparkCount, int fragments, float scale, float duration) {
+    static final float FLASH_END = .14f;
+    static final float PEAK = 1.05f;
+    static final float SPARK_EMIT_END = 1.05f;
+    static final double SPARK_END = 2.55;
+    static final double FRAGMENT_END = 3.6;
+    static final int MAX_FRAGMENTS = 20;
 
-    static GeodeImpactLook of(float power, GeodeImpactMode mode) {
+    static GeodeImpactLook of(float power, float radius, GeodeImpactMode mode) {
         float t = Math.clamp((power - 10f) / 10f, 0f, 1f);
-        float radius = curve(t, 3.5f, 5f, 8.5f);
-        float flame = curve(t, 6f, 9f, 16f);
-        float smoke = curve(t, 9f, 13f, 20f);
-        float dust = curve(t, 5f, 7.5f, 11f);
-        float strength = curve(t, .88f, 1f, 1.18f);
-        if (mode == GeodeImpactMode.STEAM) {
-            return new GeodeImpactLook(radius * .9f, 0f, smoke * .75f, dust, strength, 0);
-        }
-        int sparks = Math.round(curve(t, 500, 720, GeodeImpactPreset.MAX_SPARKS));
-        return new GeodeImpactLook(radius, flame, smoke, dust, strength, sparks);
+        float fire = radius * (2.12f + .27f * t) + .85f * t;
+        float dust = Math.max(fire * 1.82f, Math.min(power * 1.8f, radius * 5.1f));
+        float side = Math.max(24, dust * 2.42f);
+        float duration = Math.clamp(10f + .66f * radius + t * 2.7f, 12, 20);
+        float strength = .94f + .28f * t;
+        if (mode == GeodeImpactMode.STEAM)
+            return new GeodeImpactLook(fire * .9f, 0, side * .54f, dust, strength, 0, 0, side / 24, duration * .8f);
+        return new GeodeImpactLook(fire, fire * 1.72f, side * .69f, dust, strength,
+                Math.round(112 + 110 * t), Math.round(10 + 10 * t), side / 24, duration);
     }
 
-    /** A quadratic through the authored endpoints and midpoint. */
-    private static float curve(float t, float low, float mid, float high) {
-        float bend = 2f * (high + low - 2f * mid);
-        return low + t * (high - low - bend + t * bend);
-    }
+    double side() { return scale * GeodeImpactPreset.BOX_SIZE; }
 }

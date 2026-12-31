@@ -1,5 +1,6 @@
 #version 450 core
 #pragma cmi_include sim_common.glsl
+#pragma cmi_include launch_voxels.glsl
 // Spark streaks ride the gas velocity, fall and bounce on the collision mask.
 uniform int uSparkCount;
 uniform float uEmitEnd;
@@ -7,6 +8,45 @@ uniform float uSparkEnd;
 layout(local_size_x=64) in;
 layout(std430,binding=0) buffer Sparks { vec4 sparkData[]; };
 layout(binding=3) uniform sampler3D uVel;
+layout(binding=12) uniform sampler3D uGas;
+
+// Incandescent inclusions break out only where the hot skin is losing mineral mass.
+void ablation(uint i,uint a,vec4 pl,vec4 vs){
+    if(pl.w<=0.){
+        if(uWind.y<=0.)return;
+        uint seed=cmiMix(uSeed+i*0x9e3779b9u+uint(uTime*60.+.5));
+        vec3 r=cmiRand3(seed);
+        float angle=r.x*6.2831853;
+        vec3 inlet=vec3(-4.,sqrt(r.y)*2.6*vec2(cos(angle),sin(angle)));
+        vec3 ray=vec3(8.,0.,0.);
+        vec3 face;
+        float t=tracePlot(plotCoord(inlet),plotVector(ray),face);
+        if(t>=1.)return;
+        vec3 n=plotToTunnel()*face;
+        vec3 pos=inlet+t*ray+n*.13;
+        if(plotOccupied(plotCoord(pos)))return;
+        vec3 uvw=cmiUvw(pos);
+        vec4 gas=texture(uGas,uvw);
+        if(r.z>min(.25,gas.z*gas.x*.15))return;
+        vec3 scatter=cmiRand3(seed^0x85ebca6bu);
+        vec3 tangent=vec3(1,0,0)-n*n.x;
+        vec3 v=texture(uVel,uvw).xyz*.56+tangent*uWind.x*.43+n*(2.+scatter.x*7.)+cross(uSpin,pos)*.42;
+        sparkData[a]=vec4(pos,.36+.62*scatter.y);
+        sparkData[a+1u]=vec4(v,.35+.65*scatter.z);
+        return;
+    }
+    vec3 air=texture(uVel,cmiUvw(pl.xyz)).xyz;
+    vec3 v=mix(vs.xyz,air,1.-exp(-uDt*2.7));
+    v.yz-=uWind.zw*pl.x*uDt;
+    v.y-=uDt*2.;
+    vec3 pos=pl.xyz+v*uDt;
+    vec3 edge=abs(cmiUvw(pos)-.5);
+    float life=pl.w-uDt;
+    vec3 face;
+    if(max(edge.x,max(edge.y,edge.z))>.496 || tracePlot(plotCoord(pl.xyz),plotVector(v*uDt),face)<1.)life=0.;
+    sparkData[a]=vec4(pos,max(0.,life));
+    sparkData[a+1u]=vec4(v,vs.w);
+}
 
 void main(){
     uint i=gl_GlobalInvocationID.x;
@@ -14,6 +54,7 @@ void main(){
     uint a=i*2u;
     vec4 pl=sparkData[a];
     vec4 vs=sparkData[a+1u];
+    if(uFlight==1){ablation(i,a,pl,vs);return;}
     if(pl.w<0.)return;
     if(pl.w==0.){
         if(uTime>uEmitEnd||uDissipate>0.)return;
@@ -24,7 +65,7 @@ void main(){
             vec3 r=cmiRand3(seed^0x27d4eb2du);
             vec3 dir=normalize(r-.5+vec3(0.,.35,0.));
             float radius=uShape.x*mix(.18,.72,cmiRand(seed^0xd2b74407u));
-            vec3 pos=uBlast+dir*radius;
+            vec3 pos=uBlast+uBody.xyz+dir*radius;
             if(cmiSolidWorld(pos))pos.y+=.65;
             if(cmiSolidWorld(pos)){
                 sparkData[a].w=-1.;
@@ -34,7 +75,7 @@ void main(){
             float heat=.55+cmiRand(seed^0x85ebca6bu)*.45;
             float life=min(.55+heat*1.03,uSparkEnd-uTime);
             sparkData[a]=vec4(pos,life);
-            sparkData[a+1u]=vec4(dir*(4.+uShape.x*.72+4.*heat)+gas*.42,heat);
+            sparkData[a+1u]=vec4(dir*(4.+uShape.x*.72+4.*heat)+gas*.42+uIncoming*.1,heat);
         }
         return;
     }

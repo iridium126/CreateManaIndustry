@@ -28,6 +28,8 @@ void main(){
     vec3 v=texture(uVelSrc,uvw).xyz;
     vec3 world=uvw*uBox;
     float stir=gs.x+gs.y*.3+length(v)*.04;
+    if(uFlight==0)stir=(stir+.21*gs.w)*mix(.84,.24,smoothstep(1.5,6.,uTime));
+    if(uFlight==1)stir*=mix(.14,1.8,smoothstep(-1.,3.,world.x-uBlast.x));
     vec3 eddies=cmiFlow(world,16.,vec3(0.,uTime*-.05,uTime*.03))+cmiFlow(world.yzx,9.,vec3(uTime*.07,0.,uTime*-.04))*.7;
     vec3 shred=eddies*stir*uTurbulence;
 

@@ -1,0 +1,69 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+#pragma cmi_include launch_voxels.glsl
+#pragma cmi_include launch_surface.glsl
+// Gas channels: temperature, ion density, vaporised mineral mass, cooler condensate.
+// Injection is confined to the bow shock and the ablation skin. The wake is entirely advected.
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=3) uniform sampler3D uVel;
+layout(binding=12) uniform sampler3D uGasIn;
+layout(binding=0,rgba16f) writeonly uniform image3D uGasOut;
+
+void main(){
+    ivec3 c=ivec3(gl_GlobalInvocationID);
+    if(any(greaterThanEqual(c,uGrid)))return;
+    vec3 uvw=(vec3(c)+.5)/vec3(uGrid);
+    vec3 p=uvw*uBox-uBlast;
+    vec3 q=plotCoord(p);
+    vec4 gas=texelFetch(uGasIn,c,0);
+    vec3 surfaceUV;
+    float gap=surfaceGap(q,surfaceUV);
+    bool source=uWind.y>0. && gap<1.45 && p.x<1.3;
+    if(plotOccupied(q) || (!source && all(lessThan(gas,vec4(.0001))))){
+        imageStore(uGasOut,c,vec4(0.));
+        return;
+    }
+    float T=gas.x,ion=gas.y,vapor=gas.z,dust=gas.w;
+    vec3 v=texture(uVel,uvw).xyz;
+    float flow=length(v);
+    // A ray to the inlet excludes buried faces, sealed cavities and lee-side recesses.
+    vec3 firstFace;
+    if(source && tracePlot(q,plotVector(vec3(-uvw.x*uBox.x,0.,0.)),firstFace)==1.){
+        vec3 n=surfaceNormal(surfaceUV);
+        vec3 incoming=vec3(uWind.x,0.,0.)-cross(uSpin,p);
+        float facing=clamp(-dot(n,incoming)/uWind.x,0.,1.);
+        float shoulder=1.-smoothstep(-.6,1.3,p.x);
+        vec3 offset=cmiRand3(uSeed);
+        vec3 gust=texture(uNoise,offset+p*.105+vec3(-uTime*.16,uTime*.04,0.)).rgb;
+        // Compressed hot air stands off the stagnation point and opens out at the shoulders.
+        float bow=gap-(.34+.42*(1.-facing)+.11*(gust.r-.5));
+        float width=.153+.098*(1.-facing);
+        float shock=exp(-bow*bow/(width*width))*shoulder;
+        float heat=uWind.y*(.54+.46*facing);
+        float compression=shock*mix(.71+gust.g*.52,.93+.15*gust.g,facing);
+        T=max(T,(.86+1.92*heat)*sqrt(compression));
+        ion=max(ion,(.7+1.16*heat)*compression);
+        // Heat flux is concentrated in the leading hemisphere. Mineral inclusions shed
+        // intermittently into the tangential flow, seeding hot filaments under the shock.
+        float skin=exp(-42.*(gap-.095)*(gap-.095))*shoulder;
+        float grain=texture(uNoise,q*.11+offset.zyx+vec3(uTime*.08,0.,0.)).a;
+        float seams=smoothstep(.50,.76,grain*.6+gust.b*.4);
+        float flux=skin*heat*(.032+2.8*seams)*(.7+min(flow*.035,.7));
+        T=max(T,skin*(.93+heat*1.36));
+        vapor=max(vapor,flux);
+    }
+    // Radiative loss grows as T^4. Recombination and condensation accelerate
+    // as the entrained gas slows and cools. Only the lost mineral mass becomes dust.
+    float slow=1.-smoothstep(3.,uWind.x,flow);
+    float loss=(.58+.66*slow)*T+.115*T*T*T*T;
+    T=max(0.,T-uDt*loss);
+    float cool=1.-smoothstep(.26,1.1,T);
+    ion*=exp(-uDt*(.7+2.2*cool+.6*slow));
+    float condensed=vapor*(1.-exp(-uDt*(.24+3.8*cool)));
+    vapor-=condensed;
+    dust=(dust+condensed)*exp(-1.32*uDt);
+    vec3 edge=min(uvw,1.-uvw);
+    float keep=smoothstep(0.,.045,uvw.x)*smoothstep(0.,.16,1.-uvw.x)
+        *smoothstep(0.,.10,min(edge.y,edge.z))*smoothstep(0.,.065,gap);
+    imageStore(uGasOut,c,min(vec4(T,ion,vapor,dust),vec4(3.))*keep);
+}

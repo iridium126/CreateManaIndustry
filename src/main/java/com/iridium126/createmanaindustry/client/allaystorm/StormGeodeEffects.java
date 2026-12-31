@@ -3,71 +3,74 @@ package com.iridium126.createmanaindustry.client.allaystorm;
 import com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactMode;
 import com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactRuntime;
 import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets;
-import java.util.ArrayDeque;
-import java.util.Iterator;
-import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
-import org.joml.Vector3f;
 
-/** Client-side trail particles for the geode launch and the impact event handoff. */
+/** Client-side handoff from Sable flight to the geode impact. */
 public final class StormGeodeEffects {
-    private static final int MAX_TRAILS = 64;
-    private static final DustParticleOptions GOLD = new DustParticleOptions(new Vector3f(1, .66f, .2f), .78f);
-    private static final DustParticleOptions BLUE = new DustParticleOptions(new Vector3f(.18f, .73f, 1), 1.05f);
-    private static final ArrayDeque<Trail> trails = new ArrayDeque<>();
-    private static ClientLevel level;
-    private static int lastTrailTick;
-
-    private static final class Trail {
-        final UUID body;
-        Vec3 previous;
-        final long start;
-        Trail(UUID body, Vec3 point, long start) {
-            this.body = body;
-            this.previous = point;
-            this.start = start;
-        }
-    }
-
     private StormGeodeEffects() {}
 
     static void accept(StormGeodePackets.Frame frame) {
-        syncWorld();
-        if (level == null || Minecraft.getInstance().player == null
-                || Minecraft.getInstance().player.distanceToSqr(frame.center()) > 224 * 224) return;
-        long tick = level.getGameTime();
+        var runtime = GeodeImpactRuntime.INSTANCE;
+        if (frame.phase() != StormGeodePackets.LAUNCH) {
+            // Always terminate the tracked body, including out-of-range impacts and cancelled shots.
+            runtime.stopLaunch(frame.body(), frame.id());
+            if (frame.phase() == StormGeodePackets.END) return;
+        }
+        var mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null || mc.player.distanceToSqr(frame.center()) > 224 * 224) return;
         if (frame.phase() == StormGeodePackets.LAUNCH) {
-            if (frame.body() != null) limit(trails, new Trail(frame.body(), frame.center(), tick));
+            if (frame.body() != null) runtime.launch(frame.body(), frame.center(), frame.radius(), frame.id());
             StormAudio.play(StormAudio.Cue.BLOOM, frame.center().x, frame.center().y, frame.center().z, 1);
             return;
         }
-        impact(frame.center(), frame.power(), frame.id());
+        impact(frame.center(), frame.power(), frame.id(), frame.radius(), frame.body());
+    }
+
+    public static boolean previewLaunch(float radius, int seed) {
+        var mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null) return false;
+        var camera = mc.gameRenderer.getMainCamera();
+        var left = camera.getLeftVector();
+        var look = camera.getLookVector();
+        return GeodeImpactRuntime.INSTANCE.previewLaunch(camera.getPosition(), new Vec3(look.x, look.y, look.z),
+                new Vec3(-left.x, -left.y, -left.z), radius, seed);
     }
 
     /**
      * The single impact-burst entry point. A real IMPACT frame and
      * {@code /cmi particle emit storm_geode_impact} call this, so a preview is the real effect.
      */
-    public static boolean impact(Vec3 point, float power, int seed) {
-        syncWorld();
+    public static boolean impact(Vec3 point, float power, int seed, float radius, java.util.UUID body) {
+        var level = Minecraft.getInstance().level;
         if (level == null) return false;
-        BlockPos water = waterAt(point);
-        float strength = (net.minecraft.util.Mth.clamp(power, 10f, 20f) - 10f) * .8f;
-        float gain = (.85f + strength * .05f) * (water == null ? 1 : .72f);
-        StormAudio.play(StormAudio.Cue.TIDE, point.x, point.y, point.z, gain);
+        BlockPos water = waterAt(level, point);
+        playImpact(point, power, water != null);
         Vec3 effectPoint = water == null ? point
                 : new Vec3(point.x, water.getY() + level.getFluidState(water).getHeight(level, water), point.z);
-        GeodeImpactRuntime.INSTANCE.spawn(effectPoint, power, seed, GeodeImpactMode.of(water != null));
-        return true;
+        return GeodeImpactRuntime.INSTANCE.spawn(effectPoint, power, seed, GeodeImpactMode.of(water != null), radius, body);
     }
 
-    private static BlockPos waterAt(Vec3 point) {
+    public static void playImpact(Vec3 point, float power, boolean wet) {
+        float strength = (net.minecraft.util.Mth.clamp(power, 10f, 20f) - 10f) * .8f;
+        float gain = (.85f + strength * .05f) * (wet ? .72f : 1);
+        StormAudio.play(StormAudio.Cue.TIDE, point.x, point.y, point.z, gain);
+    }
+
+    public static boolean strike(Vec3 point, float power, float radius, int seed) {
+        var mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null) return false;
+        var left = mc.gameRenderer.getMainCamera().getLeftVector();
+        BlockPos water = waterAt(mc.level, point);
+        if (water != null) point = new Vec3(point.x, water.getY() + mc.level.getFluidState(water).getHeight(mc.level, water), point.z);
+        return GeodeImpactRuntime.INSTANCE.previewStrike(point, new Vec3(-left.x, 0, -left.z).normalize(),
+                radius, power, seed, GeodeImpactMode.of(water != null));
+    }
+
+    private static BlockPos waterAt(ClientLevel level, Vec3 point) {
         var p = BlockPos.containing(point);
         BlockPos surface = null;
         for (int y = -1; y <= 3; y++) {
@@ -80,52 +83,5 @@ public final class StormGeodeEffects {
             }
         }
         return surface;
-    }
-
-    private static <T> void limit(ArrayDeque<T> list, T value) {
-        if (list.size() == MAX_TRAILS) list.removeFirst();
-        list.addLast(value);
-    }
-
-    private static void syncWorld() {
-        var current = Minecraft.getInstance().level;
-        if (level != current) {
-            level = current;
-            trails.clear();
-            lastTrailTick = Integer.MIN_VALUE;
-        }
-    }
-
-    public static void render(RenderLevelStageEvent event) {
-        syncWorld();
-        if (level == null || trails.isEmpty()) return;
-        long tick = level.getGameTime();
-        float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
-        trails(tick, partial);
-    }
-
-    private static void trails(long tick, float partial) {
-        if (lastTrailTick == (int) tick) return;
-        lastTrailTick = (int) tick;
-        for (Iterator<Trail> iterator = trails.iterator(); iterator.hasNext();) {
-            var trail = iterator.next();
-            if (tick - trail.start > 38) {
-                iterator.remove();
-                continue;
-            }
-            Vec3 at = StormGeodeClient.bodyCenter(trail.body, partial);
-            if (at == null) continue;
-            Vec3 travel = at.subtract(trail.previous);
-            if (travel.lengthSqr() > 256) {
-                trail.previous = at;
-                continue;
-            }
-            for (int i = 0; i < 16; i++) {
-                double angle = i * 2.39996323 + tick * .41;
-                Vec3 p = trail.previous.lerp(at, i / 16d).add(Math.cos(angle) * 1.25, Math.sin(angle) * 1.25, 0);
-                level.addParticle(i % 3 == 0 ? GOLD : BLUE, p.x, p.y, p.z, -.1 * travel.x, 0, -.1 * travel.z);
-            }
-            trail.previous = at;
-        }
     }
 }

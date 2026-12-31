@@ -54,7 +54,13 @@ public final class WorldEffectState implements AutoCloseable {
         RenderSystem.viewport(viewport[0],viewport[1],viewport[2],viewport[3]);
         if(scissor)GL11.glEnable(GL11.GL_SCISSOR_TEST);else GL11.glDisable(GL11.GL_SCISSOR_TEST);
         GL11.glScissor(scissorBox[0],scissorBox[1],scissorBox[2],scissorBox[3]);
-        for(int i=0;i<textures.length;i++){RenderSystem.activeTexture(GL13.GL_TEXTURE0+i);GL13.glActiveTexture(GL13.GL_TEXTURE0+i);GlStateManager._bindTexture(textures[i]);GL11.glBindTexture(GL11.GL_TEXTURE_2D,textures[i]);GL33.glBindSampler(i,samplers[i]);
+        for(int i=0;i<textures.length;i++){
+            RenderSystem.activeTexture(GL13.GL_TEXTURE0+i);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0+i);
+            // Vanilla caches twelve units. Restore the extra mist field unit directly, as in GpuComputeState.
+            if(i<12)GlStateManager._bindTexture(textures[i]);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D,textures[i]);
+            GL33.glBindSampler(i,samplers[i]);
             if(i>=5&&i<7)GL11.glBindTexture(GL12.GL_TEXTURE_3D,volumeFields[i-5]);
             if(captureTile && (i==10 || i==11)) GL11.glBindTexture(GL40.GL_TEXTURE_CUBE_MAP_ARRAY,cubeArrays[i-10]);
             if(i==12&&captureTile)GL11.glBindTexture(GL12.GL_TEXTURE_3D,mistField);

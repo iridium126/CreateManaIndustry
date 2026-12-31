@@ -93,6 +93,30 @@ python scripts/art/julia_verify.py
 
 常规风暴 GameTest 通过开发运行时加载 Create-Biotech 2.0.1。叠加 `without-biotech.init.gradle` 会在单独目录启动同一套风暴测试，并验证模组缺席。GameTest 使用隔离目录，故障注入不读写 `run/saves`。重启脚本的普通模式默认验证全部六个阶段；`-Sable` 默认覆盖 PREPARED、PARTIAL、COMMITTED、CHECKPOINTED。普通乘骑、Create、Sable／Simulated 结构、库存／连接／离线乘客及各日志阶段的恢复检查见[裂口与传送](allay-storm-rift.md)。
 
+### 紫晶洞发射与落地特效
+
+预览只在本机绘制，不生成实体或破坏方块。半径范围为 2 到 12 格，默认 4.5 格。威力范围为 10 到 20。落点取准星前方 128 格内的碰撞面或液面，未命中则放在视线前方。
+
+| 命令 | 验收重点 |
+| --- | --- |
+| `/cmi particle emit storm_geode_launch [radius]` | 观察 3.2 秒弧线飞行的蓝白鞘套、蓝紫尾流和金橙色烧蚀碎屑 |
+| `/cmi particle emit storm_geode_strike [radius] [power]` | 从飞行连续预览到落地。默认威力约 11.44，对应 257 方块的标准球。命中时停止注入，尾流余段在 0.65 秒内消散，交接处应无黑帧或双重亮斑 |
+| `/cmi particle emit storm_geode_impact [power] [radius]` | 直接预览撞击，默认威力 16。观察接触闪光、壳体崩解、火球、少量独立带火烟迹和最后升起的烟柱 |
+
+分别在陆地、水面试用 `storm_geode_strike 9 18`，对照 `storm_geode_impact 18 9`。水面应转为蒸气，无灼热破片和地面火光。检查墙体遮挡、连续三次撞击、暂停、切世界和 F3+T。实战中选取大小不同、偏心或有缺口的天然 sublevel，检查崩解起点与最后一帧表面是否贴合，爆炸规模是否跟随可见外壳，烟尘是否能随坑壁变化进入新挖出的空间。
+
+需要 OpenGL 4.5。客户端 `allayStorm.geodeLaunchEnabled` 和 `allayStorm.geodeImpactEnabled` 分别控制飞行和落地，二者共用 `geodeImpactQuality`。默认 MED 的飞行气体场为 192×96×96。离屏检查使用真实驱动，输出到 `build/benchmarks/current/`，不覆盖游戏内光影包和多人帧率验收。
+
+`validateGeodeLaunchGpu` 还会生成 `geode-launch-voxels.png`。图中来流从左向右，浅紫色为方块截面。上半图的单层壳体应隔绝热气体，下半图打通前后孔洞后应有气体贯穿。验证另行对照旋转后各压力格的占用，检查固体内速度、密闭内腔热量与自转时的纹理复用。实机需另选带缺口的天然晶洞，检查旋转时鞘套和烧蚀点是否跟随真实表面，飞行中破坏方块后边界是否更新。
+
+`validateGeodeImpactGpu` 生成连续撞击九帧图 `geode-impact.png`，检查气体和速度场继承、偏心空壳与矿物差异、破片烟迹、入水冷却、并发模拟和降档前后的烟量。各阶段计时只覆盖 GPU 模拟、破片、火花与光场，不含相机光线步进和场景合成。
+
+```powershell
+.\gradlew.bat --offline --no-configuration-cache -I scripts/particles/validation.init.gradle validateGeodeLaunchGpu validateGeodeImpactGpu validateWorldEffectsGpu
+```
+
+### 紫晶洞上升碰撞过滤
+
 紫晶洞上升过滤随 CMI 发布，在 Windows x64 和官方 Sable 2.0.6 NeoForge 上默认启用。负责物理模拟的实例使用官方 Sable JAR 和 CMI JAR。仍装有旧补丁版的实例应先换回官方 Sable 2.0.6。Linux、其他 Sable 版本或指纹不匹配的构建使用正常地形碰撞。需要手动回退时，可加 JVM 参数 `-Dcmi.geode.sableExtension=false` 并重启。
 
 CMI 校验已加载的官方 Rapier DLL 后，在服务端线程借用当前场景。扩展首次启用时为该场景的静态地形设置独立碰撞组，在 `LIFT` 期间只切换目标紫晶洞的组。这依赖已验证的 Rust 内存布局，更新官方 Sable 二进制前须重新验证，不应只更新指纹。常规 Gradle 构建使用仓库中的预编译 DLL。重新构建扩展时，从 Windows x64 MSVC 开发者终端运行以下命令，需要 Git、Python 3.10+ 和 Rust `nightly-2026-01-29`。

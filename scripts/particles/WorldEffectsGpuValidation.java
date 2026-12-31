@@ -92,6 +92,12 @@ public final class WorldEffectsGpuValidation {
             GL20.glUniform3f(GL20.glGetUniformLocation(program,"CmiWorldCamera.CameraPosition"),0,0,0);
             bind(program,"DiffuseSampler0",0,snapshot);bind(program,"DiffuseDepthSampler",1,depth);
             bind(program,"CmiMistTiles",6,0);
+            // The unobstructed fixture has no atlas. Keep its sampler types on the
+            // same distinct units as the renderer, including on the half-size pass.
+            GL20.glUniform1i(GL20.glGetUniformLocation(program,"CmiMistBlockers"),10);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program,"CmiMistFineDepth"),11);
+            GL20.glUniform1i(GL20.glGetUniformLocation(program,"CmiMistField"),12);
+            GL20.glUniform4f(GL20.glGetUniformLocation(program,"CmiMistOcclusion[0]"),-2,0,0,0);
             GL20.glUniform1i(GL20.glGetUniformLocation(program,"AtomizerCount"),1);GL20.glUniform1i(GL20.glGetUniformLocation(program,"PaletteCount"),1);
             GL20.glUniform1fv(GL20.glGetUniformLocation(program,"AtomizerData"),new float[]{0,5,0,1f/49,0,1});
             GL20.glUniform4fv(GL20.glGetUniformLocation(program,"MistPalette"),new float[]{1,1,1,0});
@@ -210,7 +216,7 @@ public final class WorldEffectsGpuValidation {
             RenderSystem.viewport(0, 0, size, size);
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
             GL11.glScissor(5, 7, 9, 11);
-            try (var state = new WorldEffectState(true, 10, true, true)) {
+            try (var state = new WorldEffectState(true, 13, true, true)) {
                 GL20.glUseProgram(program);
                 GL30.glBindVertexArray(vao);
                 GL11.glDisable(GL11.GL_DEPTH_TEST);

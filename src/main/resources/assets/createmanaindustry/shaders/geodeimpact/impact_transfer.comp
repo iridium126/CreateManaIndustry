@@ -1,0 +1,39 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+// Pull from the last completed wind tunnel, or from a finer grid of this same impact.
+layout(local_size_x=4,local_size_y=4,local_size_z=4) in;
+layout(binding=12) uniform sampler3D uOldGas;
+layout(binding=3) uniform sampler3D uOldVelocity;
+layout(binding=0,rgba16f) writeonly uniform image3D uGasOut;
+layout(binding=1,rgba16f) writeonly uniform image3D uVelOut;
+uniform vec3 uAft,uUp;
+uniform float uRatio,uInlet;
+uniform int uFromFlight,uSteam;
+
+vec4 remap(vec3 uvw,bool velocity){
+    if(uFromFlight==0)return velocity?textureLod(uOldVelocity,uvw,0.):textureLod(uOldGas,uvw,0.);
+    mat3 basis=mat3(uAft,uUp,cross(uAft,uUp));
+    vec3 p=uvw*uBox-uBlast-uBody.xyz;
+    vec3 q=(transpose(basis)*p/uRatio+vec3(4,6,6))/vec3(24,12,12);
+    if(any(lessThan(q,vec3(0.)))||any(greaterThanEqual(q,vec3(1.))))return vec4(0.);
+    vec3 edge=min(uvw,1.-uvw);
+    float share=smoothstep(.015,.095,min(edge.x,min(edge.y,edge.z)));
+    vec4 g=textureLod(uOldGas,q,0.);
+    if(velocity){
+        // Remove the artificial free stream. Only entrained gas carries body momentum.
+        vec3 relative=textureLod(uOldVelocity,q,0.).xyz-vec3(uInlet,0,0);
+        vec3 dv=basis*relative*uRatio;
+        float carried=smoothstep(.02,1.2,g.y+g.z+g.w);
+        vec3 v=dv*.44+(uIncoming*.23+cross(uSpin,p)*.3)*carried;
+        return vec4(v*min(1.,24./max(.01,length(v)))*share,0.);
+    }
+    g.yzw*=share/max(.25,uRatio);
+    if(uSteam==1)g=vec4(g.x*.35,0.,0.,g.w+g.y*.35+g.z);
+    return g;
+}
+void main(){
+    ivec3 c=ivec3(gl_GlobalInvocationID);
+    if(any(greaterThanEqual(c,uGrid)))return;
+    imageStore(uGasOut,c,remap((vec3(c)+.5)/vec3(uGrid),false));
+    if(all(lessThan(c,uVelGrid)))imageStore(uVelOut,c,remap((vec3(c)+.5)/vec3(uVelGrid),true));
+}

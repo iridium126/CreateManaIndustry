@@ -27,6 +27,7 @@ public final class ClientConfig {
     public static final boolean DEFAULT_PARTICLE_AUTO_THROTTLE = true;
     public static final int DEFAULT_PARTICLE_FADE_DISTANCE = 96;
     public static final boolean DEFAULT_STORM_GEODE_IMPACT_ENABLED = true;
+    public static final boolean DEFAULT_STORM_GEODE_LAUNCH_ENABLED = true;
     public static final GeodeImpactQuality DEFAULT_STORM_GEODE_IMPACT_QUALITY = GeodeImpactQuality.MED;
     public static final boolean DEFAULT_SHADER_PACK_INTEGRATION = true;
     public static final boolean DEFAULT_PARTICLE_RECEIVE_SHADOWS = true;
@@ -83,6 +84,7 @@ public final class ClientConfig {
     private static ModConfigSpec.BooleanValue RIFT_SKY_CLIPPING;
     private static ModConfigSpec.EnumValue<RiftCulling> RIFT_CULLING;
     private static ModConfigSpec.BooleanValue STORM_GEODE_IMPACT_ENABLED;
+    private static ModConfigSpec.BooleanValue STORM_GEODE_LAUNCH_ENABLED;
     private static ModConfigSpec.EnumValue<GeodeImpactQuality> STORM_GEODE_IMPACT_QUALITY;
 
     static {
@@ -177,11 +179,14 @@ public final class ClientConfig {
         STORM_LOD_DISTANCE = BUILDER.comment("Distant display/subscription limit in blocks, capped by the server's stormLodMaxDistance. 0 disables distant members.").defineInRange("stormLodDistance",DEFAULT_STORM_LOD_DISTANCE,0,8192);
         RIFT_SKY_CLIPPING=BUILDER.comment("Clip target sky to the current portal; sky history and lighting may differ.").define("riftSkyClipping",DEFAULT_RIFT_SKY_CLIPPING);
         RIFT_CULLING=BUILDER.comment("NONE, FRUSTUM, FRUSTUM_DEPTH. Unqualified depth falls back to frustum. Combat continues.").defineEnum("riftCulling",RiftCulling.FRUSTUM_DEPTH);
+        STORM_GEODE_LAUNCH_ENABLED = BUILDER
+                .comment("Render the plasma sheath, wake and glowing ablation products of airborne storm geodes.")
+                .define("geodeLaunchEnabled", DEFAULT_STORM_GEODE_LAUNCH_ENABLED);
         STORM_GEODE_IMPACT_ENABLED = BUILDER
-                .comment("Master switch for the storm geode impact flash, fireball, smoke, dust and sparks.")
+                .comment("Render storm geode breakup, the expanding fireball or steam, hot fragments and rolling dust.")
                 .define("geodeImpactEnabled", DEFAULT_STORM_GEODE_IMPACT_ENABLED);
         STORM_GEODE_IMPACT_QUALITY = BUILDER
-                .comment("Storm geode impact gas simulation, raymarch and spark budget: LOW, MED, HIGH and ULTRA use the reference voxel density. Default: MED.")
+                .comment("Gas simulation and raymarch quality for storm geode launches and impacts. Default MED.")
                 .defineEnum("geodeImpactQuality", DEFAULT_STORM_GEODE_IMPACT_QUALITY);
         BUILDER.pop();
 
@@ -227,6 +232,7 @@ public final class ClientConfig {
     public static boolean allvrLod = DEFAULT_ALLVR_LOD;
     public static boolean particleEnabled = DEFAULT_PARTICLE_ENABLED;
     public static boolean stormGeodeImpactEnabled = DEFAULT_STORM_GEODE_IMPACT_ENABLED;
+    public static boolean stormGeodeLaunchEnabled = DEFAULT_STORM_GEODE_LAUNCH_ENABLED;
     public static GeodeImpactQuality stormGeodeImpactQuality = DEFAULT_STORM_GEODE_IMPACT_QUALITY;
     public static int particleMaxCount = DEFAULT_PARTICLE_MAX_COUNT;
     public static double particleBudgetMs = DEFAULT_PARTICLE_BUDGET_MS;
@@ -286,6 +292,7 @@ public final class ClientConfig {
             mistDebugShadow = MIST_DEBUG_SHADOW.get();
             particleEnabled = PARTICLE_ENABLED.get();
             stormGeodeImpactEnabled = STORM_GEODE_IMPACT_ENABLED.get();
+            stormGeodeLaunchEnabled = STORM_GEODE_LAUNCH_ENABLED.get();
             stormGeodeImpactQuality = STORM_GEODE_IMPACT_QUALITY.get();
             particleMaxCount = PARTICLE_MAX_COUNT.get();
             particleBudgetMs = PARTICLE_BUDGET_MS.get();

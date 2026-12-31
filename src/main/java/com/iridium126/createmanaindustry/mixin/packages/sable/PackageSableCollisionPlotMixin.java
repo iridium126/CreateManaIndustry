@@ -2,6 +2,7 @@ package com.iridium126.createmanaindustry.mixin.packages.sable;
 
 import com.iridium126.createmanaindustry.client.packages.world.PackageCollisionRuntime;
 import com.iridium126.createmanaindustry.client.allaystorm.StormCollisionRuntime;
+import com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactRuntime;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
@@ -25,6 +26,7 @@ public abstract class PackageSableCollisionPlotMixin {
         if(subLevel instanceof ClientSubLevel && subLevel.getLevel() instanceof ClientLevel level) {
             PackageCollisionRuntime.movingBlockChanged(level,position);
             StormCollisionRuntime.movingBlockChanged(level,subLevel.getUniqueId(),position);
+            GeodeImpactRuntime.INSTANCE.plotChanged(level,subLevel.getUniqueId());
         }
     }
 }

@@ -12,7 +12,8 @@ void main(){
     if(gl_FragCoord.z>depth)discard;
     float along=smoothstep(0.,1.,vStreak.x);
     float coverage=(1.-smoothstep(.28,1.,abs(vStreak.y)))*(1.-along);
-    vec3 head=mix(CMI_ROSE,CMI_WARM_WHITE,vHeat*.55);
-    vec3 c=mix(head,CMI_MAGENTA,along);
+    vec3 head=mix(vec3(1.,.22,.045),CMI_WARM_WHITE,vHeat*.72);
+    vec3 c=mix(head,vec3(.91,.13,.024),along);
+    if(uFlight==1)c=mix(vec3(1.,.095,.012),vec3(1.,.76,.26),vHeat*(1.-along));
     fragColor=vec4(c*vHeat*vHeat*coverage*4.4*uVisibility,0.);
 }

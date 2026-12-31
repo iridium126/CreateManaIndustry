@@ -2,37 +2,37 @@ package com.iridium126.createmanaindustry.client.render.geodeimpact;
 
 import com.iridium126.createmanaindustry.client.allaystorm.StormCollisionPages.Section;
 import net.minecraft.world.phys.Vec3;
-
 import java.util.List;
 
-/** One live impact: fixed-step clock, prepared GPU fields and the collision-data lease. */
-final class GeodeImpactState {
+/** An impact keeps the same world bounds and collision lease as its grid gets coarser. */
+final class GeodeImpactState extends GeodeVolume {
     final long id;
     final Vec3 point;
     final GeodeImpactLook look;
-    final int seed;
     final GeodeImpactMode mode;
-    final GeodeImpactSim sim;
+    final GeodeImpactBody body;
     final List<Section> lease;
-    final GeodeImpactClock clock = new GeodeImpactClock();
-    double simTime;
-    double endTime = GeodeImpactLook.SMOKE_FADE_END;
-    double fadeStart = GeodeImpactLook.SMOKE_FADE_START;
+    final GeodeImpactPreset initial;
+    double endTime, fadeStart;
     float fadeScale = 1f;
-    double nextRaster = 0.5;
+    double nextRaster;
+    long rasterRevision = Long.MIN_VALUE;
     boolean dissipating;
-    boolean rasterized;
-    boolean prepared;
+    int stage;
 
-    GeodeImpactState(long id, Vec3 point, float power, int seed, GeodeImpactMode mode,
-                     GeodeImpactSim sim, List<Section> lease) {
+    GeodeImpactState(long id, Vec3 point, GeodeImpactBody body, GeodeImpactLook look, int seed,
+                     GeodeImpactMode mode, GeodeImpactSim sim, List<Section> lease) {
+        super(seed);
         this.id = id;
         this.point = point;
-        this.look = GeodeImpactLook.of(power, mode);
-        this.seed = seed;
+        this.body = body;
+        this.look = look;
         this.mode = mode;
         this.sim = sim;
         this.lease = lease;
+        initial = sim == null ? null : sim.preset;
+        endTime = look.duration();
+        fadeStart = endTime * .69;
     }
 
     void dissipate(double duration) {
@@ -45,13 +45,22 @@ final class GeodeImpactState {
         }
     }
 
-    float visibility() {
+    int desiredStage() {
+        if (dissipating || simTime >= 10) return 3;
+        if (simTime >= 6) return 2;
+        return simTime >= GeodeImpactLook.FRAGMENT_END ? 1 : 0;
+    }
+
+    @Override double stepSeconds() { return (stage + 1) * GeodeImpactClock.STEP; }
+    @Override Vec3 center() { return point; }
+    @Override int sparkCount() { return stage == 0 && simTime < GeodeImpactLook.SPARK_END ? look.sparkCount() : 0; }
+    int fragmentCount() { return stage == 0 && simTime < GeodeImpactLook.FRAGMENT_END ? look.fragments() : 0; }
+
+    @Override float visibility() {
         return fadeScale * GeodeImpactClock.fade(simTime, fadeStart, endTime);
     }
 
-    float fireGain() {
-        return GeodeImpactClock.fade(simTime, GeodeImpactLook.FIRE_FADE_START, GeodeImpactLook.FIRE_FADE_END);
-    }
+    float fireGain() { return GeodeImpactClock.fade(simTime, 3.25, 5.5); }
 
     float spillGain() {
         return mode == GeodeImpactMode.LAND ? 1.2f * look.strength() * visibility() * fireGain() : 0f;

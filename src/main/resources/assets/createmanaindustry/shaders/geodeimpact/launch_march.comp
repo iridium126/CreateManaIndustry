@@ -1,0 +1,119 @@
+#version 450 core
+#pragma cmi_include sim_common.glsl
+#pragma cmi_include launch_voxels.glsl
+#pragma cmi_include launch_optics.glsl
+
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=3) uniform sampler2D uDepth;
+layout(binding=12) uniform sampler3D uGas;
+layout(binding=13) uniform sampler3D uLightNear;
+layout(binding=14) uniform sampler3D uLightFar;
+layout(binding=15) uniform sampler3D uKeyT;
+layout(binding=0,rgba16f) writeonly uniform image2D uOut;
+uniform ivec2 uMarchSize;
+uniform int uSteps, uPreview;
+uniform uint uFrame;
+uniform mat4 uInvViewProj;
+uniform vec4 uRaster;
+uniform vec3 uAft, uUp;
+uniform float uScale, uVisibility;
+uniform vec4 uHandoff; // origin and side of the receiving impact in launch-scale world axes
+
+float wakeShare(vec3 p){
+    if(uHandoff.w==0.)return 1.;
+    vec3 q=(mat3(uAft,uUp,cross(uAft,uUp))*p-uHandoff.xyz)/uHandoff.w;
+    vec3 edge=min(q,1.-q);
+    return 1.-smoothstep(.015,.095,min(edge.x,min(edge.y,edge.z)));
+}
+
+vec2 interval(vec3 eye,vec3 inv,vec3 low,vec3 high){
+    vec3 a=(low-eye)*inv,b=(high-eye)*inv;
+    vec3 lo=min(a,b),hi=max(a,b);
+    return vec2(max(max(lo.x,lo.y),max(lo.z,0.)),min(min(hi.x,hi.y),hi.z));
+}
+
+// Preview draws the same cells used by the solver. Sable itself writes real scene depth.
+bool previewCore(vec3 eye,vec3 dir,inout float endT,out vec3 color){
+    vec3 face;
+    float t=tracePlot(plotCoord(eye),plotVector(dir*endT),face);
+    if(t>=1.)return false;
+    endT*=t;
+    vec3 p=eye+dir*endT;
+    vec3 q=plotCoord(p)-face*.0001;
+    vec3 rim=smoothstep(.42,.5,abs(fract(q)-.5));
+    float edge=max(rim.x*rim.y,max(rim.x*rim.z,rim.y*rim.z));
+    vec3 grain=texture(uNoise,p*.18).rgb;
+    float facet=texture(uNoise,(floor(q)+.5)/32.).g;
+    vec3 rock=mix(vec3(.036,.015,.082),vec3(.38,.16,.62),facet*grain.g);
+    float light=.46+.54*max(dot(plotToTunnel()*face,normalize(CMI_KEY_DIR)),0.);
+    vec3 glow=texture(uLightNear,(p+uBlast)/uBox).rgb;
+    color=rock*light+glow*(.09+edge*.18)+vec3(.18,.095,.31)*edge*grain.r;
+    return true;
+}
+
+float density(vec3 uvw){return launchExtinction(texture(uGas,uvw));}
+
+void main(){
+    ivec2 px=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(px,uMarchSize)))return;
+    vec2 uv=(vec2(px)+.5)/vec2(uMarchSize);
+    vec2 ndc=(uv-uRaster.zw)*2.-1.;
+    vec4 farP=uInvViewProj*vec4(ndc,1.,1.);
+    mat3 local=transpose(mat3(uAft,uUp,cross(uAft,uUp)));
+    vec3 eye=local*(-uOrigin)/uScale;
+    vec3 dir=normalize(local*farP.xyz);
+    vec3 inv=1./mix(dir,vec3(1e-7),lessThan(abs(dir),vec3(1e-7)));
+    vec2 span=interval(eye,inv,-uBlast,uBox-uBlast);
+    const vec4 empty=vec4(0.,0.,0.,1.);
+    if(span.y<=span.x){imageStore(uOut,px,empty);return;}
+
+    ivec2 size=textureSize(uDepth,0);
+    float depth=texelFetch(uDepth,min(ivec2(uv*uRaster.xy*vec2(size)),size-1),0).r;
+    float limit=span.y;
+    if(depth<1.){
+        vec4 hit=uInvViewProj*vec4(ndc,depth*2.-1.,1.);
+        limit=min(limit,length(hit.xyz/hit.w)/uScale);
+    }
+    if(limit<=span.x){imageStore(uOut,px,empty);return;}
+    vec3 coreColor=vec3(0.);
+    bool core=uPreview==1 && previewCore(eye,dir,limit,coreColor);
+    float dl=(limit-span.x)/float(uSteps);
+    float jitter=fract(52.9829189*fract(dot(vec2(px),vec2(.06711056,.00583715)))+float(uFrame)*.618034);
+    vec3 p=eye+dir*(span.x+dl*jitter);
+    vec3 e=1./vec3(uGrid);
+    vec3 color=vec3(0.);
+    float trans=1.;
+    for(int i=0;i<uSteps;i++,p+=dir*dl){
+        vec3 uvw=(p+uBlast)/uBox;
+        vec4 s=texture(uGas,uvw);
+        s.yzw*=wakeShare(p);
+        float sigma=launchExtinction(s);
+        if(sigma<.001)continue;
+        vec3 nearLight=texture(uLightNear,uvw).rgb;
+        vec3 farLight=texture(uLightFar,uvw).rgb;
+        float key=texture(uKeyT,uvw).r;
+        vec3 slope=sigma-vec3(density(uvw+vec3(e.x,0,0)),density(uvw+vec3(0,e.y,0)),density(uvw+vec3(0,0,e.z)));
+        vec3 n=slope*inversesqrt(max(dot(slope,slope),1e-7));
+        float fold=.5+.3*max(0.,dot(n,-dir))+.2*dot(n,CMI_KEY_DIR);
+        vec3 ambient=mix(vec3(.016,.009,.044),vec3(.19,.26,.46),key*fold);
+        vec3 scatter=(nearLight/(1.+cmiPeak(nearLight))*.75+farLight*.25)*fold;
+        vec3 source=launchEmission(s)*(.44+.85*fold)+(ambient+scatter)*(s.w+.06*s.y);
+        float seg=exp(-sigma*dl);
+        color+=source*((1.-seg)/sigma)*trans;
+        trans*=seg;
+        if(trans<.008)break;
+    }
+    if(core){
+        color+=trans*coreColor;
+        trans=0.;
+    }else if(limit<span.y){
+        // Irradiance on the visible body and nearby terrain, in the same frame as the gas.
+        vec3 hitUV=(eye+dir*limit+uBlast)/uBox;
+        vec3 fill=texture(uLightNear,hitUV).rgb*.34+texture(uLightFar,hitUV).rgb*.39;
+        vec3 edge=min(hitUV,1.-hitUV);
+        float falloff=smoothstep(0.,.18,min(edge.x,min(edge.y,edge.z)));
+        color+=trans*fill/(1.+cmiPeak(fill))*wakeShare(eye+dir*limit)*falloff;
+    }
+    vec3 hdr=color/(1.+.66*cmiPeak(color));
+    imageStore(uOut,px,vec4(hdr*uVisibility,mix(1.,trans,uVisibility)));
+}

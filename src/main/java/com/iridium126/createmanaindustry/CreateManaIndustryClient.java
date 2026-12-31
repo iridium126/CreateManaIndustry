@@ -187,8 +187,6 @@ public class CreateManaIndustryClient {
         var stage = event.getStage();
         if(stage==RenderLevelStageEvent.Stage.AFTER_ENTITIES)
             com.iridium126.createmanaindustry.client.packages.feedback.PackageLightClient.render(event);
-        if(stage==RenderLevelStageEvent.Stage.AFTER_PARTICLES)
-            com.iridium126.createmanaindustry.client.allaystorm.StormGeodeEffects.render(event);
         // ALLVR terrain is rendered by Sodium's normal terrain pass.  There is
         // deliberately no second ALLVR terrain draw here; Iris therefore sees
         // the same pass/framebuffer/material path as ordinary Sodium sections.

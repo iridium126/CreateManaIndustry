@@ -96,7 +96,7 @@ public final class StormGeodeClient {
         var level = Minecraft.getInstance().level;
         if (level == null || !CreateManaIndustry.SABLE_ACTIVE
                 || !level.dimension().location().equals(frame.identity().dimension())) return;
-        if (frame.phase() == IMPACT || frame.phase() == LAUNCH) StormGeodeEffects.accept(frame);
+        if (frame.phase() == IMPACT || frame.phase() == LAUNCH || frame.phase() == END) StormGeodeEffects.accept(frame);
         if (frame.phase() == IMPACT) return;
         if (!frame.identity().equals(AllayStormRuntime.INSTANCE.identity())) return;
         if (!frame.identity().equals(identity)) {
@@ -179,6 +179,14 @@ public final class StormGeodeClient {
         if (!CreateManaIndustry.SABLE_ACTIVE) return null;
         var pose = ClientSable.pose(Minecraft.getInstance(), body, partial);
         return pose == null ? null : pose.center;
+    }
+
+    /** The pivot is relative to the first voxel. Linear and angular velocities are in world axes per second. */
+    public record FlightPose(Vec3 center, Vec3 velocity, StormGeodeVoxels voxels, Vec3 pivot,
+                             Quaternionf rotation, Vec3 scale, Vec3 angularVelocity) {}
+
+    public static FlightPose flightPose(UUID body, float partial, StormGeodeVoxels cached) {
+        return CreateManaIndustry.SABLE_ACTIVE ? ClientSable.flightPose(Minecraft.getInstance(), body, partial, cached) : null;
     }
 
     List<Frame> frames() {
@@ -431,6 +439,68 @@ public final class StormGeodeClient {
     private record Pose(Vec3 center, Vec3 anchor, Quaternionf rotation, Vec3 velocity, Vec3 angularVelocity) {}
 
     private static final class ClientSable {
+        static FlightPose flightPose(Minecraft game, UUID id, float partial, StormGeodeVoxels cached) {
+            if (game.level == null) return null;
+            var container = dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(game.level);
+            if (container == null || !(container.getSubLevel(id) instanceof dev.ryanhcode.sable.sublevel.ClientSubLevel sub)
+                    || sub.isRemoved() || !sub.isFinalized() || sub.getPlot() == null) return null;
+            var voxels = snapshot(sub, cached);
+            if (voxels == null) return null;
+            var pose = sub.renderPose(partial);
+            var center = pose.position();
+            var pivot = pose.rotationPoint();
+            var scale = pose.scale();
+            if (!pivot.isFinite() || !pose.orientation().isFinite() || !scale.isFinite()
+                    || scale.x() <= 0 || scale.y() <= 0 || scale.z() <= 0) return null;
+            var old = sub.lastPose().position();
+            var now = sub.logicalPose().position();
+            return new FlightPose(new Vec3(center.x(), center.y(), center.z()),
+                    new Vec3(now.x() - old.x(), now.y() - old.y(), now.z() - old.z()).scale(20),
+                    voxels, voxels.pivot(pivot.x(), pivot.y(), pivot.z()), new Quaternionf(pose.orientation()).normalize(),
+                    new Vec3(scale.x(), scale.y(), scale.z()), angularVelocity(sub));
+        }
+
+        /** Read only already-loaded plot sections. A rigid transform never invalidates block data. */
+        private static StormGeodeVoxels snapshot(dev.ryanhcode.sable.sublevel.ClientSubLevel sub, StormGeodeVoxels cached) {
+            var plot = sub.getPlot();
+            var b = plot.getBoundingBox();
+            int x = b.minX(), y = b.minY(), z = b.minZ();
+            int w = b.maxX() - x + 1, h = b.maxY() - y + 1, d = b.maxZ() - z + 1;
+            var chunks = plot.getLoadedChunks();
+            if (chunks.isEmpty() || !StormGeodeVoxels.supported(w, h, d)) return null;
+            if (cached != null && cached.matches(x, y, z, w, h, d, chunks.size())) return cached;
+            var grid = new StormGeodeVoxels(x, y, z, w, h, d, chunks.size());
+            boolean found = false;
+            for (var holder : chunks) {
+                var chunk = holder.getChunk();
+                if (chunk == null) return null;
+                int cx = chunk.getPos().getMinBlockX(), cz = chunk.getPos().getMinBlockZ();
+                int x0 = Math.max(cx, x), x1 = Math.min(cx + 16, x + w);
+                int z0 = Math.max(cz, z), z1 = Math.min(cz + 16, z + d);
+                if (x0 >= x1 || z0 >= z1) continue;
+                var sections = chunk.getSections();
+                for (int i = 0; i < sections.length; i++) {
+                    var section = sections[i];
+                    if (section == null || section.hasOnlyAir()) continue;
+                    int cy = chunk.getSectionYFromSectionIndex(i) << 4;
+                    for (int py = Math.max(cy, y); py < Math.min(cy + 16, y + h); py++)
+                        for (int pz = z0; pz < z1; pz++) for (int px = x0; px < x1; px++) {
+                            var state = section.getBlockState(px & 15, py & 15, pz & 15);
+                            // Same whole-block occupancy as StormGeodeSable.Body.blocks().
+                            if (state.isAir() || state.liquid()) continue;
+                            var block = state.getBlock();
+                            byte mineral = block == net.minecraft.world.level.block.Blocks.CALCITE ? StormGeodeVoxels.CALCITE
+                                    : block instanceof net.minecraft.world.level.block.AmethystClusterBlock ? StormGeodeVoxels.BUD
+                                    : block instanceof net.minecraft.world.level.block.AmethystBlock ? StormGeodeVoxels.AMETHYST
+                                    : StormGeodeVoxels.BASALT;
+                            grid.occupy(px, py, pz, mineral);
+                            found = true;
+                        }
+                }
+            }
+            return found ? grid : null;
+        }
+
         static Pose pose(Minecraft game, UUID id, float partial) {
             if (game.level == null || id == null) return null;
             var container = dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(game.level);
@@ -443,16 +513,20 @@ public final class StormGeodeClient {
             var now = sub.logicalPose();
             var oldAnchor = old.transformPosition(new org.joml.Vector3d(anchor.getX(), anchor.getY(), anchor.getZ()));
             var newAnchor = now.transformPosition(new org.joml.Vector3d(anchor.getX(), anchor.getY(), anchor.getZ()));
-            var delta = new org.joml.Quaterniond(now.orientation())
-                    .mul(new org.joml.Quaterniond(old.orientation()).conjugate());
+            return new Pose(new Vec3(center.x(), center.y(), center.z()), new Vec3(p.x, p.y, p.z),
+                    new Quaternionf(pose.orientation()),
+                    new Vec3(newAnchor.x - oldAnchor.x, newAnchor.y - oldAnchor.y, newAnchor.z - oldAnchor.z).scale(20),
+                    angularVelocity(sub));
+        }
+
+        private static Vec3 angularVelocity(dev.ryanhcode.sable.sublevel.ClientSubLevel sub) {
+            var delta = new org.joml.Quaterniond(sub.logicalPose().orientation())
+                    .mul(new org.joml.Quaterniond(sub.lastPose().orientation()).conjugate());
             double sign = Math.copySign(1, delta.w);
             Vec3 vector = new Vec3(delta.x * sign, delta.y * sign, delta.z * sign);
             double sinHalfAngle = vector.length();
-            Vec3 angular = sinHalfAngle < 1e-9 ? Vec3.ZERO
+            return sinHalfAngle < 1e-9 ? Vec3.ZERO
                     : vector.scale(40 * Math.atan2(sinHalfAngle, Math.abs(delta.w)) / sinHalfAngle);
-            return new Pose(new Vec3(center.x(), center.y(), center.z()), new Vec3(p.x, p.y, p.z),
-                    new Quaternionf(pose.orientation()),
-                    new Vec3(newAnchor.x - oldAnchor.x, newAnchor.y - oldAnchor.y, newAnchor.z - oldAnchor.z).scale(20), angular);
         }
     }
 }
