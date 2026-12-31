@@ -41,6 +41,8 @@ public final class WorldEffectsGpuValidation {
             matrix(program,"CmiWorldCamera.IProjMat",new Matrix4f(projection).invert());matrix(program,"CmiWorldCamera.IViewMat",new Matrix4f(view).invert());
             GL20.glUniform3f(GL20.glGetUniformLocation(program,"CmiWorldCamera.CameraPosition"),0,0,0);GL20.glUniform4f(GL20.glGetUniformLocation(program,"ProbeAnchor"),0,10,0,4);GL20.glUniform1f(GL20.glGetUniformLocation(program,"ProbeTime"),1);
             bind(program,"DiffuseSampler0",0,snapshot);
+            GL20.glUniform4f(GL20.glGetUniformLocation(program,"ExposureParams"),10,37,.1f,0);
+            GL20.glUniform2f(GL20.glGetUniformLocation(program,"ExposureRange"),.125f,32f);
             for(int mode:new int[]{0,1,2}){
                 GL20.glUniform1i(GL20.glGetUniformLocation(program,"OutputMode"),mode);
                 for(boolean occluded:new boolean[]{false,true}){

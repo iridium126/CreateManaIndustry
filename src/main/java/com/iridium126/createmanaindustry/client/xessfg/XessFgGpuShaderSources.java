@@ -126,7 +126,7 @@ public final class XessFgGpuShaderSources {
                 || !vertex.contains("iris_ModelViewMatrix")) return null;
         // Iris may cull this varying while a Bliss material branch still references it.
         String localNormal = "";
-        if (pack == XessFgPack.BLISS && vertex.contains("FlatNormals") && !FLAT_NORMALS.matcher(vertex).find()) {
+        if (pack!=null && pack.contract().terrainFlatNormalsRepair() && vertex.contains("FlatNormals") && !FLAT_NORMALS.matcher(vertex).find()) {
             boolean consumed = fragment.contains("FlatNormals");
             localNormal = consumed ? "out vec3 FlatNormals;\n" : "vec3 FlatNormals;\n";
             if (consumed && !FLAT_NORMALS.matcher(fragment).find())
@@ -155,8 +155,7 @@ public final class XessFgGpuShaderSources {
 
     /** IterationT forwards the same three input vertices while computing the texture footprint. */
     public static String terrainGeometry(XessFgPack pack, String geometry) {
-        if ((pack != XessFgPack.ITERATION && pack != XessFgPack.ITERATION_RP)
-                || !geometry.contains("textureResolution")) return null;
+        if (pack==null || !pack.contract().terrainGeometryForwarding() || !geometry.contains("textureResolution")) return null;
         var position = GEOMETRY_POSITION.matcher(geometry);
         int emit = geometry.indexOf("EmitVertex(");
         if (emit < 0 || emit != geometry.lastIndexOf("EmitVertex(") || !position.find()) return null;

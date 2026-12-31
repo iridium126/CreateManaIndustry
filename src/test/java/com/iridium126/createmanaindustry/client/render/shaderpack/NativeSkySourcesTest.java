@@ -30,6 +30,13 @@ class NativeSkySourcesTest {
         assertThrows(IllegalArgumentException.class,()->NativeSkySources.readOnly("layout(std430) buffer Cache {float x;}; void main(){x=2.;}"));
         assertThrows(IllegalArgumentException.class,()->NativeSkySources.readOnly("void main(){imageAtomicAdd(sharedCache,ivec2(0),1);}"));
     }
+    @Test void complementaryForkVariantsKeepClipTerminalContract(){
+        String input="uniform sampler2D CmiJuliaHit;\nconst int cmiRiftMain_rethinking = 1;\nvoid main(){}\n";
+        String target=NativeSkySources.isolate(input,"complementary");
+        assertTrue(target.contains("uniform int CmiTargetClip;"));
+        assertTrue(target.contains("void cmiTargetUnclipped()"));
+        assertEquals(input.indexOf("const int"),target.lastIndexOf("const int cmiRiftMain_rethinking"));
+    }
     @Test void targetPreservesCloudCompositionAndAvoidsDoubleCameraEffects() {
         String input="uniform int isEyeInWater; uniform float blindness; void main(){vec3 color=vec3(1.); vec4 vl=vec4(1.);float cloudAlpha=1.;color *= vl.a * cloudAlpha; color += vl.rgb; color*=blindness;}";
         String target=NativeSkySources.isolate(input,"bliss");

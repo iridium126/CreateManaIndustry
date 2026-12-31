@@ -1,9 +1,5 @@
 package com.iridium126.createmanaindustry.client.render.shaderpack;
 
-import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-
 import net.irisshaders.iris.gui.option.IrisVideoSettings;
 import net.irisshaders.iris.shadows.ShadowRenderer;
 
@@ -14,12 +10,21 @@ import net.irisshaders.iris.shadows.ShadowRenderer;
  * {@code shadowMapBias} define in the pack's shaders; depth scale is a
  * hardcoded {@code 0.2}.
  */
-final class EuclideanShadowDistortion implements ShadowDistortionConvention {
+final class EuclideanShadowDistortion extends StructuralShadowDistortion {
 
-    private static final Pattern BIAS = Pattern.compile(
-            "(?m)^\\s*(?:#define|const float)\\s+shadowMapBias\\s*[:=]?\\s*([^;\\r\\n]+)");
-    private static final Pattern BIAS_EXPR = Pattern.compile(
-            "([-+]?[0-9]*\\.?[0-9]+)\\s*[-+]\\s*([-+]?[0-9]*\\.?[0-9]+)\\s*/\\s*shadowDistance");
+    private static final SourcePattern BIAS = SourcePattern.of(
+            "(?m)^\\s*(?:#define\\s+|(?:const\\s+)?float\\s+)shadowMapBias\\s*[:=]?\\s*([^;\\r\\n]+)", "expr");
+    private static final SourcePattern BIAS_EXPR = SourcePattern.of(
+            "([-+]?[0-9]*\\.?[0-9]+)\\s*[-+]\\s*([-+]?[0-9]*\\.?[0-9]+)\\s*/\\s*shadowDistance", "a", "b");
+    private static final SourcePattern DEPTH_SCALE = SourcePattern.of(
+            "gl_Position\\.z\\s*=\\s*gl_Position\\.z\\s*\\*\\s*([-+]?[0-9]*\\.?[0-9]+)", "depth");
+    private static final StructureRule RULE = StructureRule.all(
+            StructureRule.anyText(BIAS),
+            StructureRule.where((view, bindings) -> biasShapeValid(bindings.text("expr"))));
+
+    EuclideanShadowDistortion() {
+        super(RULE);
+    }
 
     @Override
     public int glslMode() {
@@ -32,33 +37,20 @@ final class EuclideanShadowDistortion implements ShadowDistortionConvention {
     }
 
     @Override
-    public boolean detects(List<String> texts) {
-        for (String text : texts) {
-            String expr = valueOf(BIAS, text);
-            if (expr != null && biasShapeValid(expr)) return true;
-        }
-        return false;
-    }
-
-    @Override
-    public PackShadowParams resolve(List<String> texts) {
-        for (String text : texts) {
-            String expr = valueOf(BIAS, text);
-            if (expr == null) continue;
-            Float bias = evaluateBias(expr);
-            if (bias != null && bias >= 0 && bias < 1)
-                return PackShadowParams.radial(glslMode(), bias, 0.2F);
-        }
-        throw new IllegalStateException("euclidean shadow distortion contract changed");
+    protected PackShadowParams parameters(SourceView view, Bindings bindings) {
+        Float bias = evaluateBias(bindings.text("expr"));
+        Float depth = number(view.findFirst(DEPTH_SCALE).map(found -> found.captures().get("depth")).orElse(null));
+        if (bias == null) throw new IllegalStateException("euclidean shadow distortion contract changed");
+        return PackShadowParams.radial(glslMode(), bias, depth != null && depth > 0 ? depth : 0.2F);
     }
 
     /** Option-dependent validity check mirroring {@link #evaluateBias(String)} without live shadow distance. */
     private static boolean biasShapeValid(String expr) {
-        Matcher m = BIAS_EXPR.matcher(expr);
-        if (m.find()) {
+        var captures = BIAS_EXPR.captures(expr == null ? "" : expr);
+        if (captures != null) {
             try {
-                Float.parseFloat(m.group(1));
-                Float.parseFloat(m.group(2));
+                Float.parseFloat(captures.get("a"));
+                Float.parseFloat(captures.get("b"));
                 return true;
             } catch (NumberFormatException ignored) {
                 // fall through to literal
@@ -67,7 +59,7 @@ final class EuclideanShadowDistortion implements ShadowDistortionConvention {
         try {
             float bias = Float.parseFloat(expr);
             return bias >= 0 && bias < 1;
-        } catch (NumberFormatException e) {
+        } catch (RuntimeException failure) {
             return false;
         }
     }
@@ -79,20 +71,30 @@ final class EuclideanShadowDistortion implements ShadowDistortionConvention {
      * to a typical 128 when the projection isn't available yet.
      */
     private static Float evaluateBias(String expr) {
-        Matcher m = BIAS_EXPR.matcher(expr);
-        if (m.find()) {
+        if (expr == null) return null;
+        var captures = BIAS_EXPR.captures(expr);
+        if (captures != null) {
             try {
-                float a = Float.parseFloat(m.group(1));
-                float b = Float.parseFloat(m.group(2));
+                float a = Float.parseFloat(captures.get("a"));
+                float b = Float.parseFloat(captures.get("b"));
                 float bias = a - b / shadowDistance();
                 return Math.max(0.5F, Math.min(0.95F, bias));
-            } catch (NumberFormatException e) {
+            } catch (NumberFormatException ignored) {
                 // fall through to literal
             }
         }
         try {
             return Float.parseFloat(expr);
-        } catch (NumberFormatException e) {
+        } catch (RuntimeException failure) {
+            return null;
+        }
+    }
+
+    private static Float number(String value) {
+        if (value == null) return null;
+        try {
+            return Float.parseFloat(value);
+        } catch (NumberFormatException failure) {
             return null;
         }
     }
@@ -115,10 +117,5 @@ final class EuclideanShadowDistortion implements ShadowDistortionConvention {
             // fall through
         }
         return 128;
-    }
-
-    private static String valueOf(Pattern p, String text) {
-        Matcher m = p.matcher(text);
-        return m.find() ? m.group(1) : null;
     }
 }

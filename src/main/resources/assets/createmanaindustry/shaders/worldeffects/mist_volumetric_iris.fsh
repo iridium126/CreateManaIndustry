@@ -59,13 +59,16 @@ uniform float ShadowMapResolution;   // actual shadow texture width (texels)
 // use 1.0 / 1.0. Populated from the active pack by MistIrisHook.
 uniform float ShadowDistortion;
 uniform float ShadowDepthScale;
+uniform float ShadowMargin;
 // 0 = no radial distortion (depth scale still applies), 1 = quartic (Photon SHADOW_DISTORTION),
 // 2 = euclidean (Complementary shadowMapBias), 3 = logarithmic
-// (Bliss BiasShadowProjection — curve parameters in ShadowLogParams),
+// (Bliss BiasShadowProjection / Sildur Nearshadowplane — curve parameters in ShadowLogParams),
 // 4 = Sundial log-tile (SHADOW_DISTORTION_STRENGTH in ShadowDistortion),
 // 5 = linear-with-margin (iterationT SHADOW_MAP_BIAS: constant-bias linear length
 // compression plus a 0.95 coordinate margin, depth rebuilt from the view-space z
 // because the pack ignores the ortho z row — see the mode 5 branch below).
+// 7 = scaled radial (Kappa/Vanilla Plus: length(coord*scale)*bias + (1-bias);
+// ShadowDistortion carries scale*bias and ShadowMargin carries 1-bias).
 uniform int ShadowDistortionMode;
 uniform sampler2D CmiRtwWarp;
 uniform vec4 ShadowLogParams; // mode 3 only: x = k, y = a, z = b, w = z scale
@@ -90,13 +93,11 @@ uniform int MistTargetMode;
 uniform sampler2D ExposureSampler;
 uniform int ExposureBound; // 1 when ExposureSampler is bound to the pack's exposure buffer
 // Exposure compensation formula selector: 0 = none (scene-colour packs),
-// 1 = Bliss translucent-layer RMW (texel (10,37).r reciprocal), 2 = Sundial
-// HDR fold — the pack's exposure multiply is a CONSTANT 0.2 * 2^EV (its
-// colortex7 sampler is redirected to an RGB16 LUT whose .w reads as 1.0, so
-// the adaptation term is inert); ExposureParams.x carries the resolved
-// constant scale and our added radiance pre-multiplies by it.
+// 1 = translucent-layer RMW (ExposureParams = texel xy, storage scale; ExposureRange = clamp),
+// 2 = HDR fold — ExposureParams.x carries the resolved constant compensation scale.
 uniform int ExposureMode;
 uniform vec4 ExposureParams;
+uniform vec2 ExposureRange;
 
 // DEBUG: when 1, mist is colored by the shadow sample (green = lit, red =
 // occluded) so the Tyndall occlusion can be verified visually.
@@ -187,6 +188,7 @@ float quartic_length(vec2 v) {
  * lit). Mode 0 carries no radial remap; its depth scale still applies (1.0 for
  * packs without any distortion, or Bliss' optional DH shadowmap mode which
  * removes the xy distortion while keeping the unconditional z /= 6).
+ * Mode 5 carries its post-factor xy margin in ShadowMargin.
  * <p>
  * Extension point: to adapt a new pack's radial-length function, add a
  * {@code ShadowDistortionMode == N} branch here (matching the glslMode returned
@@ -196,7 +198,7 @@ vec3 distort_shadow_space(vec3 shadowClipPos) {
     if (ShadowDistortionMode == 0)
         return vec3(shadowClipPos.xy, shadowClipPos.z * ShadowDepthScale);
     if (ShadowDistortionMode == 3) {
-        // Bliss: distortFactor = log(len * b + a) * k; xy /= distortFactor;
+        // Bliss / Sildur: distortFactor = log(len * b + a) * k; xy /= distortFactor;
         // depth is compressed separately by gl_Position.z /= 6.
         float logFactor = log(length(shadowClipPos.xy) * ShadowLogParams.z + ShadowLogParams.y)
                 * ShadowLogParams.x;
@@ -213,6 +215,12 @@ vec3 distort_shadow_space(vec3 shadowClipPos) {
         vec2 direction = len > 1e-5 ? shadowClipPos.xy / len : vec2(0.0);
         return vec3(direction * curve * 0.5 + 0.5, shadowClipPos.z * ShadowDepthScale);
     }
+    if (ShadowDistortionMode == 7) {
+        // Kappa / Vanilla Plus: factor = length(coord * scale) * bias + (1 - bias).
+        // ShadowDistortion carries scale*bias and ShadowMargin carries 1-bias.
+        float factor = length(shadowClipPos.xy) * ShadowDistortion + ShadowMargin;
+        return vec3(shadowClipPos.xy / factor, shadowClipPos.z * ShadowDepthScale);
+    }
     if (ShadowDistortionMode == 5) {
         // iterationT: linear length compression with a constant bias, then an
         // extra 0.95 margin on the distorted coordinates. Its shadow stage
@@ -222,7 +230,7 @@ vec3 distort_shadow_space(vec3 shadowClipPos) {
         float len = length(shadowClipPos.xy);
         float distortionFactor = len * ShadowDistortion + (1.0 - ShadowDistortion);
         float z = (shadowClipPos.z - ShadowProjection[3].z) * ShadowDepthScale;
-        return vec3(shadowClipPos.xy / distortionFactor * 0.95, z);
+        return vec3(shadowClipPos.xy / distortionFactor * ShadowMargin, z);
     }
     float l = ShadowDistortionMode == 2
             ? length(shadowClipPos.xy)
@@ -586,13 +594,14 @@ void main() {
         // tracking day/night, rain and caves through the pack's own metric.
         float sceneScale = 1.0;
         if (ExposureBound == 1) {
-            float exposure = texelFetch(ExposureSampler, ivec2(10, 37), 0).r;
+            ivec2 texel = min(ivec2(int(ExposureParams.x), int(ExposureParams.y)), textureSize(ExposureSampler, 0) - 1);
+            float exposure = texelFetch(ExposureSampler, texel, 0).r;
             if (exposure > 0.001)
-                sceneScale = clamp(1.0 / exposure, 0.125, 32.0);
+                sceneScale = clamp(1.0 / exposure, ExposureRange.x, ExposureRange.y);
         }
         // Only the radiance scales — the alpha stays a geometric coverage and
         // must not grow with scene brightness.
-        vec3 outRGB = sceneColor.rgb + accumulatedMist.rgb * sceneScale * 0.1 * (1.0 - covA);
+        vec3 outRGB = sceneColor.rgb + accumulatedMist.rgb * sceneScale * ExposureParams.z * (1.0 - covA);
         fragColor = vec4(outRGB, covA + mistA * (1.0 - covA));
         return;
     }

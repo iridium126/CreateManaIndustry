@@ -11,16 +11,19 @@ public final class NativeRiftPatchPlan {
         static ProgramSpec main(String path,String array,String marker){return new ProgramSpec(true,path,array,marker,null);}
         static ProgramSpec producer(String path,String array,String anchor){return new ProgramSpec(false,path,array,"",anchor);}
     }
-    private record Recipe(List<ProgramSpec> programs,List<FileEdit> edits) {}
-    private final String family,reason;
+    private record Recipe(String id,List<ProgramSpec> programs,List<FileEdit> edits) {
+        Recipe(List<ProgramSpec> programs,List<FileEdit> edits){this("default",programs,edits);}
+    }
+    private final String family,variant,reason;
     private final Map<String,String> originals,edits;
     private final List<Program> programs;
-    private NativeRiftPatchPlan(String family,String reason,Map<String,String> originals,Map<String,String> edits,List<Program> programs) {
-        this.family=family;this.reason=reason;this.originals=Map.copyOf(originals);this.edits=Map.copyOf(edits);this.programs=List.copyOf(programs);
+    private NativeRiftPatchPlan(String family,String variant,String reason,Map<String,String> originals,Map<String,String> edits,List<Program> programs) {
+        this.family=family;this.variant=variant;this.reason=reason;this.originals=Map.copyOf(originals);this.edits=Map.copyOf(edits);this.programs=List.copyOf(programs);
     }
-    public static NativeRiftPatchPlan disabled(String reason) { return new NativeRiftPatchPlan("unknown",reason,Map.of(),Map.of(),List.of()); }
+    public static NativeRiftPatchPlan disabled(String reason) { return new NativeRiftPatchPlan("unknown","",reason,Map.of(),Map.of(),List.of()); }
     public boolean enabled(){return !edits.isEmpty();}
     public String family(){return family;}
+    public String variant(){return variant;}
     public String reason(){return reason;}
     public Map<String,String> edits(){return edits;}
     public List<Program> programs(){return programs;}
@@ -31,17 +34,49 @@ public final class NativeRiftPatchPlan {
         return edits.get(path);
     }
     public static NativeRiftPatchPlan prepare(ShaderPackInventory inventory) {
-        var matches=ShaderPackFamily.detect(inventory);
-        if(matches.size()!=1)return disabled(matches.isEmpty()?"no native sky contract":"ambiguous native sky contracts: "
-                +matches.stream().map(ShaderPackFamily::id).toList());
-        var family=matches.getFirst();
-        try {
-            var builder=new Builder(inventory);
-            builder.apply(RECIPES.get(family));
-            return new NativeRiftPatchPlan(family.id(),"complete sky/celestial/cloud source preflight",inventory.sources(),builder.edits.edits(),builder.programs);
-        } catch(RuntimeException error) {
-            return new NativeRiftPatchPlan(family.id(),"disabled: "+error.getMessage(),Map.of(),Map.of(),List.of());
+        var candidates=new ArrayList<NativeRiftPatchPlan>();
+        var failures=new LinkedHashMap<ShaderPackFamily,String>();
+        for (var family:ShaderPackFamily.values()) {
+            var familyRecipes=new ArrayList<Recipe>();
+            var base=RECIPES.get(family);
+            if(base!=null)familyRecipes.add(base);
+            familyRecipes.addAll(EXTRA_RECIPES.getOrDefault(family,List.of()));
+            for (var recipe:familyRecipes) {
+                try {
+                    var builder=new Builder(inventory);
+                    builder.apply(recipe);
+                    candidates.add(new NativeRiftPatchPlan(family.id(),recipe.id(),
+                            "default".equals(recipe.id())?"complete sky/celestial/cloud source preflight"
+                                    :"complete sky/celestial/cloud source preflight ["+recipe.id()+"]",
+                            inventory.sources(),builder.edits.edits(),builder.programs));
+                } catch (RuntimeException error) {
+                    failures.putIfAbsent(family,error.getMessage());
+                }
+            }
         }
+        if (candidates.size()==1) return candidates.getFirst();
+        if (candidates.size()>1) return disabled("ambiguous native sky recipes: "
+                +candidates.stream().map(plan->plan.family()+(plan.variant().equals("default")?"":"["+plan.variant()+"]")).toList());
+        var detected=ShaderPackFamily.detect(inventory);
+        if (detected.size()==1) {
+            var family=detected.getFirst();
+            return new NativeRiftPatchPlan(family.id(),"","disabled: "+failureReason(failures,family),Map.of(),Map.of(),List.of());
+        }
+        if (!detected.isEmpty())
+            return disabled("ambiguous native sky contracts: "+detected.stream().map(ShaderPackFamily::id).toList());
+        return disabled("no native sky contract"+nearestFailure(inventory,failures));
+    }
+
+    private static String failureReason(Map<ShaderPackFamily,String> failures,ShaderPackFamily family) {
+        String reason=failures.get(family);
+        return reason!=null?reason:"no native sky recipe for "+family.id();
+    }
+
+    private static String nearestFailure(ShaderPackInventory inventory,Map<ShaderPackFamily,String> failures) {
+        var near=ShaderPackFamily.nearMatches(inventory);
+        if (near.isEmpty()) return "";
+        var top=near.getFirst();
+        return "; nearest "+top.family().id()+" "+top.matched()+"/"+top.total()+" ("+failureReason(failures,top.family())+")";
     }
     static final class Builder {
         final ShaderPackInventory inventory;final ShaderRecipe.Context edits;final List<Program> programs=new ArrayList<>();
@@ -54,7 +89,7 @@ public final class NativeRiftPatchPlan {
             if(spec.main()) {
                 register(spec.path(),spec.array(),spec.marker(),spec.marker().contains("Main"));
             } else {
-                ShaderPatchPlan.require(inventory.containsCode(spec.path(),spec.producerAnchor()),"missing native sky producer contract "+spec.path());
+                ShaderPackInventory.require(inventory.containsCode(spec.path(),spec.producerAnchor()),"missing native sky producer contract "+spec.path());
                 register(spec.path(),spec.array(),"",false);
             }
         }
@@ -67,7 +102,7 @@ public final class NativeRiftPatchPlan {
                 String name=entry.substring(entry.lastIndexOf('/')+1,entry.length()-4).substring(prefix.length());
                 programs.add(new Program(array,name.isEmpty()?0:Integer.parseInt(name),marker,required));found++;
             }
-            ShaderPatchPlan.require(found>0,"no actual "+array+" entry includes "+path);
+            ShaderPackInventory.require(found>0,"no actual "+array+" entry includes "+path);
         }
         boolean includes(String file,String target,Set<String> seen) {
             if(file.equals(target))return true;if(!seen.add(file))return false;
@@ -82,6 +117,26 @@ public final class NativeRiftPatchPlan {
     }
 
     private static FileEdit file(String path,Step... steps){return new FileEdit(path,List.of(steps));}
+
+    /** Additional version/fork variants per family; base recipes remain in RECIPES. */
+    private static final Map<ShaderPackFamily,List<Recipe>> EXTRA_RECIPES=Map.of(
+        ShaderPackFamily.COMPLEMENTARY,List.of(new Recipe("rethinking",
+            List.of(ProgramSpec.main("program/deferred1.glsl","Deferred","cmiRiftMain_rethinking")),
+            List.of(
+                file("program/deferred1.glsl",
+                    new MainPrelude("cmiRiftMain_rethinking"),
+                    MainStart.first("bool cmiIsSky = false;\n"),
+                    new After("skyFade\\s*=\\s*1\\.0\\s*;","cmiIsSky = true;\n"),
+                    new Before("float\\s+cloudLinearDepth\\s*=\\s*1\\.0\\s*;","if (cmiIsSky) color.rgb = cmiNativeSky(color.rgb, normalize(playerPos), 2.2, 1.0);\ncmiMainView = true;\n"),
+                    new After("color\\s*=\\s*mix\\s*\\(\\s*color\\s*,\\s*clouds\\.rgb\\s*,\\s*clouds\\.a\\s*\\)\\s*;","cmiMainView = false;\n")),
+                file("lib/atmospherics/clouds/unboundClouds.glsl",
+                    new Helper("GetVolumetricClouds"),
+                    new After("float\\s+lTracePos\\s*=\\s*length\\s*\\(\\s*cloudPlayerPos\\s*\\)\\s*;","if (!cmiCloudVisible(cloudPlayerPos)) break;\n")),
+                file("lib/atmospherics/clouds/reimaginedClouds.glsl",
+                    new Helper("GetVolumetricClouds"),
+                    new After("float\\s+lTracePos\\s*=\\s*length\\s*\\(\\s*cloudPlayerPos\\s*\\)\\s*;","if (!cmiCloudVisible(cloudPlayerPos)) break;\n"))
+            )))
+    );
 
     private static final Map<ShaderPackFamily,Recipe> RECIPES=Map.of(
         ShaderPackFamily.COMPLEMENTARY,new Recipe(
@@ -230,6 +285,18 @@ public final class NativeRiftPatchPlan {
                     new Before("clouds\\.xyz\\s*\\+=\\s*draw_aurora","if (!cmiRayActive(ray_dir))\n")),
                 file("program/d2_clouds_upscaling.fsh",
                     new MainPrelude("cmiRiftHistory_photon"))
+            )),
+        ShaderPackFamily.DRDESTENS,new Recipe(
+            List.of(ProgramSpec.main("deferred1.fsh","Deferred","cmiRiftMain_drdestens")),
+            List.of(
+                file("deferred1.fsh",
+                    new MainPrelude("cmiRiftMain_drdestens"),
+                    new After("vec4\\s+stars\\s*=\\s*getStars\\s*\\(\\s*playerDir\\s*\\)\\s*;",
+                        "if (cmiRayActive(playerDir)) stars.a = 0.0;")),
+                file("lib/sky.glsl",
+                    new Prefix("{{riftSources}}\n"),
+                    new Replace("return\\s+pow\\s*\\(\\s*color\\s*,\\s*vec3\\s*\\(\\s*GAMMA\\s*\\)\\s*\\)\\s*;",
+                        "return cmiNativeSky(pow(color, vec3(GAMMA)), playerDir, 1.0, 1.0);"))
             ))
     );
 }

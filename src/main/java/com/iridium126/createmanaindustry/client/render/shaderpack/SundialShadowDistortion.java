@@ -1,9 +1,5 @@
 package com.iridium126.createmanaindustry.client.render.shaderpack;
 
-import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-
 /**
  * Sundial Lite (GeForceLegend) shadow distortion — a logarithmic length
  * compression whose result is written into a tiled shadow atlas:
@@ -25,24 +21,27 @@ import java.util.regex.Pattern;
  * {@code ShadowDepthScale = 0.2} (GLSL mode 4).
  * <p>
  * {@code S = exp(SHADOW_DISTORTION_STRENGTH) - 1}; the shipped default is
- * {@code 4.0}, so S is about 53.6. Detection requires the pack's distinctive
- * distortion expression plus the strength define — the latter lives in
- * {@code settings/GlobalSettings.glsl}, which the inventory's settings-directory
- * scan surfaces.
+ * {@code 4.0}, so S is about 53.6.
  */
-final class SundialShadowDistortion implements ShadowDistortionConvention {
+final class SundialShadowDistortion extends StructuralShadowDistortion {
 
     /** The exact distortion expression shape shared by shadow.vsh and libs/Shadow.glsl. */
-    private static final Pattern SIGNATURE = Pattern.compile(
+    private static final SourcePattern SIGNATURE = SourcePattern.of(
             "log\\s*\\(\\s*distortionStrength\\s*/\\s*clipLengthInv\\s*\\+\\s*1\\.0\\s*\\)"
                     + "\\s*/\\s*log\\s*\\(\\s*distortionStrength\\s*\\+\\s*1\\.0\\s*\\)");
-    private static final Pattern STRENGTH = Pattern.compile(
-            "#define\\s+SHADOW_DISTORTION_STRENGTH\\s*([-+]?[0-9]*\\.?[0-9]+)");
+    private static final SourcePattern STRENGTH = SourcePattern.of(
+            "#define\\s+SHADOW_DISTORTION_STRENGTH\\s*([-+]?[0-9]*\\.?[0-9]+)", "strength");
     /** The pack's unconditional {@code gl_Position.z *= 0.2} in shadow.vsh. */
-    private static final float Z_SCALE = 0.2F;
+    private static final SourcePattern DEPTH = SourcePattern.of(
+            "gl_Position\\.z\\s*\\*=\\s*([-+]?[0-9]*\\.?[0-9]+)\\s*;", "zScale");
+    private static final float DEFAULT_Z_SCALE = 0.2F;
+    private static final StructureRule RULE = StructureRule.all(
+            StructureRule.anyText(SIGNATURE),
+            StructureRule.anyText(STRENGTH),
+            StructureRule.where((view, bindings) -> number(bindings.text("strength")) != null));
 
-    private record Parsed(boolean signature, Float strength) {
-        boolean valid() { return signature && strength != null; }
+    SundialShadowDistortion() {
+        super(RULE);
     }
 
     @Override
@@ -55,38 +54,25 @@ final class SundialShadowDistortion implements ShadowDistortionConvention {
         return "log-tile (Sundial SHADOW_DISTORTION_STRENGTH)";
     }
 
-    private static Parsed parse(List<String> texts) {
-        boolean signature = false;
-        Float strength = null;
-        for (String text : texts) {
-            if (!signature && SIGNATURE.matcher(text).find())
-                signature = true;
-            if (strength == null)
-                strength = floatValue(STRENGTH, text);
-        }
-        return new Parsed(signature, strength);
+    @Override
+    public ShaderPackFamily family() {
+        return ShaderPackFamily.SUNDIAL_LITE;
     }
 
     @Override
-    public boolean detects(List<String> texts) {
-        return parse(texts).valid();
+    protected PackShadowParams parameters(SourceView view, Bindings bindings) {
+        Float strength = number(bindings.text("strength"));
+        if (strength == null) throw new IllegalStateException("sundial shadow distortion contract changed");
+        Float zScale = view.findFirst(DEPTH).map(found -> number(found.captures().get("zScale"))).orElse(null);
+        float s = (float) (Math.exp(strength) - 1.0);
+        return PackShadowParams.radial(glslMode(), s, zScale != null ? zScale : DEFAULT_Z_SCALE);
     }
 
-    @Override
-    public PackShadowParams resolve(List<String> texts) {
-        var parsed = parse(texts);
-        if (!parsed.valid()) throw new IllegalStateException("sundial shadow distortion contract changed");
-        float s = (float) (Math.exp(parsed.strength()) - 1.0);
-        return PackShadowParams.radial(glslMode(), s, Z_SCALE);
-    }
-
-    private static Float floatValue(Pattern pattern, String text) {
-        Matcher m = pattern.matcher(text);
-        if (!m.find())
-            return null;
+    private static Float number(String value) {
+        if (value == null) return null;
         try {
-            return Float.parseFloat(m.group(1));
-        } catch (NumberFormatException e) {
+            return Float.parseFloat(value);
+        } catch (NumberFormatException failure) {
             return null;
         }
     }

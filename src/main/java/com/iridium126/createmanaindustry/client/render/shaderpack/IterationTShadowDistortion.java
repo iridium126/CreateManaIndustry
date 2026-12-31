@@ -1,9 +1,5 @@
 package com.iridium126.createmanaindustry.client.render.shaderpack;
 
-import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-
 import net.irisshaders.iris.shadows.ShadowRenderer;
 
 /**
@@ -15,36 +11,28 @@ import net.irisshaders.iris.shadows.ShadowRenderer;
  * float distortFactor = (1.0 - SHADOW_MAP_BIAS) + dist * SHADOW_MAP_BIAS;
  * gl_Position.xy *= 0.95 / distortFactor;
  * </pre>
- * Two things set it apart from the Complementary euclidean convention
- * (GLSL mode 2) and keep it on its own mode:
- * <ul>
- *   <li>the bias is a plain slider define (SHADOW_MAP_BIAS, default 0.9),
- *       not derived from the shadow distance;</li>
- *   <li>the distorted coordinates carry a hardcoded 0.95 margin toward the
- *       map centre — reusing mode 2 would land every sample ~5% too far out.</li>
- * </ul>
- * Depth needs special care as well: the pack never uses the projection's z
- * row — its shadow stage rebuilds clip z as viewZ * (-m00 * 0.5). The mist
- * caller's clip z comes from the real ortho z row plus its constant offset,
- * so mode 5 strips that offset and rescales by depthScale = -m00 * 0.5 / m22,
- * resolved from the live shadow projection (with Iris' default near/far
- * planes this simplifies to 64 / shadowDistance — exactly 1/3 at the pack's
- * shipped 192).
- * <p>
- * Detection requires both the exact distortion expression and the exact 0.95
- * margin application; any drift across pack versions fails open.
+ * Detection requires both the exact distortion expression and the exact margin
+ * application; any drift across pack versions fails open.
  */
-final class IterationTShadowDistortion implements ShadowDistortionConvention {
+final class IterationTShadowDistortion extends StructuralShadowDistortion {
 
     /** The exact linear-in-length distortion expression shared by both stages. */
-    private static final Pattern SIGNATURE = Pattern.compile(
+    private static final SourcePattern SIGNATURE = SourcePattern.of(
             "\\(1\\.0\\s*-\\s*SHADOW_MAP_BIAS\\)\\s*\\+\\s*dist\\s*\\*\\s*SHADOW_MAP_BIAS");
-    /** The exact margin application baked into the pack's shadow vertex stage. */
-    private static final Pattern MARGIN = Pattern.compile(
-            "gl_Position\\.xy\\s*\\*=\\s*0\\.95\\s*/\\s*distortFactor");
+    /** Margin baked into the pack's shadow vertex stage. */
+    private static final SourcePattern MARGIN = SourcePattern.of(
+            "gl_Position\\.xy\\s*\\*=\\s*([-+]?[0-9]*\\.?[0-9]+)\\s*/\\s*distortFactor", "margin");
     /** The bias slider define in Lib/Settings.glsl. */
-    private static final Pattern BIAS_DEFINE = Pattern.compile(
-            "#define\\s+SHADOW_MAP_BIAS\\s*([-+]?[0-9]*\\.?[0-9]+)");
+    private static final SourcePattern BIAS_DEFINE = SourcePattern.of(
+            "#define\\s+SHADOW_MAP_BIAS\\s*([-+]?[0-9]*\\.?[0-9]+)", "bias");
+    private static final StructureRule RULE = StructureRule.all(
+            StructureRule.anyText(SIGNATURE),
+            StructureRule.anyText(MARGIN),
+            StructureRule.anyText(BIAS_DEFINE),
+            StructureRule.where((view, bindings) -> {
+                Float margin = number(bindings.text("margin"));
+                return margin != null && margin > 0 && number(bindings.text("bias")) != null;
+            }));
 
     /**
      * Iris' default ortho z scale for the projection-null fallback: m22 of an
@@ -52,8 +40,8 @@ final class IterationTShadowDistortion implements ShadowDistortionConvention {
      */
     private static final float DEFAULT_ORTHO_M22 = -2.0F / (256.0F - 0.05F);
 
-    private record Parsed(boolean signature, boolean margin, Float definedBias) {
-        boolean valid() { return signature && margin && definedBias != null; }
+    IterationTShadowDistortion() {
+        super(RULE);
     }
 
     @Override
@@ -66,37 +54,21 @@ final class IterationTShadowDistortion implements ShadowDistortionConvention {
         return "linear-margin (iterationT SHADOW_MAP_BIAS)";
     }
 
-    private static Parsed parse(List<String> texts) {
-        boolean signature = false;
-        boolean margin = false;
-        Float definedBias = null;
-        for (String text : texts) {
-            if (!signature && SIGNATURE.matcher(text).find())
-                signature = true;
-            if (!margin && MARGIN.matcher(text).find())
-                margin = true;
-            if (definedBias == null)
-                definedBias = floatValue(BIAS_DEFINE, text);
-        }
-        return new Parsed(signature, margin, definedBias);
+    @Override
+    public ShaderPackFamily family() {
+        return ShaderPackFamily.ITERATION;
     }
 
     @Override
-    public boolean detects(List<String> texts) {
-        // Both halves must be present: matching the curve without the margin
-        // (or the reverse) would sample consistently wrong texels.
-        return parse(texts).valid();
-    }
-
-    @Override
-    public PackShadowParams resolve(List<String> texts) {
-        var parsed = parse(texts);
-        if (!parsed.valid()) throw new IllegalStateException("iterationT shadow distortion contract changed");
+    protected PackShadowParams parameters(SourceView view, Bindings bindings) {
+        Float margin = number(bindings.text("margin"));
+        Float shippedBias = number(bindings.text("bias"));
+        if (margin == null || margin <= 0 || shippedBias == null)
+            throw new IllegalStateException("iterationT shadow distortion contract changed");
         // The bias is a user-facing slider; the persisted option file carries
         // non-default overrides just like the Bliss DH-shadowmap gate.
-        float shippedBias = parsed.definedBias();
         float bias = (float) ActivePackOptions.doubleValue(PackOptionBindings.SHADOW_MAP_BIAS.key(), shippedBias);
-        return PackShadowParams.radial(glslMode(), bias, depthScale());
+        return new PackShadowParams(glslMode(), bias, depthScale(), 0.0F, 0.0F, 0.0F, margin);
     }
 
     /**
@@ -120,13 +92,11 @@ final class IterationTShadowDistortion implements ShadowDistortionConvention {
         return (0.5F / Math.max(halfPlane, 1)) / -DEFAULT_ORTHO_M22;
     }
 
-    private static Float floatValue(Pattern pattern, String text) {
-        Matcher m = pattern.matcher(text);
-        if (!m.find())
-            return null;
+    private static Float number(String value) {
+        if (value == null) return null;
         try {
-            return Float.parseFloat(m.group(1));
-        } catch (NumberFormatException e) {
+            return Float.parseFloat(value);
+        } catch (NumberFormatException failure) {
             return null;
         }
     }

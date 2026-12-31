@@ -634,8 +634,9 @@ public final class XessFgRuntime {
 
         static XessFgCoordinates handCoordinates(XessFgCoordinates coordinates) {
             var pack = com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession.current();
-            if (pack.xessFgPack() == XessFgPack.COMPLEMENTARY || (pack.xessFgPack() == XessFgPack.BSL
-                    && pack.options() != null && new XessFgIrisOptions(pack.options()).flag("TAA_SELECTIVE", false)))
+            var selected = pack.xessFgPack();
+            if (selected != null && (selected.contract().zeroJitter().always()
+                    || (pack.options() != null && selected.zeroJitterOnHand(new XessFgIrisOptions(pack.options())))))
                 return new XessFgCoordinates(coordinates.scaleX(), coordinates.scaleY(), 0, 0,
                         coordinates.warp(), coordinates.time(), coordinates.strength());
             return coordinates;

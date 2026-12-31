@@ -32,7 +32,7 @@ public final class RiftReplayGpuValidation {
         try(var packs=Files.list(Path.of("run/shaderpacks"))){for(var path:packs.filter(p->p.toString().endsWith(".zip")).toList()){var candidate=ShaderPackInventory.readPack(path);if(candidate.sources().containsKey("programs/composite/Composite4.frag")){inventory=candidate;break;}}}
         check(inventory!=null,"actual Sundial sample");
         var stock=inventory.sources();var sky=NativeRiftPatchPlan.prepare(inventory);check(sky.enabled(),sky.reason());
-        var patched=new TreeMap<>(stock);patched.putAll(sky.edits());var density=StormCloudDensityPatchPlan.prepare(ShaderPackInventory.of(patched),sky.family());check(density.enabled(),density.reason());patched.putAll(density.edits());
+        var patched=new TreeMap<>(stock);patched.putAll(sky.edits());var density=StormCloudDensityPatchPlan.prepare(ShaderPackInventory.of(patched));check(density.enabled(),density.reason());patched.putAll(density.edits());
         Path root=Path.of("build/rift-replay-validation");write(root.resolve("stock"),stock);write(root.resolve("patched"),patched);
         String vertex="#version 330 compatibility\nout vec2 texcoord;out vec3 skyColorUp;void main(){vec2 q=vec2((gl_VertexID<<1)&2,gl_VertexID&2);texcoord=q;skyColorUp=vec3(.2,.4,.6);gl_Position=vec4(q*2.-1.,0.,1.);}";
         int[] programs={link(vertex,preprocess(root.resolve("stock"),"composite4.fsh")),link(vertex,preprocess(root.resolve("patched"),"composite4.fsh"))};

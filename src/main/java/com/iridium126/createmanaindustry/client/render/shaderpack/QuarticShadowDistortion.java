@@ -1,21 +1,23 @@
 package com.iridium126.createmanaindustry.client.render.shaderpack;
 
-import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-
 /**
  * Photon-style quartic shadow distortion:
  * {@code distortFactor = quartic_length(clip.xy) * SHADOW_DISTORTION + (1 - SHADOW_DISTORTION)}.
  * Detected by the {@code SHADOW_DISTORTION} define in the pack's settings;
  * depth scale comes from {@code SHADOW_DEPTH_SCALE} (default {@code 0.2}).
  */
-final class QuarticShadowDistortion implements ShadowDistortionConvention {
+final class QuarticShadowDistortion extends StructuralShadowDistortion {
 
-    private static final Pattern DISTORTION = Pattern.compile(
-            "(?:#define|const float)\\s+SHADOW_DISTORTION\\s*[:=]?\\s*([-+]?[0-9]*\\.?[0-9]+)");
-    private static final Pattern DEPTH = Pattern.compile(
-            "(?:#define|const float)\\s+SHADOW_DEPTH_SCALE\\s*[:=]?\\s*([-+]?[0-9]*\\.?[0-9]+)");
+    private static final SourcePattern DISTORTION = SourcePattern.of(
+            "(?:#define|const float)\\s+SHADOW_DISTORTION\\s*[:=]?\\s*([-+]?[0-9]*\\.?[0-9]+)", "bias");
+    private static final SourcePattern DEPTH = SourcePattern.of(
+            "(?:#define|const float)\\s+SHADOW_DEPTH_SCALE\\s*[:=]?\\s*([-+]?[0-9]*\\.?[0-9]+)", "depth");
+    private static final StructureRule RULE = StructureRule.all(
+            StructureRule.anyText(DISTORTION));
+
+    QuarticShadowDistortion() {
+        super(RULE);
+    }
 
     @Override
     public int glslMode() {
@@ -28,31 +30,28 @@ final class QuarticShadowDistortion implements ShadowDistortionConvention {
     }
 
     @Override
-    public boolean detects(List<String> texts) {
-        for (String text : texts) if (valueOf(DISTORTION, text) != null) return true;
-        return false;
+    public ShaderPackFamily family() {
+        return ShaderPackFamily.PHOTON;
     }
 
     @Override
-    public PackShadowParams resolve(List<String> texts) {
-        for (String text : texts) {
-            Float bias = valueOf(DISTORTION, text);
-            if (bias == null) continue;
-            Float depth = valueOf(DEPTH, text);
-            return PackShadowParams.radial(glslMode(), bias, depth != null ? depth : 0.2F);
-        }
-        throw new IllegalStateException("quartic shadow distortion contract changed");
+    protected PackShadowParams parameters(SourceView view, Bindings bindings) {
+        var found = view.findFirst(DISTORTION).orElseThrow(
+                () -> new IllegalStateException("quartic shadow distortion contract changed"));
+        Float bias = parse(found.captures().get("bias"));
+        if (bias == null) throw new IllegalStateException("quartic shadow distortion contract changed");
+        // Depth defaults apply only when declared in the same source that defines DISTORTION.
+        var depth = view.findIn(found.entry().path(), DEPTH, false);
+        Float scale = depth.map(match -> parse(match.captures().get("depth"))).orElse(null);
+        return PackShadowParams.radial(glslMode(), bias, scale != null ? scale : 0.2F);
     }
 
-    private static Float valueOf(Pattern p, String text) {
-        Matcher m = p.matcher(text);
-        if (m.find()) {
-            try {
-                return Float.parseFloat(m.group(1));
-            } catch (NumberFormatException e) {
-                return null;
-            }
+    private static Float parse(String value) {
+        if (value == null) return null;
+        try {
+            return Float.parseFloat(value);
+        } catch (NumberFormatException failure) {
+            return null;
         }
-        return null;
     }
 }

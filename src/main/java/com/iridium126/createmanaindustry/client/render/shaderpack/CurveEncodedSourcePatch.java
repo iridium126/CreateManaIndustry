@@ -1,6 +1,6 @@
 package com.iridium126.createmanaindustry.client.render.shaderpack;
 
-/** Pure curve-encoded source transformer. Candidate validation and ID maps belong to ShaderPatchPlan. */
+/** Pure curve-encoded source transformer for the RAW mist/probe layers. Candidate validation belongs to RawLayerPatchPlan. */
 final class CurveEncodedSourcePatch {
  private final int mistBuffer,glowBuffer;
  CurveEncodedSourcePatch(int mistBuffer,int glowBuffer){this.mistBuffer=mistBuffer;this.glowBuffer=glowBuffer;}

@@ -6,15 +6,18 @@ import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
 
 /** Loading-session backed shadow convention resolver; absence and ambiguity never imply identity distortion. */
 public final class ShadowDistortionRegistry {
-    private static final List<ShadowDistortionConvention> CONVENTIONS=List.of(new QuarticShadowDistortion(),new EuclideanShadowDistortion(),new LogShadowDistortion(),new SundialShadowDistortion(),new IterationTShadowDistortion());
+    private static final List<ShadowDistortionConvention> CONVENTIONS=List.of(new QuarticShadowDistortion(),new EuclideanShadowDistortion(),new LogShadowDistortion(),new SundialShadowDistortion(),new IterationTShadowDistortion(),new SildurShadowDistortion(),new ScaledRadialShadowDistortion());
     private static String signature="";
     private static PackShadowParams params=PackShadowParams.NONE;
     private static boolean recognized;
     private ShadowDistortionRegistry(){}
     public static ShadowDistortionConvention detect(List<String> texts) {
+        return detect(SourceView.ofTexts(texts));
+    }
+    static ShadowDistortionConvention detect(SourceView view) {
         ShadowDistortionConvention result=null;
         for (var convention:CONVENTIONS) {
-            if (!convention.detects(texts)) continue;
+            if (!convention.detects(view)) continue;
             if (result!=null) return null;
             result=convention;
         }
@@ -33,9 +36,11 @@ public final class ShadowDistortionRegistry {
         return params;
     }
     static PackShadowParams resolve(ShaderPackInventory inventory) {
-        var texts=ShaderPackProfile.shadowSourceTexts(inventory);
-        var convention=detect(texts);
-        return convention==null?PackShadowParams.NONE:convention.resolve(texts);
+        return resolve(SourceView.ofTexts(ShaderPackProfile.shadowSourceTexts(inventory)));
+    }
+    static PackShadowParams resolve(SourceView view) {
+        var convention=detect(view);
+        return convention==null?PackShadowParams.NONE:convention.resolve(view);
     }
 
     public static boolean recognized(){resolveForCurrentPack();return recognized;}

@@ -745,7 +745,7 @@ public final class ModelMaterialGpuValidation {
             if (!sample.getFileName().toString().toLowerCase(Locale.ROOT).contains(filter)) continue;
             var inventory=ShaderPackInventory.readPack(sample);
             var receiver=ShadowReceiverContract.resolve(inventory);
-            if(receiver.pack().equals("unknown/modified")||packs.contains(receiver.pack()))continue;
+            if (receiver.pack().equals("unknown")||packs.contains(receiver.pack()))continue;
             Path root=Path.of("build/model-material-validation",inventory.digest().substring(0,12));Files.createDirectories(root);for(var e:inventory.sources().entrySet()){Path f=root.resolve(e.getKey());Files.createDirectories(f.getParent());Files.writeString(f,e.getValue());}
             String base=null;for(String candidate:List.of("gbuffers_entities","gbuffers_textured_lit","gbuffers_textured","gbuffers_basic")){String path=Files.exists(root.resolve("world0/"+candidate+".vsh"))?"world0/"+candidate:candidate;if(Files.exists(root.resolve(path+".vsh"))&&Files.exists(root.resolve(path+".fsh"))){base=path;break;}}check(base!=null,"entity fallback "+sample);
             String v=preprocess(root,base+".vsh"),f=preprocess(root,base+".fsh"),g=Files.exists(root.resolve(base+".gsh"))?preprocess(root,base+".gsh"):null;
@@ -762,7 +762,7 @@ public final class ModelMaterialGpuValidation {
                 Files.writeString(root.resolve("receiver-status.txt"),receiver.pack()+": native fragment scene/cloud perturbation and directional response passed for default + six option cases; production segment/deferred/postprocessing/cost matrix still required\n");
             }else Files.writeString(root.resolve("receiver-status.txt"),receiver.pack()+": INCOMPLETE: "+receiver.reason()+"\n");
             int nativeProgram=compile(v,g,f,"native",root);GL20.glDeleteProgram(nativeProgram);
-            if (receiver.pack().equals("IterationRP 0.8.31")) {
+            if (receiver.pack().equals("iteration-rp")) {
                 iterationRp(sample, root, inventory, compiler, method, uniform);
                 System.out.println(sample.getFileName()+": native and merged entity stages linked in three dimensions; material frames passed");
                 packs.add(receiver.pack());
@@ -866,7 +866,7 @@ public final class ModelMaterialGpuValidation {
             for(Path pack:samples.filter(p->p.toString().endsWith(".zip")).sorted().toList()) {
                 var inventory=ShaderPackInventory.readPack(pack);
                 String name=ShadowReceiverContract.resolve(inventory).pack();
-                if((!name.startsWith("Complementary Unbound ")&&!name.startsWith("IterationRP "))||packs.contains(name))continue;
+                if((!name.equals("complementary")&&!name.equals("iteration-rp"))||packs.contains(name))continue;
                 var root=Path.of("build/model-shadow-raster",inventory.digest().substring(0,12));
                 for(var entry:inventory.sources().entrySet()){
                     var file=root.resolve(entry.getKey());Files.createDirectories(file.getParent());Files.writeString(file,entry.getValue());

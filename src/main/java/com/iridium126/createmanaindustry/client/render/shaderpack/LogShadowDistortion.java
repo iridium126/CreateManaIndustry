@@ -1,9 +1,5 @@
 package com.iridium126.createmanaindustry.client.render.shaderpack;
 
-import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-
 /**
  * Bliss-style logarithmic shadow distortion ({@code shaders/lib/Shadow_Params.glsl}):
  * <pre>
@@ -22,35 +18,60 @@ import java.util.regex.Pattern;
  * fallback to the shipped defaults; {@code d0}'s clamp expression is replicated
  * from its literal pieces against the live shadow distance.
  * <p>
- * Exception — the pack's user-facing {@code DISTANT_HORIZONS_SHADOWMAP} option
- * {@code #undef}s {@code DISTORT_SHADOWMAP} at compile time, turning the xy
- * compression off while the unconditional {@code gl_Position.z /= 6} stays.
- * Raw-source matching cannot see that undef, so the persisted option file is
- * consulted ({@link ActivePackOptions}) and the resolver degrades to mode 0
- * carrying only the z scale.
+ * The user-facing {@code DISTANT_HORIZONS_SHADOWMAP} option {@code #undef}s
+ * {@code DISTORT_SHADOWMAP} at compile time, turning the xy compression off
+ * while the unconditional {@code gl_Position.z /= 6} stays; the persisted option
+ * file is consulted ({@link ActivePackOptions}) and the resolver degrades to
+ * mode 0 carrying only the z scale.
  */
-final class LogShadowDistortion implements ShadowDistortionConvention {
+final class LogShadowDistortion extends StructuralShadowDistortion {
 
     /** The exact distortion expression shape in {@code BiasShadowProjection}. */
-    private static final Pattern SIGNATURE = Pattern.compile(
+    private static final SourcePattern SIGNATURE = SourcePattern.of(
             "log\\s*\\(\\s*length\\s*\\([^)]*\\)\\s*\\*\\s*b\\s*\\+\\s*a\\s*\\)\\s*\\*\\s*k");
     /** The distortion gate define in {@code lib/settings.glsl} (must be active). */
-    private static final Pattern ENABLED = Pattern.compile(
+    private static final SourcePattern ENABLED = SourcePattern.of(
             "(?m)^\\s*#define\\s+DISTORT_SHADOWMAP\\b");
-    private static final Pattern K = Pattern.compile(
-            "const\\s+float\\s+k\\s*=\\s*([0-9.eE+-]+)\\s*;");
-    private static final Pattern D1 = Pattern.compile(
-            "const\\s+float\\s+d1\\s*=\\s*([0-9.eE+-]+)\\s*;");
+    private static final SourcePattern K = SourcePattern.of(
+            "const\\s+float\\s+k\\s*=\\s*([0-9.eE+-]+)\\s*;", "k");
+    private static final SourcePattern D1 = SourcePattern.of(
+            "const\\s+float\\s+d1\\s*=\\s*([0-9.eE+-]+)\\s*;", "d1");
+    private static final SourcePattern D0 = SourcePattern.of(
+            "const\\s+float\\s+d0\\s*=\\s*([0-9.]+)\\s*\\+\\s*max\\s*\\(\\s*([0-9.]+)\\s*-\\s*shadowDistance\\s*,\\s*[0-9.]+\\s*\\)\\s*/\\s*([0-9.]+)\\s*\\*\\s*([0-9.]+)\\s*;",
+            "d0Base", "d0Threshold", "d0Divisor", "d0Slope");
+    private static final SourcePattern B_SCALE = SourcePattern.of(
+            "float\\s+b\\s*=\\s*\\(\\s*exp\\s*\\(\\s*d1\\s*\\)\\s*-\\s*a\\s*\\)\\s*\\*\\s*([0-9.]+)\\s*/\\s*([0-9.]+)\\s*;",
+            "bNumerator", "bDenominator");
+    /** {@code gl_Position.z /= N} in the pack's shadow.vsh. */
+    private static final SourcePattern DEPTH = SourcePattern.of(
+            "gl_Position\\.z\\s*/=\\s*([0-9.]+)\\s*;", "depthDivisor");
+    private static final StructureRule RULE = StructureRule.all(
+            StructureRule.anyText(SIGNATURE),
+            StructureRule.anyText(ENABLED),
+            StructureRule.anyText(K),
+            StructureRule.anyText(D1),
+            StructureRule.anyText(D0),
+            StructureRule.anyText(B_SCALE),
+            StructureRule.anyText(DEPTH),
+            StructureRule.where((view, bindings) -> valid(bindings)));
 
-    private static final float D0_BASE = 0.04F;
-    private static final float D0_THRESHOLD = 64.0F;
-    private static final float D0_DIVISOR = 64.0F;
-    private static final float D0_SLOPE = 0.26F;
-    /** {@code gl_Position.z /= 6.0} in the pack's shadow.vsh. */
-    private static final float Z_SCALE = 1.0F / 6.0F;
+    LogShadowDistortion() {
+        super(RULE);
+    }
 
-    private record Parsed(boolean signature, boolean enabled, Float k, Float d1) {
-        boolean valid() { return signature && enabled && k != null && d1 != null; }
+    private static boolean valid(Bindings bindings) {
+        Float k = number(bindings.text("k"));
+        Float d1 = number(bindings.text("d1"));
+        Float d0Base = number(bindings.text("d0Base"));
+        Float d0Threshold = number(bindings.text("d0Threshold"));
+        Float d0Divisor = number(bindings.text("d0Divisor"));
+        Float d0Slope = number(bindings.text("d0Slope"));
+        Float bNumerator = number(bindings.text("bNumerator"));
+        Float bDenominator = number(bindings.text("bDenominator"));
+        Float depthDivisor = number(bindings.text("depthDivisor"));
+        return k != null && d1 != null && d0Base != null && d0Threshold != null && d0Divisor != null
+                && d0Slope != null && bNumerator != null && bDenominator != null && bDenominator != 0
+                && depthDivisor != null && depthDivisor > 0;
     }
 
     @Override
@@ -63,60 +84,43 @@ final class LogShadowDistortion implements ShadowDistortionConvention {
         return "logarithmic (Bliss BiasShadowProjection)";
     }
 
-    private static Parsed parse(List<String> texts) {
-        boolean signature = false;
-        boolean enabled = false;
-        Float k = null;
-        Float d1 = null;
-        for (String text : texts) {
-            if (!signature && SIGNATURE.matcher(text).find())
-                signature = true;
-            if (!enabled && ENABLED.matcher(text).find())
-                enabled = true;
-            if (k == null)
-                k = floatValue(K, text);
-            if (d1 == null)
-                d1 = floatValue(D1, text);
-        }
-        return new Parsed(signature, enabled, k, d1);
+    @Override
+    public ShaderPackFamily family() {
+        return ShaderPackFamily.BLISS;
     }
 
     @Override
-    public boolean detects(List<String> texts) {
-        return parse(texts).valid();
-    }
-
-    @Override
-    public PackShadowParams resolve(List<String> texts) {
-        var parsed = parse(texts);
-        if (!parsed.valid()) throw new IllegalStateException("log shadow distortion contract changed");
+    protected PackShadowParams parameters(SourceView view, Bindings bindings) {
+        if (!valid(bindings)) throw new IllegalStateException("log shadow distortion contract changed");
+        float k = number(bindings.text("k"));
+        float d1 = number(bindings.text("d1"));
+        float d0Base = number(bindings.text("d0Base"));
+        float d0Threshold = number(bindings.text("d0Threshold"));
+        float d0Divisor = number(bindings.text("d0Divisor"));
+        float d0Slope = number(bindings.text("d0Slope"));
+        float bNumerator = number(bindings.text("bNumerator"));
+        float bDenominator = number(bindings.text("bDenominator"));
+        float depthDivisor = number(bindings.text("depthDivisor"));
         // d0's clamp only bites when the shadow distance sits below its threshold,
         // which never happens for typical setups — replicate it anyway so short
         // shadow distances match the pack exactly.
         float sd = EuclideanShadowDistortion.shadowDistance();
-        float d0 = D0_BASE + Math.max(D0_THRESHOLD - sd, 0.0F) / D0_DIVISOR * D0_SLOPE;
+        float d0 = d0Base + Math.max(d0Threshold - sd, 0.0F) / d0Divisor * d0Slope;
         float a = (float) Math.exp(d0);
-        float b = (float) ((Math.exp(parsed.d1()) - a) * 150.0 / 128.0);
+        float b = (float) ((Math.exp(d1) - a) * bNumerator / bDenominator);
+        float zScale = 1.0F / depthDivisor;
 
-        // The user-facing DH shadowmap option #undefs DISTORT_SHADOWMAP at
-        // compile time: xy keeps its raw clip coords while the unconditional
-        // z /= 6 still compresses depth. Report no-radial-distortion carrying
-        // only the z scale — the log curve would distort an axis the pack no
-        // longer distorts (mode 0's depth scale is applied by the mist shader;
-        // every other mode-0 caller passes 1.0 there, so this is compatible).
         if (ActivePackOptions.isEnabled(PackOptionBindings.DISTANT_HORIZONS_SHADOWMAP))
-            return PackShadowParams.radial(0, 1.0F, Z_SCALE);
+            return PackShadowParams.radial(0, 1.0F, zScale);
 
-        return new PackShadowParams(glslMode(), parsed.k(), Z_SCALE, parsed.k(), a, b);
+        return new PackShadowParams(glslMode(), k, zScale, k, a, b, 1.0F);
     }
 
-    private static Float floatValue(Pattern pattern, String text) {
-        Matcher m = pattern.matcher(text);
-        if (!m.find())
-            return null;
+    private static Float number(String value) {
+        if (value == null) return null;
         try {
-            return Float.parseFloat(m.group(1));
-        } catch (NumberFormatException e) {
+            return Float.parseFloat(value);
+        } catch (NumberFormatException failure) {
             return null;
         }
     }

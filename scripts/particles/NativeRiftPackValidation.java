@@ -156,14 +156,18 @@ public final class NativeRiftPackValidation {
         Set<String> families=new TreeSet<>();
         for(Path sample:samples) {
             if(!selected(sample))continue;
-            var inventory=ShaderPackInventory.readPack(sample);var colored=ShaderPatchPlan.prepare(inventory);var combined=new TreeMap<>(inventory.sources());combined.putAll(colored.edits());
+            var inventory=ShaderPackInventory.readPack(sample);var layers=RawLayerPatchPlan.prepare(inventory);var combined=new TreeMap<>(inventory.sources());combined.putAll(layers.edits());
             var rift=NativeRiftPatchPlan.prepare(ShaderPackInventory.of(combined));
-            if(rift.family().equals("unknown"))continue;
-            check(rift.enabled(),sample.getFileName()+": "+rift.reason());combined.putAll(rift.edits());
-            var density=StormCloudDensityPatchPlan.prepare(ShaderPackInventory.of(combined),rift.family());check(density.enabled(),sample.getFileName()+": density "+density.reason());combined.putAll(density.edits());
+            if(!rift.enabled())continue;
+            combined.putAll(rift.edits());
+            var density=StormCloudDensityPatchPlan.prepare(ShaderPackInventory.of(combined));
+            boolean hasDensity=density.enabled();
+            check(hasDensity||density.reason().contains("no native density recipe"),sample.getFileName()+": density "+density.reason());
+            if(hasDensity)combined.putAll(density.edits());
             var defaults=new TreeMap<>(combined);
-            for(String variant:List.of("default","clouds-off","alternate-clouds","clouds-low","clouds-high","vanilla-clouds")) {
-            var selectedOptions=variant.startsWith("clouds-l")||variant.startsWith("clouds-h")?heightOptions(rift.family(),variant.equals("clouds-high"))
+            for(String variant:hasDensity?List.of("default","clouds-off","alternate-clouds","clouds-low","clouds-high","vanilla-clouds"):List.of("default")) {
+            var selectedOptions=!hasDensity?Map.<String,String>of()
+                    :variant.startsWith("clouds-l")||variant.startsWith("clouds-h")?heightOptions(rift.family(),variant.equals("clouds-high"))
                     :variant.equals("vanilla-clouds")?switch(rift.family()){case "sildur" -> Map.of("Clouds","1");case "complementary" -> Map.of("CLOUD_STYLE_DEFINE","1");default -> options(rift.family(),false);}
                     :options(rift.family(),variant.equals("clouds-off"));
             combined=new TreeMap<>(variant.equals("default")?defaults:configure(defaults,selectedOptions));
@@ -208,18 +212,38 @@ public final class NativeRiftPackValidation {
                 } finally {ids.forEach(GL20::glDeleteShader);GL20.glDeleteProgram(link);}
             }
             if(variant.equals("vanilla-clouds"))targetVanillaCloudProgram(root,rift.family());
-            if(variant.equals("default"))check(cloudPrograms>0,"effective default cloud field "+sample.getFileName());
+            if(variant.equals("default")&&hasDensity)check(cloudPrograms>0,"effective default cloud field "+sample.getFileName());
             // Some packs retain cloud-shadow helpers even with visible clouds disabled; uniform liveness alone is not a visibility claim.
             System.out.println(sample.getFileName()+" ["+variant+"]: native source and isolated target sky/cloud programs compiled; cloud field programs="+cloudPrograms);
             }
             families.add(rift.family());
         }
-        check(!families.isEmpty(),"no selected archive matches a native Rift source contract");
+        int cloudOnly=cloudDensityOnly();
+        check(!families.isEmpty()||cloudOnly>0,"no selected archive matches a native Rift or cloud source contract");
         if (!hasSampleFilter()) {
             var missing=new TreeSet<>(RIFT_FAMILIES);missing.removeAll(families);
             check(missing.isEmpty(),"missing native Rift families: "+missing);
         }
-        System.out.println("Native rift pack validation: "+checks+" assertions passed for "+families);
+        System.out.println("Native rift pack validation: "+checks+" assertions passed for "+families+(cloudOnly>0?"; cloud-only density archives="+cloudOnly:""));
+    }
+    static int cloudDensityOnly()throws Exception{
+        int validated=0;
+        List<Path> samples;try(var files=Files.list(Path.of("run/shaderpacks"))){samples=files.filter(p->p.toString().endsWith(".zip")).sorted().toList();}
+        for(Path sample:samples){
+            if(!selected(sample))continue;
+            var inventory=ShaderPackInventory.readPack(sample);var layers=RawLayerPatchPlan.prepare(inventory);
+            var combined=new TreeMap<>(inventory.sources());combined.putAll(layers.edits());
+            if(NativeRiftPatchPlan.prepare(ShaderPackInventory.of(combined)).enabled())continue;
+            var density=StormCloudDensityPatchPlan.prepare(ShaderPackInventory.of(combined));
+            if(!density.enabled())continue;
+            combined.putAll(density.edits());
+            Path root=Path.of("build/rift-pack-validation",inventory.digest().substring(0,12),"cloud-only");Files.createDirectories(root);
+            for(var entry:combined.entrySet()){Path file=root.resolve(entry.getKey());Files.createDirectories(file.getParent());Files.writeString(file,entry.getValue());}
+            affectedPrograms(root,combined,density.edits().keySet(),sample.getFileName()+" [cloud-only]");
+            validated++;
+            System.out.println(sample.getFileName()+" [cloud-only]: transitive cloud-density consumers compiled");
+        }
+        return validated;
     }
     static void xessTerrain() throws Exception {
         Path samples = Path.of("run/shaderpacks");
@@ -231,12 +255,13 @@ public final class NativeRiftPackValidation {
         for (Path archive : archives) {
             if (!selected(archive)) continue;
             var pack = ShaderPackInventory.readPack(archive);
-            var color = ShaderPatchPlan.prepare(pack);
+            var layers = RawLayerPatchPlan.prepare(pack);
             var sources = new TreeMap<>(pack.sources());
-            sources.putAll(color.edits());
+            sources.putAll(layers.edits());
             var rift = NativeRiftPatchPlan.prepare(ShaderPackInventory.of(sources));
-            var family = com.iridium126.createmanaindustry.client.xessfg.XessFgPack.detect(pack, rift.family());
+            var family = com.iridium126.createmanaindustry.client.xessfg.XessFgPack.detect(pack);
             if (family == null) continue;
+            if (!rift.enabled()) continue;
             if (family == com.iridium126.createmanaindustry.client.xessfg.XessFgPack.BSL
                     || family == com.iridium126.createmanaindustry.client.xessfg.XessFgPack.COMPLEMENTARY)
                 check(family.hasHandDeformation(pack), family + " first-person deformation source changed");
@@ -351,12 +376,13 @@ public final class NativeRiftPackValidation {
             if (!selected(sample)) continue;
             var stock = ShaderPackInventory.readPack(sample);
             var sources = new TreeMap<>(stock.sources());
-            sources.putAll(ShaderPatchPlan.prepare(stock).edits());
+            sources.putAll(RawLayerPatchPlan.prepare(stock).edits());
             var rift = NativeRiftPatchPlan.prepare(ShaderPackInventory.of(sources));
-            var family = XessFgPack.detect(stock, rift.family());
+            var family = XessFgPack.detect(stock);
             if (family == null) continue;
+            if (!rift.enabled()) continue;
             sources.putAll(rift.edits());
-            sources.putAll(StormCloudDensityPatchPlan.prepare(ShaderPackInventory.of(sources), rift.family()).edits());
+            sources.putAll(StormCloudDensityPatchPlan.prepare(ShaderPackInventory.of(sources)).edits());
             var plan = DlssPack.detect(ShaderPackInventory.of(sources), family);
             check(plan != null, family + " reconstruction source contract");
             sources.putAll(plan.sources());

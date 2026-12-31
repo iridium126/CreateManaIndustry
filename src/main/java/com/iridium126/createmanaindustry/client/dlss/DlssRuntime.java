@@ -11,7 +11,6 @@ import com.iridium126.createmanaindustry.client.render.scene.ClientGpuScene;
 import com.iridium126.createmanaindustry.client.render.shaderpack.ShaderPackSession;
 import com.iridium126.createmanaindustry.client.xessfg.XessFgCoordinates;
 import com.iridium126.createmanaindustry.client.xessfg.XessFgIrisOptions;
-import com.iridium126.createmanaindustry.client.xessfg.XessFgPack;
 import com.iridium126.createmanaindustry.client.xessfg.XessFgRuntime;
 import com.iridium126.createmanaindustry.infrastructure.config.ClientConfig;
 import com.iridium126.createmanaindustry.mixin.iris.DlssIrisAccess;
@@ -249,7 +248,8 @@ public final class DlssRuntime {
     public static boolean copyIrisHistory(DlssIrisAccess.Pass pass) {
         var owner = INSTANCE;
         if (pass == null || !irisPost() || !owner.irisReconstructed || pass != owner.irisCut.pass
-                || ShaderPackSession.current().xessFgPack() != XessFgPack.ITERATION_RP) return false;
+                || ShaderPackSession.current().xessFgPack() == null
+                || !ShaderPackSession.current().xessFgPack().contract().dlss().copySceneHistory()) return false;
         var level = Minecraft.getInstance().level;
         if (level == null || (level.dimension() != net.minecraft.world.level.Level.OVERWORLD
                 && level.dimension() != net.minecraft.world.level.Level.END
@@ -733,14 +733,11 @@ public final class DlssRuntime {
             if (options.flag("SCREENSHOT_MODE", false) || options.flag("SR_ENABLE", false)
                     || options.number("SR_ENABLE", 0) != 0) return null;
             var key = session.xessFgPack();
-            if (key == XessFgPack.ITERATION_RP && (options.flag("CUSTOM_RENDER_RESOLUTION", false)
+            var dlssRule = key == null ? null : key.contract().dlss();
+            if (dlssRule != null && dlssRule.rejectInternalUpscale() && (options.flag("CUSTOM_RENDER_RESOLUTION", false)
                     || options.flag("RENDERING_MODE", false) || options.number("FSR2_SCALE", -1) >= 0)) return null;
             boolean taa = options.flag("TAA", true);
-            float rasterScale = switch (key) {
-                case BLISS -> options.flag("TAA_UPSCALING", false) && taa ? options.number("SCALE_FACTOR", .75f) : 1;
-                case PHOTON -> options.flag("TAAU", false) ? options.number("TAAU_RENDER_SCALE", .75f) : 1;
-                default -> 1;
-            };
+            float rasterScale = dlssRule == null ? 1 : dlssRule.rasterScale(options, taa);
             if (!Float.isFinite(rasterScale) || rasterScale < .1f || rasterScale > 1) return null;
             for (Object pass : ((DlssIrisAccess.Composites) access.cmi$composites()).cmi$passes()) {
                 var candidate = (DlssIrisAccess.Pass) pass;
@@ -750,8 +747,9 @@ public final class DlssRuntime {
                 if (uniform < 0 && taa) return null;
                 return new IrisCut(pack, session.generation(), candidate, program, uniform, taa || rasterScale < 1, rasterScale);
             }
-            return key == XessFgPack.BSL && !taa
-                    && !options.flag("RETRO_FILTER", false)
+            return dlssRule != null && dlssRule.finalWithoutTaa() && !taa
+                    && (dlssRule.finalRejectFlag() == null
+                    || !options.flag(dlssRule.finalRejectFlag(), dlssRule.finalRejectFallback()))
                     ? new IrisCut(pack, session.generation(), null, 0, -1, false, 1) : null;
         }
     }

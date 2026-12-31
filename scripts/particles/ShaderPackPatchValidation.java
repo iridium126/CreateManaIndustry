@@ -28,11 +28,11 @@ public final class ShaderPackPatchValidation {
         Set<String> nativeScenes=new TreeSet<>();
         boolean raw=false,translucent=false;
         for(Path pack:packs){
-            var inventory=ShaderPackInventory.readPack(pack);var plan=ShaderPatchPlan.prepare(inventory);checks++;
-            var caps=PackCapabilities.detect(inventory,plan);
+            var inventory=ShaderPackInventory.readPack(pack);var layerPlan=RawLayerPatchPlan.prepare(inventory);checks++;
+            var caps=PackCapabilities.detect(inventory,layerPlan);
             if(caps.worldPath()==PackCapabilities.WorldPath.TRANSLUCENT)translucent=true;
             // A user's shaderpacks directory may also contain unrelated archives.
-            if(!plan.rawLayers()&&caps.nativeScene()==null)continue;
+            if(!layerPlan.rawLayers()&&caps.nativeScene()==null)continue;
             Path folder=Path.of("build/shaderpack-patch-validation",inventory.digest().substring(0,12));Files.createDirectories(folder);
             for(var entry:inventory.sources().entrySet()){Path file=folder.resolve(entry.getKey());Files.createDirectories(file.getParent());Files.writeString(file,entry.getValue());}
             if(caps.nativeScene()!=null){
@@ -52,22 +52,22 @@ public final class ShaderPackPatchValidation {
                     Files.copy(pack,alias,StandardCopyOption.REPLACE_EXISTING);
                     var renamed=ShaderPackInventory.readPack(alias);
                     check(inventory.digest().equals(renamed.digest()),"renamed archive has identical effective sources");
-                    var renamedScene=PackCapabilities.detect(renamed,ShaderPatchPlan.prepare(renamed)).nativeScene();
+                    var renamedScene=PackCapabilities.detect(renamed,RawLayerPatchPlan.prepare(renamed)).nativeScene();
                     check(scene.equals(renamedScene),"linear scene recognition is independent of the archive name");
                 }
                 nativeScenes.add(scene.id());
                 System.out.println(pack.getFileName()+": native "+caps.worldPath()+" colortex"+scene.buffer()+" effective source confirmed");
             }
-            if(!plan.rawLayers())continue;
+            if(!layerPlan.rawLayers())continue;
             parse(preprocess(folder,"composite.fsh"));
-            for(var edit:plan.edits().entrySet())Files.writeString(folder.resolve(edit.getKey()),edit.getValue());
+            for(var edit:layerPlan.edits().entrySet())Files.writeString(folder.resolve(edit.getKey()),edit.getValue());
             String processed=preprocess(folder,"composite.fsh");parse(processed);
             check(processed.contains("cmiMist"),"compiled branch contains the CMI layer merge");
             var constructor=PackRenderTargetDirectives.class.getDeclaredConstructor(Set.class);constructor.setAccessible(true);
-            var targets=constructor.newInstance(Set.of(plan.mistBuffer(),plan.glowBuffer()));
+            var targets=constructor.newInstance(Set.of(layerPlan.mistBuffer(),layerPlan.glowBuffer()));
             var directives=new DispatchingDirectiveHolder();targets.acceptDirectives(directives);
             ConstDirectiveParser.findDirectives(processed).forEach(directives::processDirective);
-            for(int buffer:new int[]{plan.mistBuffer(),plan.glowBuffer()}){
+            for(int buffer:new int[]{layerPlan.mistBuffer(),layerPlan.glowBuffer()}){
                 var settings=targets.getRenderTargetSettings().get(buffer);
                 check(settings.getInternalFormat()==InternalTextureFormat.RGBA16F,"raw layers must retain fractional/HDR radiance");
                 check(settings.shouldClear(),"raw layer must clear each frame");

@@ -65,6 +65,13 @@ public record ShaderPackInventory(Map<String,String> sources, String digest) {
         while(m.find())for(int i=m.start();i<m.end();i++)if(out.charAt(i)!='\r'&&out.charAt(i)!='\n')out.setCharAt(i,' ');
         return out.toString();
     }
+    public static void require(boolean valid,String message){if(!valid)throw new IllegalArgumentException(message);}
+    public static Matcher unique(String code,String regex){
+        Matcher m=Pattern.compile(regex,Pattern.DOTALL).matcher(code);
+        require(m.find(),"missing structure: "+regex);int at=m.start();
+        require(!m.find(),"ambiguous structure: "+regex);
+        m.reset();m.find(at);return m;
+    }
     public Set<Integer> colorBuffers() {
         var result=new TreeSet<Integer>();
         for(String source:sources.values()) {
@@ -77,14 +84,6 @@ public record ShaderPackInventory(Map<String,String> sources, String digest) {
             }
         }
         return Collections.unmodifiableSet(result);
-    }
-    public Set<Integer> materialIds() {
-        var ids=new TreeSet<Integer>();
-        for(String source:sources.values()) {
-            Matcher m=Pattern.compile("(?:block|item|entity)\\.(\\d+)\\s*=|\\b(?:case|mat\\s*==|blockId\\s*==)\\s*(\\d+)").matcher(code(source));
-            while(m.find())ids.add(Integer.parseInt(m.group(1)!=null?m.group(1):m.group(2)));
-        }
-        return ids;
     }
     public boolean containsCode(String path,String regex) { return Pattern.compile(regex,Pattern.DOTALL).matcher(code(source(path))).find(); }
 }
