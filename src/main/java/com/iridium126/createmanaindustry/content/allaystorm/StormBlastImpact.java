@@ -22,7 +22,7 @@ import net.neoforged.neoforge.event.EventHooks;
 /**
  * Impact-tick pipeline for geode blasts.
  *
- * <p>Body cleanup is budgeted ({@value #BODY_CELLS} cells and 4 ms); when it overruns, only the
+ * <p>Body cleanup is budgeted (4096 cells and 4 ms); when it overruns, only the
  * remaining block removal and {@code finishBody} are deferred, while drops, damage, knockback and
  * the IMPACT announcement still run on the impact tick. Terrain is handed to {@link BlastCommit}.
  */
@@ -32,8 +32,9 @@ final class StormBlastImpact {
 
     private StormBlastImpact() {}
 
-    static BlastCommit run(ServerLevel level, Vec3 point, float power, Predicate<BlockPos> mask,
+    static BlastCommit run(ServerLevel level, Vec3 point, GeodeImpactProfile profile, Predicate<BlockPos> mask,
                            StormBlast.BodyPlan body, Consumer<StormBlast.Result> result) {
+        float power = profile.power();
         boolean terrain = StormBlast.permitsTerrain(level);
         var context = StormBlast.createExplosion(level, point, power, terrain);
         if (EventHooks.onExplosionStart(level, context)) {
@@ -49,25 +50,25 @@ final class StormBlastImpact {
             if (bodyKeys.add(immutable.asLong())) context.getToBlow().add(immutable);
         }
 
-        BlastShape shape = terrain ? BlastShape.ground(point, power, body.seed()) : null;
+        BlastShape shape = terrain ? BlastShape.ground(point, profile, body.seed()) : null;
         BlastSections.Plan plan = terrain ? BlastSections.plan(level, shape) : null;
-        if (plan != null) for (long key : plan.cellSection.keySet()) {
-            if (!bodyKeys.contains(key)) context.getToBlow().add(BlockPos.of(key));
-        }
+        if (plan != null) plan.forEach(pos -> {
+            if (!bodyKeys.contains(pos.asLong())) context.getToBlow().add(pos);
+        });
 
         var entities = StormBlast.entities(level, context, point, power);
         var approvedBody = new ArrayList<BlockPos>();
         if (plan != null) for (var pos : context.getToBlow()) {
             long key = pos.asLong();
-            int section = plan.cellSection.get(key);
-            if (section >= 0) plan.sections.get(section).approved.set(BlastSections.bit(pos));
-            else if (bodyKeys.remove(key)) approvedBody.add(pos.immutable());
+            if (bodyKeys.remove(key)) approvedBody.add(pos.immutable());
+            else plan.approve(pos);
         }
         context.getToBlow().clear();
 
         var bodyWork = new BodyWork(level, context, approvedBody, body.plot());
         try {
             bodyWork.plan();
+            if (body.ejecta() != null) bodyWork.select(body.ejecta());
             bodyWork.clear(bodyCells, bodyNanos);
             bodyWork.spawnDrops();
         } catch (RuntimeException | Error failure) {
@@ -85,6 +86,7 @@ final class StormBlastImpact {
         if (terrain && plan.approved() > 0) {
             commit = new BlastCommit(level, context, shape, plan, mask, null, null, null);
             commit.decorate = body.decorate();
+            if (body.ejecta() != null) commit.incoming = body.ejecta().incoming().normalize();
             StormBlast.enqueue(level, commit);
         }
         result.accept(new StormBlast.Result(true, List.of()));
@@ -104,6 +106,15 @@ final class StormBlastImpact {
 
         private final StormImpactGuard guard;
         private final boolean plot;
+        private GeodeEjecta.Launch[] launches;
+        private java.util.UUID body;
+        private boolean wet;
+
+        void select(GeodeEjecta ejecta) {
+            launches = ejecta.select(level, clear, bodyCells);
+            body = ejecta.body();
+            wet = ejecta.profile().wet();
+        }
 
         BodyWork(ServerLevel level, Explosion context, List<BlockPos> approved, Predicate<BlockPos> owns) {
             guard = new StormImpactGuard(level,owns);
@@ -142,8 +153,15 @@ final class StormBlastImpact {
             while (clearIndex < clear.size() && budget-- > 0) {
                 BlockPos pos = clear.get(clearIndex++);
                 guard.removing = pos;
-                level.setBlock(pos, Blocks.AIR.defaultBlockState(), plot ? 2 | 16 | 32 : 2);
+                boolean removed = level.setBlock(pos, Blocks.AIR.defaultBlockState(), plot ? 2 | 16 | 32 : 2);
                 guard.removing = null;
+                if (removed && launches != null && clearIndex <= launches.length) {
+                    var launch = launches[clearIndex - 1];
+                    if (launch != null && launch.cell().equals(pos)
+                            && GeodeFragmentEntity.launch(level, body, launch, wet)) {
+                        counts.computeIfPresent(launch.state(), (state, total) -> total > 1 ? total - 1 : null);
+                    }
+                }
                 if (!plot) StormBlast.pending(level, pos);
                 if (--stride <= 0) {
                     stride = StormBlast.CLOCK_STRIDE;
@@ -175,6 +193,8 @@ final class StormBlastImpact {
         }
 
         void spawnDrops() {
+            // Deferred cells have already been accounted for in this loot roll.
+            launches = null;
             BlastCommit.spawnBodyDrops(level, context, approved, counts, samples);
         }
 

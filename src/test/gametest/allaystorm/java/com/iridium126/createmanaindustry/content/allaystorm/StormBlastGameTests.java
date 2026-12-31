@@ -102,6 +102,7 @@ public final class StormBlastGameTests {
         }
         level.setBlock(dry.east(), Blocks.STONE.defaultBlockState(), 2);
         level.setBlock(dry.above(), Blocks.STONE.defaultBlockState(), 2);
+        level.setBlock(dry.above(2), Blocks.STONE.defaultBlockState(), 2);
         level.setBlock(rejected, Blocks.DIRT.defaultBlockState(), 2);
         level.setBlock(wet.above(), Blocks.WATER.defaultBlockState(), 2);
         level.setBlock(body, Blocks.SMOOTH_BASALT.defaultBlockState(), 2);
@@ -137,13 +138,13 @@ public final class StormBlastGameTests {
                 helper.assertTrue(pig.getHealth() < health, "Damage had not run when the impact was announced");
                 order.add("impact");
             });
-            StormBlast.impactNow(level, Vec3.atCenterOf(dry), power, unused -> true, dryImpact,
+            StormBlast.impactNow(level, Vec3.atCenterOf(dry), new GeodeImpactProfile(1, power, 1.4f, false), unused -> true, dryImpact,
                     result -> {
                         helper.assertTrue(result.accepted(), "The dry impact was rejected");
                         order.add("dry finished");
                     });
             var wetImpact = new StormBlast.BodyPlan(List.of(), wetSeed, () -> {}, () -> {});
-            StormBlast.impactNow(level, Vec3.atCenterOf(wet), power, unused -> true, wetImpact,
+            StormBlast.impactNow(level, Vec3.atCenterOf(wet), new GeodeImpactProfile(1, power, 1.4f, true), unused -> true, wetImpact,
                     result -> helper.assertTrue(result.accepted(), "The flooded impact was rejected"));
             StormBlast.drain(level.getServer(), () -> 0);
         } finally {
@@ -158,15 +159,16 @@ public final class StormBlastGameTests {
                 "The analytic crater did not clear its floor");
         helper.assertTrue(level.isEmptyBlock(wet.below()) || level.getFluidState(wet.below()).is(FluidTags.WATER),
                 "The flooded crater did not clear its floor");
-        helper.assertTrue(level.getBlockState(dry.above()).is(Blocks.STONE), "A fragment replaced the ceiling");
+        helper.assertTrue(level.isEmptyBlock(dry.above()), "Sphere failed to clear upper half");
+        helper.assertTrue(level.getBlockState(dry.above(2)).is(Blocks.STONE), "A fragment replaced the ceiling");
         helper.assertTrue(level.getBlockState(rejected).is(Blocks.DIRT), "A fragment bypassed explosion protection");
         helper.succeed();
     }
 
     @GameTest(template = "storm_combat_test", batch = "storm_blast_radius", timeoutTicks = 200)
-    public static void powerTwentyCarvesAboutFortyBlockRadius(GameTestHelper helper) {
+    public static void powerTwentyCarvesDustRadiusInRadialWaves(GameTestHelper helper) {
         var level = helper.getLevel();
-        var center = helper.absolutePos(new BlockPos(40, 0, 40)).atY(300);
+        var center = helper.absolutePos(new BlockPos(150, 0, -100)).atY(300);
         int filled = 50, loaded = 52;
         for (int x = (center.getX() - loaded) >> 4; x <= (center.getX() + loaded) >> 4; x++)
             for (int z = (center.getZ() - loaded) >> 4; z <= (center.getZ() + loaded) >> 4; z++) level.getChunk(x, z);
@@ -179,7 +181,7 @@ public final class StormBlastGameTests {
         boolean previousGriefing = griefing.get();
         griefing.set(true, level.getServer());
         long started = System.nanoTime();
-        var commit = StormBlast.impactNow(level, Vec3.atCenterOf(center), 20, unused -> true,
+        var commit = StormBlast.impactNow(level, Vec3.atCenterOf(center), GeodeImpactProfile.of(12, 20, false, 30), unused -> true,
                 new StormBlast.BodyPlan(List.of(), 42L, () -> {}, () -> {}),
                 result -> accepted[0] = result.accepted());
         griefing.set(previousGriefing, level.getServer());
@@ -190,6 +192,8 @@ public final class StormBlastGameTests {
     private static void awaitPowerTwenty(GameTestHelper helper, ServerLevel level, BlockPos center,
                                          boolean[] accepted, BlastCommit commit, long planNanos, int ticks) {
         StormBlast.drain(level.getServer(), () -> 0);
+        if (commit != null && ticks == 0)
+            helper.assertTrue(level.isEmptyBlock(center) && !level.isEmptyBlock(center.east(20)), "Missing outward propagation");
         if (commit != null)
             helper.assertTrue(commit.lastCells() <= BlastCommit.CELLS_PER_TICK, "The terrain budget was exceeded");
         if ((!accepted[0] || commit != null && !commit.done()) && ticks < 120) {
@@ -200,14 +204,21 @@ public final class StormBlastGameTests {
         helper.assertTrue(commit == null || commit.done(), "The power-20 crater did not finish");
         if (commit != null) helper.assertTrue(commit.plan().full > 0 && commit.plan().partial > 0,
                 "The crater plan was not sectioned: " + commit.plan().full + "/" + commit.plan().partial);
-        int cleared = 0, max = 0;
+        int cleared = 0, max = 0, deposits = 0;
         for (int x = -50; x <= 50; x++) for (int z = -50; z <= 50; z++) {
+            if (level.getBlockState(center.offset(x, 1, z)).is(Blocks.STONE)) {
+                double distance = Math.hypot(x, z);
+                helper.assertTrue(distance >= 25 && distance < 35, "Displaced rubble outside the apron");
+                deposits++;
+            }
             if (x * x + z * z > 50 * 50 || !level.isEmptyBlock(center.offset(x, 0, z))) continue;
             cleared++;
             max = Math.max(max, (int) Math.ceil(Math.sqrt(x * x + z * z)));
         }
-        helper.assertTrue(cleared > 3000, "The power-20 crater was too small: " + cleared);
-        helper.assertTrue(max >= 36 && max <= 46, "The power-20 crater radius was " + max);
+        System.out.printf("Geode apron: %d deposits, %d cleared, radius %d, %d ticks%n", deposits, cleared, max, ticks);
+        helper.assertTrue(deposits > 0 && deposits <= 512, "Missing or unbounded world-space deposits " + deposits);
+        helper.assertTrue(cleared > 1830 && cleared < 2460, "The power-20 crater was too small: " + cleared);
+        helper.assertTrue(max >= 25 && max <= 28, "The power-20 crater radius was " + max);
         System.out.printf(java.util.Locale.ROOT,
                 "Storm blast power 20: plan %.3f ms, sections %d/%d/%d, cleared %d, radius %d, ticks %d%n",
                 planNanos / 1e6, commit == null ? 0 : commit.plan().full, commit == null ? 0 : commit.plan().partial,
@@ -235,7 +246,7 @@ public final class StormBlastGameTests {
         StormBlastImpact.bodyCells = 0;
         griefing.set(true, level.getServer());
         try {
-            StormBlast.impactNow(level, Vec3.atCenterOf(impact), 1.4f, unused -> true,
+            StormBlast.impactNow(level, Vec3.atCenterOf(impact), new GeodeImpactProfile(1, 1.4f, 1.4f, false), unused -> true,
                     new StormBlast.BodyPlan(List.of(body), () -> order.add("body"), () -> order.add("impact")),
                     result -> order.add(result.accepted() ? "accepted" : "rejected"));
             helper.assertTrue(!level.isEmptyBlock(body), "The zero-budget body was cleared on the impact tick");
@@ -274,7 +285,7 @@ public final class StormBlastGameTests {
         decay.set(false, level.getServer());
         try {
             boolean[] accepted = new boolean[1];
-            StormBlast.impactNow(level, Vec3.atCenterOf(impact), 1.4f, unused -> true,
+            StormBlast.impactNow(level, Vec3.atCenterOf(impact), new GeodeImpactProfile(1, 1.4f, 1.4f, false), unused -> true,
                     new StormBlast.BodyPlan(body, () -> {}, () -> {}), result -> accepted[0] = result.accepted());
             helper.assertTrue(accepted[0], "The body impact was rejected");
             helper.succeedWhen(() -> {
@@ -292,6 +303,115 @@ public final class StormBlastGameTests {
             griefing.set(previousGriefing, level.getServer());
             decay.set(previousDecay, level.getServer());
         }
+    }
+
+    @GameTest(template = "storm_combat_test", batch = "storm_fragment_landing", timeoutTicks = 40)
+    public static void geodeSourceBecomesOneSavedFragmentThenOnePlacedBlock(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var ground = helper.absolutePos(new BlockPos(3,0,3)).atY(278);
+        var source = ground.above(14);
+        var point = Vec3.atCenterOf(ground.above(5));
+        var id = java.util.UUID.randomUUID();
+        var profile = new GeodeImpactProfile(1, 1.4f, 1.4f, false);
+        level.setBlock(ground, Blocks.STONE.defaultBlockState(), 2);
+        level.setBlock(source, Blocks.CALCITE.defaultBlockState(), 2);
+        var decay = level.getGameRules().getRule(GameRules.RULE_MOB_EXPLOSION_DROP_DECAY);
+        boolean old = decay.get();
+        decay.set(false, level.getServer());
+        int available = GeodeFragmentEntity.available(level);
+        try {
+            var ejecta = new GeodeEjecta(profile, id, point, point.add(0,1,0),
+                    new Vec3(1,-24,0), Vec3.ZERO, p -> point.add(0,1,0), 151);
+            var plan = new StormBlast.BodyPlan(List.of(source), 151, () -> {}, () -> {}, false, source::equals, ejecta);
+            StormBlast.impactNow(level, point, profile, pos -> true, plan,
+                    result -> helper.assertTrue(result.accepted(), "Fragment impact vetoed"));
+            var fragments = level.getEntitiesOfClass(GeodeFragmentEntity.class, new AABB(ground).inflate(10),
+                    e -> id.equals(e.body()));
+            helper.assertTrue(fragments.size() == 1 && level.isEmptyBlock(source), "Missing physical fragment");
+            helper.assertTrue(GeodeFragmentEntity.available(level) == available-1, "Missing active fragment lease");
+            helper.assertTrue(level.getEntitiesOfClass(ItemEntity.class, new AABB(source).inflate(1)).isEmpty(),
+                    "Source paid both a fragment and an item");
+            Consumer<net.neoforged.neoforge.event.entity.EntityJoinLevelEvent> cancel = event -> {
+                if (event.getEntity() instanceof GeodeFragmentEntity) event.setCanceled(true);
+            };
+            NeoForge.EVENT_BUS.addListener(cancel);
+            try {
+                level.setBlock(source, Blocks.CALCITE.defaultBlockState(), 2);
+                StormBlast.impactNow(level, point, profile, pos -> true, plan, result -> {});
+                var drops = level.getEntitiesOfClass(ItemEntity.class, new AABB(source).inflate(1));
+                helper.assertTrue(drops.size() == 1 && drops.getFirst().getItem().getCount() == 1,
+                        "Canceled entity did not return exactly one source to ordinary loot");
+                drops.forEach(ItemEntity::discard);
+                helper.assertTrue(GeodeFragmentEntity.available(level) == available - 1, "Spawn cancellation leaked capacity");
+            } finally {
+                NeoForge.EVENT_BUS.unregister(cancel);
+            }
+            var fragment = fragments.getFirst();
+            var tag = fragment.saveWithoutId(new net.minecraft.nbt.CompoundTag());
+            tag.putLong("Release", level.getGameTime());
+            tag.putInt("Bounces", 2);
+            fragment.load(tag);
+            helper.assertTrue(fragment.rock().is(Blocks.CALCITE) && id.equals(fragment.body()), "Lost saved state");
+            fragment.setPos(ground.getX()+.5, ground.getY()+1.25, ground.getZ()+.5);
+            fragment.setDeltaMovement(0,-1,0);
+            fragment.tick();
+            helper.assertTrue(fragment.isRemoved() && level.getBlockState(ground.above()).is(Blocks.CALCITE),
+                    "Landing did not place exactly one calcite block");
+            helper.assertTrue(!GeodeFragmentEntity.place(level, ground.above(), Blocks.AMETHYST_BLOCK.defaultBlockState(), null),
+                    "Overwrote occupied destination");
+            Consumer<net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent> protect = event -> {
+                if (event.getPos().equals(ground.above(2))) event.setCanceled(true);
+            };
+            NeoForge.EVENT_BUS.addListener(protect);
+            try {
+                helper.assertTrue(!GeodeFragmentEntity.place(level, ground.above(2), Blocks.TUFF.defaultBlockState(), null)
+                        && level.isEmptyBlock(ground.above(2)), "Placement protection did not restore the air cell");
+            } finally {
+                NeoForge.EVENT_BUS.unregister(protect);
+            }
+        } finally {
+            decay.set(old, level.getServer());
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "storm_combat_test", batch = "storm_fragment_limit", timeoutTicks = 40)
+    public static void capQuenchingAndGriefingGuardSurviveIndependentShots(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var base = helper.absolutePos(new BlockPos(4,0,4)).atY(254);
+        var point = Vec3.atCenterOf(base);
+        var id = java.util.UUID.randomUUID();
+        var shot = new GeodeEjecta.Launch(base, Blocks.SMOOTH_BASALT.defaultBlockState(),
+                point.add(0, 4, 0), new Vec3(0, -3, 0), 2);
+        var rules = level.getGameRules().getRule(GameRules.RULE_MOBGRIEFING);
+        boolean old = rules.get();
+        int limit = com.iridium126.createmanaindustry.infrastructure.config.ServerConfig.stormGeodeFragmentLimit;
+        try {
+            com.iridium126.createmanaindustry.infrastructure.config.ServerConfig.stormGeodeFragmentLimit = 0;
+            helper.assertTrue(!GeodeFragmentEntity.launch(level, id, shot, false), "Disabled fragments still spawned");
+            com.iridium126.createmanaindustry.infrastructure.config.ServerConfig.stormGeodeFragmentLimit = limit;
+            level.setBlock(base, Blocks.WATER.defaultBlockState(), 2);
+            var measure = new GeodeEjecta.Measure(0, 0, 0, 9, 9, 9);
+            for (var cell : StormSphere.CELLS) measure.include(cell.offset(4,4,4));
+            var profile = measure.profile(level, new Vec3(1,1,1), point, StormGeodeSeed.power(257));
+            helper.assertTrue(profile.wet() && profile.radius() == 4.5f && profile.fragmentCount() == 2,
+                    "Wet sphere profile mismatch");
+            helper.assertTrue(GeodeFragmentEntity.launch(level, id, shot, profile.wet()), "Wet fragment missing");
+            var entities = level.getEntitiesOfClass(GeodeFragmentEntity.class, new AABB(base).inflate(8), e -> id.equals(e.body()));
+            helper.assertTrue(entities.size() == 1 && entities.getFirst().cold(), "Wet fragments must not ignite");
+            entities.forEach(GeodeFragmentEntity::discard);
+            level.setBlock(base, Blocks.STONE.defaultBlockState(), 2);
+            rules.set(false, level.getServer());
+            var commit = StormBlast.impactNow(level, point, profile, p -> true,
+                    new StormBlast.BodyPlan(List.of(), () -> {}, () -> {}), result -> {});
+            helper.assertTrue(commit == null && level.getBlockState(base).is(Blocks.STONE), "Griefing off carved terrain");
+            helper.assertTrue(!GeodeFragmentEntity.place(level, base.above(), Blocks.CALCITE.defaultBlockState(), null),
+                    "Griefing off placed rubble");
+        } finally {
+            com.iridium126.createmanaindustry.infrastructure.config.ServerConfig.stormGeodeFragmentLimit = limit;
+            rules.set(old, level.getServer());
+        }
+        helper.succeed();
     }
 
     @GameTest(template = "storm_combat_test", batch = "storm_blast_packets", timeoutTicks = 20)

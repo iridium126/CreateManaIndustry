@@ -29,7 +29,7 @@ final class StormAttackScheduler {
                 now + 4, rt.members.mask(), rt.returns, now);
         boolean geodes = rt.geodes.available();
         // Snapshot before assigning targets so a natural shot cannot also open a fallback draw.
-        boolean fallback = geodes && !rt.geodes.naturalReady();
+        boolean fallback = geodes && !rt.geodes.naturalBusy();
         List<ServerPlayer> sphereDue = List.of();
         int dueMask = 0;
         for (int i = 0; i < StormAttackKind.count(); i++) {

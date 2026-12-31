@@ -3,6 +3,7 @@ package com.iridium126.createmanaindustry.client.allaystorm;
 import com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactMode;
 import com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactRuntime;
 import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets;
+import com.iridium126.createmanaindustry.content.allaystorm.GeodeImpactProfile;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -27,7 +28,12 @@ public final class StormGeodeEffects {
             StormAudio.play(StormAudio.Cue.BLOOM, frame.center().x, frame.center().y, frame.center().z, 1);
             return;
         }
-        impact(frame.center(), frame.power(), frame.id(), frame.radius(), frame.body());
+        var profile = new GeodeImpactProfile(frame.radius(), frame.power(), frame.craterRadius(), frame.wet());
+        playImpact(frame.center(), frame.power(), frame.wet());
+        var surface = frame.wet() ? waterAt(mc.level, frame.center()) : null;
+        Vec3 point = surface == null ? frame.center() : new Vec3(frame.center().x,
+                surface.getY() + mc.level.getFluidState(surface).getHeight(mc.level, surface), frame.center().z);
+        runtime.spawn(point, profile, frame.id(), frame.body());
     }
 
     public static boolean previewLaunch(float radius, int seed) {
@@ -40,10 +46,7 @@ public final class StormGeodeEffects {
                 new Vec3(-left.x, -left.y, -left.z), radius, seed);
     }
 
-    /**
-     * The single impact-burst entry point. A real IMPACT frame and
-     * {@code /cmi particle emit storm_geode_impact} call this, so a preview is the real effect.
-     */
+    /** Local preview. Only real hits receive authoritative size and water flags. */
     public static boolean impact(Vec3 point, float power, int seed, float radius, java.util.UUID body) {
         var level = Minecraft.getInstance().level;
         if (level == null) return false;
@@ -51,7 +54,8 @@ public final class StormGeodeEffects {
         playImpact(point, power, water != null);
         Vec3 effectPoint = water == null ? point
                 : new Vec3(point.x, water.getY() + level.getFluidState(water).getHeight(level, water), point.z);
-        return GeodeImpactRuntime.INSTANCE.spawn(effectPoint, power, seed, GeodeImpactMode.of(water != null), radius, body);
+        return GeodeImpactRuntime.INSTANCE.spawn(effectPoint,
+                GeodeImpactProfile.of(radius, power, water != null, GeodeImpactProfile.DEFAULT_LIMIT), seed, body);
     }
 
     public static void playImpact(Vec3 point, float power, boolean wet) {

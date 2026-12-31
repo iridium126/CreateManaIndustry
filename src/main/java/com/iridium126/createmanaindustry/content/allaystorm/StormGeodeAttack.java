@@ -161,8 +161,8 @@ final class StormGeodeAttack {
                 && storm.aliveCount() >= StormAttackKind.SPHERE.minMembers();
     }
 
-    boolean naturalReady() {
-        for (var site : active) if (site.canFire()) return true;
+    boolean naturalBusy() {
+        for (var site : active) if (site.round == Round.NATURAL) return true;
         return false;
     }
 
@@ -214,10 +214,8 @@ final class StormGeodeAttack {
         site.publishRoster(identity,send);
     }
 
-    private boolean naturalAssigned;
-
     boolean allowFallback() {
-        return !naturalAssigned && !naturalReady();
+        return !naturalBusy();
     }
 
     boolean advanceSpheres(AllayStormData storm, Vec3 center, boolean fallback, StormMemberRegistry reserved,
@@ -283,8 +281,7 @@ final class StormGeodeAttack {
             }
         }
         wells.publish(identity, center, storm.count, send);
-        naturalAssigned = false;
-        for (ServerPlayer player : due) naturalAssigned |= targetNatural(player);
+        for (ServerPlayer player : due) targetNatural(player);
     }
 
     private final StormGeodeWells wells = new StormGeodeWells();
@@ -1171,20 +1168,25 @@ final class StormGeodeAttack {
             body.armed = false;
             var landing = body.impact;
             body.control = null;
-            var blocks = body.blocks(true);
+            var measure = body.measure();
+            var blocks = body.blocks(true, measure);
             int amethyst = 0;
             for (long key : shape.keySet()) {
                 if (StormGeodeSeed.material(level.getBlockState(plotPos(BlockPos.of(key)))) != 3) continue;
                 if (++amethyst == StormGeodeSeed.MAX_POWER_BLOCKS) break;
             }
             float power = StormGeodeSeed.power(amethyst);
-            var impact = new StormBlast.BodyPlan(blocks, java.util.concurrent.ThreadLocalRandom.current().nextLong(), this::finishImpactBody, () -> {
-                send.accept(frame(identity, IMPACT, landing, power, false));
+            var profile = measure.profile(level, body.scale(), landing, power);
+            long seed = java.util.concurrent.ThreadLocalRandom.current().nextLong();
+            var ejecta = new GeodeEjecta(profile, body.id(), landing, body.position(), body.velocity(),
+                    body.angularVelocity(), body::transform, seed);
+            var impact = new StormBlast.BodyPlan(blocks, seed, this::finishImpactBody, () -> {
+                send.accept(frame(identity, IMPACT, landing, power, false).impact(profile));
                 finishing = false;
                 closed = true;
-            }, round == Round.NATURAL, body::owns);
+            }, round == Round.NATURAL, body::owns, ejecta);
             boolean[] accepted = new boolean[1];
-            var commit = StormBlast.impactNow(level, landing, power,
+            var commit = StormBlast.impactNow(level, landing, profile,
                     pos -> !StormGeodeSable.inPlot(level, pos) && !naturalBlock(pos), impact, result -> {
                         accepted[0] = result.accepted();
                         if (closed) return;

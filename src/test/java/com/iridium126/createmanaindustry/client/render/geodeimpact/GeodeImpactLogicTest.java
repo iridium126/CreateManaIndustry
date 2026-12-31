@@ -117,6 +117,7 @@ class GeodeImpactLogicTest {
         for (var state : java.util.List.of(small, big, hot)) {
             assertTrue(state.look.dustRadius() < state.look.side() * .44);
             assertTrue(state.look.smokeHeight() < state.look.side() * .75);
+            assertEquals(Math.max(24, state.look.dustRadius() * 2.42), state.look.side(), .01);
         }
     }
 
@@ -128,7 +129,10 @@ class GeodeImpactLogicTest {
             var water = GeodeImpactSim.boundsAt(point, GeodeImpactMode.STEAM, look);
             assertEquals(point.x - look.side() / 2, dry.minX);
             assertEquals(point.z - look.side() / 2, dry.minZ);
-            assertEquals(point.y - look.side() / 6, dry.minY);
+            assertEquals(point.y - look.belowGround(), dry.minY);
+            assertTrue(point.y - dry.minY <= look.crater() * 1.05 + 1e-6);
+            assertTrue(point.y - dry.minY >= look.side() / 6 - 1e-6);
+            assertTrue(dry.maxY - .059 * look.side() >= point.y + look.smokeHeight() + look.side() / 24 - 1e-3);
             assertEquals(point.y, water.minY);
             for (var box : java.util.List.of(dry, water)) {
                 assertEquals(look.side(), box.getXsize(), 1e-6);

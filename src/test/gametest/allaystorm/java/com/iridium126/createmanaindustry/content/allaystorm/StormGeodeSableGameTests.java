@@ -286,6 +286,13 @@ public final class StormGeodeSableGameTests {
             if (REQUIRE_TERRAIN_FILTER)
                 helper.assertTrue(level.getBlockState(roof).is(Blocks.OBSIDIAN), "Lifting did not preserve the static roof");
             var impact = frames.get(impactIndex);
+            helper.assertTrue(Math.abs(impact.radius() - 1.5f) < .01f, "3x3 hollow Sable plot radius " + impact.radius());
+            helper.assertTrue(Math.abs(impact.craterRadius() - 7.65f) < .01f && !impact.wet(),
+                    "Impact lost its server dust radius " + impact.craterRadius());
+            var shards = level.getEntitiesOfClass(GeodeFragmentEntity.class,
+                    new net.minecraft.world.phys.AABB(impact.center(), impact.center()).inflate(6),
+                    e -> impact.body().equals(e.body()));
+            helper.assertTrue(shards.size() == 3, "Expected three world-space shell fragments, got " + shards.size());
             helper.assertTrue(StormGeodeSeed.horizontalDistanceSquared(impact.center(), lockedTarget) < 16,
                     "Geode missed the locked player position: " + impact.center());
             level.removePlayerImmediately(player, Entity.RemovalReason.DISCARDED);

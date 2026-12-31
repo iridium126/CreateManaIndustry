@@ -22,7 +22,7 @@ record GeodeImpactBody(StormGeodeVoxels cells, Vec3 pivot, Vec3 pitch, Matrix3f 
 
     /** Only the standalone burst and observers without a flight need the synthetic lattice. */
     static GeodeImpactBody sphere(float radius) {
-        radius = Math.clamp(radius, 1f, 48f);
+        radius = Math.clamp(radius, .5f, 48f);
         var cells = StormGeodeVoxels.preview();
         double size = radius / 4.5;
         return new GeodeImpactBody(cells, cells.pivot(.5, .5, .5), new Vec3(size, size, size),

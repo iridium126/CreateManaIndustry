@@ -59,7 +59,8 @@ import com.iridium126.createmanaindustry.infrastructure.output.CMILog;
 @Mod(value = CreateManaIndustry.MODID, dist = Dist.CLIENT)
 @EventBusSubscriber(modid = CreateManaIndustry.MODID, value = Dist.CLIENT)
 public class CreateManaIndustryClient {
-    public CreateManaIndustryClient(ModContainer container) {
+    public CreateManaIndustryClient(ModContainer container, net.neoforged.bus.api.IEventBus bus) {
+        bus.addListener(com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeFragmentRenderer::register);
         container.registerExtensionPoint(IConfigScreenFactory.class, ClientConfigScreen::create);
 
         // Common payload handlers expose typed installation points instead of

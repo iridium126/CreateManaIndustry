@@ -29,22 +29,26 @@ final class BlastRim {
     private final List<BlockPos> openings;
     private final LongOpenHashSet seen = new LongOpenHashSet();
     private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-    private final int reach;
+    private final List<BlockState> rubble;
+    private final int reach, originX, originZ;
     private int openIndex, face;
-    private int liftX, liftZ;
+    private final net.minecraft.world.phys.Vec3 incoming;
+    private int column;
     private boolean lifting, done;
 
     BlastRim(ServerLevel level, BlastShape.GroundShape shape, Predicate<BlockPos> mask,
-             BlastSections.Plan plan, List<BlockPos> openings, boolean decorate) {
+             BlastSections.Plan plan, List<BlockPos> openings, boolean decorate, List<BlockState> rubble, net.minecraft.world.phys.Vec3 incoming) {
         lifting = !decorate;
         this.level = level;
         this.shape = shape;
         this.mask = mask;
         this.plan = plan;
         this.openings = openings;
+        this.rubble = rubble;
+        this.originX = net.minecraft.util.Mth.floor(shape.point.x);
+        this.originZ = net.minecraft.util.Mth.floor(shape.point.z);
         this.reach = (int) Math.ceil(shape.radius * 1.15);
-        this.liftX = -reach;
-        this.liftZ = -reach;
+        this.incoming = incoming;
     }
 
     boolean done() {
@@ -53,11 +57,13 @@ final class BlastRim {
 
     boolean tick(BooleanSupplier timeLeft) {
         if (done) return true;
+        if (!StormBlast.permitsTerrain(level)) return done = true;
         if (!lifting) {
             int checks = 0;
             while (openIndex < openings.size() && checks++ < OPENING_CHECKS && timeLeft.getAsBoolean()) {
                 BlockPos opening = openings.get(openIndex);
                 if (face == 0) {
+                    if (!StormBlast.loaded(level, opening)) { openIndex++; continue; }
                     var state = level.getBlockState(opening);
                     if (!state.isAir() && !BlastWater.isWater(state)) {
                         openIndex++;
@@ -74,21 +80,16 @@ final class BlastRim {
             lifting = true;
         }
         int checks = 0;
-        while (checks++ < LIFT_COLUMNS && timeLeft.getAsBoolean() && !advanceColumn()) {
-            if (!ring(liftX, liftZ)) continue;
-            lift(liftX, liftZ);
+        if (rubble.isEmpty() || shape.wet) return done = true;
+        int width = 2 * reach + 1, size = width * width;
+        // The stride is coprime to width. Spread even a small rubble budget around the whole lip.
+        while (!rubble.isEmpty() && column < size && checks++ < LIFT_COLUMNS && timeLeft.getAsBoolean()) {
+            int index = (column++ * (2 * width + 1)) % size;
+            int x = originX + index % width - reach, z = originZ + index / width - reach;
+            if (ring(x, z)) lift(x, z);
         }
-        if (liftX > reach) done = true;
+        done = rubble.isEmpty() || column >= size;
         return done;
-    }
-
-    /** Advances the column cursor; returns true once the ring has been exhausted. */
-    private boolean advanceColumn() {
-        if (++liftZ > reach) {
-            liftZ = -reach;
-            if (++liftX > reach) return true;
-        }
-        return false;
     }
 
     private boolean ring(int x, int z) {
@@ -99,8 +100,13 @@ final class BlastRim {
     }
 
     private void lift(int x, int z) {
-        int top = Math.min(level.getMaxBuildHeight() - 1, shape.shapeMaxY() + 4);
-        int bottom = Math.max(level.getMinBuildHeight(), shape.shapeMinY());
+        if (!level.hasChunkAt(cursor.set(x, level.getMinBuildHeight(), z))) return;
+        long hash = HashCommon.murmurHash3(shape.seed ^ BlockPos.asLong(x, 0, z));
+        double pattern = shape.noise.getValue(x * .24, shape.point.y * .24, z * .24);
+        double downrange = (incoming.x * (x - originX) + incoming.z * (z - originZ)) / shape.radius;
+        if ((hash & 255) > 59 + pattern * 76 + downrange * 35) return;
+        int top = Math.min(level.getMaxBuildHeight() - 1, (int) shape.point.y + 4);
+        int bottom = Math.max(level.getMinBuildHeight(), (int) shape.point.y - 5);
         int surfaceY = Integer.MIN_VALUE;
         BlockState surface = null;
         for (int y = top; y >= bottom; y--) {
@@ -112,31 +118,31 @@ final class BlastRim {
             break;
         }
         if (surface == null || !BlastCommit.craterGround(surface) || !surface.getFluidState().isEmpty()) return;
-        long hash = HashCommon.murmurHash3(shape.seed ^ BlockPos.asLong(x, 0, z));
-        int lift = 1 + (int) ((hash >>> 32) % 4);
-        var material = rimMaterial(hash);
-        for (int i = 1; i <= lift; i++) {
+        if (surface.hasBlockEntity() || surface.getDestroySpeed(level, cursor) < 0
+                || plan.rejected(cursor) || !mask.test(cursor)) return;
+        int lift = 1 + (int) Math.max(0, pattern * 3 + (hash >>> 60) / 16.);
+        for (int i = 1; i <= lift && !rubble.isEmpty(); i++) {
             var pos = new BlockPos(x, surfaceY + i, z);
             if (!StormBlast.loaded(level, pos) || !mask.test(pos) || plan.rejected(pos)) break;
-            if (!level.getBlockState(pos).isAir()) break;
-            level.setBlockAndUpdate(pos, material);
+            var rock = rubble.getLast();
+            if (!GeodeFragmentEntity.place(level, pos, rock, null)) break;
+            rubble.removeLast();
         }
-    }
-
-    private static BlockState rimMaterial(long hash) {
-        int pick = (int) ((hash >>> 24) % 10);
-        return (pick < 5 ? Blocks.TUFF : pick < 8 ? Blocks.BASALT : Blocks.GRAVEL).defaultBlockState();
     }
 
     private void decorate(BlockPos opening, Direction direction) {
         BlockPos surface = opening.relative(direction);
         long key = surface.asLong();
         if (!seen.add(key) || plan.rejected(surface)) return;
-        BlockState fragment = StormBlast.craterFragment(surface, shape.point, shape.power, shape.seed);
-        if (fragment == null || !StormBlast.loaded(level, surface)) return;
+        if (surface.distToCenterSqr(shape.point) > (shape.radius + 1) * (shape.radius + 1)) return;
+        double exposure = shape.noise.getValue(surface.getX() * .22, surface.getY() * .22, surface.getZ() * .22);
+        double heat = 1 - Math.min(1., surface.distToCenterSqr(shape.point) / (shape.radius * shape.radius));
+        if (exposure + .34 * heat < .48 || !StormBlast.loaded(level, surface)) return;
+        BlockState fragment = (exposure > .67 || heat > .32 ? Blocks.SMOOTH_BASALT : Blocks.CALCITE).defaultBlockState();
         var ground = level.getBlockState(surface);
         if (BlastCommit.craterGround(ground) && ground.getFluidState().isEmpty() && !ground.hasBlockEntity()
-                && ground.getDestroySpeed(level, surface) >= 0 && ground.isCollisionShapeFullBlock(level, surface)
+                && ground.getDestroySpeed(level, surface) >= 0 && ground.getBlock().getExplosionResistance() < BlastShape.RESISTANCE_CUTOFF
+                && ground.isCollisionShapeFullBlock(level, surface)
                 && mask.test(surface))
             level.setBlockAndUpdate(surface.immutable(), fragment);
     }

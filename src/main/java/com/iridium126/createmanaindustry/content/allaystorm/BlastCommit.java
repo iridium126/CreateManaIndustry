@@ -14,6 +14,8 @@ import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -29,8 +31,8 @@ import net.minecraft.world.phys.Vec3;
 /**
  * Budgeted terrain commit for one {@link BlastShape}.
  *
- * <p>Fully covered sections with a simple palette are cleared without per-block resistance and
- * shape checks; boundary sections evaluate each approved cell. Drops are aggregated per block
+ * <p>Ground impacts advance through radial bands. Beam interiors with simple palettes can skip
+ * the shape test. Drops are aggregated per block
  * state and capped per tick. Water refill and rim decoration run as the final phases.
  */
 final class BlastCommit implements StormBlast.Work {
@@ -41,6 +43,10 @@ final class BlastCommit implements StormBlast.Work {
     private static final int PHASE_CARVE = 0, PHASE_WATER = 1, PHASE_RIM = 2, PHASE_DONE = 3;
     private static final Direction[] DIRECTIONS = Direction.values();
 
+    private static final TicketType<Long> CRATER = TicketType.create("cmi_geode_crater", Long::compare);
+    private static long nextTicket;
+    private final long ticket;
+    private final List<ChunkPos> held;
     private final ServerLevel level;
     private final Explosion context;
     private final BlastShape shape;
@@ -63,7 +69,9 @@ final class BlastCommit implements StormBlast.Work {
     private Iterator<Map.Entry<BlockPos, FluidState>> refill;
     private BlastRim rim;
     boolean decorate = true;
-    private int sectionIndex, cellIndex, waterIndex;
+    Vec3 incoming = Vec3.ZERO;
+    private int sectionIndex, cellIndex, waterIndex, band;
+    private final List<BlockState> rubble = new ArrayList<>();
     private int phase = PHASE_CARVE;
     private int lastCells;
 
@@ -80,6 +88,27 @@ final class BlastCommit implements StormBlast.Work {
         this.result = result;
         this.ground = shape instanceof BlastShape.GroundShape;
         this.drops = new DropBuffer(level);
+        // A flight can release its tracking ticket the instant we announce IMPACT. Keep
+        // only already-loaded affected columns FULL until the last radial pass completes.
+        ticket = ++nextTicket;
+        held = radial() ? new ArrayList<>() : List.of();
+        if (radial()) {
+            var seen = new LongOpenHashSet();
+            for (var section : plan.sections) {
+                int x = section.key.x(), z = section.key.z();
+                if (section.approved.isEmpty() || !seen.add(ChunkPos.asLong(x,z))
+                        || level.getChunkSource().getChunkNow(x,z) == null) continue;
+                var pos = new ChunkPos(x,z);
+                level.getChunkSource().addRegionTicket(CRATER, pos, 0, ticket);
+                held.add(pos);
+            }
+        }
+    }
+
+    private void releaseColumns() {
+        if (held.isEmpty()) return;
+        for (var pos : held) level.getChunkSource().removeRegionTicket(CRATER, pos, 0, ticket);
+        held.clear();
     }
 
     @Override
@@ -108,7 +137,20 @@ final class BlastCommit implements StormBlast.Work {
     }
 
     boolean drain(BooleanSupplier timeLeft) {
+        try {
+            return advance(timeLeft);
+        } catch (RuntimeException | Error failure) {
+            releaseColumns();
+            throw failure;
+        }
+    }
+
+    private boolean advance(BooleanSupplier timeLeft) {
         int before = removed.size();
+        if (ground && !StormBlast.permitsTerrain(level)) {
+            cancel();
+            return true;
+        }
         if (phase == PHASE_CARVE) {
             if (!carve(timeLeft)) {
                 flushCounts();
@@ -134,6 +176,8 @@ final class BlastCommit implements StormBlast.Work {
             }
         }
         phase = PHASE_DONE;
+        releaseColumns();
+        returnRubble();
         drops.flush();
         lastCells = removed.size() - before;
         if (result != null) result.accept(new StormBlast.Result(true, List.copyOf(removed)));
@@ -143,9 +187,27 @@ final class BlastCommit implements StormBlast.Work {
     @Override
     public void cancel() {
         phase = PHASE_DONE;
+        releaseColumns();
+        returnRubble();
         drops.flush();
         if (result != null) result.accept(new StormBlast.Result(false, List.copyOf(removed)));
     }
+
+    /** A failed or vetoed deposit follows the original explosion loot rules exactly once. */
+    private void returnRubble() {
+        if (rubble.isEmpty()) return;
+        BlockPos point = BlockPos.containing(shape.point);
+        if (StormBlast.loaded(level, point)) {
+            for (var rock : rubble) {
+                counts.merge(rock, 1, Integer::sum);
+                samples.putIfAbsent(rock, point);
+            }
+            flushCounts();
+        }
+        rubble.clear();
+    }
+
+    boolean radial() { return plan.bands > 1; }
 
     private boolean carve(BooleanSupplier timeLeft) {
         int cells = CELLS_PER_TICK;
@@ -153,23 +215,23 @@ final class BlastCommit implements StormBlast.Work {
         var list = plan.sections;
         while (sectionIndex < list.size()) {
             var section = list.get(sectionIndex);
-            if (cellIndex == 0 && sections-- <= 0) return false;
-            // The plan only contains chunks that were loaded on the impact tick. Reload a section's
-            // chunk before its first cell so a mid-commit unload cannot silently skip the crater.
-            level.getChunk(section.key.x(), section.key.z());
-            boolean fast = section.kind == BlastShape.SECTION_FULL && simplePalette(section);
-            while (cellIndex < 4096) {
-                if (cells <= 0 || !timeLeft.getAsBoolean()) return false;
-                int bit = section.approved.nextSetBit(cellIndex);
-                if (bit < 0) break;
-                cellIndex = bit + 1;
-                cells--;
-                carve(section, bit, fast);
+            var approved = section.waves[band];
+            if (approved != null && !approved.isEmpty()) {
+                if (sections-- <= 0) return false;
+                if (level.getChunkSource().getChunkNow(section.key.x(), section.key.z()) != null) {
+                    boolean fast = !ground && section.kind == BlastShape.SECTION_FULL && simplePalette(section);
+                    for (int bit = approved.nextSetBit(cellIndex); bit >= 0; bit = approved.nextSetBit(cellIndex)) {
+                        if (cells-- <= 0 || !timeLeft.getAsBoolean()) return false;
+                        cellIndex = bit + 1;
+                        carve(section, bit, fast);
+                    }
+                }
             }
             sectionIndex++;
             cellIndex = 0;
         }
-        return true;
+        sectionIndex = 0;
+        return ++band == plan.bands;
     }
 
     private void carve(BlastSections.Section section, int bit, boolean fast) {
@@ -188,9 +250,18 @@ final class BlastCommit implements StormBlast.Work {
             if (!fast && !shape.contains(pos, resistance)) return;
         }
         if (simple(state)) {
-            level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2);
-            counts.merge(state, 1, Integer::sum);
-            samples.putIfAbsent(state, pos.immutable());
+            if (!level.setBlock(pos, Blocks.AIR.defaultBlockState(), 2)) return;
+            // Withhold a small fraction of excavated rock for the ejecta apron.
+            if (ground && !((BlastShape.GroundShape) shape).wet && rubble.size() < 512
+                    && state.getFluidState().isEmpty()
+                    && (state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.BASE_STONE_NETHER)
+                        || state.is(Blocks.GRAVEL) || state.is(Blocks.TUFF))
+                    && (it.unimi.dsi.fastutil.HashCommon.murmurHash3(key ^ shape.seed) & 31) == 0)
+                rubble.add(state);
+            else {
+                counts.merge(state, 1, Integer::sum);
+                samples.putIfAbsent(state, pos.immutable());
+            }
             report(pos);
         } else {
             state.onExplosionHit(level, pos, context, drops::accept);
@@ -200,7 +271,8 @@ final class BlastCommit implements StormBlast.Work {
                 if (StormBlast.loaded(level, neighbor) && level.isEmptyBlock(neighbor)) report(neighbor);
             }
         }
-        if (section.kind == BlastShape.SECTION_PARTIAL && level.isEmptyBlock(pos)) openings.add(pos.immutable());
+        if (ground && decorate && pos.distToCenterSqr(shape.point) > .37 * shape.radius * shape.radius
+                && level.isEmptyBlock(pos)) openings.add(pos.immutable());
         if (ground && level.isEmptyBlock(pos)) {
             long column = BlastWater.column(pos.getX(), pos.getZ());
             columns.add(column);
@@ -247,7 +319,7 @@ final class BlastCommit implements StormBlast.Work {
         if (ground) {
             water = BlastWater.prepare(columns, contacts);
             phase = water.isEmpty() ? PHASE_RIM : PHASE_WATER;
-            rim = new BlastRim(level, (BlastShape.GroundShape) shape, mask, plan, openings, decorate);
+            rim = new BlastRim(level, (BlastShape.GroundShape) shape, mask, plan, openings, decorate, rubble, incoming);
         } else {
             refill = BlastWater.breadthFirst(level, removed, reported, mask).entrySet().iterator();
             phase = PHASE_WATER;

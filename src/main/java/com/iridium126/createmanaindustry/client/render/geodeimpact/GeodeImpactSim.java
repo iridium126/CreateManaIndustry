@@ -74,7 +74,7 @@ final class GeodeImpactSim implements AutoCloseable {
                 tiles = GeodeImpactGpu.texture3D(preset.farLight(), preset.farLight(),
                         GL30.GL_R32UI, GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT, false);
                 fragments = GL45.glCreateBuffers();
-                GL45.glNamedBufferData(fragments, GeodeImpactLook.MAX_FRAGMENTS * 64L, GL15.GL_DYNAMIC_COPY);
+                GL45.glNamedBufferData(fragments, 31 * 64L, GL15.GL_DYNAMIC_COPY);
                 GL45.glClearNamedBufferData(fragments, GL30.GL_R32UI, GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT,
                         (ByteBuffer) null);
             }
@@ -93,7 +93,7 @@ final class GeodeImpactSim implements AutoCloseable {
     static AABB boundsAt(Vec3 impact, GeodeImpactMode mode, GeodeImpactLook look) {
         double size = look.side();
         double x = impact.x - size * .5;
-        double y = impact.y - (mode == GeodeImpactMode.STEAM ? 0 : size / 6);
+        double y = impact.y - (mode == GeodeImpactMode.STEAM ? 0 : look.belowGround());
         double z = impact.z - size * .5;
         return new AABB(x, y, z, x + size, y + size, z + size);
     }

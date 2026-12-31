@@ -41,6 +41,7 @@ final class GeodeImpactGpuValidation {
         try {
             GL45.glTextureSubImage2D(depth,0,0,0,W,H,GL11.GL_DEPTH_COMPONENT,GL11.GL_FLOAT,floor.flip());
             fracture(gpu);
+            realTrails(gpu);
             strike(gpu, depth, projection);
             steam(gpu, depth, new Matrix4f(projection).invert());
             check(GL11.glGetError()==0,"IMPACT OpenGL error");
@@ -53,7 +54,7 @@ final class GeodeImpactGpuValidation {
         int n = sim.preset.velocity();
         var mask = BufferUtils.createByteBuffer(n*n*n);
         for (int z=0; z<n; z++) for (int y=0; y<n; y++) for (int x=0; x<n; x++)
-            mask.put((byte)(y+.5<n/6. ? 255 : 0));
+            mask.put((byte)(y+.5<(sim.blastY-sim.originY)*n/sim.bounds.getYsize() ? 255 : 0));
         GL45.glTextureSubImage3D(sim.mask,0,0,0,0,n,n,n,GL30.GL_RED_INTEGER,GL11.GL_UNSIGNED_BYTE,mask.flip());
     }
 
@@ -78,7 +79,7 @@ final class GeodeImpactGpuValidation {
             check(shards[i+11]==3, "preview shard lost mineral");
             float x=shards[i], y=shards[i+1], z=shards[i+2];
             if (x*x+y*y+z*z<25) continue;
-            int ix=(int)((x+12)*n/24), iy=(int)((y+4)*n/24), iz=(int)((z+12)*n/24);
+            int ix=(int)((x+12)*n/24), iy=(int)((y+state.look.belowGround()/state.look.scale())*n/24), iz=(int)((z+12)*n/24);
             int at=((iz*n+iy)*n+ix)*4;
             if (gas.get(at)>.3f && gas.get(at+2)>.02f && gas.get(at+3)>.0001f) trails++;
         }
@@ -89,7 +90,7 @@ final class GeodeImpactGpuValidation {
     private static int index(Vector3f local, Quaternionf rotation, GeodeImpactState state, int n) {
         var p=rotation.transform(local).add(0,3.6f,0);
         double s=n/state.look.side();
-        int x=(int)(n*.5+p.x*s),y=(int)(n/6.+p.y*s),z=(int)(n*.5+p.z*s);
+        int x=(int)(n*.5+p.x*s),y=(int)((state.look.belowGround()+p.y)*s),z=(int)(n*.5+p.z*s);
         return ((z*n+y)*n+x)*4;
     }
 
@@ -179,6 +180,34 @@ final class GeodeImpactGpuValidation {
             int visible=0;
             for(int i=3;i<pixels.capacity();i+=4) if(pixels.get(i)<.95f) visible++;
             check(visible>100,"empty steam volume");
+        }
+    }
+
+    /** Exercise bit 30 independently of the visual shards and away from the blast sources. */
+    private static void realTrails(GeodeImpactGpu gpu) {
+        var preset = GeodeImpactPreset.of(GeodeImpactQuality.LOW);
+        var look = GeodeImpactLook.of(20, 4.5f, GeodeImpactMode.LAND);
+        try (var sim = new GeodeImpactSim(preset, POINT, GeodeImpactMode.LAND, look)) {
+            var state = new GeodeImpactState(8, POINT, GeodeImpactBody.sphere(4.5f), look, 8, GeodeImpactMode.LAND, sim, List.of());
+            state.bodyId = new java.util.UUID(1, 2);
+            state.simTime = 2.1;
+            int n=preset.gas();
+            for (int i=0;i<12;i++) {
+                var end = POINT.add((i-4)*look.scale(), 5*look.scale(), 5*look.scale());
+                state.trail(end.add(0,0,-look.scale()), end, .35f, i==11?3:1);
+            }
+            check(state.fragmentCount()+state.trailCount==31, "bad shard budget");
+            gpu.step(state);
+            var gas=read(sim.gasA,n*n*n);
+            int x=(int)(19*n/24.), y=(int)((5+look.belowGround()/look.scale())*n/24.), z=(int)(16.5*n/24.);
+            int at=((z*n+y)*n+x)*4;
+            System.out.printf("Server block trail T %.3f, ions %.3f, mineral %.3f, smoke %.4f%n",
+                    gas.get(at),gas.get(at+1),gas.get(at+2),gas.get(at+3));
+            check(gas.get(at)>.4f && gas.get(at+1)>.05f && gas.get(at+2)>.1f && gas.get(at+3)>0, "last real trail absent");
+            float[] raw = new float[16];
+            GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+            GL45.glGetNamedBufferSubData(sim.fragments, 30*64L, raw);
+            check(raw[0]==7 && raw[7]==.35f && raw[11]==3, "GPU integrated the entity a second time");
         }
     }
 

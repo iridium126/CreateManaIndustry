@@ -105,6 +105,10 @@ python scripts/art/julia_verify.py
 
 分别在陆地、水面试用 `storm_geode_strike 9 18`，对照 `storm_geode_impact 18 9`。水面应转为蒸气，无灼热破片和地面火光。检查墙体遮挡、连续三次撞击、暂停、切世界和 F3+T。实战中选取大小不同、偏心或有缺口的天然 sublevel，检查崩解起点与最后一帧表面是否贴合，爆炸规模是否跟随可见外壳，烟尘是否能随坑壁变化进入新挖出的空间。
 
+以上预览不触发服务端破坏。实战验收需两端同版。检查平地、山壁、地下空腔、入水和多人旁观，确认破片模型与烟迹重合、落地后只能放置或掉落一次，关闭 GPU 效果后真实方块仍可见。将 `[storm] stormGeodeFragmentLimit` 设为 0 时应只有视觉碎屑与普通掉落。检查非原点爆坑周围的残骸，关闭 `mobGriefing` 复核保护。
+
+`StormBlastGameTests` 验证按球壳向外破坏、远坐标坑沿、掉落与实体互斥、生成及放置否决、存档和落地。带 `-PgeodeSable` 的 `StormGeodeSableGameTests` 在实际空心洞体命中后核对服务端半径和破片坐标。离屏验证还检查第 12 个实体烟迹槽位，避免与气体占用位冲突。
+
 需要 OpenGL 4.5。客户端 `allayStorm.geodeLaunchEnabled` 和 `allayStorm.geodeImpactEnabled` 分别控制飞行和落地，二者共用 `geodeImpactQuality`。默认 MED 的飞行气体场为 192×96×96。离屏检查使用真实驱动，输出到 `build/benchmarks/current/`，不覆盖游戏内光影包和多人帧率验收。
 
 `validateGeodeLaunchGpu` 还会生成 `geode-launch-voxels.png`。图中来流从左向右，浅紫色为方块截面。上半图的单层壳体应隔绝热气体，下半图打通前后孔洞后应有气体贯穿。验证另行对照旋转后各压力格的占用，检查固体内速度、密闭内腔热量与自转时的纹理复用。实机需另选带缺口的天然晶洞，检查旋转时鞘套和烧蚀点是否跟随真实表面，飞行中破坏方块后边界是否更新。

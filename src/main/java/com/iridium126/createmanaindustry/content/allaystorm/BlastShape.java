@@ -9,9 +9,8 @@ import net.minecraft.world.phys.Vec3;
 /**
  * Analytic crater field shared by the beam and geode blast paths.
  *
- * <p>The field is a vertically squashed ellipsoid with a noisy boundary shell. Interior cells
- * are evaluated without noise; only the shell between {@link #inner} and {@link #outer} samples
- * the simplex field. Blast resistance scales the effective radius through {@link #yield(float)}.
+ * Ground craters have a hard spherical envelope. Only the last few percent of a
+ * material's radius erode with 3D noise. Beam geometry is independent.
  */
 abstract class BlastShape {
     static final int SECTION_FULL = 0;
@@ -20,10 +19,7 @@ abstract class BlastShape {
 
     static final float RESISTANCE_CUTOFF = 100f;
     static final float MIN_YIELD = .15f;
-    static final float GROUND_RADIUS_PER_POWER = 2f;
-    static final float GROUND_DEPTH_RATIO = .55f;
-    static final float GROUND_HEIGHT_RATIO = .35f;
-    static final float GROUND_NOISE = .2f;
+    static final float GROUND_NOISE = .065f;
     static final float GROUND_YIELD_DIVISOR = 64f;
     static final float BEAM_REACH = 1.75f;
     static final float BEAM_NOISE = .12f;
@@ -38,7 +34,7 @@ abstract class BlastShape {
     final float amp;
     final double inner;
     final double outer;
-    private final SimplexNoise noise;
+    final SimplexNoise noise;
 
     BlastShape(Vec3 point, float power, long seed, float radius, float depth, float height, float amp) {
         this.point = point;
@@ -53,10 +49,8 @@ abstract class BlastShape {
         this.noise = new SimplexNoise(RandomSource.create(seed));
     }
 
-    static GroundShape ground(Vec3 point, float power, long seed) {
-        float radius = power * GROUND_RADIUS_PER_POWER;
-        return new GroundShape(point, power, seed, radius, radius * GROUND_DEPTH_RATIO,
-                radius * GROUND_HEIGHT_RATIO, GROUND_NOISE);
+    static GroundShape ground(Vec3 point, GeodeImpactProfile profile, long seed) {
+        return new GroundShape(point, profile, seed);
     }
 
     static BeamShape beam(Vec3 point, float power, long seed) {
@@ -131,15 +125,32 @@ abstract class BlastShape {
         return value < -1 ? -1 : value > 1 ? 1 : value;
     }
 
-    /** Geode crater: horizontal radius {@code 2 × power}, deeper than it is tall. */
+    static float groundYield(float resistance) {
+        return Mth.clamp(1 - resistance / GROUND_YIELD_DIVISOR, .65f, 1);
+    }
+
     static final class GroundShape extends BlastShape {
-        GroundShape(Vec3 point, float power, long seed, float radius, float depth, float height, float amp) {
-            super(point, power, seed, radius, depth, height, amp);
+        final boolean wet;
+        GroundShape(Vec3 point, GeodeImpactProfile profile, long seed) {
+            super(point, profile.power(), seed, profile.crater(), profile.crater(), profile.crater(), 0);
+            wet = profile.wet();
         }
 
-        @Override
-        float yieldFactor(float resistance) {
-            return Mth.clamp(1 - resistance / GROUND_YIELD_DIVISOR, MIN_YIELD, 1);
+        @Override float yieldFactor(float resistance) { return groundYield(resistance); }
+
+        @Override boolean contains(BlockPos pos, float resistance) {
+            if (resistance >= RESISTANCE_CUTOFF) return false;
+            double d2 = pos.distToCenterSqr(point);
+            double reach = radius * yieldFactor(resistance);
+            if (d2 > reach * reach) return false;
+            if (d2 <= reach * reach * .874) return true;
+            double frequency = 3.6 / Math.max(radius, 1);
+            double x = (pos.getX() + .5 - point.x) * frequency;
+            double y = (pos.getY() + .5 - point.y) * frequency;
+            double z = (pos.getZ() + .5 - point.z) * frequency;
+            double erode = .5 + .36 * noise.getValue(x, y, z) + .14 * noise.getValue(4*x, 4*y, 4*z);
+            reach *= 1 - GROUND_NOISE * Mth.clamp(erode, 0, 1);
+            return d2 <= reach * reach;
         }
     }
 

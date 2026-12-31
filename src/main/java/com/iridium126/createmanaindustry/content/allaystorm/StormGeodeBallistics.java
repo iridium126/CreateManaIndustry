@@ -56,7 +56,16 @@ final class StormGeodeBallistics {
     }
 
     private static final class Crater {
-        static final StormBlastCoverage FIELD = StormBlastCoverage.ground(StormGeodeSeed.power(StormSphere.CELLS.size()));
+        private static StormBlastCoverage field;
+        private static int limit;
+        static StormBlastCoverage field() {
+            int configured = com.iridium126.createmanaindustry.infrastructure.config.ServerConfig.stormGeodeCraterRadius;
+            if (field == null || limit != configured) {
+                limit = configured;
+                field = StormBlastCoverage.ground(StormGeodeSeed.power(StormSphere.CELLS.size()));
+            }
+            return field;
+        }
     }
 
     // Same eleven-sweep budget as a player shot. Probe the face and flanks as well as the summit.
@@ -66,14 +75,15 @@ final class StormGeodeBallistics {
         var summit = feet.add(0,4.75,0);
         var face = feet.add(0, Math.max(-16, (core.y - feet.y) * .5), 0);
         var seen = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        var coverage = Crater.field();
         StormBlastCoverage.Material material = p -> StormBlastCoverage.resistance(terrain,p);
         StormGeodeMotion.Shot best = null;
         double bestScore = Double.NEGATIVE_INFINITY;
         for (int i = 0; i < 11; i++) {
             Vec3 aim = switch (i % 4) {
                 case 1 -> face;
-                case 2 -> face.add(side.scale(10));
-                case 3 -> face.add(side.scale(-10));
+                case 2 -> face.add(side.scale(6));
+                case 3 -> face.add(side.scale(-6));
                 default -> summit;
             };
             var shot = StormGeodeMotion.solve(origin,aim,gravity,drag,step,2 + .75*i,72);
@@ -84,10 +94,10 @@ final class StormGeodeBallistics {
             if (!seen.add(at.asLong())) continue;
             double lateral = hit.subtract(feet).dot(side);
             if (Math.abs(lateral) > 22 || hit.y < core.y - 21 || hit.distanceToSqr(feet) > 48 * 48) continue;
-            int gain = Crater.FIELD.score(at,material,core.y - 8);
+            int gain = coverage.score(at,material,core.y - 8);
             if (gain == 0) continue;
             // Prefer clearing the obstructed corridor over unrelated dense terrain.
-            double score = gain / (1 + lateral*lateral / 400 + hit.distanceToSqr(feet) / 1600);
+            double score = gain / (1 + lateral*lateral / 100 + hit.distanceToSqr(feet) / 1600);
             if (score > bestScore) {
                 best = shot;
                 bestScore = score;

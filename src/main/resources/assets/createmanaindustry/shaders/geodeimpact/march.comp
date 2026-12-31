@@ -111,7 +111,8 @@ void main(){
         }
         vec3 close=texture(uLightNear,uvw).xyz;
         vec3 face;
-        uint bits=occupied&0xfffffu;
+        // Real entities already wrote geometry to scene depth.
+        uint bits=occupied&((1u<<uint(uShardCount))-1u);
         if(bits!=0u&&shardHit(bits,p,rd,min(dl,tFar-t),close,face)){
             color+=face*trans;
             trans=0.;

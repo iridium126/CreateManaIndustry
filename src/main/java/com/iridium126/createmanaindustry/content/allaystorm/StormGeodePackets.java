@@ -44,8 +44,21 @@ public final class StormGeodePackets {
     /** Seat and route offsets use the natural anchor or, for a body, the Sable plot anchor. */
     public record Frame(StormIdentity identity, int id, int phase, UUID body, Vec3 center,
                         Vec3 entrance, Vec3 naturalAnchor, float radius, float shaftRadius,
-                        float power, int revision, boolean initial, boolean delta, int part, int parts, List<Seat> seats)
+                        float power, int revision, boolean initial, boolean delta, int part, int parts, List<Seat> seats,
+                        float craterRadius, boolean wet)
             implements CustomPacketPayload {
+        public Frame(StormIdentity identity, int id, int phase, UUID body, Vec3 center, Vec3 entrance,
+                     Vec3 naturalAnchor, float radius, float shaftRadius, float power, int revision, boolean initial,
+                     boolean delta, int part, int parts, List<Seat> seats) {
+            this(identity, id, phase, body, center, entrance, naturalAnchor, radius, shaftRadius, power,
+                    revision, initial, delta, part, parts, seats, 0, false);
+        }
+
+        Frame impact(GeodeImpactProfile profile) {
+            return new Frame(identity, id, IMPACT, body, center, entrance, naturalAnchor, profile.radius(),
+                    0, profile.power(), revision, false, false, 0, 1, List.of(), profile.crater(), profile.wet());
+        }
+
         public Frame(StormIdentity identity, int id, int phase, UUID body, Vec3 center, Vec3 entrance,
                      Vec3 naturalAnchor, float radius, float shaftRadius, float power, int revision,
                      boolean initial, List<Seat> seats) {
@@ -64,7 +77,7 @@ public final class StormGeodePackets {
 
         public Frame withSeats(boolean delta, int part, int parts, List<Seat> seats) {
             return new Frame(identity, id, phase, body, center, entrance, naturalAnchor, radius, shaftRadius,
-                    power, revision, initial, delta, part, parts, seats);
+                    power, revision, initial, delta, part, parts, seats, craterRadius, wet);
         }
 
         public void send(java.util.function.Consumer<Frame> receiver) {
@@ -114,6 +127,10 @@ public final class StormGeodePackets {
         out.writeFloat(packet.radius);
         out.writeFloat(packet.shaftRadius);
         out.writeFloat(packet.power);
+        if (packet.phase == IMPACT) {
+            out.writeFloat(packet.craterRadius);
+            out.writeBoolean(packet.wet);
+        }
         out.writeVarInt(packet.revision);
         out.writeBoolean(packet.initial);
         out.writeBoolean(packet.delta);
@@ -163,6 +180,8 @@ public final class StormGeodePackets {
         Vec3 center = vec(in), entrance = vec(in), naturalAnchor = vec(in);
         float radius = in.readFloat(), shaftRadius = in.readFloat();
         float power = in.readFloat();
+        float crater = phase == IMPACT ? in.readFloat() : 0;
+        boolean wet = phase == IMPACT && in.readBoolean();
         int revision = in.readVarInt();
         boolean initial = in.readBoolean();
         boolean delta = in.readBoolean();
@@ -170,6 +189,7 @@ public final class StormGeodePackets {
         int size = in.readVarInt();
         if (!validId(id) || phase < GATHER || phase > SHAFT_CLOSE || size < 0 || size > SEATS_PER_PACKET
                 || !Float.isFinite(radius) || radius < 0 || radius > 96 || !Float.isFinite(power) || power < 0 || power > 20
+                || !Float.isFinite(crater) || crater < 0 || crater > 48
                 || !Float.isFinite(shaftRadius) || shaftRadius < 0 || shaftRadius > 128
                 || revision <= 0 || parts < 1 || parts > Math.ceilDiv(MAX_SEATS, SEATS_PER_PACKET) || part >= parts
                 || part * SEATS_PER_PACKET + size > MAX_SEATS
@@ -213,7 +233,7 @@ public final class StormGeodePackets {
             seats.add(new Seat(member, local, sector, lane, generation, state, List.copyOf(route)));
         }
         return new Frame(identity, id, phase, body, center, entrance, naturalAnchor,
-                radius, shaftRadius, power, revision, initial, delta, part, parts, List.copyOf(seats));
+                radius, shaftRadius, power, revision, initial, delta, part, parts, List.copyOf(seats), crater, wet);
     }
 
     private static void encodeReady(RegistryFriendlyByteBuf out, Ready packet) {
@@ -261,4 +281,3 @@ public final class StormGeodePackets {
         return value;
     }
 }
-

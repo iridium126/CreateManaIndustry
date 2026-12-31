@@ -13,6 +13,7 @@ import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Fr
 /** Independent sphere timing. Physical sites and flight recovery share the geode registry. */
 final class StormSphereAttack {
     static final int MOUNTAIN_COOLDOWN = 80;
+    private static final int[][] SPHERE_SITES = {{0, 0}, {12, 0}, {-12, 0}, {0, 12}, {0, -12}};
     final StormAttackStats stats = new StormAttackStats();
     private int retry;
     BlastCommit carving;
@@ -46,11 +47,11 @@ final class StormSphereAttack {
             return;
         }
         Vec3 feet = player != null ? player.position() : Vec3.atBottomCenterOf(mountain.above());
-        int height = Math.min(level.getMaxBuildHeight()-6, Mth.floor(center.y+AllayStormData.vortexRadius(storm.count)+7));
-        if (height < center.y + 6) return;
-        BlockPos origin = BlockPos.containing(center.x,height,center.z);
-        for (int i=0; i<8; i++, origin=origin.above(12)) {
-            if (origin.getY()+5 >= level.getMaxBuildHeight()) break;
+        int height = Mth.floor(center.y) + 32;
+        if (height + 5 >= level.getMaxBuildHeight()) return;
+        BlockPos base = BlockPos.containing(center.x, height, center.z);
+        for (int[] offset : SPHERE_SITES) {
+            BlockPos origin = base.offset(offset[0], 0, offset[1]);
             if (sites.occupiedAt(origin) || !StormGeodeSable.space(level,origin)) continue;
             if (StormGeodeSable.trajectory(level,Vec3.atCenterOf(origin),feet) == null) continue;
             sites.registerSphere(origin,storm,center,player,mountain,reserved,ids,identity,send);

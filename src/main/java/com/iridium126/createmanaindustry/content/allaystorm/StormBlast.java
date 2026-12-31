@@ -1,7 +1,6 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormBlastImpulsePacket;
-import it.unimi.dsi.fastutil.HashCommon;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
@@ -54,11 +53,11 @@ import net.neoforged.neoforge.network.PacketDistributor;
  * </ul>
  *
  * <p>{@link #drain(MinecraftServer)} is the single tick entry point and also owns water refills,
- * deferred body cleanup and unload cancellation. All jobs share a 20 ms clock budget per tick;
+ * deferred body cleanup and unload cancellation. All jobs share an 8 ms maximum clock budget per tick;
  * hot per-cell loops sample that clock once every {@value #CLOCK_STRIDE} cells.
  */
 public final class StormBlast {
-    private static final long TICK_BUDGET_NANOS = 20_000_000;
+    private static final long TICK_BUDGET_NANOS = 8_000_000;
     /** Hot loops batch clock samples; the worst-case overshoot past the deadline stays below this. */
     static final int CLOCK_STRIDE = 64;
 
@@ -97,9 +96,9 @@ public final class StormBlast {
      * Runs the geode impact synchronously except for the terrain commit. The result is accepted on
      * the impact tick; callers that need terrain completion can use the returned commit handle.
      */
-    static BlastCommit impactNow(ServerLevel level, Vec3 point, float power, Predicate<BlockPos> mask,
+    static BlastCommit impactNow(ServerLevel level, Vec3 point, GeodeImpactProfile profile, Predicate<BlockPos> mask,
                                  BodyPlan body, Consumer<Result> result) {
-        return StormBlastImpact.run(level, point, power, mask, body, result);
+        return StormBlastImpact.run(level, point, profile, mask, body, result);
     }
 
     static void enqueueBeam(ServerLevel level, BlockHitResult hit, Predicate<BlockPos> mask,
@@ -152,8 +151,9 @@ public final class StormBlast {
         queue.pending.forEach((level, cells) -> cleared.put(level, new LinkedHashSet<>(cells)));
         queue.pending.clear();
         long started = clock.getAsLong();
-        BooleanSupplier timeLeft = new TickBudget(clock, started);
-        while (!queue.work.isEmpty() && timeLeft.getAsBoolean()) {
+        BooleanSupplier timeLeft = new TickBudget(clock, started, server.getAverageTickTimeNanos() > 42_000_000 ? 4_000_000 : TICK_BUDGET_NANOS);
+        int remaining = queue.work.size();
+        while (remaining-- > 0 && !queue.work.isEmpty() && timeLeft.getAsBoolean()) {
             Work work = queue.work.removeFirst();
             boolean finished = switch (work) {
                 case BeamJob beam -> beam.drain(timeLeft);
@@ -165,6 +165,10 @@ public final class StormBlast {
                 case StormBlastImpact.BodyJob body -> body.drain(timeLeft);
             };
             if (!finished) {
+                if (work instanceof BlastCommit commit && commit.radial()) {
+                    queue.work.addLast(work);
+                    continue;
+                }
                 queue.work.addFirst(work);
                 break;
             }
@@ -207,9 +211,9 @@ public final class StormBlast {
 
     /** Body blocks plus the completion and announcement callbacks for one geode impact. */
     record BodyPlan(List<BlockPos> blocks, long seed, Runnable finishBody, Runnable announce,
-                    boolean decorate, Predicate<BlockPos> plot) {
+                    boolean decorate, Predicate<BlockPos> plot, GeodeEjecta ejecta) {
         BodyPlan(List<BlockPos> blocks, long seed, Runnable finishBody, Runnable announce) {
-            this(blocks,seed,finishBody,announce,true,null);
+            this(blocks,seed,finishBody,announce,true,null,null);
         }
         BodyPlan(List<BlockPos> blocks, Runnable finishBody, Runnable announce) {
             this(blocks, ThreadLocalRandom.current().nextLong(), finishBody, announce);
@@ -229,11 +233,16 @@ public final class StormBlast {
      */
     static final class TickBudget implements BooleanSupplier {
         private final LongSupplier clock;
-        private final long started;
+        private final long started, budget;
         private int stride = 1;
         private boolean open = true;
 
         TickBudget(LongSupplier clock, long started) {
+            this(clock, started, TICK_BUDGET_NANOS);
+        }
+
+        TickBudget(LongSupplier clock, long started, long budget) {
+            this.budget = budget;
             this.clock = clock;
             this.started = started;
         }
@@ -242,7 +251,7 @@ public final class StormBlast {
         public boolean getAsBoolean() {
             if (--stride > 0) return open;
             stride = CLOCK_STRIDE;
-            return open = clock.getAsLong() - started < TICK_BUDGET_NANOS;
+            return open = clock.getAsLong() - started < budget;
         }
     }
 
@@ -405,14 +414,13 @@ public final class StormBlast {
             shape = BlastShape.beam(point, power, level.random.nextLong());
             var plan = BlastSections.plan(level, shape);
             var expected = new Long2ObjectOpenHashMap<BlockState>();
-            for (long key : plan.cellSection.keySet()) expected.put(key, level.getBlockState(BlockPos.of(key)));
             var affected = context.getToBlow();
-            for (long key : plan.cellSection.keySet()) affected.add(BlockPos.of(key));
+            plan.forEach(pos -> {
+                expected.put(pos.asLong(), level.getBlockState(pos));
+                affected.add(pos);
+            });
             var entities = entities(level, context, point, power);
-            for (var pos : affected) {
-                int index = plan.cellSection.get(pos.asLong());
-                if (index >= 0) plan.sections.get(index).approved.set(BlastSections.bit(pos));
-            }
+            for (var pos : affected) plan.approve(pos);
             affected.clear();
             if (requireTerrain && plan.candidates() > 0 && plan.approved() == 0) return false;
             affectEntities(level, context, point, power, entities);
@@ -449,16 +457,4 @@ public final class StormBlast {
         }
     }
 
-    // ---------------------------------------------------------------------------------------
-    // Shared rim material
-    // ---------------------------------------------------------------------------------------
-
-    static BlockState craterFragment(BlockPos pos, Vec3 impact, float power, long seed) {
-        double distance = Math.sqrt(pos.distToCenterSqr(impact.x, impact.y, impact.z));
-        double chance = .25 - .20 * Math.min(1, distance / (power * 1.75));
-        long sample = HashCommon.murmurHash3(seed ^ pos.asLong());
-        if ((sample >>> 32) * 0x1.0p-32 >= chance) return null;
-        return (sample & 0xFFFF_FFFFL) < 0xC000_0000L
-                ? Blocks.SMOOTH_BASALT.defaultBlockState() : Blocks.CALCITE.defaultBlockState();
-    }
 }

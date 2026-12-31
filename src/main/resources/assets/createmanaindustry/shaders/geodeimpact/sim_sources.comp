@@ -45,7 +45,7 @@ void main(){
     bool early=t<1.85&&uDissipate==0.;
     bool reactor=early&&h<uShape.x*1.6;
     bool ground=early&&h<uShape.w*1.1;
-    uint bits=uShardCount>0?texelFetch(uBins,c/8,0).r&0xfffffu:0u;
+    uint bits=uShardCount>0?texelFetch(uBins,c/8,0).r&0x7fffffffu:0u;
     if(!reactor&&!ground&&bits==0u&&uBreaking==0&&all(lessThan(g,vec4(.00005)))){
         imageStore(uGasOut,c,vec4(0.));
         return;

@@ -5,6 +5,7 @@ layout(local_size_x=32) in;
 layout(binding=3) uniform sampler3D uVelocity;
 layout(binding=0,r32ui) uniform uimage3D uBins;
 uniform float uScale;
+uniform int uRealCount,uFineDebris;
 
 // Find the first real block along a randomly chosen column of the plot.
 bool pickFace(uint seed,out vec3 q,out uint m,out vec3 face){
@@ -27,9 +28,25 @@ bool pickFace(uint seed,out vec3 q,out uint m,out vec3 face){
     }
     return false;
 }
+// Bits 0..30 address visual shards and real, trail-only blocks. Bit 31 marks gas.
+void markSegment(uint id,Shard s){
+    vec3 p=s.centre.xyz;
+    vec3 reach=vec3(max(.68,2.7*s.centre.w)+uBox.x/float(uGrid.x));
+    ivec3 a=ivec3(cmiUvw(uBlast+min(p,s.previous.xyz)-reach)*vec3(uFarGrid));
+    ivec3 b=ivec3(cmiUvw(uBlast+max(p,s.previous.xyz)+reach)*vec3(uFarGrid));
+    for(int z=max(0,a.z);z<=min(uFarGrid.z-1,b.z);z++)
+    for(int y=max(0,a.y);y<=min(uFarGrid.y-1,b.y);y++)
+    for(int x=max(0,a.x);x<=min(uFarGrid.x-1,b.x);x++)
+        imageAtomicOr(uBins,ivec3(x,y,z),1u<<id);
+}
+
+
 void main(){
     uint id=gl_LocalInvocationID.x;
-    if(int(id)>=uShardCount)return;
+    if(int(id)>=uShardCount){
+        if(int(id)<uShardCount+uRealCount)markSegment(id,shard[id]);
+        return;
+    }
     uint seed=cmiMix(uSeed+id*0x9e3779b9u);
     vec3 r=cmiRand3(seed);
     Shard s=shard[id];
@@ -48,6 +65,7 @@ void main(){
         dir=normalize(dir);
         float radius=(id%3u==0u?.23+.10*r.z:.095+.085*r.z)*min(1.25,uBody.w*.50);
         if(mineral==4u)radius*=.7;
+        if(uFineDebris!=0)radius=min(radius*.68,.285/uScale);
         pos+=dir*radius;
         if(cmiSolidWorld(uBlast+pos))pos.y+=.65;
         if(cmiSolidWorld(uBlast+pos))return;
@@ -86,13 +104,5 @@ void main(){
     if(s.velocity.w>2.+r.x*.95||length(v)<.35){shard[id].velocity.w=-1.;return;}
     shard[id]=s;
 
-    // Bins fit 20 fragment bits and a gas bit. A single writer per gas cell gathers
-    // overlapping swept segments without racing neighbouring shards or scattering floats.
-    vec3 reach=vec3(max(.68,2.7*s.centre.w)+uBox.x/float(uGrid.x));
-    ivec3 a=ivec3(cmiUvw(uBlast+min(p,s.previous.xyz)-reach)*vec3(uFarGrid));
-    ivec3 b=ivec3(cmiUvw(uBlast+max(p,s.previous.xyz)+reach)*vec3(uFarGrid));
-    for(int z=max(0,a.z);z<=min(uFarGrid.z-1,b.z);z++)
-    for(int y=max(0,a.y);y<=min(uFarGrid.y-1,b.y);y++)
-    for(int x=max(0,a.x);x<=min(uFarGrid.x-1,b.x);x++)
-        imageAtomicOr(uBins,ivec3(x,y,z),1u<<id);
+    markSegment(id,s);
 }

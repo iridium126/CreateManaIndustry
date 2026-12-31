@@ -466,6 +466,12 @@ final class GeodeImpactGpu implements AutoCloseable {
         if (state.fragmentCount() == 0) return;
         int program = programs[SHARDS];
         common(program, state);
+        GpuUniforms.setIntUniform(program, "uRealCount", state.trailCount);
+        GpuUniforms.setIntUniform(program, "uFineDebris", state.bodyId != null ? 1 : 0);
+        if (state.trailCount > 0) {
+            GL42.glMemoryBarrier(GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+            GL45.glNamedBufferSubData(sim.fragments, 64L * state.fragmentCount(), state.trails);
+        }
         lookUniforms(program, state.look);
         GpuBindings.program(program);
         bindTex(3, GL12.GL_TEXTURE_3D, sim.velA);

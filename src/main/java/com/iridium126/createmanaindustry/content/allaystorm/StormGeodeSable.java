@@ -258,12 +258,23 @@ public final class StormGeodeSable {
         UUID id() { return sub.getUniqueId(); }
         boolean removed() { return sub.isRemoved(); }
         Vec3 position() { return vec(sub.logicalPose().position()); }
+        Vec3 scale() { return vec(sub.logicalPose().scale()); }
+        Vec3 angularVelocity() {
+            var system = SubLevelContainer.getContainer(level).physicsSystem();
+            return vec(system.getPhysicsHandle(sub).getAngularVelocity(new Vector3d()));
+        }
         Vec3 rotationPoint() { return vec(sub.logicalPose().rotationPoint()); }
         BlockPos plotAnchor() { return sub.getPlot().getCenterBlock(); }
         boolean owns(BlockPos pos) { return sub.getPlot().contains(new net.minecraft.world.level.ChunkPos(pos)); }
 
         List<BlockPos> blocks() { return blocks(false); }
-        List<BlockPos> blocks(boolean includeLiquids) {
+        GeodeEjecta.Measure measure() {
+            var b = sub.getPlot().getBoundingBox();
+            return new GeodeEjecta.Measure(b.minX(), b.minY(), b.minZ(), b.maxX() - b.minX() + 1,
+                    b.maxY() - b.minY() + 1, b.maxZ() - b.minZ() + 1);
+        }
+        List<BlockPos> blocks(boolean includeLiquids) { return blocks(includeLiquids, null); }
+        List<BlockPos> blocks(boolean includeLiquids, GeodeEjecta.Measure measure) {
             var blocks = new ArrayList<BlockPos>();
             for (var holder : sub.getPlot().getLoadedChunks()) {
                 var chunk = holder.getChunk();
@@ -275,7 +286,10 @@ public final class StormGeodeSable {
                     int y0 = chunk.getSectionYFromSectionIndex(index) << 4;
                     for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
                         var state = section.getBlockState(x, y, z);
-                        if (!state.isAir() && (includeLiquids || !state.liquid())) blocks.add(new BlockPos(x0 + x, y0 + y, z0 + z));
+                        if (state.isAir() || !includeLiquids && state.liquid()) continue;
+                        var cell = new BlockPos(x0 + x, y0 + y, z0 + z);
+                        blocks.add(cell);
+                        if (measure != null && !state.liquid()) measure.include(cell);
                     }
                 }
             }
@@ -432,4 +446,3 @@ public final class StormGeodeSable {
         }
     }
 }
-

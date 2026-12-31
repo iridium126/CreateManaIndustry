@@ -1,6 +1,7 @@
 package com.iridium126.createmanaindustry.client.render.geodeimpact;
 
 import com.iridium126.createmanaindustry.CreateManaIndustry;
+import com.iridium126.createmanaindustry.content.allaystorm.GeodeImpactProfile;
 import com.iridium126.createmanaindustry.client.allaystorm.StormCollisionPages.Section;
 import com.iridium126.createmanaindustry.client.allaystorm.StormCollisionRuntime;
 import com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient;
@@ -39,7 +40,7 @@ public final class GeodeImpactRuntime {
     private static final double DISSIPATE_TIME = 1.5;
     private static final float MAX_DISTANCE = 256f;
     private static final int MAX_LAUNCHES = 2;
-    private record Pending(Vec3 point, float power, int seed, GeodeImpactMode mode,
+    private record Pending(Vec3 point, GeodeImpactProfile profile, int seed, UUID uuid,
                            GeodeImpactBody body, GeodeLaunch source) {}
 
     private final ArrayDeque<Pending> pending = new ArrayDeque<>();
@@ -68,24 +69,24 @@ public final class GeodeImpactRuntime {
     private GeodeImpactRuntime() {}
 
     /** Render-thread queue entry; validation happens on the next frame. */
-    public boolean spawn(Vec3 point, float power, int seed, GeodeImpactMode mode, float radius, UUID body) {
+    public boolean spawn(Vec3 point, GeodeImpactProfile profile, int seed, UUID body) {
         var mc = Minecraft.getInstance();
         syncLevel(mc.level);
         if (mc.level == null || !ClientConfig.stormGeodeImpactEnabled || failed
-                || !Double.isFinite(point.lengthSqr()) || !Float.isFinite(power) || !Float.isFinite(radius)
+                || !Double.isFinite(point.lengthSqr()) || !Float.isFinite(profile.power()) || !Float.isFinite(profile.radius())
                 || !GpuCapabilities.current().openGl45()) return false;
         GeodeLaunch source = null;
         if (body != null) for (var flight : launches) {
             if (body.equals(flight.body) && flight.seed == seed) source = flight;
         }
-        enqueue(point, power, seed, mode, radius, source);
+        enqueue(point, profile, seed, body, source);
         return true;
     }
 
-    private void enqueue(Vec3 point, float power, int seed, GeodeImpactMode mode, float radius, GeodeLaunch source) {
+    private void enqueue(Vec3 point, GeodeImpactProfile profile, int seed, UUID body, GeodeLaunch source) {
         while (pending.size() >= GeodeImpactSlots.CAPACITY) pending.removeFirst();
-        var snapshot = GeodeImpactBody.capture(source, point, radius);
-        pending.addLast(new Pending(point, power, seed, mode, snapshot,
+        var snapshot = GeodeImpactBody.capture(source, point, profile.radius());
+        pending.addLast(new Pending(point, profile, seed, body, snapshot,
                 source != null && source.voxels == snapshot.cells() ? source : null));
     }
 
@@ -150,7 +151,8 @@ public final class GeodeImpactRuntime {
                 launch.advance(flightDelta, pose);
                 if (launch.target != null && !launch.emitting() && ClientConfig.stormGeodeImpactEnabled) {
                     StormGeodeEffects.playImpact(launch.target, launch.strikePower, launch.strikeMode == GeodeImpactMode.STEAM);
-                    enqueue(launch.target, launch.strikePower, launch.seed, launch.strikeMode, launch.scale * 2, launch);
+                    enqueue(launch.target, GeodeImpactProfile.of(launch.scale * 2, launch.strikePower,
+                            launch.strikeMode == GeodeImpactMode.STEAM, GeodeImpactProfile.DEFAULT_LIMIT), launch.seed, null, launch);
                     launch.target = null;
                 }
             }
@@ -305,6 +307,8 @@ public final class GeodeImpactRuntime {
                 int steps = paused ? 0 : state.clock.advance(Math.min(dt, .25), state.stepSeconds());
                 if (!paused && state.simTime == 0 && steps == 0) steps = 1;
                 if (steps > 0 && rasterNeeded(state)) gpu.rasterize(sim);
+                if (steps > 0 && state.bodyId != null && state.stage == 0)
+                    GeodeFragmentRenderer.collect(state, mc.getTimer().getGameTimeDeltaPartialTick(true));
                 simulate(state, steps, state.endTime);
                 state.prepared = depth && state.simTime > 0 && state.simTime < state.endTime && visible(state);
                 if (state.prepared) addLayer(state);
@@ -365,11 +369,13 @@ public final class GeodeImpactRuntime {
                 if (old.stage < 3) gpu.coarsen(old, 3);
                 impacts.add(old);
             }
-            var look = GeodeImpactLook.of(request.power(), request.body().radius(), request.mode());
-            var sim = new GeodeImpactSim(preset, request.point(), request.mode(), look);
+            var look = GeodeImpactLook.of(request.profile());
+            var mode = GeodeImpactMode.of(request.profile().wet());
+            var sim = new GeodeImpactSim(preset, request.point(), mode, look);
             var lease = leaseSections(sim.bounds, mc.level);
             var state = new GeodeImpactState(id, request.point(), request.body(), look, request.seed(),
-                    request.mode(), sim, lease);
+                    mode, sim, lease);
+            state.bodyId = request.uuid();
             impacts.add(slots.size() - 1, state);
             StormCollisionRuntime.retainImpact(lease);
             var source = request.source();

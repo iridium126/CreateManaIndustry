@@ -1,5 +1,6 @@
 package com.iridium126.createmanaindustry.client.allaystorm;
 
+import com.iridium126.createmanaindustry.content.allaystorm.GeodeImpactProfile;
 import java.nio.ByteBuffer;
 import net.minecraft.world.phys.Vec3;
 
@@ -61,17 +62,7 @@ public final class StormGeodeVoxels {
             zs[z]++;
             count++;
         }
-        if (count == 0) return 0;
-        int tail = count / 400;
-        double a = span(xs, tail) * scale.x, b = span(ys, tail) * scale.y, c = span(zs, tail) * scale.z;
-        return (float) ((a + b + c + Math.max(a, Math.max(b, c))) * .125);
-    }
-
-    private static int span(int[] counts, int tail) {
-        int low = 0, high = counts.length - 1, skip = tail;
-        while (counts[low] <= skip) skip -= counts[low++];
-        while (counts[high] <= tail) tail -= counts[high--];
-        return high - low + 1;
+        return GeodeImpactProfile.visualRadius(xs, ys, zs, count, scale);
     }
 
     /** Subtract the large storage coordinates before converting any position to float. */
