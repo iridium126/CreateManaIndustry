@@ -89,8 +89,11 @@ final class StormControlJournal {
             return new Command(STORM_CONTROL_HELIX_STATE,0,1,0,attackScope(id,slot),Float4.ZERO,Float4.ZERO);
         }
         static Command helixAssign(int id,int slot,int member,int rank){
-            var local=new Float4(HelixTemplate.coordinate(rank,0),HelixTemplate.coordinate(rank,1),
-                    HelixTemplate.coordinate(rank,2),0);
+            return helixAssign(id,slot,member,rank,HelixTemplate.VERSION);
+        }
+        static Command helixAssign(int id,int slot,int member,int rank,int template){
+            var local=new Float4(HelixTemplate.coordinate(template,rank,0),HelixTemplate.coordinate(template,rank,1),
+                    HelixTemplate.coordinate(template,rank,2),HelixTemplate.squad(template,rank));
             return new Command(STORM_CONTROL_HELIX_ASSIGN,member,1,rank,attackScope(id,slot),local,Float4.ZERO);
         }
         static void helixFrames(List<Command> out,int id,int slot,HelixGatherFrame[] frames){

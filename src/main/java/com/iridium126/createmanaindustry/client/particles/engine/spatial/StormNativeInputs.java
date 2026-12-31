@@ -378,7 +378,7 @@ public final class StormNativeInputs {
             stampFrom(first);
             helixPackets[slot]=packet;helixRecovery[slot]=recovery;
             if(replacement)for(int rank=0;rank<packet.members().length;rank++)
-                add(StormControlJournal.Command.helixAssign(packet.waveId(),slot,packet.members()[rank],rank));
+                add(StormControlJournal.Command.helixAssign(packet.waveId(),slot,packet.members()[rank],rank,flight.template()));
         }
     }
     private static float elapsed(float time,ClientboundStormWavePacket packet){return StormAttackMembers.elapsed(time,packet.startSec());}

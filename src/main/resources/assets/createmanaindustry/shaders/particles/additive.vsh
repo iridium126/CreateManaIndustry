@@ -24,6 +24,9 @@ out float vDist;
 // hexagonal cloud shape
 flat out float vHex;
 out vec4 vMana;
+// camera-relative position, mana beam only: vDist interpolates linearly along the
+// long core strip, so the fragment needs the exact position for a distance fade
+out vec3 vManaRel;
 
 #pragma cmi_include chunks/hex_color.glsl
 #pragma cmi_include chunks/hex_record.glsl
@@ -78,6 +81,7 @@ void main() {
         return;
     }
     vMana = vec4(0);
+    vManaRel = vec3(0);
     bool gold = type == CMI_GOLD_TYPE;
     float life = clamp(p3.x / max(p3.y, 1e-5), 0.0, 1.0);
     float spawnStyle=emitters.u[hb+17u].y;

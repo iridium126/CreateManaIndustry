@@ -10,11 +10,11 @@ public final class AllayHelix {
  public static final int SWEEP_INVALID=0x80000000,PHASE_MASK=255;
  public record Selection(int armA,int armB,int[] members,int[] ends) {}
  public record Flight(int armA,int armB,float length,float radius,float maxSpeed,float speed,float charge,
-   float thrust,float finish,float curvature,float targetArc,float[] controls,float[] samples,float axisX,float axisY,float axisZ) {
-  public Flight(int a,int b,float length,float radius,float maxSpeed,float speed,float charge,float thrust,float finish,float curvature,float targetArc,float[] controls,float[] samples){this(a,b,length,radius,maxSpeed,speed,charge,thrust,finish,curvature,targetArc,controls,samples,component(controls,0),component(controls,1),component(controls,2));}
+   float thrust,float finish,float curvature,float targetArc,float[] controls,float[] samples,float axisX,float axisY,float axisZ,int template) {
+  public Flight(int a,int b,float length,float radius,float maxSpeed,float speed,float charge,float thrust,float finish,float curvature,float targetArc,float[] controls,float[] samples){this(a,b,length,radius,maxSpeed,speed,charge,thrust,finish,curvature,targetArc,controls,samples,component(controls,0),component(controls,1),component(controls,2),HelixTemplate.VERSION);}
   public float arcLength(){return samples[samples.length-1];}
   public float duration(){return finish-thrust;}
-  public Flight schedule(float charge,float thrust){float duration=(arcLength()-length)/speed+RAMP;return new Flight(armA,armB,length,radius,maxSpeed,speed,charge,thrust,thrust+duration,curvature,targetArc,controls,samples,axisX,axisY,axisZ);}
+  public Flight schedule(float charge,float thrust){float duration=(arcLength()-length)/speed+RAMP;return new Flight(armA,armB,length,radius,maxSpeed,speed,charge,thrust,thrust+duration,curvature,targetArc,controls,samples,axisX,axisY,axisZ,template);}
  }
  private AllayHelix() {}
  public static float gatherSeconds(double radius){double speed=12,acceleration=18,relative=speed-2-Math.sqrt(2048)*Math.toRadians(8);double seconds=(radius+1.15*radius+46+8)/relative+2*speed/acceleration+Math.PI/Math.min(Math.PI,acceleration/speed)+.75+1;return (float)(Math.ceil(Math.max(4,seconds)*20)/20);}
@@ -102,10 +102,13 @@ public final class AllayHelix {
   return new Flight(roster.armA,roster.armB,length,radius,maxSpeed,speed,charge,thrust,thrust+(total-length)/speed+RAMP,curvature,targetArc,controls.clone(),points);
  }
  public static Flight linearFlight(Selection roster,net.minecraft.world.phys.Vec3 center,net.minecraft.world.phys.Vec3 axis,double exit,float time){
+  return linearFlight(roster,center,axis,exit,time,HelixTemplate.VERSION);
+ }
+ public static Flight linearFlight(Selection roster,net.minecraft.world.phys.Vec3 center,net.minecraft.world.phys.Vec3 axis,double exit,float time,int template){
   float travel=(float)Math.max(0,exit+32),total=64+travel;float[] controls=new float[18],samples=new float[SAMPLES*4];
   for(int i=0;i<6;i++){var p=center.add(axis.scale(total*i/5));controls[i*3]=(float)p.x;controls[i*3+1]=(float)p.y;controls[i*3+2]=(float)p.z;}
   for(int i=0;i<SAMPLES;i++){float arc=total*i/(SAMPLES-1);var p=center.add(axis.scale(arc));samples[i*4]=(float)p.x;samples[i*4+1]=(float)p.y;samples[i*4+2]=(float)p.z;samples[i*4+3]=arc;}
-  return new Flight(roster.armA,roster.armB,64,32,StormMotion.HELIX_LIMIT,StormMotion.HELIX_THRUST,time,time,time+travel/StormMotion.HELIX_THRUST+.075f,0,(float)exit,controls,samples,(float)axis.x,(float)axis.y,(float)axis.z);
+  return new Flight(roster.armA,roster.armB,64,32,StormMotion.HELIX_LIMIT,StormMotion.HELIX_THRUST,time,time,time+travel/StormMotion.HELIX_THRUST+.075f,0,(float)exit,controls,samples,(float)axis.x,(float)axis.y,(float)axis.z,template);
  }
  private static float component(float[] p,int axis){double x=p[3]-p[0],y=p[4]-p[1],z=p[5]-p[2],n=Math.sqrt(x*x+y*y+z*z);return n<1e-10?(axis==0?1:0):(float)((axis==0?x:axis==1?y:z)/n);}
  public static net.minecraft.world.phys.Vec3 axis(Flight f){return new net.minecraft.world.phys.Vec3(f.axisX,f.axisY,f.axisZ).normalize();}

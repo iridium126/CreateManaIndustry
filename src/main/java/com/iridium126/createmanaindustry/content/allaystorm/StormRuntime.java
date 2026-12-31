@@ -107,6 +107,7 @@ final class StormRuntime {
         long gpuReadyUntil = Long.MIN_VALUE;
         long order;
         final StormMelee.Attempts melee = new StormMelee.Attempts();
+        final HelixAim helixAim = new HelixAim();
         final StormGeodeDelivery geodeDelivery = new StormGeodeDelivery();
         final StormPositionRelay.Observer observer = new StormPositionRelay.Observer();
         final StormStreamClock positions = new StormStreamClock();

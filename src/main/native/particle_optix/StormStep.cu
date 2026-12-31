@@ -61,6 +61,7 @@ __device__ vec3 cross(vec3 a,vec3 b) {
 #define CMI_STORM_OUT(T) T&
 #define precise
 #include "storm_home.glsl"
+#include "helix_spear.glsl"
 #undef precise
 #undef CMI_STORM_FN
 #undef CMI_STORM_OUT
@@ -1137,7 +1138,7 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
             }
         }else if(elapsed>=0.f&&helix&&helix->count){
             ordinary=false;
-            auto local=vec3(assignment->helixLocal);
+            auto local=assignment->helixLocal;
             helixPoint=helixSample(*attack,*helix,HelixReference(helix->current),local,elapsed);
             auto previous=helixSample(*attack,*helix,HelixReference(helix->previous),local,elapsed-dt);
             queryDirection=helixPoint.velocity;
@@ -1245,17 +1246,17 @@ extern "C" __global__ void advanceStormVortex(StormStepMember* members,StormTick
     bool canContact=__float_as_uint(tick.targetAfter.w)!=0u
         &&(member.terrainState&(StormCoverageUnknown|StormDiscontinuity|StormEmbedded))==0u;
     if(assignment&&helix&&assignment->phase==DomeAttack&&(member.terrainState&StormDiscontinuity)==0u){
-        if(canContact){
-            HelixContactReference path{*attack,*helix,HelixReference(helix->current),vec3(assignment->helixLocal)};
-            stormContact(view.batch->contacts[assignment->slot],tick.targetBefore,tick.targetAfter,
-                tick.seconds,attack->lockedAt,attack->end,elapsed,dt,vec3(member.previous),position,member.terrainState,cap,path,partitions.count,partitions.rows);
-        }
         auto displacement=position-vec3(member.previous);
         bool clipped=(member.terrainState&StormTerrainClipped)!=0u;
         bool blocked=(member.terrainState&StormCoverageUnknown)==0u&&helixBlocked(*assignment,clipped,dt,
             dot(motionBeforeSweep*dt,helixPoint.axis),dot(displacement,helixPoint.axis));
         if(elapsed>=attack->end||blocked||dot(position-helixPoint.center,helixPoint.axis)>=helix->targetArc)
             domeComplete(view,*assignment,*route);
+        else if(canContact){
+            HelixContactReference path{*attack,*helix,HelixReference(helix->current),assignment->helixLocal};
+            stormContact(view.batch->contacts[assignment->slot],tick.targetBefore,tick.targetAfter,
+                tick.seconds,attack->lockedAt,attack->end,elapsed,dt,vec3(member.previous),position,member.terrainState,cap,path,partitions.count,partitions.rows);
+        }
     }
     if(assignment&&attack&&!helix&&view.records&&assignment->phase==DomeAttack&&(member.terrainState&StormDiscontinuity)==0u){
         if(canContact){

@@ -7,6 +7,11 @@ float cmiHelixProgress(uint b,float time){float elapsed=max(0.,time-cmiHelixTime
 float cmiHelixAdvanceSpeed(uint b,float time){return cmiHelixInfo(b).z*clamp((time-cmiHelixTimes(b).y)/.15,0.,1.);}
 float cmiHelixPitch(){return 6.28318530718*CMI_HELIX_TURNS/64.;}
 vec3 cmiHelixLocal(uint a){uint slot=cmiStarSlot(a),group=cmiStarGroup(a),rank=cmiStarRank(a)+group*2048u,at=152304u+(slot*4096u+rank)*3u;return cmiStarVec(at).xyz;}
+#pragma cmi_include chunks/helix_spear.glsl
+bool cmiSpear(uint b){return cmiStarVec(b+308u).w==2.;}
+void cmiSpearSample(uint a,float age,out vec3 point,out vec3 velocity){
+ cmiSpearPose(cmiHelixLocal(a),1+int(cmiStarRank(a)>>8u),max(0.,age),point,velocity);
+}
 float cmiHelixMemberPhase(uint a,float time){return cmiHelixPhase(cmiStarBase(cmiStarSlot(a)),time);}
 bool cmiHelixPassed(uint b,vec3 position){return dot(position-cmiStarVec(b+24u).xyz,cmiStarVec(b+308u).xyz)>=cmiStarVec(b+296u).z;}
 float cmiAttackSpeed(float identity,float time,float base){

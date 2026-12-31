@@ -52,6 +52,7 @@ final class StormObservers {
             if (track.authority) authority = player.getUUID();
             if (track.gpuReadyUntil >= now) gpu.add(player.getUUID());
             if (!player.isAlive() || player.isSpectator() || player.isCreative()) continue;
+            track.helixAim.observe(now, player.getX(), player.getY(), player.getZ());
             if (now - track.skyTick >= 10) {
                 track.sky = level.canSeeSky(player.blockPosition());
                 track.skyTick = now;

@@ -26,6 +26,7 @@ public final class ClientConfig {
     public static final double DEFAULT_PARTICLE_BUDGET_MS = 15.0;
     public static final boolean DEFAULT_PARTICLE_AUTO_THROTTLE = true;
     public static final int DEFAULT_PARTICLE_FADE_DISTANCE = 96;
+    public static final boolean DEFAULT_MANA_BEAM_CORE_NEAR_FADE = true;
     public static final boolean DEFAULT_STORM_GEODE_IMPACT_ENABLED = true;
     public static final boolean DEFAULT_STORM_GEODE_LAUNCH_ENABLED = true;
     public static final GeodeImpactQuality DEFAULT_STORM_GEODE_IMPACT_QUALITY = GeodeImpactQuality.MED;
@@ -58,6 +59,7 @@ public final class ClientConfig {
     private static ModConfigSpec.BooleanValue ALLVR_LOD;
     private static ModConfigSpec.BooleanValue PARTICLE_ENABLED, PARTICLE_AUTO_THROTTLE, PARTICLE_SHADER_PACK_INTEGRATION;
     private static ModConfigSpec.IntValue PARTICLE_MAX_COUNT, PARTICLE_FADE_DISTANCE;
+    private static ModConfigSpec.BooleanValue PARTICLE_MANA_BEAM_CORE_NEAR_FADE;
     private static ModConfigSpec.DoubleValue PARTICLE_BUDGET_MS;
     private static ModConfigSpec.IntValue PARTITION_MAX_PARTICLES, SAME_FATE_MAX_PARTICLES;
     private static ModConfigSpec.BooleanValue MODEL_SHADOW_CASTING;
@@ -149,6 +151,9 @@ public final class ClientConfig {
         PARTICLE_FADE_DISTANCE = BUILDER
                 .comment("Distance in blocks where ALPHA/ADDITIVE particles start fading; MODEL/OPAQUE particles vanish as whole instances 24 blocks farther.")
                 .defineInRange("fadeDistance", DEFAULT_PARTICLE_FADE_DISTANCE, 16, 256);
+        PARTICLE_MANA_BEAM_CORE_NEAR_FADE = BUILDER
+                .comment("Fade the Mana Beam core out within 3 blocks of the camera so it does not block the view.")
+                .define("manaBeamCoreNearFade", DEFAULT_MANA_BEAM_CORE_NEAR_FADE);
         PARTICLE_SHADER_PACK_INTEGRATION = BUILDER
                 .comment("Enable shader pack integration for model particles.")
                 .define("shaderPackIntegration", DEFAULT_SHADER_PACK_INTEGRATION);
@@ -238,6 +243,7 @@ public final class ClientConfig {
     public static double particleBudgetMs = DEFAULT_PARTICLE_BUDGET_MS;
     public static boolean particleAutoThrottle = DEFAULT_PARTICLE_AUTO_THROTTLE;
     public static int particleFadeDistance = DEFAULT_PARTICLE_FADE_DISTANCE;
+    public static boolean manaBeamCoreNearFade = DEFAULT_MANA_BEAM_CORE_NEAR_FADE;
     public static boolean shaderPackIntegration = DEFAULT_SHADER_PACK_INTEGRATION;
     public static boolean modelShadowCasting = true;
     public static boolean stormVariableRateShading = DEFAULT_STORM_VARIABLE_RATE_SHADING;
@@ -298,6 +304,7 @@ public final class ClientConfig {
             particleBudgetMs = PARTICLE_BUDGET_MS.get();
             particleAutoThrottle = PARTICLE_AUTO_THROTTLE.get();
             particleFadeDistance = PARTICLE_FADE_DISTANCE.get();
+            manaBeamCoreNearFade = PARTICLE_MANA_BEAM_CORE_NEAR_FADE.get();
             shaderPackIntegration = PARTICLE_SHADER_PACK_INTEGRATION.get();
             partitionMaxParticles = PARTITION_MAX_PARTICLES.get();
             sameFateMaxParticles = SAME_FATE_MAX_PARTICLES.get();

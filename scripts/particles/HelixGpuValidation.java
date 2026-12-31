@@ -7,6 +7,7 @@ import com.iridium126.createmanaindustry.client.particles.engine.*;
 import com.iridium126.createmanaindustry.client.allaystorm.*;
 import com.iridium126.createmanaindustry.content.allaystorm.*;
 import com.iridium126.createmanaindustry.content.allaystorm.network.*;
+import net.minecraft.world.phys.Vec3;
 
 /** Real production kernels; no Minecraft window or mutable world. */
 public class HelixGpuValidation extends DomeGpuValidation {
@@ -31,8 +32,63 @@ public class HelixGpuValidation extends DomeGpuValidation {
      if(phase==4){float speed=(float)Math.sqrt(rows.getFloat(o+16)*rows.getFloat(o+16)+rows.getFloat(o+20)*rows.getFloat(o+20)+rows.getFloat(o+24)*rows.getFloat(o+24));check(speed<=32.001,"rotating helix exceeds 32m/s");check(Math.abs(rows.getFloat(o+16)*axis.x+rows.getFloat(o+20)*axis.y+rows.getFloat(o+24)*axis.z-12*Math.clamp((time-10)/.15,0,1))<.002,"Helix axial speed is not fixed at 12m/s");}
     }check(done==0,"reference progress completed an actual member");
    }
-   gpu.commit();int old=gpu.committedBuffer();stage(gpu,helix(n,2,2,4,false),p);gpu.abort();check(gpu.committedBuffer()==old,"failed submission published");GL15.glDeleteBuffers(output);
+   gpu.commit();spearFormations(gpu,p,output);
+   int old=gpu.committedBuffer();stage(gpu,helix(n,2,2,4,false),p);
+   int next=GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,StarfallGpuBuffers.DATA_BINDING);
+   var classic=DomePathGpuValidation.range(next,StarfallGpuBuffers.GAUSSIAN,3);
+   for(int k=0;k<3;k++)check(classic.getFloat(4*k)==HelixTemplate.coordinate(0,k),"reused slot retained spear geometry");
+   gpu.abort();check(gpu.committedBuffer()==old,"failed submission published");GL15.glDeleteBuffers(output);
   }finally{com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.clearUniformProgram(p);deleteProgram(p);}
+ }
+ static ByteBuffer spearRows(int program,int output,float time){
+  f(program,"uTimeSec",time);dispatch(program,64);return read(output,4096*48);
+ }
+ static void spearFormations(StarfallGpuBuffers gpu,int p,int output){
+  int[] ids=java.util.stream.IntStream.range(0,4096).toArray();
+  var roster=new AllayHelix.Selection(0,3,ids,new int[]{2048,4096});
+  var h=AllayHelix.linearFlight(roster,Vec3.ZERO,new Vec3(1,0,0),100,10,HelixTemplate.SPEAR);
+  var frame=new HelixGatherFrame(1,0,Vec3.ZERO,Vec3.ZERO,Vec3.ZERO,0,0,0,1,Vec3.ZERO,Vec3.ZERO);
+  var packet=new ClientboundStormWavePacket(3,37,2,1,1,5,2,2048,0,10,10,40,0,0,0,32,ids,
+    new float[6],new float[8],2,4,roster.ends(),0,0,0,0,1,10,0,h).withGatherFrames(new HelixGatherFrame[]{frame});
+  stage(gpu,packet,p);
+  var gather=spearRows(p,output,9.99f);
+  var before=spearRows(p,output,10.698f);
+  var after=spearRows(p,output,10.702f);
+  var seats=new Vec3[4096];
+  double minGap=Double.POSITIVE_INFINITY,peak=0;
+  for(int step=0;step<=20;step++){
+   var rows=spearRows(p,output,10+step*.1f);
+   for(int i=0;i<4096;i++){
+    int o=48*i,squad=HelixTemplate.squad(HelixTemplate.SPEAR,i);
+    assertFinite(rows,o,11);
+    check(rows.getFloat(o+12)==4&&rows.getFloat(o+28)==1,"lost spear seat");
+    var point=seats[i]=new Vec3(rows.getFloat(o),rows.getFloat(o+4),rows.getFloat(o+8));
+    var tangent=new Vec3(rows.getFloat(o+16),rows.getFloat(o+20),rows.getFloat(o+24));
+    peak=Math.max(peak,tangent.length());
+    if(step==0){
+     check(gather.getFloat(o+12)==1&&tangent.length()<.001,"spear did not start from rest");
+     for(int k=0;k<12;k+=4)check(Math.abs(gather.getFloat(o+k)-rows.getFloat(o+k))<.001,"spear jumped at LOCK");
+    }
+    if(step==7)for(int k=0;k<12;k+=4){
+     float slope=(after.getFloat(o+k)-before.getFloat(o+k))/(10.702f-10.698f);
+     check(Math.abs(slope-rows.getFloat(o+k+16))<.02,"spear opening velocity is not tangent");
+    }
+    if(step==20){
+     double speed=squad==1?28:12,angle=(squad-3)*Math.PI/3,r=squad<3?0:21.5;
+     double q=HelixTemplate.coordinate(2,i,0),y=HelixTemplate.coordinate(2,i,1),z=HelixTemplate.coordinate(2,i,2);
+     double dy=point.y-r*Math.cos(angle),dz=point.z-r*Math.sin(angle);
+     check(Math.abs(point.x-q-(squad==1?2:-32)-speed*1.925)<.002&&Math.abs(tangent.x-speed)<.002,"wrong thrust");
+     check(Math.abs(Math.hypot(dy,dz)-Math.hypot(y,z))<.002,"wrong hexagon axis");
+     check((dy*tangent.z-dz*tangent.y)*((squad&1)==0?1:-1)>0,"missing independent spin");
+    }
+   }
+   Arrays.sort(seats,Comparator.comparingDouble(v->v.x));
+   for(int i=0;i<seats.length;i++)for(int j=i+1;j<seats.length&&seats[j].x-seats[i].x<2;j++)
+    minGap=Math.min(minGap,seats[i].distanceTo(seats[j]));
+  }
+  check(minGap>=HelixTemplate.SPACING&&peak<=32,"spear clearance or speed exceeded");
+  System.out.println("Helix spear 4096 seats, minimum spacing="+minGap+", peak speed="+peak);
+  gpu.commit();
  }
  static void meshClearance()throws Exception{
   var field=AllayModelGeometry.class.getDeclaredField("VERTICES");field.setAccessible(true);float[] vertices=(float[])field.get(null);int count=vertices.length/7;
@@ -68,10 +124,25 @@ public class HelixGpuValidation extends DomeGpuValidation {
     var mapping=bytes(cap*4);for(int i=0;i<cap;i++)mapping.putInt(i*4,i+1);put(map,mapping);bind(0,previous);bind(1,pool);bind(3,count);bind(5,header);bind(14,prevCount);bind(21,map);bind(22,out);bind(30,stampsA);
     stage(gpu,helix(512,17,2,3,false),p);gpu.helixReady(0,true);gpu.prepare(1);gpu.bind(p,true);int stateBuffer=GL30.glGetIntegeri(GL43.GL_SHADER_STORAGE_BUFFER_BINDING,28);var state=bytes(StarfallGpuBuffers.DOME_JOIN*4);for(int i=0;i<cap;i++)state.putInt(i*8,17).putInt(i*8+4,4);put(stateBuffer,state);
     GL41.glProgramUniform4fv(p,GL20.glGetUniformLocation(p,"uWaveTarget"),new float[]{0,.5f,0,17,0,0,0,0,0,0,0,0,0,0,0,0});GL41.glProgramUniform3f(p,GL20.glGetUniformLocation(p,"uLocalPlayerPos"),0,.5f,0);ui(p,"uLocalWaveMask",1);f(p,"uDt",.25f);f(p,"uTimeSec",12.5f);
-    dispatch(p,(cap+63)/64);check(read(out,4).getInt(0)==n,"low-FPS grazing sweep lost contact or required rings");var report=read(out,28);check(Math.abs(report.getFloat(12))<.0001,"sweep intersection wrong");check(Math.abs(report.getFloat(24)-12.375f)<.001,"sweep sample time wrong");
-    put(out,bytes(4+16384*24));dispatch(p,(cap+63)/64);check(read(out,4).getInt(0)==0,"duplicate helix contact");bind(30,stampsB);dispatch(p,(cap+63)/64);check(read(out,4).getInt(0)==n,"victim B suppressed");
+    // The stamp is per attack and victim. The straight sweep reports entry into the sphere.
+    dispatch(p,(cap+63)/64);var report=read(out,28);
+    check(report.getInt(0)==1,"low-FPS sweep expected one attack contact for "+n+" members, got "+report.getInt(0));
+    double entry=-Math.sqrt(1.6*1.6-1.4*1.4);
+    check(Math.abs(report.getFloat(12)-entry)<.0001,"sweep intersection wrong");
+    check(Math.abs(report.getFloat(24)-(12.375+entry/32))<.001,"sweep sample time wrong");
+    put(out,bytes(4+16384*24));dispatch(p,(cap+63)/64);check(read(out,4).getInt(0)==0,"duplicate helix contact");bind(30,stampsB);dispatch(p,(cap+63)/64);check(read(out,4).getInt(0)==1,"victim B suppressed");
     put(out,bytes(4+16384*24));put(stampsB,bytes(cap*16));for(int i=0;i<cap;i++)state.putInt(i*8+4,4|AllayHelix.SWEEP_INVALID);put(stateBuffer,state);dispatch(p,(cap+63)/64);check(read(out,4).getInt(0)==0,"escape warp hurt player");
-    for(int i=0;i<cap;i++)state.putInt(i*8+4,4);put(stateBuffer,state);gpu.helixReady(0,false);gpu.prepare(2);gpu.bind(p,true);dispatch(p,(cap+63)/64);check(read(out,4).getInt(0)==n,"global window gate rejected locally valid contacts");
+    for(int i=0;i<cap;i++)state.putInt(i*8+4,6);put(stateBuffer,state);dispatch(p,(cap+63)/64);
+    check(read(out,4).getInt(0)==0,"exited helix still hit the target");
+    gpu.helixReady(0,false);gpu.prepare(2);gpu.bind(p,true);
+    // Exercise every lane individually, with a corpse and stale identity next to the valid entry.
+    for(int i=0;i<n;i++){
+     put(out,bytes(28));put(stampsB,bytes(cap*16));
+     state.putInt(i*8+4,4).putInt(n*8+4,4).putInt((n+1)*8+4,4);
+     put(stateBuffer,state);dispatch(p,(cap+63)/64);report=read(out,28);
+     check(report.getInt(0)==1&&report.getFloat(4)==i,"missing or invalid contact from lane "+i);
+     state.putInt(i*8+4,6);
+    }
     for(int b:new int[]{pool,previous,count,prevCount,header,out,map,stampsA,stampsB})GL15.glDeleteBuffers(b);
    }
   }finally{com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.clearUniformProgram(p);deleteProgram(p);}
@@ -245,7 +316,7 @@ public class HelixGpuValidation extends DomeGpuValidation {
 
  static void helixCarriers(){
   int n=4096;try(var q=new Fixture(n,n,n);var gpu=new StarfallGpuBuffers();var shadow=new ModelShadowGpu(n,ParticleBuffers.CARRIER_CAP+n,HelixGpuValidation::source)){
-   var particles=bytes(n*64);for(int i=0;i<n;i++){particle(particles,i,2,0,0,20);particles.putFloat(i*64+12,n-i).putFloat(i*64+28,i%2==0?-4:0);}
+   var particles=bytes(n*64);for(int i=0;i<n;i++){particle(particles,i,2,0,0,20);particles.putFloat(i*64+12,n-i).putFloat(i*64+28,i%2==0?-4:0).putFloat(i*64+32,1);}
    q.build(particles,n);gpu.rebuild(new ClientboundStormWavePacket[]{helix(n,1,2,3,true),null,null,null});gpu.prepare(1);gpu.commit();shadow.starfall(gpu.committedBuffer());
    var c=new com.iridium126.createmanaindustry.client.packages.render.PackageDrawCulling();c.distance=-1;c.safe=-1;
    byte[] main=new byte[(n+ParticleBuffers.CARRIER_CAP+1)*8];read(q.sorted,main.length).get(main);

@@ -1076,6 +1076,7 @@ public final class AllayStormManager {
             // Only server-confirmed death or exit can reduce the denominator.
             if(!eligible.equals(expectedEligible))return;
             if(!StormGatherRules.valid(ready,eligible,w.members.length,now,w.start,w.assemble))return;
+            if(w.kind==StormAttack.HELIX&&w.helix.template()==HelixTemplate.SPEAR&&!HelixTemplate.conesReady(ready,eligible))return;
             expectedEligible.andNot(ready);
             var point=waveReturnPoint(level,w,false);var margin=waveReturnMargin(w,false);long nowTick=level.getGameTime();
             for(int rank=expectedEligible.nextSetBit(0);rank>=0;rank=expectedEligible.nextSetBit(rank+1)){

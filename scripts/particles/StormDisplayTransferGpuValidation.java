@@ -6,6 +6,7 @@ import com.iridium126.createmanaindustry.client.allaystorm.StormTerrainEdits;
 import com.iridium126.createmanaindustry.client.allaystorm.StormMovingTerrain;
 import com.iridium126.createmanaindustry.client.allaystorm.StormMovingTerrainFixture;
 import com.iridium126.createmanaindustry.content.allaystorm.HelixGatherFrame;
+import com.iridium126.createmanaindustry.content.allaystorm.HelixTemplate;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnPacket;
 import com.iridium126.createmanaindustry.infrastructure.config.ClientConfig;
 import com.iridium126.createmanaindustry.infrastructure.config.StormSimulationBackend;
@@ -56,12 +57,13 @@ public final class StormDisplayTransferGpuValidation {
             String adapter=List.of(args).stream().filter(arg->arg.startsWith("--dxr-adapter="))
                     .map(arg->arg.substring("--dxr-adapter=".length())).findFirst().orElse("");
             if (List.of(args).contains("--renderer-only")) return;
-            if (List.of(args).contains("--probe-trace")) {
+            if (List.of(args).contains("--probe-trace") || List.of(args).contains("--helix-only")) {
                 boolean dxr=List.of(args).contains("--dxr");
                 String device=dxr?StormGpuDevices.discoverDxr().stream()
                         .filter(gpu->adapter.isEmpty()||gpu.selection().label().equalsIgnoreCase(adapter))
                         .findFirst().orElseThrow().selection().uuid():StormGpuDevices.discoverCuda().getFirst().uuid();
-                traceProbes(new StormControlNative(dxr),device);
+                if (List.of(args).contains("--helix-only")) validateNativeSpear(new StormControlNative(dxr),device);
+                else traceProbes(new StormControlNative(dxr),device);
                 return;
             }
             if (List.of(args).contains("--interaction-only")) {
@@ -891,10 +893,109 @@ public final class StormDisplayTransferGpuValidation {
     }
 
     private static StormControlTerrain movingTerrainPages() {
+        return movingTerrainPages(2);
+    }
+    private static StormControlTerrain movingTerrainPages(int lastX) {
         var pages = new java.util.HashMap<StormCollisionPages.Section,StormCollisionPages.Page>();
-        for(int y=2;y<=5;y++)for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++)
+        for(int y=2;y<=5;y++)for(int x=-2;x<=lastX;x++)for(int z=-2;z<=2;z++)
             pages.put(new StormCollisionPages.Section(x,y,z), StormCollisionPages.page(1,new int[128]));
         return StormControlTerrain.capture(pages);
+    }
+
+    private static StormControlJournal.Float4 gatheredSpearSeat(int rank) {
+        int group=HelixTemplate.squad(HelixTemplate.SPEAR,rank);
+        double q=HelixTemplate.coordinate(2,rank,0),y=HelixTemplate.coordinate(2,rank,1);
+        double z=HelixTemplate.coordinate(2,rank,2)*((group&1)==0?-1:1);
+        if(group<=2)return new StormControlJournal.Float4((float)(q+(group==1?2:-32)),(float)(64+y),(float)z,0);
+        double angle=(group-3)*Math.PI/3;
+        double x=-32+q*Math.cos(.5)+(9.25+y)*Math.sin(.5);
+        double r=21.5+y*Math.cos(.5)-q*Math.sin(.5);
+        return new StormControlJournal.Float4((float)x,(float)(64+r*Math.cos(angle)-z*Math.sin(angle)),
+                (float)(r*Math.sin(angle)+z*Math.cos(angle)),0);
+    }
+
+    // Resolve a perpendicular 24 blocks/s crossing at range 54 independently
+    // of the server solver, then rotate both endpoints into the frozen basis.
+    private static void validateNativeSpear(StormControlNative api,String device) throws Exception {
+        int n=4096,id=71;
+        double lo=0,hi=2.5;
+        for(int i=0;i<40;i++){
+            double t=(lo+hi)/2;
+            if(Math.hypot(54,24*t)>24+28*(t-.075))lo=t;else hi=t;
+        }
+        double range=Math.hypot(54,24*hi),c=54/range,s=24*hi/range;
+        var start=new Vec3(54*c,64-54*s*.6,-54*s*.8);
+        var velocity=new Vec3(24*s,14.4*c,19.2*c);
+        double oldPlane=start.x+12,newPlane=range+12;
+        try(var staged=new StormStagedDisplay(n)){
+            long worker=api.dxr()?StormDxrNative.create(n,device,staged.mappings,2,0,0)
+                    :SpatialNative.createStagedStormControl(n,device,staged.mappings,2);
+            long deadline=System.nanoTime()+180_000_000_000L;
+            boolean success=false;
+            try{
+                var journal=new StormControlJournal();
+                var frame=new HelixGatherFrame(1,0,new Vec3(0,64,0),Vec3.ZERO,Vec3.ZERO,0,0,0,1,Vec3.ZERO,Vec3.ZERO);
+                var batch=BufferUtils.createByteBuffer(STORM_DOME_BATCH_BYTES);
+                float hitX=0;
+                int completed=0;
+                for(int tick=1;tick<=42;tick++){
+                    var state=new StormControlJournal.Parameters(1,true,n,19,0,64,0,8,0,0,0,1,tick*.05f,6,false);
+                    var controls=new ArrayList<StormControlJournal.Command>();
+                    if(tick==1){
+                        controls.add(StormControlJournal.Command.lifecycle(true));
+                        controls.add(StormControlJournal.Command.spawn(0,n,true));
+                        for(int i=0;i<n;i++)controls.add(new StormControlJournal.Command(
+                                STORM_CONTROL_INTERACTION_MOTION,i,1,1,0,gatheredSpearSeat(i),StormControlJournal.Float4.ZERO));
+                    }else if(tick==2){
+                        controls.add(StormControlJournal.Command.helixState(id,0,2,true,1,0,.1f,12,0,12,32,(float)newPlane,true));
+                        StormControlJournal.Command.helixFrames(controls,id,0,new HelixGatherFrame[]{frame});
+                        for(int i=0;i<n;i++)controls.add(StormControlJournal.Command.helixAssign(id,0,i,i,HelixTemplate.SPEAR));
+                    }
+                    double t=(tick-2)*.05;
+                    var from=start.add(velocity.scale(t-.05));
+                    var to=start.add(velocity.scale(t));
+                    var victim=new StormControlJournal.Target(7,(float)from.x,(float)from.y,(float)from.z,
+                            (float)to.x,(float)to.y,(float)to.z);
+                    journal.append(tick,state,controls,tick==1?movingTerrainPages(6):null,victim);
+                    if(tick==1){
+                        submitMovingTick(api,worker,journal,null,deadline,false);
+                    }else if(tick!=22&&tick<42){
+                        submitMovingTick(api,worker,journal,batch,deadline,false);
+                        if(batch.getInt(STORM_DOME_CONTACT_OFFSET)==7){
+                            float contact=batch.getFloat(STORM_DOME_CONTACT_OFFSET+16);
+                            check(contact<newPlane&&Math.abs(t-hi)<.4,"spurious contact outside crossing");
+                            hitX=Math.max(hitX,contact);
+                        }
+                        for(int word=0;word<n/32;word++){
+                            int bits=batch.getInt(STORM_DOME_COMPLETED_OFFSET+4*word);
+                            if(bits==0)continue;
+                            check(HelixTemplate.squad(2,word*32)==1,"follower retired before reaching the plane");
+                            completed+=Integer.bitCount(bits);
+                        }
+                    }else{
+                        var rows=interactionDisplay(api,worker,journal,staged,deadline,n);
+                        int checked=0;
+                        for(int j=0;j<n;j++){
+                            int o=j*STORM_DISPLAY_RECORD_BYTES,i=rows.getInt(o+STORM_DISPLAY_KEY_OFFSET);
+                            if(i%256!=0||(tick==22)!=(i%2048==0))continue;
+                            double x=rows.getFloat(o),r=Math.hypot(rows.getFloat(o+4)-64,rows.getFloat(o+8));
+                            check(Math.abs(x-(tick==22?57.9:21.1))<3,"native spear axial position "+i+" x="+x);
+                            check(Math.abs(r-(i%2048<512?0:21.5))<2,"native spear radius "+i+" r="+r);
+                            check(Math.abs(rows.getFloat(o+32)-(tick==22?28:12))<2,"native spear speed "+i);
+                            checked++;
+                        }
+                        check(checked==(tick==22?2:14),"missing spear noses");
+                    }
+                }
+                check(hitX>oldPlane,"spear missed a 24 blocks/s crossing past the old plane");
+                check(completed>0,"the leader never crossed the new plane");
+                success=true;
+                System.out.println((api.dxr()?"DXR":"OptiX")+" spear passed, 4096 members, old plane="+oldPlane+
+                        ", airborne contact="+hitX+", new plane="+newPlane);
+            }finally{
+                while(!api.closeStormControl(worker)&&success){check(System.nanoTime()<deadline,"Spear worker retirement");Thread.sleep(1);}
+            }
+        }
     }
 
     private static void verifyMovingTerrain(StormControlNative api,long worker,StormControlJournal journal,long deadline) throws Exception {

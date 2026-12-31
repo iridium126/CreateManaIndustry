@@ -86,6 +86,7 @@ final class StormAttackScheduler {
      * the clients' GPU pools hold where each member is.
      */
     static final class Wave {
+        static final float START_DELAY=.2f;
         final int id,seed; final UUID target; final long epoch,launchTick;
         final int[] members; final int perColumn,columns,tier; final BitSet membership=new BitSet();
         final BitSet completed=new BitSet();
@@ -104,7 +105,7 @@ final class StormAttackScheduler {
             this.id=id;this.seed=seed;this.target=target;this.epoch=epoch;launchTick=tick;this.kind=kind;
             members=selection.members();perColumn=selection.perColumn();columns=selection.columns();this.tier=tier;
             groupEnds=AllayDome.columns(members.length,perColumn);
-            memberColumns.defaultReturnValue(-1);for(int i=0;i<members.length;i++){membership.set(members[i]);memberColumns.put(members[i],i/perColumn);}start=now+.2f;assemble=start;lock=start;end=start;
+            memberColumns.defaultReturnValue(-1);for(int i=0;i<members.length;i++){membership.set(members[i]);memberColumns.put(members[i],i/perColumn);}start=now+START_DELAY;assemble=start;lock=start;end=start;
             crownX=x;crownY=y+8;crownZ=z;this.radius=StormAttackMembers.crownRadius(stormRadius,columns);this.route=route;
             landings=new float[columns*4];lastAimTick=tick;
         }
@@ -186,19 +187,26 @@ final class StormAttackScheduler {
 
 
     private static boolean launchHelix(ServerLevel level,StormRuntime rt,AllayStormData data,ServerPlayer target,long tick,int seed,AllayHelix.Selection roster,Track track){
-        if(!HelixTemplate.available())return false;
+        var motion=track.helixAim.motion(tick);
+        int template=motion.template(seed,!target.onGround());
+        if(!HelixTemplate.available(template))return false;
         double dx=target.getX()-rt.chaseX,dz=target.getZ()-rt.chaseZ,n=Math.hypot(dx,dz);
         if(n<1){double a=(seed&65535)*Math.PI*2/65536;dx=Math.cos(a);dz=Math.sin(a);n=1;}
         float offset=(float)AllayStormData.vortexRadius(data.count),ox=(float)(dx/n*offset),oz=(float)(dz/n*offset);
-        Vec3 from=new Vec3(rt.chaseX,ServerConfig.stormChaseY,rt.chaseZ),center=from.add(ox,-8,oz),axis=target.getBoundingBox().getCenter().subtract(center).normalize();
+        Vec3 from=new Vec3(rt.chaseX,ServerConfig.stormChaseY,rt.chaseZ),center=from.add(ox,-8,oz);
+        Vec3 position=target.getBoundingBox().getCenter();
+        Vec3 intercept=motion.predict(center,position,template,Wave.START_DELAY+HelixGatherFrame.DELAY);
+        Vec3 axis=intercept.subtract(center).normalize();
         if(axis.lengthSqr()<.5)axis=new Vec3(-dx/n,-1,-dz/n).normalize();
+        double exit=HelixAim.exit(center,axis,position,intercept);
+        if(!(exit<=928))return false;
         int id=nextAttackId(rt);
         Wave w=new Wave(id,seed,target.getUUID(),StormIdentity.of(level,data).epoch(),tick,new StormAttackMembers.Selection(2,2048,roster.members()),5,StormAttack.HELIX,clockSeconds(tick),from.x,from.y-8,from.z,AllayStormData.vortexRadius(data.count),new float[]{(float)from.x,(float)from.y,(float)from.z,(float)center.x,(float)center.y,(float)center.z});
         w.helixRoster=roster;w.radius=32;w.groupEnds=roster.ends();w.offsetX=ox;w.offsetZ=oz;
         w.centerX=center.x;w.centerY=center.y;w.centerZ=center.z;w.centerSec=clockSeconds(tick);
         // Account for 2m/s body motion and worst-case rotating outer-envelope velocity.
         w.assemble=w.start+AllayHelix.gatherSeconds(AllayStormData.vortexRadius(data.count));
-        w.lock=w.assemble;w.helix=AllayHelix.linearFlight(roster,center,axis,Math.max(0,target.getBoundingBox().getCenter().subtract(center).dot(axis))+12,w.assemble);
+        w.lock=w.assemble;w.helix=AllayHelix.linearFlight(roster,center,axis,exit,w.assemble,template);
         w.end=AllayHelix.deadline(w.helix);
         w.helixFrames.add(HelixGatherFrame.initial(center,axis,new Vec3(rt.chaseVX,0,rt.chaseVZ)));
         w.memberColumns.clear();for(int rank=0;rank<w.members.length;rank++)w.memberColumns.put(w.members[rank],rank/2048);
@@ -210,25 +218,34 @@ final class StormAttackScheduler {
         if(!w.locked){
             if(target==null){w.abortReason=6;return false;}
             if(StormGatherRules.elapsedTicks(clock,w.start)>StormGatherRules.durationTicks(w.start,w.assemble)&&!w.gathered){w.abortReason=7;return false;}
+            if(!w.gathered&&tick-w.lastAimTick<5)return true;
+            int template=w.helix.template();
+            Vec3 position=target.getBoundingBox().getCenter();
+            var motion=rt.tracks.get(w.target).helixAim.motion(tick);
             if(w.gathered){
                 var reference=w.lockedReference;Vec3 center=reference.center(),axis=reference.axis();
                 w.centerX=center.x;w.centerY=center.y;w.centerZ=center.z;w.centerSec=w.start+w.referenceSample;
-                double exit = Math.max(-32,target.getBoundingBox().getCenter().subtract(center).dot(axis))+12;
+                // The accepted gather basis stays frozen. Only the plane along it may move.
+                double exit=HelixAim.exit(center,axis,position,motion.predict(center,position,template,0));
                 if (!(exit <= 928)) { w.abortReason = 8; return false; }
-                w.helix=AllayHelix.linearFlight(w.helixRoster,center,axis,exit,now);
+                w.helix=AllayHelix.linearFlight(w.helixRoster,center,axis,exit,now,template);
                 w.assemble=now;w.lock=now;w.locked=true;w.currentPhase=4;w.end=AllayHelix.deadline(w.helix);
                 broadcastWave(level, rt, new StormWaveUpdate(w.id, w.epoch, w.seed, target.getId(), w.locked,
                         w.assemble, DomeGatherState.EMPTY, new StormWaveUpdate.Aim(center, axis, exit,
                         w.centerSec, HelixGatherFrame.frozen(w.referenceVersion,w.referenceSample,w.lockedReference))));
-            }else if(tick-w.lastAimTick>=5){
+            }else{
                 w.lastAimTick=tick;
-                HelixGatherFrame frame=w.helixFrames.getLast().next(target.getBoundingBox().getCenter(),new Vec3(rt.chaseVX,0,rt.chaseVZ),new Vec3(rt.chaseX+w.offsetX,ServerConfig.stormChaseY-8,rt.chaseZ+w.offsetZ));
+                var previous=w.helixFrames.getLast();
+                // Midpoint of the new segment in the client's delayed playback clock.
+                double delay=previous.seconds()+1.5*HelixGatherFrame.STEP+HelixGatherFrame.DELAY-(now-w.start);
+                Vec3 intercept=motion.predict(previous.endpoint(),position,template,delay);
+                HelixGatherFrame frame=previous.next(intercept,new Vec3(rt.chaseVX,0,rt.chaseVZ),new Vec3(rt.chaseX+w.offsetX,ServerConfig.stormChaseY-8,rt.chaseZ+w.offsetZ));
                 w.helixFrames.add(frame);while(w.helixFrames.size()>9)w.helixFrames.removeFirst();
                 var reference=frame.sample(frame.seconds());Vec3 center=reference.center(),axis=reference.axis();
                 w.centerX=center.x;w.centerY=center.y;w.centerZ=center.z;w.centerSec=now;
-                double exit = Math.max(-32,target.getBoundingBox().getCenter().subtract(center).dot(axis))+12;
+                double exit=HelixAim.exit(center,axis,position,intercept);
                 if (!(exit <= 928)) { w.abortReason = 8; return false; }
-                w.helix=AllayHelix.linearFlight(w.helixRoster,center,axis,exit,w.assemble);
+                w.helix=AllayHelix.linearFlight(w.helixRoster,center,axis,exit,w.assemble,template);
                 w.end=AllayHelix.deadline(w.helix);
                 broadcastWave(level, rt, new StormWaveUpdate(w.id, w.epoch, w.seed, target.getId(), w.locked,
                         w.assemble, DomeGatherState.EMPTY, new StormWaveUpdate.Aim(center, axis, exit,
@@ -281,10 +298,12 @@ final class StormAttackScheduler {
         if(!data.dead.get(member) && !rt.members.get(member))rt.returns.released(member,now,point,margin);
     }
     /**
-     * Finished attacks release at the far end (near the target); gather
-     * failures and aborts release at the wave anchor (crown or dome center).
+     * Helix finishes on the frozen plane even when the player has flown on.
+     * Gather failures and aborts release at the wave anchor.
      */
     static Vec3 waveReturnPoint(ServerLevel level,Wave w,boolean finished){
+        if(finished&&w.locked&&w.kind==StormAttack.HELIX&&w.lockedReference!=null)
+            return w.lockedReference.center().add(w.lockedReference.axis().scale(w.helix.targetArc()));
         if(finished){
             ServerPlayer target=level.getServer().getPlayerList().getPlayer(w.target);
             if(target!=null)return target.getBoundingBox().getCenter();
@@ -292,7 +311,7 @@ final class StormAttackScheduler {
         return new Vec3(w.centerX,w.centerY,w.centerZ);
     }
     static double waveReturnMargin(Wave w,boolean finished){
-        if(w.kind==StormAttack.HELIX)return finished?12:32;
+        if(w.kind==StormAttack.HELIX)return 32;
         return finished?35:32;
     }
     /** Broadcasts a wave event to every active-track player (all must render the same attack). */

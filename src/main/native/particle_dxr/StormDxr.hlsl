@@ -85,6 +85,7 @@ float3 stormVec3(float x,float y,float z) { return float3(x,y,z); }
 #define CMI_STORM_FN
 #define CMI_STORM_OUT(T) out T
 #include "storm_home.glsl"
+#include "helix_spear.glsl"
 #define vec4 float4
 #define CMI_GEODE_FN
 #define CMI_GEODE_OUT(T) out T

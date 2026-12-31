@@ -22,11 +22,11 @@ bool movingSphereContact(vec3 before,vec3 after,float first,float last,float rad
     return hit;
 }
 
-vec3 attackPosition(StormDome attackData,StormHelix helixData,uint rank,vec3 local,bool helix,float age) {
+vec3 attackPosition(StormDome attackData,StormHelix helixData,uint rank,float4 local,bool helix,float age) {
     if(helix)return helixSample(attackData,helixData,unpackHelix(helixData.current),local,age).position;
     return domeWorldSample(attackData,rank,age).position;
 }
-vec3 contactPoint(StormDome attackData,StormHelix helixData,uint rank,vec3 local,bool helix,
+vec3 contactPoint(StormDome attackData,StormHelix helixData,uint rank,float4 local,bool helix,
         float elapsed,float dt,vec3 before,vec3 after,vec3 analyticBefore,vec3 analyticAfter,float alpha) {
     vec3 value=attackPosition(attackData,helixData,rank,local,helix,elapsed+(alpha-1.f)*dt);
     return blend(before,after,alpha)+(value-blend(analyticBefore,analyticAfter,alpha));
@@ -35,7 +35,7 @@ vec3 contactPoint(StormDome attackData,StormHelix helixData,uint rank,vec3 local
 // The caller filters invalid targets and unverified terrain before building
 // the path. Only the contact interval and endpoints cross this device call.
 void stormContact(uint attackSlot,StormTick tick,float lockedAt,float endAt,float elapsed,float dt,vec3 before,vec3 after,
-        uint terrainState,float speedCap,StormDome attackData, StormHelix helixData, uint rank, vec3 local, bool helix) {
+        uint terrainState,float speedCap,StormDome attackData, StormHelix helixData, uint rank, float4 local, bool helix) {
     uint target=asuint(tick.targetAfter.w);
     if(batches.Load(domeContactOffset(attackSlot))!=0)return;
     float first=max(0.f,(lockedAt-elapsed+dt)/dt);

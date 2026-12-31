@@ -87,6 +87,7 @@ public final class StormMajorAttackGameTests {
         h.assertTrue((boolean)field(wave,"locked"),"Major attack never LOCKed on rough ground");
         if(kind==StormAttack.HELIX){
             var flight=(AllayHelix.Flight)field(wave,"helix");h.assertTrue(flight.thrust()==lock,"Helix waited after assembling");
+            h.assertTrue(flight.template()==start.helix().template(),"Helix changed template during gather or LOCK");
             h.assertTrue(flight.speed()==12&&flight.maxSpeed()==32,"Helix LOCK lost fixed axial or rotating speed budget");
             h.assertTrue(Math.abs((float)field(wave,"end")-flight.finish()-1)<.001,"LOCK changed Helix deadline margin");
             double x=flight.controls()[9]-flight.controls()[3],y=flight.controls()[10]-flight.controls()[4],z=flight.controls()[11]-flight.controls()[5];
@@ -210,6 +211,42 @@ public final class StormMajorAttackGameTests {
         }helper.succeed();
     }
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void helixAssemblesRelativeToStormThenImmediatelyAttacks(GameTestHelper h){launch(h,StormAttack.HELIX,16384);h.succeed();}
+    @GameTest(template="storm_combat_test",timeoutTicks=40) public static void spearLeadsClimbingPlayerAndExtendsFrozenPlane(GameTestHelper h){
+        var scene=launch(h,StormAttack.HELIX,16384,null,true);
+        var rt=(StormRuntime)scene.runtime();
+        var player=scene.player();
+        var data=scene.data();
+        var track=rt.tracks.get(player.getUUID());
+        rt.waves.clear();
+        rt.members.clear();
+        long tick=h.getLevel().getGameTime();
+        rt.chaseX=player.getX()-AllayStormData.vortexRadius(data.count)-54;
+        rt.chaseZ=player.getZ();
+        rt.chaseVX=rt.chaseVZ=0;
+        player.setPos(player.getX(),ServerConfig.stormChaseY-8-player.getBbHeight()/2.,player.getZ());
+        player.setOnGround(false);
+        for(int i=-10;i<=0;i++)track.helixAim.observe(tick+i,player.getX(),player.getY()+.72*i,player.getZ()+.96*i);
+        int seed=0;
+        while(track.helixAim.motion(tick).template(seed,true)!=HelixTemplate.SPEAR)seed++;
+        var roster=AllayHelix.select(data.count,data.dead,rt.members.mask(),4096,data.stormSeed,seed);
+        h.assertTrue((boolean)call("launchHelix",h.getLevel(),rt,data,player,tick,seed,roster,track),"Spear failed to START");
+        var wave=rt.waves.getFirst();
+        var reference=wave.helixFrames.getFirst().sample(.25);
+        h.assertTrue(wave.helix.template()==HelixTemplate.SPEAR&&reference.axis().y>.2&&reference.axis().z>.3,"Missing 3D lead at START");
+        for(int i=1;i<=5;i++){
+            player.setPos(player.getX(),player.getY()+.72,player.getZ()+.96);
+            track.helixAim.observe(tick+i,player.getX(),player.getY(),player.getZ());
+        }
+        wave.gathered=true;
+        wave.lockedReference=reference;
+        wave.referenceSample=.25f;
+        wave.referenceVersion=1;
+        call("advanceHelix",h.getLevel(),rt,wave,player,tick+5,wave.start+.25f);
+        var present=player.getBoundingBox().getCenter().subtract(reference.center()).dot(reference.axis());
+        h.assertTrue(wave.locked&&wave.helix.template()==HelixTemplate.SPEAR&&wave.helix.targetArc()>present+12,"Spear stopped at the old plane");
+        h.assertTrue(AllayHelix.axis(wave.helix).distanceTo(reference.axis())<1e-5,"LOCK changed the accepted gather axis");
+        h.succeed();
+    }
     @GameTest(template="storm_combat_test",timeoutTicks=40) public static void helixDeadlineRetiresSlotAndDoesNotReleaseReplacement(GameTestHelper helper){
         var scene=launch(helper,StormAttack.HELIX,16384);var waves=(List<?>)field(scene.runtime(),"waves");var reserved=(StormMemberRegistry)field(scene.runtime(),"members");
         float now=(helper.getLevel().getGameTime()&((1<<21)-1))/20f;

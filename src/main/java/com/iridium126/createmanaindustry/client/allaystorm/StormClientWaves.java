@@ -2,6 +2,7 @@ package com.iridium126.createmanaindustry.client.allaystorm;
 
 import com.iridium126.createmanaindustry.content.allaystorm.AllayDome;
 import com.iridium126.createmanaindustry.content.allaystorm.StormAttack;
+import com.iridium126.createmanaindustry.content.allaystorm.HelixTemplate;
 import com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers;
 import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
 
@@ -178,7 +179,7 @@ final class StormClientWaves {
             var p=w.packet;out.append(w.waveId).append(':');
             if(p.helixAttack()){
                 var h=p.helix();float now=p.startSec()+com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers.elapsed(runtime.timeSec(),p.startSec());
-                out.append("helix/").append(now<p.assembleSec()?"assemble":!p.locked()?(now<h.charge()?"approach":"charge"):now<h.thrust()?"locked":now<h.finish()?"thrust":"return");
+                out.append(h.template()==HelixTemplate.SPEAR?"helix/spear/":"helix/").append(now<p.assembleSec()?"assemble":!p.locked()?(now<h.charge()?"approach":"charge"):now<h.thrust()?"locked":now<h.finish()?"thrust":"return");
             }else out.append("dome/").append(p.locked()?"locked-contract":"assemble-contract");
             out.append(';');
         }return out.toString();
@@ -191,7 +192,7 @@ final class StormClientWaves {
             stages.append("\nStorm #").append(w.waveId).append(": ");
             if(p.helixAttack()){helices++;var h=p.helix();float now=p.startSec()+com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers.elapsed(runtime.timeSec(),p.startSec());
                 String stage=now<p.assembleSec()?"assemble":!p.locked()?(now<h.charge()?"approach":"charge"):now<h.thrust()?"locked":now<h.finish()?"thrust":"return";
-                stages.append("helix ").append(stage).append("; window=").append(w.windowReady?"ready":"pending");
+                stages.append(h.template()==HelixTemplate.SPEAR?"helix/spear ":"helix ").append(stage).append("; window=").append(w.windowReady?"ready":"pending");
             }else{domes++;stages.append("dome ").append(p.locked()?"contract":"assemble");}
             if((p.helixAttack()||p.dome())&&!p.locked())stages.append("; gather ready/eligible/blocked/unknown=")
                     .append(w.gatherCounts[0]).append('/').append(w.gatherCounts[1]).append('/').append(w.gatherCounts[2]).append('/').append(w.gatherCounts[3]);

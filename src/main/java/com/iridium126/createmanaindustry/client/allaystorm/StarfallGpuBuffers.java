@@ -6,6 +6,7 @@ import com.iridium126.createmanaindustry.client.gpu.state.GpuBindings;
 import com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers;
 import com.iridium126.createmanaindustry.content.allaystorm.AllayDome;
 import com.iridium126.createmanaindustry.content.allaystorm.AllayHelix;
+import com.iridium126.createmanaindustry.content.allaystorm.HelixTemplate;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormWavePacket;
 import org.lwjgl.opengl.*;
 import org.lwjgl.system.MemoryUtil;
@@ -164,7 +165,7 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
      uploadedBytes += (end - first) * 4L;
  }
  private final float[] lastAxes=new float[4*3],lastSides=new float[4*3],oldAxes=new float[4*3],axisTimes=new float[4];private final int[] axisIds=new int[4];
- private final int[] gaussianIds=new int[4];private final int[][] gaussianMembers=new int[4][];
+ private final int[] helixTemplates=new int[4];
  private final long[] readyVersions={-1,-1};private long readyVersion;
  private final float[] centerNow=new float[68*3],centerPrevious=new float[68*3],centerTimes=new float[68];
  private final float[] headings=new float[68],previousHeadings=new float[68];
@@ -304,10 +305,11 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
     for(int frame=0;frame<p.gatherFrames().length;frame++){float[] values=p.gatherFrames()[frame].words(ParticleSpace.storm().x(),ParticleSpace.storm().y(),ParticleSpace.storm().z());for(int k=0;k<values.length;k++)words[reference+4+frame*32+k]=Float.floatToRawIntBits(values[k]);}
 
     if(words[3]!=Float.floatToRawIntBits(com.iridium126.createmanaindustry.content.allaystorm.StormMotion.HELIX_LIMIT)){words[3]=Float.floatToRawIntBits(com.iridium126.createmanaindustry.content.allaystorm.StormMotion.HELIX_LIMIT);readyVersion++;}
-    if(gaussianIds[slot]==0){
-     if(!com.iridium126.createmanaindustry.content.allaystorm.HelixTemplate.available())throw new IllegalStateException("Helix template resource unavailable");
-     for(int rank=0;rank<4096;rank++)for(int axis=0;axis<3;axis++)words[GAUSSIAN+(slot*4096+rank)*3+axis]=Float.floatToRawIntBits(com.iridium126.createmanaindustry.content.allaystorm.HelixTemplate.coordinate(rank,axis));
-     gaussianIds[slot]=p.waveId();gaussianMembers[slot]=p.members();gaussianVersion++;
+    int template=p.helix().template();
+    if(helixTemplates[slot]!=template){
+     if(!HelixTemplate.available(template))throw new IllegalStateException("Helix template resource unavailable");
+     for(int rank=0;rank<4096;rank++)for(int axis=0;axis<3;axis++)words[GAUSSIAN+(slot*4096+rank)*3+axis]=Float.floatToRawIntBits(HelixTemplate.coordinate(template,rank,axis));
+     helixTemplates[slot]=template;gaussianVersion++;
     }
     var h=p.helix();var axis=AllayHelix.axis(h);int ai=slot*3;
     boolean fresh=axisIds[slot]!=p.waveId();
@@ -337,7 +339,7 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
     for(int i=0;i<h.controls().length/3;i++)put(b+264+i*4,ParticleSpace.storm().localX(h.controls()[i*3]),ParticleSpace.storm().localY(h.controls()[i*3+1]),ParticleSpace.storm().localZ(h.controls()[i*3+2]),1);
     }
     put(b+288,h.length(),h.radius(),h.speed(),h.maxSpeed());put(b+292,h.charge(),h.thrust(),h.finish(),p.diveUntilSec());
-    put(b+296,h.arcLength(),h.controls().length/3,h.targetArc(),h.curvature());put(b+308,h.axisX(),h.axisY(),h.axisZ(),com.iridium126.createmanaindustry.content.allaystorm.HelixTemplate.VERSION);
+    put(b+296,h.arcLength(),h.controls().length/3,h.targetArc(),h.curvature());put(b+308,h.axisX(),h.axisY(),h.axisZ(),template);
     for(int g=0;g<2;g++){int first=g==0?0:p.groupEnds()[0];put(b+56+g*8,0,0,0,h.thrust());put(b+60+g*8,h.finish(),p.groupEnds()[g]-first,h.radius(),h.charge());}
    }
    var finished=completed.get(p.waveId());words[b+19]=Float.floatToRawIntBits(p.members().length-(finished==null?0:finished.cardinality()));
@@ -522,7 +524,7 @@ public final class StarfallGpuBuffers implements AutoCloseable, StormWaveContact
  public int committedBuffer(){return generations[read]>=0&&combatEnabled[read]?data[read]:0;}
  public void commit(){if(pending){read=1-read;pending=false;}}
  public void abort(){rejectedCandidate|=data[0]!=0;pending=false;}
- public void invalidate(){Arrays.fill(combatEnabled,false);Arrays.fill(navigationBanks,false);for(int member=0;member<ROSTER;member++)if(words[OUTER_DATA+member*4]!=0){words[OUTER_DATA+member*4]=0;outerDirty[0].set(member);outerDirty[1].set(member);}Arrays.fill(outerSerial,0);outerCount=0;Arrays.fill(referencePackets,null);for(int bank=0;bank<2;bank++){Arrays.fill(referenceBanks[bank],null);Arrays.fill(recoveries[bank],null);Arrays.fill(recoveryDirty[bank],true);}words[3]=Float.floatToRawIntBits(com.iridium126.createmanaindustry.content.allaystorm.StormMotion.INTERCEPT);Arrays.fill(columnOwners,0);Arrays.fill(columnRestoreTokens,0);Arrays.fill(columnWaiting,false);preciseDomeClock=Double.NaN;for(var ids:flowBankIds)Arrays.fill(ids,0);resetFlowSource();Arrays.fill(domeGatherIds,0);Arrays.fill(domeLocalLocks,Float.NaN);Arrays.fill(domeClockValid,false);Arrays.fill(axisIds,0);Arrays.fill(returningOwners,0);Arrays.fill(words,HOME_ACK,DOME_DATA,0);ackVersion++;completed.clear();Arrays.fill(lastAxes,0);Arrays.fill(lastSides,0);Arrays.fill(gaussianIds,0);Arrays.fill(gaussianMembers,null);Arrays.fill(gaussianVersions,-1);words[0]=++domainToken;words[1]=0;words[2]=domeKeyBuffer!=0&&domeKeyUploaded==com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.keyCount()*2?1:0;Arrays.fill(readyColumns,false);readyVersion++;Arrays.fill(readyVersions,-1);clearStates=true;Arrays.fill(generations,-1);Arrays.fill(versions,-1);assignments.reset();navigation.reset();Arrays.fill(previousIds,0);Arrays.fill(previousMembers,null);Arrays.fill(words,HEADER,HEADER+ROSTER,0);version++;pending=false;}
+ public void invalidate(){Arrays.fill(combatEnabled,false);Arrays.fill(navigationBanks,false);for(int member=0;member<ROSTER;member++)if(words[OUTER_DATA+member*4]!=0){words[OUTER_DATA+member*4]=0;outerDirty[0].set(member);outerDirty[1].set(member);}Arrays.fill(outerSerial,0);outerCount=0;Arrays.fill(referencePackets,null);for(int bank=0;bank<2;bank++){Arrays.fill(referenceBanks[bank],null);Arrays.fill(recoveries[bank],null);Arrays.fill(recoveryDirty[bank],true);}words[3]=Float.floatToRawIntBits(com.iridium126.createmanaindustry.content.allaystorm.StormMotion.INTERCEPT);Arrays.fill(columnOwners,0);Arrays.fill(columnRestoreTokens,0);Arrays.fill(columnWaiting,false);preciseDomeClock=Double.NaN;for(var ids:flowBankIds)Arrays.fill(ids,0);resetFlowSource();Arrays.fill(domeGatherIds,0);Arrays.fill(domeLocalLocks,Float.NaN);Arrays.fill(domeClockValid,false);Arrays.fill(axisIds,0);Arrays.fill(returningOwners,0);Arrays.fill(words,HOME_ACK,DOME_DATA,0);ackVersion++;completed.clear();Arrays.fill(lastAxes,0);Arrays.fill(lastSides,0);Arrays.fill(helixTemplates,0);Arrays.fill(gaussianVersions,-1);words[0]=++domainToken;words[1]=0;words[2]=domeKeyBuffer!=0&&domeKeyUploaded==com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.keyCount()*2?1:0;Arrays.fill(readyColumns,false);readyVersion++;Arrays.fill(readyVersions,-1);clearStates=true;Arrays.fill(generations,-1);Arrays.fill(versions,-1);assignments.reset();navigation.reset();Arrays.fill(previousIds,0);Arrays.fill(previousMembers,null);Arrays.fill(words,HEADER,HEADER+ROSTER,0);version++;pending=false;}
  public long bytes(){return data[0]==0?0:8L*(DATA_WORDS+allocatedStateWords)+(domeKeyBuffer==0?0:8L*com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.keyCount())+(domePathDispatch==0?0:12);}
  @Override public void close(){if(domePathDispatch!=0)com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(domePathDispatch);domePathDispatch=0;if(domeKeyTexture!=0)com.iridium126.createmanaindustry.client.gpu.state.GpuObjectNames.deleteTexture(domeKeyTexture);if(domeKeyBuffer!=0)com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(domeKeyBuffer);domeKeyTexture=0;domeKeyBuffer=0;domeKeyUploaded=0;domeKeyFailed=false;for(int i=0;i<2;i++){if(data[i]!=0)com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(data[i]);if(state[i]!=0)com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames.delete(state[i]);if(textures[i]!=0)com.iridium126.createmanaindustry.client.gpu.state.GpuObjectNames.deleteTexture(textures[i]);if(stateTextures[i]!=0)com.iridium126.createmanaindustry.client.gpu.state.GpuObjectNames.deleteTexture(stateTextures[i]);data[i]=state[i]=textures[i]=stateTextures[i]=0;}if(upload!=null){MemoryUtil.memFree(upload);upload=null;}invalidate();}
 

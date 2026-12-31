@@ -1,6 +1,6 @@
 # 风暴模拟后端与发布边界
 
-后端选择、设备配置和构建入口见[安装](particle-engine-install.md)。代码入口为 `SpatialQueryRuntime`、`StormGpuDevices` 和 `NativeStormSimulation`。当前 Windows OptiX／DXR 模块版本均为 21.0.0.0，共享布局常量源为 `src/main/gpu/particle-resources.json`（ABI 21）。网络协议独立维护。
+后端选择、设备配置和构建入口见[安装](particle-engine-install.md)。代码入口为 `SpatialQueryRuntime`、`StormGpuDevices` 和 `NativeStormSimulation`。当前 Windows OptiX 版本为 21.0.0.5，DXR 版本为 21.0.0.6。共享布局常量源为 `src/main/gpu/particle-resources.json`（ABI 21）。Helix 成员局部坐标的第四分量为 0 时使用原型，1 到 8 表示突刺各锥。网络协议独立维护。
 
 ABI 21 的 tick 头为 288 字节，增加采样时间、查询区域数、精确成员数、各槽预算及位置流代次。查询数据排在玩家数组之后、地形编辑之前。每个区域占两个 float4，每个精确成员占一个 float4。原生反馈区按需复制，交互结果起点为 82736，最多 16 个计数和 512 条 32 字节记录。输入、读回和 Java 打包必须一起更新。
 

@@ -70,7 +70,7 @@ def audit(root, jar):
                     mismatches.append(properties_path + " " + backend)
                 native[backend] = dict(version=metadata["version"], abi=abi, sha256=digest(bundled), bytes=len(bundled))
             mismatches.extend(sorted(name for name in names if name.startswith("native/particle-rt/")))
-            for template in ("dome-template-v4.bin", "helix-template-v1.bin", "quadratic-c050.bin", "quadratic-c050-fit.json"):
+            for template in ("dome-template-v4.bin", "helix-template-v1.bin", "helix-template-v2.bin", "quadratic-c050.bin", "quadratic-c050-fit.json"):
                 require("data/createmanaindustry/" + template)
             fixtures = [name for name in names if re.search(r"GameTests|GpuValidation|/gametest/|\.validation\.json$|dome-v4-source|allaystorm/.*certificate", name)]
     protocol, overrides = protocol_versions((root / MOD_SOURCE).read_text(encoding="utf-8"))

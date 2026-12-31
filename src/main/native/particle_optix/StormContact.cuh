@@ -34,7 +34,7 @@ struct HelixContactReference {
     const StormDome& attack;
     const StormHelix& helix;
     HelixReference reference;
-    vec3 local;
+    float4 local;
     __device__ vec3 point(float elapsed) const {
         return helixSample(attack,helix,reference,local,elapsed).point;
     }

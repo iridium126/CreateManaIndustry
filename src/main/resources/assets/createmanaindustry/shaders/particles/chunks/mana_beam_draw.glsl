@@ -122,6 +122,7 @@ void cmiDrawManaBeam(vec4 p0, vec4 p1, vec4 p2, vec4 p3, vec2 corner) {
     vColor = color;
     vAlpha = alpha;
     vDist = length(position);
+    vManaRel = position;
     vHex = style;
     vMana = vec4(manaHitPlane(delta, axis, anchor, range, p2.w), station, age, head);
 }

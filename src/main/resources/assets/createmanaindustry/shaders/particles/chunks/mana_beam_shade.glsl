@@ -14,6 +14,9 @@ const float MANA_GLYPH_SECTOR = 6.2831853 / 14.0;
 const float MANA_GLYPH_RING = 0.778;
 const float MANA_GLYPH_UNIT = 0.052;
 
+// Distance in blocks inside which the core fades out so it cannot block the lens.
+const float MANA_CORE_NEAR_FADE = 3.0;
+
 // Rose casting circle: rose outer ring/glow, deep-rose inner ring,
 // rose runes and a champagne-gold hexagram core.
 const vec3 MANA_CIRCLE_INNER = vec3(0.92, 0.16, 0.36);
@@ -179,5 +182,9 @@ vec4 cmiShadeManaBeam() {
         profile = (crossLight + 0.35 * exp(-6.8 * r2)) * (1.0 - smoothstep(0.72, 1.0, radius));
     }
     float fade = (1.0 - smoothstep(uFadeDist, uFadeDist + 24.0, vDist)) * smoothstep(0.19, 1.28, vDist);
+    // Gated on the uniform so a disabled config leaves the expression untouched.
+    if (uManaCoreNearFade > 0.0 && vHex < 5.5) {
+        fade *= smoothstep(0.0, MANA_CORE_NEAR_FADE, length(vManaRel));
+    }
     return vec4(color * (vAlpha * profile * fade * uGlow), 0.0);
 }

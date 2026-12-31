@@ -320,6 +320,7 @@ public final class ParticleRenderer {
                 setIntUniform(prog, "uLightmap", 2);
             } else {
                 setFloatUniform(prog, "uGlow", 1.0f);
+                setFloatUniform(prog, "uManaCoreNearFade", ClientConfig.manaBeamCoreNearFade ? 1.0f : 0.0f);
             }
             setFloatUniform(prog, "uFadeDist", (float) ClientConfig.particleFadeDistance);
 

@@ -57,6 +57,7 @@ try {
 | 运动与专用碰撞 | `validateStormMotionGpu`、`validateStormCollisionGpu`、`validateStormDepenetrationGpu`、`validateStormNavigationGpu` |
 | 已提交帧互动采样与位移 | `validateStormDisplayTransferGpu -PstormInteractionOnly`（OpenGL、OptiX），加 `-PstormDxr` 验证 DXR |
 | Starfall、Helix、Dome | `validateStarfallColumnGpu`、`validateStarfallGpu`、`validateHelixGpu`、`validateDomeGpu`、`validateDomePoseGpu` |
+| Helix 锥尖突刺 | `validateHelixGpu -PhelixFormationOnly` 检查 4096 个参考点的展开、间距与速度。用 `validateStormDisplayTransferGpu -PstormHelixOnly` 检查 OptiX 的 4096 人实测轨迹与空中交会，加 `-PstormDxr` 检查 DXR |
 | 圆环分组与暂停地形上传时的破坏／恢复 | `validateStormCollisionGpu -PstormRingOnly`（OpenGL）、`validateStormDisplayTransferGpu -PstormRingOnly`（OptiX）、同一任务加 `-PstormDxr`（DXR） |
 | Dome真实集结／路径／地形／退出 | `validateDomeGatherGpu`、`validateDomePathGpu`、`validateDomeTerrainGpu`、`validateDomeExitGpu` |
 
@@ -75,6 +76,8 @@ LOD默认仅执行成员身份、种子／位置、死亡／覆盖位图、视�
 `validateStarfallGpu`还覆盖共享旧路径、圆环及未参战主体不漂向原点，与独立星柱工具不重复。Dome运动／反馈变化追加30／60／144／240Hz、不规则步长、延迟和时钟环绕任务；地形矩阵使用生产START及实际完成反馈，不能用预计时间冒充真实就绪。导航可用`-PnavigationQuick`定位；定位模式不替代完整矩阵。
 
 Dome地形参数保留`-PdomeTerrainPlans=<生产START矩阵>`、`-PdomeFps`、`-PdomeJitter`、`-PdomeReturningTraffic`及过滤项；诊断故障注入必须标明。
+
+锥尖突刺的原生测试从已集结的位置开始，目标在 54 格外以 24 格／秒横穿，含爬升分量。测试用独立求解的交会轴发射，要求新旧终止面之间有实际接触，先导成员先越面，七个后续锥仍在推进。服务端的历史采样、轴向生成和 LOCK 另由 `HelixAimTest` 与 `StormMajorAttackGameTests` 覆盖。
 
 ## 服务端与离线资源
 

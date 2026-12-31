@@ -39,7 +39,7 @@ class StormPackageAuditTests(unittest.TestCase):
                             embedded_device_programs=True, dll_sha256=digest(binary), version="1")
             self.write(f"src/main/native/prebuilt/windows-x86_64/particle-{backend}.json",
                        json.dumps(metadata).encode())
-        for item in ("dome-template-v4.bin", "helix-template-v1.bin", "quadratic-c050.bin", "quadratic-c050-fit.json"):
+        for item in ("dome-template-v4.bin", "helix-template-v1.bin", "helix-template-v2.bin", "quadratic-c050.bin", "quadratic-c050-fit.json"):
             self.entries[f"data/createmanaindustry/{item}"] = b"fixture"
 
     def snapshot(self):
@@ -55,13 +55,16 @@ class StormPackageAuditTests(unittest.TestCase):
         report = self.snapshot()
         self.assertEqual(report["mismatches"], [])
         self.assertEqual(report["bundled_validation_fixtures"], [])
-        self.assertEqual(report["protocol"], "37")
-        self.assertEqual(report["packet_protocol_overrides"], ["33"])
+        self.assertEqual(report["protocol"], "43")
+        self.assertEqual(report["packet_protocol_overrides"], ["34", "35", "36"])
         self.assertEqual(protocol_versions('event.registrar(MODID).versioned("42")'), ("42", []))
 
     def test_modified_source_bytes_and_leaked_fixture_are_reported(self):
+        spear = "data/createmanaindustry/helix-template-v2.bin"
+        del self.entries[spear]
         self.entries[self.shader] = b"stale"
         self.entries["some/ModelGpuValidation.class"] = b"should not ship"
         report = self.snapshot()
         self.assertIn(self.shader + " bytes", report["mismatches"])
+        self.assertIn(spear, report["mismatches"])
         self.assertEqual(report["bundled_validation_fixtures"], ["some/ModelGpuValidation.class"])

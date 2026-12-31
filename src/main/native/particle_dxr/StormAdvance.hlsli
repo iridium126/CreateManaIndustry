@@ -232,7 +232,7 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
             }
         }else if(elapsed>=0.f&&hasHelix&&helixData.count){
             ordinary=false;
-            vec3 local=vec3(assignment.helixLocal);
+            float4 local=assignment.helixLocal;
             helixPoint=helixSample(attackData,helixData,unpackHelix(helixData.current),local,elapsed);
             HelixMemberSample previous=helixSample(attackData,helixData,unpackHelix(helixData.previous),local,elapsed-dt);
             queryDirection=helixPoint.velocity;
@@ -340,21 +340,21 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     bool canContact=asuint(tick.targetAfter.w)!=0u
         &&(member.terrainState&(StormCoverageUnknown|StormDiscontinuity|StormEmbedded))==0u;
     if(assigned&&hasHelix&&assignment.phase==DomeAttack&&(member.terrainState&StormDiscontinuity)==0u){
-        if(canContact){
-            stormContact(assignment.slot,tick,attackData.lockedAt,
-                attackData.end,elapsed,dt,vec3(member.previous),position,member.terrainState,cap,attackData,helixData,assignment.rank,assignment.helixLocal.xyz,hasHelix);
-        }
         vec3 displacement=position-vec3(member.previous);
         bool clipped=(member.terrainState&StormTerrainClipped)!=0u;
         bool blocked=(member.terrainState&StormCoverageUnknown)==0u&&helixBlocked(assignment,clipped,dt,
             dot(motionBeforeSweep*dt,helixPoint.axis),dot(displacement,helixPoint.axis));
         if(elapsed>=attackData.end||blocked||dot(position-helixPoint.center,helixPoint.axis)>=helixData.targetArc)
             domeComplete(assignment,route);
+        else if(canContact){
+            stormContact(assignment.slot,tick,attackData.lockedAt,
+                attackData.end,elapsed,dt,vec3(member.previous),position,member.terrainState,cap,attackData,helixData,assignment.rank,assignment.helixLocal,hasHelix);
+        }
     }
     if(assigned&&hasAttack&&!hasHelix&&(tick.activity&2u)&&assignment.phase==DomeAttack&&(member.terrainState&StormDiscontinuity)==0u){
         if(canContact){
             stormContact(assignment.slot,tick,attackData.lockedAt,
-                attackData.end,elapsed,dt,vec3(member.previous),position,member.terrainState,cap,attackData,helixData,assignment.rank,assignment.helixLocal.xyz,hasHelix);
+                attackData.end,elapsed,dt,vec3(member.previous),position,member.terrainState,cap,attackData,helixData,assignment.rank,assignment.helixLocal,hasHelix);
         }
         bool slow=length(position-vec3(member.previous))<.2f*dt;
         bool blocked=(member.terrainState&StormTerrainClipped)!=0u||slow;

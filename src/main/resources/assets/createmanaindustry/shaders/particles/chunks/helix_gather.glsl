@@ -30,5 +30,7 @@ void cmiHelixReference(uint b,float time,out vec3 center,out vec3 motion,out vec
 }
 void cmiHelixGatherSample(uint a,float time,out vec3 point,out vec3 velocity){
  uint b=cmiStarBase(cmiStarSlot(a));vec3 center,motion,omega;vec4 rotation;cmiHelixReference(b,time,center,motion,rotation,omega);
- vec3 offset=cmiHelixRotate(rotation,cmiHelixLocal(a));point=center+offset;velocity=motion+cross(omega,offset);
+ vec3 local,unused;
+ if(cmiSpear(b))cmiSpearSample(a,0.,local,unused);else local=cmiHelixLocal(a);
+ vec3 offset=cmiHelixRotate(rotation,local);point=center+offset;velocity=motion+cross(omega,offset);
 }

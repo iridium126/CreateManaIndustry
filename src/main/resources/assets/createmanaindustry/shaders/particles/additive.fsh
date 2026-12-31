@@ -6,6 +6,7 @@
 // 32×32, hexagon spanning texels 1..30, ~2.5-texel soft edge).
 uniform float uFadeDist;
 uniform float uGlow;
+uniform float uManaCoreNearFade;
 
 in vec2 vUv;
 in vec3 vColor;
@@ -13,6 +14,7 @@ in float vAlpha;
 in float vDist;
 flat in float vHex;
 in vec4 vMana;
+in vec3 vManaRel;
 
 out vec4 fragColor;
 

@@ -90,10 +90,20 @@ struct HelixMemberSample {
     vec3 position,velocity,center,axis;
 };
 HelixMemberSample helixSample(StormDome attack,StormHelix helix,
-        HelixReference reference,vec3 local,float elapsed) {
+        HelixReference reference,float4 seat,float elapsed) {
     HelixMemberSample result;
     result.center=reference.center;
     result.axis=rotateHelix(reference.rotation,vec3(1,0,0));
+    vec3 local=seat.xyz;
+    if(seat.w>0.f){
+        bool firing=attack.state==2u&&elapsed>=attack.lockedAt;
+        vec3 offset,tangent;
+        cmiSpearPose(local,int(seat.w),firing?elapsed-attack.lockedAt:0.f,offset,tangent);
+        offset=rotateHelix(reference.rotation,offset);
+        result.position=reference.center+offset;
+        result.velocity=firing?rotateHelix(reference.rotation,tangent):reference.velocity+cross(reference.omega,offset);
+        return result;
+    }
     if(attack.state!=2u||elapsed<attack.lockedAt){
         vec3 offset=rotateHelix(reference.rotation,local);
         result.position=reference.center+offset;

@@ -8,6 +8,28 @@ import net.neoforged.neoforge.network.connection.ConnectionType;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 class HelixPacketTest {
+ @Test void spearTemplateSurvivesStartDeltaFreezeAndObserverRestore(){
+  var roster=AllayHelixTest.roster(4096);
+  var center=new net.minecraft.world.phys.Vec3(-24,4,0);
+  var axis=new net.minecraft.world.phys.Vec3(1,0,0);
+  var initial=HelixGatherFrame.initial(center,axis,net.minecraft.world.phys.Vec3.ZERO);
+  var flight=AllayHelix.linearFlight(roster,center,axis,80,15,HelixTemplate.SPEAR);
+  var p=roundtrip(new ClientboundStormWavePacket(9,87,0,1,1,5,2,2048,0,15,15,90,0,128,0,32,
+    roster.members(),new float[]{0,128,0,-24,4,0},new float[8],2,1,roster.ends(),-24,4,0,0,1,0,0,flight)
+    .withGatherFrames(new HelixGatherFrame[]{initial}));
+  var next=initial.next(center.add(24,0,0),net.minecraft.world.phys.Vec3.ZERO);
+  var updated=new StormWaveUpdate(9,87,1,1,false,15,DomeGatherState.EMPTY,
+    new StormWaveUpdate.Aim(center,axis,88,.25f,next)).merge(p).withMembers(roster.members());
+  var frozen=HelixGatherFrame.frozen(next.version(),.5f,next.sample(.5));
+  var locked=new StormWaveUpdate(9,87,1,1,true,8,DomeGatherState.EMPTY,
+    new StormWaveUpdate.Aim(center,axis,96,.5f,frozen)).merge(updated);
+  var restored=roundtrip(locked.copy(StormAttack.EVENT_START,4,8,locked.diveUntilSec(),roster.members()));
+  for(var wave:new ClientboundStormWavePacket[]{p,updated,locked,restored})assertEquals(HelixTemplate.SPEAR,wave.helix().template());
+  assertEquals(96,restored.helix().targetArc());
+  assertEquals(8+128./12+.075+1,restored.diveUntilSec(),1e-5);
+  assertArrayEquals(locked.helix().samples(),restored.helix().samples());
+  assertEquals(1,restored.gatherFrames().length);
+ }
  static ClientboundStormWavePacket packet(int event,int phase,boolean members){var roster=AllayHelixTest.roster(4096);var f=AllayHelix.linearFlight(roster,new net.minecraft.world.phys.Vec3(-24,4,0),new net.minecraft.world.phys.Vec3(1,0,0),80,15);
   return new ClientboundStormWavePacket(9,87,event,1,1,5,2,4096,0,4,13,90,0,128,0,f.radius(),members?roster.members():new int[0],new float[]{0,128,0,-24,4,0},new float[8],2,phase,roster.ends(),-24,4,0,0,1,10,0,f);
  }

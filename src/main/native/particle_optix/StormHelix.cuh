@@ -88,10 +88,20 @@ struct HelixMemberSample {
     vec3 point{0.f},velocity{0.f},center{0.f},axis{1.f,0.f,0.f};
 };
 __device__ HelixMemberSample helixSample(const StormDome& attack,const StormHelix& helix,
-        const HelixReference& reference,vec3 local,float elapsed) {
+        const HelixReference& reference,float4 seat,float elapsed) {
     HelixMemberSample result;
     result.center=reference.center;
     result.axis=rotateHelix(reference.rotation,vec3(1,0,0));
+    vec3 local(seat);
+    if(seat.w>0.f){
+        bool firing=attack.state==2u&&elapsed>=attack.lockedAt;
+        vec3 offset(0.f),tangent(0.f);
+        cmiSpearPose(local,int(seat.w),firing?elapsed-attack.lockedAt:0.f,offset,tangent);
+        offset=rotateHelix(reference.rotation,offset);
+        result.point=reference.center+offset;
+        result.velocity=firing?rotateHelix(reference.rotation,tangent):reference.velocity+cross(reference.omega,offset);
+        return result;
+    }
     if(attack.state!=2u||elapsed<attack.lockedAt){
         auto offset=rotateHelix(reference.rotation,local);
         result.point=reference.center+offset;

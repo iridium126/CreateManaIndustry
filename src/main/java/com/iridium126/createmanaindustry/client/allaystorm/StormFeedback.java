@@ -1,7 +1,7 @@
 package com.iridium126.createmanaindustry.client.allaystorm;
 
 import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
-
+import com.iridium126.createmanaindustry.content.allaystorm.HelixTemplate;
 
 import com.iridium126.createmanaindustry.content.allaystorm.network.StormPositionFrame;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ServerboundStormPositionsPacket;
@@ -240,7 +240,8 @@ public final class StormFeedback {
         boolean enough=(!attack.helixAttack()||reference>0)
                 &&(completed.length!=0||now-gathered.getOrDefault(owner,now-5)>=5)
                 &&com.iridium126.createmanaindustry.content.allaystorm.StormGatherRules.valid(
-                        ready,effective,attack.members().length,sample,attack.startSec(),attack.assembleSec());
+                        ready,effective,attack.members().length,sample,attack.startSec(),attack.assembleSec())
+                &&(!attack.helixAttack()||attack.helix().template()!=HelixTemplate.SPEAR||HelixTemplate.conesReady(ready,effective));
         if(!enough&&(!attack.dome()||completed.length==0)&&flows.revision()<=flowRevisions.getOrDefault(owner,0))return;
         if(enough)gathered.put(owner,now);
         flowRevisions.merge(owner,flows.revision(),Math::max);
@@ -344,6 +345,7 @@ public final class StormFeedback {
                 var plan=AllayStormRuntime.INSTANCE.wavePacket(id);
                 float sample=gatherSamples.getOrDefault(id,Float.NaN);
                 boolean valid=r!=null&&e!=null&&plan!=null&&Float.isFinite(sample)&&com.iridium126.createmanaindustry.content.allaystorm.StormGatherRules.valid(r,e,plan.members().length,sample,plan.startSec(),plan.assembleSec());
+                if(valid&&plan.helixAttack()&&plan.helix().template()==HelixTemplate.SPEAR)valid=HelixTemplate.conesReady(r,e);
                 boolean canGather=valid&&(!plan.helixAttack()||references.containsKey(id))&&c!=null&&r.cardinality()==c[0]&&e.cardinality()==c[1]&&(hasExits||!gathered.containsKey(w)||mc.level.getGameTime()-gathered.get(w)>=5);
                 if(canGather||hasExits||flows.revision()>flowRevisions.getOrDefault(w,0)){
                     if(canGather)gathered.put(w,mc.level.getGameTime());flowRevisions.put(w,flows.revision());

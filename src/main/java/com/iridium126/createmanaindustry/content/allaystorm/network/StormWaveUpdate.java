@@ -77,7 +77,7 @@ public record StormWaveUpdate(int id, long epoch, int seed, int target, boolean 
         if (aim != null) {
             var previous = old.helix();
             var roster = new AllayHelix.Selection(previous.armA(), previous.armB(), old.members(), old.groupEnds());
-            flight = AllayHelix.linearFlight(roster, aim.center, aim.axis, aim.exit, assemble);
+            flight = AllayHelix.linearFlight(roster, aim.center, aim.axis, aim.exit, assemble, previous.template());
             x = aim.center.x;
             y = aim.center.y;
             z = aim.center.z;

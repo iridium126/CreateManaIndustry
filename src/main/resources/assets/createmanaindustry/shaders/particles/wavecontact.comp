@@ -228,7 +228,7 @@ void main() {
         if (uStarfallEnabled ? cmiStarAssignment(p0.w)==0u || cmiStarSlot(cmiStarAssignment(p0.w))!=k : !cmiStormWaveMember(p3.z, w.x, w.y))
             continue;
         uint member = (uint(p0.w + 0.5) & MEMBER_IDX_MASK) - 1u;
-        vec3 from=p0.xyz,contact=p0.xyz,hitTarget=uLocalPlayerPos;float hitTime=uTimeSec;
+        vec3 from=p0.xyz,contact=p0.xyz;float hitTime=uTimeSec;
         if(uStarfallEnabled){
             if(member>=131072u)continue;
             uint b=cmiStarBase(k),flags=CMI_STATE(state,member*2u+1u);
@@ -239,7 +239,7 @@ void main() {
             if(distance2>limit*limit)continue;
             vec4 times=cmiStarVec(b+4u);float now=cmiStarTime(b,uTimeSec),start=cmiStarLanding(b,cmiStarGroup(ownerAssignment)).w,end=cmiStarColumn(b,cmiStarGroup(ownerAssignment)).x;
             if(cmiDome(b)){if(cmiStarVec(b+20u).y<3.||cmiStarVec(b).y>2.5)continue;now=cmiDomeElapsed(b,uTimeSec);start=times.z-times.x;end=times.w-times.x;}
-            else if(cmiHelix(b)){if(cmiStarVec(b+20u).y<3.||cmiStarVec(b).y>2.5)continue;start=times.y;end=times.w;}
+            else if(cmiHelix(b)){if((flags&255u)!=4u||cmiStarVec(b+20u).y<3.||cmiStarVec(b).y>2.5)continue;start=times.y;end=times.w;}
             vec2 interval;if(!cmiContactInterval(now,uDt,start,end,interval))continue;
             if(CMI_STATE(state,member*2u)!=uint(wt.w)||(flags&255u)<4u)continue;
             vec3 targetBefore=uLocalPlayerSweepEnabled?uLocalPlayerPrevious:uLocalPlayerPos;
@@ -258,12 +258,12 @@ void main() {
             }
             if(now-uDt*(1.-alpha)>=end)continue;
             hitTime=uTimeSec-uDt*(1.-alpha);
-            hitTarget=mix(targetBefore,uLocalPlayerPos,alpha);
-
+        }else{
+            // The swept paths above have already tested the contact radius.
+            // Retesting a rounded world-space entry point can discard a grazing hit.
+            vec3 d=contact-uLocalPlayerPos;
+            if(dot(d,d)>CONTACT_R*CONTACT_R)continue;
         }
-        vec3 d = contact - hitTarget;
-        if (dot(d, d) > CONTACT_R * CONTACT_R)
-            continue;
         cmiContactAppend(k,uint(wt.w),member,from,contact,hitTime);
         return; // one report per member thread
     }

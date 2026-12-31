@@ -4,6 +4,7 @@ import com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers;
 import com.iridium126.createmanaindustry.content.allaystorm.AllayDome;
 import com.iridium126.createmanaindustry.content.allaystorm.DomeGatherState;
 import com.iridium126.createmanaindustry.content.allaystorm.AllayHelix;
+import com.iridium126.createmanaindustry.content.allaystorm.HelixTemplate;
 import com.iridium126.createmanaindustry.content.allaystorm.HelixGatherFrame;
 import com.iridium126.createmanaindustry.content.allaystorm.StormAttack;
 import com.iridium126.createmanaindustry.infrastructure.network.ClientPayloadHandler;
@@ -65,7 +66,7 @@ public record ClientboundStormWavePacket(int waveId,long epoch,int event,int wav
   b.writeVarInt(p.members.length);for(int m:p.members)b.writeVarInt(m);
   b.writeByte(p.path.length/3);for(float f:p.path)b.writeFloat(f);for(float f:p.landings)b.writeFloat(f);
   if(p.dome()){b.writeVarInt(com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate.VERSION);p.gatherFlows.write(b);}
-  if(p.helixAttack()){b.writeVarInt(com.iridium126.createmanaindustry.content.allaystorm.HelixTemplate.VERSION);var h=p.helix;b.writeByte(h.armA());b.writeByte(h.armB());for(float f:new float[]{h.length(),h.radius(),h.maxSpeed(),h.speed(),h.charge(),h.thrust(),h.finish(),h.curvature(),h.targetArc(),h.axisX(),h.axisY(),h.axisZ()})b.writeFloat(f);b.writeByte(h.controls().length/3);for(float f:h.controls())b.writeFloat(f);for(float f:h.samples())b.writeFloat(f);}
+  if(p.helixAttack()){var h=p.helix;b.writeVarInt(h.template());b.writeByte(h.armA());b.writeByte(h.armB());for(float f:new float[]{h.length(),h.radius(),h.maxSpeed(),h.speed(),h.charge(),h.thrust(),h.finish(),h.curvature(),h.targetArc(),h.axisX(),h.axisY(),h.axisZ()})b.writeFloat(f);b.writeByte(h.controls().length/3);for(float f:h.controls())b.writeFloat(f);for(float f:h.samples())b.writeFloat(f);}
   if(p.helixAttack()){b.writeByte(p.gatherFrames.length);for(var frame:p.gatherFrames)frame.write(b);}
   if(p.dome()||p.helixAttack())StormRanks.write(b,p.completedRanks);
  }
@@ -93,7 +94,7 @@ public record ClientboundStormWavePacket(int waveId,long epoch,int event,int wav
   DomeGatherState gatherFlows=kind==StormAttack.DOME?DomeGatherState.read(b):DomeGatherState.EMPTY;
   AllayHelix.Flight helix=null;
   if(kind==StormAttack.HELIX){
-   if(b.readVarInt()!=com.iridium126.createmanaindustry.content.allaystorm.HelixTemplate.VERSION)throw new DecoderException("Unknown helix template");
+   int template=b.readVarInt();if(!HelixTemplate.available(template))throw new DecoderException("Unknown helix template");
    int a=b.readUnsignedByte(),other=b.readUnsignedByte();float[] h=new float[12];for(int i=0;i<h.length;i++)h[i]=finite(b);
    int controlCount=b.readUnsignedByte();if(a>2||other!=a+3||controlCount<2||controlCount>6||h[0]!=64||h[1]!=32||h[2]!=com.iridium126.createmanaindustry.content.allaystorm.StormMotion.HELIX_LIMIT||h[3]!=com.iridium126.createmanaindustry.content.allaystorm.StormMotion.HELIX_THRUST||h[7]<0||h[7]>1/(4*h[1]))throw new DecoderException("Invalid helix geometry");
    if(Math.abs(h[9]*h[9]+h[10]*h[10]+h[11]*h[11]-1)>.002)throw new DecoderException("Invalid helix axis");
@@ -101,7 +102,7 @@ public record ClientboundStormWavePacket(int waveId,long epoch,int event,int wav
    for(int i=0;i<controls.length;i++)controls[i]=finite(b);float previousArc=-1;
    for(int i=0;i<samples.length;i++){samples[i]=finite(b);if(i%4==3){if(samples[i]<0||samples[i]<=previousArc)throw new DecoderException("Invalid helix arc");previousArc=samples[i];}}
    if(previousArc<=0||previousArc>1024||h[8]<-32||h[8]>=previousArc||h[4]<f[1]||h[5]<h[4]||h[6]<=h[5]||h[6]>f[3])throw new DecoderException("Invalid helix schedule");
-   helix=new AllayHelix.Flight(a,other,h[0],h[1],h[2],h[3],h[4],h[5],h[6],h[7],h[8],controls,samples,h[9],h[10],h[11]);
+   helix=new AllayHelix.Flight(a,other,h[0],h[1],h[2],h[3],h[4],h[5],h[6],h[7],h[8],controls,samples,h[9],h[10],h[11],template);
   }
   HelixGatherFrame[] frames=new HelixGatherFrame[0];if(kind==StormAttack.HELIX){int size=b.readUnsignedByte();if(size>9)throw new DecoderException("Helix reference history");frames=new HelixGatherFrame[size];for(int i=0;i<size;i++){frames[i]=HelixGatherFrame.read(b);if(i>0&&(frames[i].version()!=frames[i-1].version()+1||Math.abs(frames[i].seconds()-frames[i-1].seconds()-.25f)>.001))throw new DecoderException("Helix reference order");}}
   long[] completed=StormRanks.read(b);if(java.util.BitSet.valueOf(completed).length()>previous)throw new DecoderException("Invalid finished roster");
