@@ -62,6 +62,27 @@ public final class StormBlast {
     static final int CLOCK_STRIDE = 64;
 
     private static final Map<MinecraftServer, Queue> QUEUES = new WeakHashMap<>();
+    interface Worksite {
+        boolean protects(BlockPos pos);
+        void changed(BlockPos pos);
+    }
+
+    private static final Map<ServerLevel, Worksite> WORKSITES = new java.util.IdentityHashMap<>();
+
+    static void protect(ServerLevel level, Worksite excavation) {
+        if (excavation == null) WORKSITES.remove(level);
+        else WORKSITES.put(level, excavation);
+    }
+
+    static boolean protectedCell(ServerLevel level, BlockPos pos) {
+        var worksite = WORKSITES.get(level);
+        return worksite != null && worksite.protects(pos);
+    }
+
+    static void terrainChanged(ServerLevel level, BlockPos pos) {
+        var worksite = WORKSITES.get(level);
+        if (worksite != null) worksite.changed(pos);
+    }
 
     private StormBlast() {}
 
@@ -108,7 +129,15 @@ public final class StormBlast {
 
     static void enqueueBeam(ServerLevel level, BlockHitResult hit, Predicate<BlockPos> mask,
                             boolean requireTerrain, StormDrillLoot drill, Consumer<Result> result) {
+        enqueueBeam(level, hit, mask, requireTerrain, drill, false, result);
+    }
+
+    static void enqueueBeam(ServerLevel level, BlockHitResult hit, Predicate<BlockPos> mask,
+                            boolean requireTerrain, StormDrillLoot drill, boolean precision, Consumer<Result> result) {
         var job = new BeamJob(level,hit.getLocation(),5,mask,requireTerrain,hit,result);
+        // Only the physically contacted block may use the precision cut. It
+        // must survive the explosion event and the expected-state check.
+        if (precision) job.directHit = hit.getBlockPos().immutable();
         job.drill = drill;
         queue(level).work.addLast(job);
     }
@@ -178,6 +207,7 @@ public final class StormBlast {
     }
 
     static void unload(ServerLevel level) {
+        WORKSITES.remove(level);
         var queue = QUEUES.get(level.getServer());
         if (queue == null) return;
         var iterator = queue.work.iterator();
@@ -190,6 +220,7 @@ public final class StormBlast {
     }
 
     static void stop(MinecraftServer server) {
+        WORKSITES.keySet().removeIf(level -> level.getServer() == server);
         var queue = QUEUES.remove(server);
         if (queue == null) return;
         for (Work work : queue.work) work.cancel();
@@ -235,6 +266,7 @@ public final class StormBlast {
         private final LongSupplier clock;
         private final long started, budget;
         private int stride = 1;
+        private int cells = BlastCommit.CELLS_PER_TICK;
         private boolean open = true;
 
         TickBudget(LongSupplier clock, long started) {
@@ -247,8 +279,11 @@ public final class StormBlast {
             this.started = started;
         }
 
+        boolean takeCell() { return cells-- > 0; }
+
         @Override
         public boolean getAsBoolean() {
+            if (cells <= 0) return false;
             if (--stride > 0) return open;
             stride = CLOCK_STRIDE;
             return open = clock.getAsLong() - started < budget;
@@ -366,7 +401,7 @@ public final class StormBlast {
         final Predicate<BlockPos> mask;
         final boolean requireTerrain;
         final Consumer<Result> result;
-        final BlockPos obsidian;
+        BlockPos directHit;
         Explosion context;
         BlastShape shape;
         StormDrillLoot drill;
@@ -386,7 +421,7 @@ public final class StormBlast {
                 var pos = hit.getBlockPos();
                 if (loaded(level, pos) && level.getBlockState(pos).is(Blocks.OBSIDIAN)) direct = pos.immutable();
             }
-            this.obsidian = direct;
+            this.directHit = direct;
         }
 
         @Override
@@ -416,15 +451,16 @@ public final class StormBlast {
             var expected = new Long2ObjectOpenHashMap<BlockState>();
             var affected = context.getToBlow();
             plan.forEach(pos -> {
+                if (protectedCell(level, pos) || !mask.test(pos)) return;
                 expected.put(pos.asLong(), level.getBlockState(pos));
                 affected.add(pos);
             });
             var entities = entities(level, context, point, power);
             for (var pos : affected) plan.approve(pos);
             affected.clear();
-            if (requireTerrain && plan.candidates() > 0 && plan.approved() == 0) return false;
+            if (requireTerrain && !expected.isEmpty() && plan.approved() == 0) return false;
             affectEntities(level, context, point, power, entities);
-            commit = new BlastCommit(level, context, shape, plan, mask, obsidian, expected, result);
+            commit = new BlastCommit(level, context, shape, plan, mask, directHit, expected, result);
             commit.drops.drill = drill;
             return true;
         }

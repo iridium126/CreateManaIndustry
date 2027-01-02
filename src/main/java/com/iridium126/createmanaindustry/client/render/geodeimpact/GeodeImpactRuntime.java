@@ -4,7 +4,7 @@ import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.content.allaystorm.GeodeImpactProfile;
 import com.iridium126.createmanaindustry.client.allaystorm.StormCollisionPages.Section;
 import com.iridium126.createmanaindustry.client.allaystorm.StormCollisionRuntime;
-import com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient;
+import com.iridium126.createmanaindustry.client.allaystorm.StormFormationClient;
 import com.iridium126.createmanaindustry.client.allaystorm.StormGeodeEffects;
 import com.iridium126.createmanaindustry.client.gpu.GpuCapabilities;
 import com.iridium126.createmanaindustry.client.gpu.state.GpuComputeState;
@@ -147,7 +147,7 @@ public final class GeodeImpactRuntime {
             var launch = launches.get(i);
             if (!paused) {
                 var pose = launch.preview() || !launch.emitting() ? null
-                        : StormGeodeClient.flightPose(launch.body, partial, launch.plotDirty ? null : launch.voxels);
+                        : StormFormationClient.flightPose(launch.body, partial, launch.plotDirty ? null : launch.voxels);
                 launch.advance(flightDelta, pose);
                 if (launch.target != null && !launch.emitting() && ClientConfig.stormGeodeImpactEnabled) {
                     StormGeodeEffects.playImpact(launch.target, launch.strikePower, launch.strikeMode == GeodeImpactMode.STEAM);

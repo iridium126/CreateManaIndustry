@@ -27,9 +27,9 @@ final class StormAttackScheduler {
         long now = level.getGameTime();
         var nearby = rt.nearby().draw(data, stormCenter.add(rt.chaseVX * .2, 0, rt.chaseVZ * .2),
                 now + 4, rt.members.mask(), rt.returns, now);
-        boolean geodes = rt.geodes.available();
+        boolean geodes = rt.structures.available();
         // Snapshot before assigning targets so a natural shot cannot also open a fallback draw.
-        boolean fallback = geodes && !rt.geodes.naturalBusy();
+        boolean fallback = geodes && !rt.structures.naturalBusy();
         List<ServerPlayer> sphereDue = List.of();
         int dueMask = 0;
         for (int i = 0; i < StormAttackKind.count(); i++) {
@@ -49,8 +49,8 @@ final class StormAttackScheduler {
                 case COLUMNS -> rt.columns.stats;
                 case RING -> rt.rings.stats;
                 case HELIX, DOME -> rt.stats;
-                case GEODE -> rt.geodes.stats;
-                case SPHERE -> rt.geodes.spheres.stats;
+                case GEODE -> rt.structures.stats;
+                case SPHERE -> rt.structures.spheres.stats;
             };
             var due = rt.draw.due(kind, frame.candidates(kind, kind == StormAttackKind.SPHERE ? fallback : geodes), ServerPlayer::getUUID, now,
                     level.random::nextDouble, stats);
@@ -69,13 +69,13 @@ final class StormAttackScheduler {
                     if (!due.isEmpty()) tryMajor(level, rt, data, due, kind);
                 }
                 case SPHERE -> sphereDue = due;
-                case GEODE -> rt.geodes.tick(data, stormCenter, due, activeObservers, rt.members,
-                        release, rt.rings, () -> nextAttackId(rt), packet -> StormReplication.broadcastGeode(level, packet));
+                case GEODE -> rt.structures.tick(data, stormCenter, due, activeObservers, rt.members,
+                        release, rt.rings, () -> nextAttackId(rt), packet -> StormReplication.broadcastFormation(level, packet));
             }
         }
         // Always advance gathers after natural recruitment, irrespective of the rotating draw order.
-        if (geodes) rt.geodes.spheres.tick(level, rt.geodes, data, stormCenter, sphereDue, rt.members, release,
-                () -> nextAttackId(rt), packet -> StormReplication.broadcastGeode(level, packet));
+        if (geodes) rt.structures.spheres.tick(level, rt.structures, data, stormCenter, sphereDue, rt.members, release,
+                () -> nextAttackId(rt), packet -> StormReplication.broadcastFormation(level, packet));
     }
 
     /**

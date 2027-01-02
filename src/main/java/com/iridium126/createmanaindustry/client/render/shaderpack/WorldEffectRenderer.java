@@ -133,8 +133,7 @@ public final class WorldEffectRenderer {
                 else if(exposureContract.mode()==2)ep.setVector(exposureContract.compensationScale(),0,0,0);
                 else ep.setVector(1,0,0,0);
             }
-            var exposureRange=shader.getUniform("ExposureRange");
-            if(exposureRange!=null)exposureRange.setVector(exposureContract.minScale(),exposureContract.maxScale(),0,0);
+            WorldEffectProgram.setExposureRange(shader.id(),exposureContract.minScale(),exposureContract.maxScale());
             setInt(shader,"MistTargetMode",linear?4:path==PackCapabilities.WorldPath.RAW?3:path==PackCapabilities.WorldPath.TRANSLUCENT?1:0);
             setInt(shader,"OutputMode",linear?3:path==PackCapabilities.WorldPath.RAW?2:path==PackCapabilities.WorldPath.TRANSLUCENT?1:0);
             var radiance=shader.getUniform("CmiRadianceScale");if(radiance!=null)radiance.setFloat(effects.radiance().scale(pass));

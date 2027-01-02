@@ -15,7 +15,7 @@ using namespace stormInput;
 namespace {
 constexpr unsigned threadCount = 128;
 constexpr size_t featherBytes = sizeof(StormFeatherReceipt);
-constexpr unsigned descriptorSrvs = 11, descriptorUavs = 18;
+constexpr unsigned descriptorSrvs = 12, descriptorUavs = 18;
 constexpr size_t batchOffset = 32;
 constexpr size_t featherOffset = batchOffset + sizeof(StormDomeBatch);
 constexpr size_t timingOffset = featherOffset + featherBytes;
@@ -28,8 +28,8 @@ constexpr size_t maxCells = CMI_RESOURCE_STORM_TERRAIN_MAX_PAGES * CMI_RESOURCE_
 // buffers instead use the shared ABI offsets and are checked by fixtures.
 constexpr unsigned dxilMemberStride = 232; // StormStepMember has 8 extra padding bytes in the C++ layout.
 static_assert(dxilMemberStride + 8 == sizeof(StormStepMember));
-constexpr std::array<unsigned, descriptorUavs> strides{dxilMemberStride,128,112,320,1408,368,432,152,0,32,0,4,0,0,0,16,4,sizeof(StormGeode)};
-constexpr std::array<unsigned, 11> inputStrides{sizeof(StormTick),sizeof(StormControl),16,16,4,4,4,4,0,4,4};
+constexpr std::array<unsigned, descriptorUavs> strides{dxilMemberStride,128,112,320,1408,368,432,152,0,32,0,4,0,0,0,16,4,sizeof(StormFormation)};
+constexpr std::array<unsigned, 12> inputStrides{sizeof(StormTick),sizeof(StormControl),16,16,4,4,4,4,0,4,4,4};
 
 unsigned groups(unsigned rows) { return (rows + threadCount - 1) / threadCount; }
 double nanos(std::chrono::steady_clock::duration duration) {
@@ -244,10 +244,10 @@ void Gpu::initializeBuffers(std::array<DisplayTransfer, slots>& displays) {
         domeSlots*strides[4],(columnSlots+CMI_RESOURCE_STORM_RING_SLOTS)*strides[5],columnSlots*columnMembers*strides[6],
         columnSlots*columnMembers*strides[7],sizeof(StormDomeBatch)+CMI_POS_WORDS*sizeof(unsigned)+args.capacity*CMI_POS_HISTORY_BYTES,featherImpactLimit*strides[9],featherBytes,
         CMI_NAV_STORAGE_WORDS*sizeof(uint32_t),0,32,sizeof(D3D12_RAYTRACING_INSTANCE_DESC)*(args.capacity+1),args.capacity*strides[15],domeSlots*domeFlows*4,
-        CMI_RESOURCE_STORM_GEODE_SLOTS*strides[17]
+        CMI_RESOURCE_STORM_FORMATION_SLOTS*strides[17]
     };
-    const std::array<size_t, 11> inputBytes{sizeof(StormTick),maxControls,playerBytes(CMI_RESOURCE_STORM_PLAYER_LIMIT+2*CMI_RESOURCE_STORM_INTERACTION_SLOTS),
-        maxRows,maxCells,4,4,4,0,16};
+    const std::array<size_t, 12> inputBytes{sizeof(StormTick),maxControls,playerBytes(CMI_RESOURCE_STORM_PLAYER_LIMIT+2*CMI_RESOURCE_STORM_INTERACTION_SLOTS),
+        maxRows,maxCells,4,4,4,0,16,0,4};
     inputs[10]=buffer(4,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     for (unsigned index = 0; index < inputBytes.size(); ++index)
         if(inputBytes[index])inputs[index] = buffer(inputBytes[index], D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -395,7 +395,7 @@ void Gpu::dispatchControls(const StormTick& tick, const unsigned char* commands)
                         ||!memberOnly(next)||commandMarks[next.member]==commandGroup) break;
                 commandMarks[next.member]=commandGroup;
             }
-        } else if (geodeBodyCommand(op)) {
+        } else if (formationBodyCommand(op)) {
             uint64_t seen=1ull<<(op.scope>>32);
             for (;end<liveControls;++end) {
                 auto next=read(end);
@@ -468,6 +468,9 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
         inputs[10]=buffer(size_t(CMI_RESOURCE_STORM_MOVING_WORDS)*4,D3D12_HEAP_TYPE_DEFAULT,
                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     }
+    if(tick.shaftCount&&inputs[11].size==4&&tick.movingBytes)
+        inputs[11]=buffer(size_t(CMI_RESOURCE_STORM_SHAFT_WORDS)*4,D3D12_HEAP_TYPE_DEFAULT,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     capacity+=tick.movingBytes;
     if(tick.terrainEditBytes){
         uint32_t primary{};std::memcpy(&primary,editData,sizeof(primary));
@@ -507,10 +510,19 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
         bool geometryChanged=false;
         transition(inputs[10],D3D12_RESOURCE_STATE_COPY_DEST);
         visitStormMoving(editData+tick.terrainEditBytes,tick.movingBytes,[&](size_t offset,const unsigned char* data,size_t bytes){
+            constexpr size_t base=size_t(CMI_RESOURCE_STORM_MOVING_WORDS)*4;
+            if(offset>=base){
+                if(offset-base+bytes>inputs[11].size)throw std::runtime_error("Missing shaft grid");
+                transition(inputs[11],D3D12_RESOURCE_STATE_COPY_DEST);
+                uploadData(inputs[11],offset-base,data,bytes,D3D12_RESOURCE_STATE_COPY_DEST);
+                return;
+            }
+            if(offset+bytes>inputs[10].size)throw std::runtime_error("Missing moving terrain");
             geometryChanged|=offset>=size_t(CMI_RESOURCE_STORM_MOVING_POSE_WORDS)*4;
             uploadData(inputs[10],offset,data,bytes,D3D12_RESOURCE_STATE_COPY_DEST);
         });
         transition(inputs[10],srvState);
+        transition(inputs[11],srvState);
         // Poses are checked by live corridors. They must not erase search cooldowns.
         if(geometryChanged)++args.terrainRevision;
     }
@@ -553,7 +565,7 @@ void Gpu::step(const StormTick& tick, const unsigned char* payload,
         dispatch(Navigation,1);
         if (regional) dispatch(Route,navigationGroups);
         dispatch(Move, groups(tick.population));
-        if(tick.active&CMI_RESOURCE_STORM_GEODE_WORK) dispatch(GeodeMove,groups(tick.population));
+        if(tick.active&CMI_RESOURCE_STORM_FORMATION_WORK) dispatch(FormationMove,groups(tick.population));
         dispatch(Recover,navigationGroups);
     } else {
         for (unsigned index=2; index<=4; ++index) mark(index,timed);

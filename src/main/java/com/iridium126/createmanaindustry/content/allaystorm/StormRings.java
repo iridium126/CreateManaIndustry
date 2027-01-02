@@ -4,6 +4,7 @@ import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundS
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket.Frame;
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Comparator;
@@ -132,9 +133,14 @@ final class StormRings {
         return count;
     }
 
+    int activeDrills() {
+        int count = 0;
+        for (Ring ring : rings) if (ring != null && ring.drill != null) count++;
+        return count;
+    }
+
     int drillCapacity() {
-        int active = 0;
-        for (Ring ring : rings) if (ring != null && ring.drill != null) active++;
+        int active = activeDrills();
         return Math.max(0, Math.min(CAPACITY - PLAYER_SLOTS - active, CAPACITY - active()));
     }
 
@@ -183,7 +189,7 @@ final class StormRings {
             Ring ring = rings[(first + offset) % CAPACITY];
             if (ring == null) continue;
             ServerPlayer target = observerById.get(ring.target);
-            boolean targetValid = ring.drill != null ? ring.drill.valid().getAsBoolean()
+            boolean targetValid = ring.drill != null ? ring.drill.valid().getAsBoolean() && (!ring.drill.projected() || ring.drill.mask().test(ring.drill.block()))
                     : target != null && target.isAlive() && !target.isSpectator();
             boolean observed = ring.drill == null || observed(observers, ring.drill.mouth(), stormCenter);
             boolean handoff = ring.logical && observed && ring.phase != FIRING && targetValid;
@@ -226,7 +232,7 @@ final class StormRings {
     private static Frame endFrame(Ring ring) {
         return new Frame(ring.slot, ring.id, END, ring.drill != null, 0, Vec3.ZERO, Vec3.ZERO,
                 Vec3.ZERO, Vec3.ZERO, NO_ROSTER, null, ring.drill == null ? null
-                : new StormGeodePackets.Shaft(ring.drill.mouth(), (float) ring.drill.radius()));
+                : new StormFormationPackets.Shaft(ring.drill.mouth(), (float) ring.drill.radius()));
     }
 
     static long logicalFlightTicks(Vec3 from, Vec3 stop) {
@@ -246,7 +252,8 @@ final class StormRings {
         if (!ring.logical && collecting && inventory != null)
             ring.loot = new StormDrillLoot(level, inventory, ring.roster.length,() -> collecting);
         StormBlast.enqueueBeam(level, hit, drill == null ? unused -> true
-                : pos -> drill.valid().getAsBoolean() && drill.mask().test(pos), drill != null, ring.loot, result -> {
+                : pos -> drill.valid().getAsBoolean() && drill.mask().test(pos), drill != null, ring.loot,
+                drill != null && drill.projected(), result -> {
             if (ring.loot != null) ring.loot.complete(result.accepted());
             if (drill != null) {
                 ring.drillResult = result;
@@ -260,8 +267,7 @@ final class StormRings {
                                 IntSupplier ids, long now, Frame[] changed) {
         if (drills.isEmpty()) return;
         int available = StormAttackMembers.available(data.count, data.dead, reserved.mask());
-        int activeDrills = 0;
-        for (Ring ring : rings) if (ring != null && ring.drill != null) activeDrills++;
+        int activeDrills = activeDrills();
         for (var iterator = drills.values().iterator(); iterator.hasNext();) {
             DrillQueue queue = iterator.next();
             queue.pending.values().removeIf(drill -> {
@@ -281,8 +287,30 @@ final class StormRings {
             var occupied = new ArrayList<Vec3>();
             for (Ring ring : rings) if (ring != null && ring.drill != null && ring.drill.shaft() == first.shaft())
                 occupied.add(ring.approach.stop());
-            if (occupied.size() >= EXCAVATION_PER_GEODE) continue;
+            if (occupied.size() >= first.capacity()) continue;
             boolean observed = observed(observers, first.mouth(), stormCenter);
+            // A logical ring has no approach path. Check the common vertical shot
+            // against live terrain before paying for a snapshot and a worker job.
+            if (!observed && first.projected() && queue.work == null) {
+                var point = first.target(level);
+                if (point != null) {
+                    var stop = point.add(0, 44, 0);
+                    if (stationAvailable(first, stop) && first.visible(live, stop, point)) {
+                        var center = nextCenter(data, stormCenter, unused -> true);
+                        var station = new StormRingDrill.Approach(point, stop, 44);
+                        if (center != null && assemble(level, data, slot, center, point, null, first, station,
+                                reserved, nearby, ids, now, changed, List.of(), true)) {
+                            queue.pending.remove(first.block());
+                            queue.targets.remove(first.block());
+                            first.dispatched();
+                            queue.failed = null;
+                            available -= MEMBERS;
+                            activeDrills++;
+                            continue;
+                        }
+                    }
+                }
+            }
             if (queue.work != null) {
                 DrillWork work = queue.work;
                 if (!work.task.isDone()) continue;
@@ -297,7 +325,16 @@ final class StormRings {
                 if (work.observed != observed || !work.snapshot.current(level, edits, work.terrain)) continue;
                 DrillPlan plan = batch.plan;
                 if (plan == null) {
-                    queue.failed = work;
+                    if (first.projected()) {
+                        // This batch is spatially bounded. An inaccessible corner
+                        // must not prevent another wing from getting a station.
+                        for (var item : batch.targets) {
+                            var drill = item.drill;
+                            if (!queue.pending.remove(drill.block(), drill)) continue;
+                            queue.targets.remove(drill.block());
+                            drill.completion().accept(null);
+                        }
+                    } else queue.failed = work;
                     continue;
                 }
                 Vec3 center = work.center.add(stormCenter.subtract(work.storm));
@@ -324,9 +361,10 @@ final class StormRings {
             Vec3 center = nextCenter(data, stormCenter, candidate -> !observed || StormRingNavigation.clear(live, candidate, candidate));
             if (center == null) continue;
             var candidates = new ArrayList<DrillTarget>();
-            var bounds = new AABB(first.mouth(), first.entry()).inflate(first.radius() + BEAM_RANGE);
+            var bounds = new AABB(first.mouth(), first.entry()).inflate(first.projected() ? 4 : first.radius() + BEAM_RANGE);
             for (var entries = queue.pending.values().iterator(); entries.hasNext();) {
                 StormRingDrill drill = entries.next();
+                if (first.projected() && first.block().distSqr(drill.block()) > 16 * 16) continue;
                 Vec3 point = drill.target(level);
                 if (point == null) {
                     if (!live.loaded(ChunkPos.asLong(drill.block().getX() >> 4, drill.block().getZ() >> 4))) continue;
@@ -338,7 +376,9 @@ final class StormRings {
                 DrillTarget cached = queue.targets.get(drill.block());
                 candidates.add(cached != null && cached.point.equals(point) && cached.drill == drill
                         ? cached : new DrillTarget(drill, point, null));
-                bounds = bounds.minmax(new AABB(point, point).inflate(BEAM_RANGE + 1));
+                bounds = bounds.minmax(first.projected()
+                        ? new AABB(point, point.add(0, BEAM_RANGE, 0)).inflate(26, 4, 26)
+                        : new AABB(point, point).inflate(BEAM_RANGE + 1));
             }
             if (candidates.isEmpty()) continue;
             candidates.sort(Comparator.comparingInt(item -> item.drill.priority()));
@@ -372,8 +412,9 @@ final class StormRings {
                     direct = new DrillPlan(drill, station, List.of(station.stop()));
                     break;
                 }
-                if (indirect == null && fallback == null && (drill.insideClearedColumn(station.stop())
-                        || station.stop().y >= drill.mouth().y && StormRingNavigation.clear(terrain, drill.entry(), station.stop())))
+                if (indirect == null && fallback == null && ((!drill.projected() && drill.insideClearedColumn(station.stop()))
+                        || (drill.projected() || station.stop().y >= drill.mouth().y)
+                        && StormRingNavigation.clear(terrain, drill.entry(), station.stop())))
                     fallback = new DrillPlan(drill, station, List.of());
             }
             if (direct != null) break;
@@ -498,6 +539,11 @@ final class StormRings {
             if (now >= ring.logicalFire) {
                 ring.center = ring.approach.stop();
                 fire(level, ring, now);
+            } else if (ring.drill.projected()) {
+                // Logical rings used to occupy their launch slot for the entire
+                // flight. Release that space as the formation travels to its stop.
+                double span = Math.max(1, ring.logicalFire - ring.start);
+                ring.center = ring.origin.lerp(ring.approach.stop(), Math.clamp(1 - (ring.logicalFire - now) / span, 0, 1));
             }
             return true;
         }
@@ -582,7 +628,8 @@ final class StormRings {
     private static void fire(ServerLevel level, Ring ring, long now) {
         ring.velocity = Vec3.ZERO;
         ring.phase(FIRING, now);
-        ring.beam = new StormRingBeam(level, ring.center, ring.axis, now, ring.drill != null);
+        ring.beam = new StormRingBeam(level, ring.center, ring.axis, now, ring.drill != null,
+                ring.drill == null ? LongSet.of() : ring.drill.cargo());
     }
 
     void sendBlasts(StormIdentity identity, Iterable<BlockPos> removed, Consumer<ClientboundStormBlastPacket> send) {

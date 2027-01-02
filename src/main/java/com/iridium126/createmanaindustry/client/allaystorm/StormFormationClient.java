@@ -2,9 +2,9 @@ package com.iridium126.createmanaindustry.client.allaystorm;
 
 import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
 
-import static com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.*;
+import static com.iridium126.createmanaindustry.content.allaystorm.StormFormationPackets.*;
 import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.SAMPLER_STORM_GEODE;
-import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.STORM_GEODE_SLOTS;
+import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.STORM_FORMATION_SLOTS;
 
 import com.iridium126.createmanaindustry.CreateManaIndustry;
 import com.iridium126.createmanaindustry.client.gpu.buffer.GpuBufferNames;
@@ -14,7 +14,7 @@ import com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms;
 import com.iridium126.createmanaindustry.client.gpu.state.GpuBindings;
 import com.iridium126.createmanaindustry.client.gpu.state.GpuObjectNames;
 import com.iridium126.createmanaindustry.client.particles.engine.spatial.StormNativeInputs;
-import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets;
+import com.iridium126.createmanaindustry.content.allaystorm.StormFormationPackets;
 import com.iridium126.createmanaindustry.content.allaystorm.StormIdentity;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -32,9 +32,9 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.*;
 
 /** Fixed member table and per-body transforms shared by the GPU steering and search kernels. */
-public final class StormGeodeClient {
-    public static final StormGeodeClient INSTANCE = new StormGeodeClient();
-    private static final int MEMBERS = 131072, SITES = STORM_GEODE_SLOTS, STRIDE = 112;
+public final class StormFormationClient {
+    public static final StormFormationClient INSTANCE = new StormFormationClient();
+    private static final int MEMBERS = 131072, SITES = STORM_FORMATION_SLOTS, STRIDE = 112;
     private static final int MEMBER_STRIDE = 80, MEMBER_BYTES = MEMBERS * MEMBER_STRIDE, SITE_BYTES = SITES * STRIDE;
     private static final int READ_BYTES = MEMBERS / 8;
     private static final int INITIAL_SEAT = 1 << 13;
@@ -48,6 +48,8 @@ public final class StormGeodeClient {
     private final MemberSeat[] uploaded = new MemberSeat[MEMBERS], wanted = new MemberSeat[MEMBERS];
     private final BitSet uploadedMembers = new BitSet(MEMBERS);
     private final TreeMap<Integer, Frame> shafts = new TreeMap<>();
+    public final StormShaftAtlas atlas = new StormShaftAtlas();
+    private int atlasCapacity;
     private boolean shaftsDirty;
     private int shaftCapacity;
     private static final int SHAFT_BYTES = 32;
@@ -90,7 +92,7 @@ public final class StormGeodeClient {
         }
     }
 
-    private StormGeodeClient() {}
+    private StormFormationClient() {}
 
     public void accept(Frame frame) {
         var level = Minecraft.getInstance().level;
@@ -104,10 +106,12 @@ public final class StormGeodeClient {
             identity = frame.identity();
         }
         if (frame.phase() == SHAFT_OPEN || frame.phase() == SHAFT_CLOSE) {
+            if (!atlas.accept(frame.id(), frame.grid())) return;
+            if (frame.grid() != null && !frame.grid().snapshot()) return;
             if (frame.phase() == SHAFT_OPEN) shafts.put(frame.id(), frame);
             else shafts.remove(frame.id());
             shaftsDirty = true;
-            StormCollisionRuntime.retainShaft(new Shaft(frame.entrance(), frame.shaftRadius()), frame.center().y - 1);
+            StormCollisionRuntime.retainShaft(Shaft.of(frame), frame.center().y - 1);
             return;
         }
         if (frame.parts() > 1) {
@@ -197,17 +201,17 @@ public final class StormGeodeClient {
     }
 
     void captureNative(StormNativeInputs inputs) {
-        if (slots == 0 && !inputs.hasGeodes()) return;
+        if (slots == 0 && !inputs.hasFormations()) return;
         var game = Minecraft.getInstance();
         for (int slot = 0; slot < SITES; slot++) {
             var site = sites[slot];
             if (site == null) {
-                inputs.clearGeode(slot);
+                inputs.clearFormation(slot);
                 continue;
             }
             Frame frame = site.frame;
             var pose = sampleBody(frame, game, 1);
-            inputs.geode(slot, frame, site.seats, pose == null ? 0 : frame.phase(),
+            inputs.formation(slot, frame, site.seats, pose == null ? 0 : frame.phase(),
                     pose == null ? frame.center() : pose.center, pose == null ? frame.center() : pose.anchor,
                     site.initialSeats,
                     pose == null ? new Quaternionf() : pose.rotation,
@@ -241,7 +245,9 @@ public final class StormGeodeClient {
     }
 
     private boolean upload(float partial) {
-        if (buffer == 0 || shaftCapacity < shafts.size()) {
+        boolean recreate = buffer == 0 || shaftCapacity < shafts.size() || atlasCapacity < atlas.words();
+        if (recreate) {
+            atlasCapacity = atlas.words();
             if (buffer != 0) {
                 GpuBufferNames.delete(buffer);
                 GpuObjectNames.deleteTexture(texture);
@@ -251,7 +257,7 @@ public final class StormGeodeClient {
             shaftCapacity = Math.max(64, shafts.size()*2);
             shaftsDirty = true;
             buffer = GL45.glCreateBuffers();
-            GL45.glNamedBufferData(buffer, MEMBER_BYTES + SITE_BYTES + shaftCapacity * SHAFT_BYTES, GL15.GL_DYNAMIC_COPY);
+            GL45.glNamedBufferData(buffer, MEMBER_BYTES + SITE_BYTES + shaftCapacity * SHAFT_BYTES + atlasCapacity * 4, GL15.GL_DYNAMIC_COPY);
             GL45.glClearNamedBufferData(buffer, GL30.GL_R32UI, GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_INT, (java.nio.IntBuffer) null);
             texture = GL45.glCreateTextures(GL31.GL_TEXTURE_BUFFER);
             GL45.glTextureBuffer(texture, GL30.GL_R32UI, buffer);
@@ -261,12 +267,23 @@ public final class StormGeodeClient {
             counts = BufferUtils.createByteBuffer(READ_BYTES);
             dirty = true;
         }
+        int atlasBase = (MEMBER_BYTES + SITE_BYTES + shaftCapacity * SHAFT_BYTES) / 4;
+        atlas.upload(buffer, atlasBase, recreate);
         if (shaftsDirty && !shafts.isEmpty()) {
             var rows = BufferUtils.createByteBuffer(shafts.size() * SHAFT_BYTES);
             for (Frame shaft : shafts.values()) {
+                var grid = shaft.grid();
+                if (grid != null) {
+                    var space = ParticleSpace.storm();
+                    rows.putFloat(space.localX(grid.x())).putFloat(space.localY(shaft.entrance().y))
+                            .putFloat(space.localZ(grid.z())).putFloat(shaft.shaftRadius());
+                    rows.putFloat(space.localY(0)).putFloat(grid.width()).putFloat(grid.depth())
+                            .putFloat(atlasBase + atlas.address(shaft));
+                    continue;
+                }
                 var p = ParticleSpace.storm().local(shaft.entrance());
                 rows.putFloat((float)p.x).putFloat((float)p.y).putFloat((float)p.z).putFloat(shaft.shaftRadius());
-                rows.putFloat(ParticleSpace.storm().localY(shaft.center().y)).putInt(shaft.id()).putLong(0);
+                rows.putFloat(ParticleSpace.storm().localY(shaft.center().y)).putInt(0).putLong(0);
             }
             GpuReplayCommands.namedBufferSubData(buffer, MEMBER_BYTES + SITE_BYTES, rows.flip());
             shaftsDirty = false;
@@ -294,7 +311,7 @@ public final class StormGeodeClient {
             vector(pose == null ? Vec3.ZERO : pose.velocity, ParticleSpace.storm().localY(frame.entrance().y));
             // at+20.w carries the excavated shaft radius.
             vector(pose == null ? Vec3.ZERO : pose.angularVelocity, frame.shaftRadius());
-            vector(Vec3.ZERO, 0);
+            vector(Vec3.ZERO, frame.formation().ordinal());
         }
         GpuReplayCommands.namedBufferSubData(buffer, MEMBER_BYTES, siteUpload.flip());
         return gather;
@@ -418,6 +435,7 @@ public final class StormGeodeClient {
         Arrays.fill(sites, null);
         fragments.clear();
         shafts.clear();
+        atlas.clear();
         shaftsDirty = true;
         slots = 0;
         dirty = true;
@@ -486,7 +504,7 @@ public final class StormGeodeClient {
                     for (int py = Math.max(cy, y); py < Math.min(cy + 16, y + h); py++)
                         for (int pz = z0; pz < z1; pz++) for (int px = x0; px < x1; px++) {
                             var state = section.getBlockState(px & 15, py & 15, pz & 15);
-                            // Same whole-block occupancy as StormGeodeSable.Body.blocks().
+                            // Same whole-block occupancy as StormSableBodies.Body.blocks().
                             if (state.isAir() || state.liquid()) continue;
                             var block = state.getBlock();
                             byte mineral = block == net.minecraft.world.level.block.Blocks.CALCITE ? StormGeodeVoxels.CALCITE

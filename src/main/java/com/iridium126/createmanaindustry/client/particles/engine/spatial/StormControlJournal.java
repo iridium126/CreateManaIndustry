@@ -56,12 +56,12 @@ final class StormControlJournal {
             return new Command(target==null?STORM_CONTROL_OUTER_RELEASE:STORM_CONTROL_OUTER_START,
                     member,1,cycle,0,target==null?Float4.ZERO:target,Float4.ZERO);
         }
-        static long geodeScope(int id,int slot){
-            if(id<=0||slot<0||slot>=STORM_GEODE_SLOTS)throw new IllegalArgumentException("Invalid geode identity");
+        static long formationScope(int id,int slot){
+            if(id<=0||slot<0||slot>=STORM_FORMATION_SLOTS)throw new IllegalArgumentException("Invalid geode identity");
             return Integer.toUnsignedLong(id)|((long)slot<<32);
         }
-        static Command geodeSeat(long scope,int member,int flags,Float4 local,float lane){
-            return new Command(STORM_CONTROL_GEODE_SEAT,member,1,flags,scope,
+        static Command formationSeat(long scope,int member,int flags,Float4 local,float lane){
+            return new Command(STORM_CONTROL_FORMATION_SEAT,member,1,flags,scope,
                     new Float4(local.x,local.y,local.z,lane),Float4.ZERO);
         }
         static Command domeState(int id,int slot,int phase,boolean create,Float4 centerYaw,float start,
@@ -199,7 +199,7 @@ final class StormControlJournal {
                 boolean movingActive,StormMovingTerrain.Upload moving) {
         boolean geodeWork(){
             if(!parameters.active())return false;
-            for(var command:commands)if(command.operation()==STORM_CONTROL_GEODE_STATE
+            for(var command:commands)if(command.operation()==STORM_CONTROL_FORMATION_STATE
                     &&(command.generation()==0||command.generation()==parameters.identity())&&command.flags()!=0)return true;
             return false;
         }
@@ -212,7 +212,7 @@ final class StormControlJournal {
             out.clear();
             out.putInt(STORM_TICK_MAGIC).putInt(ABI).putInt(commands.size()).putInt(p.population())
                     .putLong(sequence).putLong(tick).putLong(p.identity())
-                    .putInt((p.active()?1:0)|(p.domeAvailable()?2:0)|(geodeWork()?STORM_GEODE_WORK:0)).putInt(p.seed())
+                    .putInt((p.active()?1:0)|(p.domeAvailable()?2:0)|(geodeWork()?STORM_FORMATION_WORK:0)).putInt(p.seed())
                     .putFloat(p.x()).putFloat(p.y()).putFloat(p.z()).putFloat(p.radius())
                     .putFloat(p.rotation()).putFloat(p.conveyor()).putFloat(p.conveyorRate()).putFloat(p.omega())
                     .putFloat(p.seconds()).putFloat(p.speed()).putInt(terrain==null?0:terrain.rows()).putInt(terrain==null?0:terrain.pages());

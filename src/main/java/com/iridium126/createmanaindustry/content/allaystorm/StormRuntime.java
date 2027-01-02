@@ -89,7 +89,7 @@ final class StormRuntime {
     final StormRings rings=new StormRings();
     final StormChase navigation = new StormChase();
     final StormTerrainHeight terrain;
-    final StormGeodeAttack geodes;
+    final StormStructureController structures;
     final StarfallSnapshotSync columnSnapshots=new StarfallSnapshotSync();
     final StormAttackStats stats=new StormAttackStats();
     int waveIdCounter;
@@ -97,7 +97,7 @@ final class StormRuntime {
     StormRuntime(ServerLevel level) {
         this.level = level;
         terrain = new StormTerrainHeight(level);
-        geodes = new StormGeodeAttack(level);
+        structures = new StormStructureController(level);
     }
 
     static final class Track {
@@ -108,7 +108,7 @@ final class StormRuntime {
         long order;
         final StormMelee.Attempts melee = new StormMelee.Attempts();
         final HelixAim helixAim = new HelixAim();
-        final StormGeodeDelivery geodeDelivery = new StormGeodeDelivery();
+        final StormFormationDelivery formationDelivery = new StormFormationDelivery();
         final StormPositionRelay.Observer observer = new StormPositionRelay.Observer();
         final StormStreamClock positions = new StormStreamClock();
     }

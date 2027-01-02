@@ -81,6 +81,8 @@ Dome地形参数保留`-PdomeTerrainPlans=<生产START矩阵>`、`-PdomeFps`、`
 
 ## 服务端与离线资源
 
+整座试炼密室的原版 Jigsaw 采样、掩码测试与 Sable 厚岩层测试见[试炼密室搬运验证](allay-storm-trial-chambers.md)。
+
 ```powershell
 .\gradlew.bat -I scripts/allaystorm/gametest.init.gradle runGameTestServer --offline --no-configuration-cache
 .\gradlew.bat -I scripts/allaystorm/gametest.init.gradle runGameTestServer -PstormWithoutHex --offline --no-configuration-cache
@@ -96,6 +98,26 @@ python scripts/art/julia_verify.py
 
 常规风暴 GameTest 通过开发运行时加载 Create-Biotech 2.0.1。叠加 `without-biotech.init.gradle` 会在单独目录启动同一套风暴测试，并验证模组缺席。GameTest 使用隔离目录，故障注入不读写 `run/saves`。重启脚本的普通模式默认验证全部六个阶段；`-Sable` 默认覆盖 PREPARED、PARTIAL、COMMITTED、CHECKPOINTED。普通乘骑、Create、Sable／Simulated 结构、库存／连接／离线乘客及各日志阶段的恢复检查见[裂口与传送](allay-storm-rift.md)。
 
+### 搬运编队和竖井
+
+以下任务使用 `-I scripts/particles/validation.init.gradle`。原生用例默认使用 OptiX，加 `-PstormDxr` 运行 DXR。
+
+| 入口 | 检查项 |
+|---|---|
+| `validateStormGeodeGpu` | OpenGL 井内准入、凹陷、突檐出口、转向、超时、空中组装和局部追逐 |
+| `validateStormDisplayTransferGpu -PstormInteractionOnly` | 实际原生模块接收静态阻挡、单列更新和零上传复用，检查释放速度 |
+| `validateStormDisplayTransferGpu -PstormGeodeOnly` | 编队第 64 槽的集结、抬升、动态追逐、释放和回执 |
+| `validateStormDisplayTransferGpu -PstormShaftPressure` | 同一批 32768 名已附着成员交替从圆井和投影井释放，统计 GPU 步进时间 |
+
+RTX 4070 Laptop 离屏实测，32,768 人同时释放，交替执行两种几何，各取预热后 20 个样本。记录发布前的 GPU 阶段计时之和，单位 ms，不包含 Java 编码和客户端渲染。
+
+| 路径 | 圆井 P50 | 圆井 P95 | 投影井 P50 | 投影井 P95 |
+|---|---:|---:|---:|---:|
+| OptiX | 0.434 | 0.477 | 0.650 | 0.676 |
+| DXR | 0.409 | 0.414 | 0.412 | 0.417 |
+
+另跑 `-PstormGeodeOnly -PstormDxr` 时，RTX 4070 Laptop 单卡正常退出。Arc A750 在混合枚举与单卡两次运行中均完成第 64 席位的追逐、避障与释放断言，随后停留在 `StormDxrNative.closeStormControl`。单卡进程运行约 209 秒后手动终止，关闭路径仍需排查。上表没有使用 Arc 数据。
+
 ### 紫晶洞发射与落地特效
 
 预览只在本机绘制，不生成实体或破坏方块。半径范围为 2 到 12 格，默认 4.5 格。威力范围为 10 到 20。落点取准星前方 128 格内的碰撞面或液面，未命中则放在视线前方。
@@ -110,7 +132,7 @@ python scripts/art/julia_verify.py
 
 以上预览不触发服务端破坏。实战验收需两端同版。检查平地、山壁、地下空腔、入水和多人旁观，确认破片模型与烟迹重合、落地后只能放置或掉落一次，关闭 GPU 效果后真实方块仍可见。将 `[storm] stormGeodeFragmentLimit` 设为 0 时应只有视觉碎屑与普通掉落。检查非原点爆坑周围的残骸，关闭 `mobGriefing` 复核保护。
 
-`StormBlastGameTests` 验证按球壳向外破坏、远坐标坑沿、掉落与实体互斥、生成及放置否决、存档和落地。带 `-PgeodeSable` 的 `StormGeodeSableGameTests` 在实际空心洞体命中后核对服务端半径和破片坐标。离屏验证还检查第 12 个实体烟迹槽位，避免与气体占用位冲突。
+`StormBlastGameTests` 验证按球壳向外破坏、远坐标坑沿、掉落与实体互斥、生成及放置否决、存档和落地。带 `-PgeodeSable` 的 `StormSableBodiesGameTests` 在实际空心洞体命中后核对服务端半径和破片坐标。离屏验证还检查第 12 个实体烟迹槽位，避免与气体占用位冲突。
 
 需要 OpenGL 4.5。客户端 `allayStorm.geodeLaunchEnabled` 和 `allayStorm.geodeImpactEnabled` 分别控制飞行和落地，二者共用 `geodeImpactQuality`。默认 MED 的飞行气体场为 192×96×96。离屏检查使用真实驱动，输出到 `build/benchmarks/current/`，不覆盖游戏内光影包和多人帧率验收。
 

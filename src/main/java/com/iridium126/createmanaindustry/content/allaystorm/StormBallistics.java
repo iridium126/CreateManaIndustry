@@ -14,7 +14,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
 /** One launch attempt's prediction against the loaded static world. Sable owns actual contacts. */
-final class StormGeodeBallistics {
+final class StormBallistics {
     private static final Direction.Axis[] AXES = Direction.Axis.values();
     private static final double EPSILON = 1e-7;
     private final ServerLevel level;
@@ -27,7 +27,7 @@ final class StormGeodeBallistics {
     private final Long2ObjectOpenHashMap<List<AABB>> shapes = new Long2ObjectOpenHashMap<>();
     private final BlockPos.MutableBlockPos block = new BlockPos.MutableBlockPos();
 
-    StormGeodeBallistics(ServerLevel level, Vec3 origin, AABB bounds, Vec3 feet, double lifetime) {
+    StormBallistics(ServerLevel level, Vec3 origin, AABB bounds, Vec3 feet, double lifetime) {
         this.level = level;
         this.terrain = new StormRingNavigation.Terrain(level);
         this.origin = origin;
@@ -55,7 +55,7 @@ final class StormGeodeBallistics {
         return best;
     }
 
-    private static final class Crater {
+    static final class Crater {
         private static StormBlastCoverage field;
         private static int limit;
         static StormBlastCoverage field() {
@@ -164,7 +164,7 @@ final class StormGeodeBallistics {
     private LevelChunk chunk(int x, int z) {
         long key = ChunkPos.asLong(x, z);
         if (chunks.containsKey(key)) return chunks.get(key);
-        LevelChunk chunk = StormGeodeSable.inPlot(level, block.set(x << 4, level.getMinBuildHeight(), z << 4))
+        LevelChunk chunk = StormSableBodies.inPlot(level, block.set(x << 4, level.getMinBuildHeight(), z << 4))
                 ? null : level.getChunkSource().getChunkNow(x, z);
         chunks.put(key, chunk);
         return chunk;

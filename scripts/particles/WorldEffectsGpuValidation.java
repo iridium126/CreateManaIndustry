@@ -42,7 +42,7 @@ public final class WorldEffectsGpuValidation {
             GL20.glUniform3f(GL20.glGetUniformLocation(program,"CmiWorldCamera.CameraPosition"),0,0,0);GL20.glUniform4f(GL20.glGetUniformLocation(program,"ProbeAnchor"),0,10,0,4);GL20.glUniform1f(GL20.glGetUniformLocation(program,"ProbeTime"),1);
             bind(program,"DiffuseSampler0",0,snapshot);
             GL20.glUniform4f(GL20.glGetUniformLocation(program,"ExposureParams"),10,37,.1f,0);
-            GL20.glUniform2f(GL20.glGetUniformLocation(program,"ExposureRange"),.125f,32f);
+            WorldEffectProgram.setExposureRange(program,.125f,32f);
             for(int mode:new int[]{0,1,2}){
                 GL20.glUniform1i(GL20.glGetUniformLocation(program,"OutputMode"),mode);
                 for(boolean occluded:new boolean[]{false,true}){
@@ -279,11 +279,22 @@ public final class WorldEffectsGpuValidation {
         GL20.glUniform1f(GL20.glGetUniformLocation(program,"CmiSceneGamma"),gamma);GL11.glDrawArrays(GL11.GL_TRIANGLES,0,3);
         var pixels=BufferUtils.createFloatBuffer(size*size*4);GL11.glReadPixels(0,0,size,size,GL11.GL_RGBA,GL11.GL_FLOAT,pixels);float[] result=new float[pixels.limit()];pixels.get(result);return result;
     }
+    static void exposureRange(int program, String name) {
+        WorldEffectProgram.setExposureRange(program,.25f,16f);
+        int location = GL20.glGetUniformLocation(program,"ExposureRange");
+        if (!name.equals("geode_impact_bloom")) {
+            check(location >= 0, name+" missing ExposureRange");
+            float[] values = new float[2];
+            GL20.glGetUniformfv(program, location, values);
+            check(values[0]==.25f && values[1]==16f, name+" ExposureRange upload");
+        }
+        check(GL11.glGetError()==GL11.GL_NO_ERROR, name+" ExposureRange GL error");
+    }
     public static void main(String[] args)throws Exception{
         long window=GpuValidationSupport.open("CMI world effects validation");check(window!=0,"OpenGL context");
         try{
             RenderSystem.initRenderThread();System.out.println(GL11.glGetString(GL11.GL_RENDERER));
-            for(String name:new String[]{"mist_volumetric_iris","storm_visual_probe","geode_impact_iris","geode_impact_bloom"}){int p=program(name);try{check(p!=0,"production fragment "+name);try(var copy=new SceneColorCopy()){if(name.equals("storm_visual_probe")){probe(p,32,copy);probe(p,64,copy);}if(name.equals("mist_volumetric_iris")){mistLighting(p,copy);for(int size:new int[]{32,35}) for(boolean iris:new boolean[]{false,true}) halfMistKeepsSceneRaster(p,size,iris);}}}finally{GL20.glDeleteProgram(p);}}
+            for(String name:new String[]{"mist_volumetric_iris","storm_visual_probe","geode_impact_iris","geode_impact_bloom"}){int p=program(name);try{check(p!=0,"production fragment "+name);exposureRange(p,name);try(var copy=new SceneColorCopy()){if(name.equals("storm_visual_probe")){probe(p,32,copy);probe(p,64,copy);}if(name.equals("mist_volumetric_iris")){mistLighting(p,copy);for(int size:new int[]{32,35}) for(boolean iris:new boolean[]{false,true}) halfMistKeepsSceneRaster(p,size,iris);}}}finally{com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.clearUniformProgram(p);GL20.glDeleteProgram(p);}}
             check(GL11.glGetError()==GL11.GL_NO_ERROR,"GL errors");System.out.println("World effects GPU: "+checks+" assertions passed");
         }finally{GpuValidationSupport.close(window);}
     }

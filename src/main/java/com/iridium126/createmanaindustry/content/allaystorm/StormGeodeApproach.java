@@ -69,7 +69,7 @@ final class StormGeodeApproach {
             while (turn + 1 < ascending.size() && clear(current, point(ascending.getInt(turn + 1)))) turn++;
             current = point(ascending.getInt(turn));
             // The connected suffix remains reachable. Existing local navigation handles it if the wire budget fills.
-            if (turns.size() == StormGeodePackets.MAX_WAYPOINTS) break;
+            if (turns.size() == StormFormationPackets.MAX_WAYPOINTS) break;
             turns.add(pack(current));
             start = turn + 1;
         }
@@ -119,9 +119,8 @@ final class StormGeodeApproach {
     }
 
     private int pack(Vec3 point) {
-        int x = Mth.floor(point.x) - anchor.getX();
-        int y = Mth.floor(point.y) - anchor.getY();
-        int z = Mth.floor(point.z) - anchor.getZ();
-        return (x & 1023) | ((y & 1023) << 10) | ((z & 1023) << 20);
+        return StormSeatRoutes.pack(BlockPos.containing(point), anchor);
     }
+
+
 }

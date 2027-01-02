@@ -9,7 +9,7 @@ import net.minecraft.network.VarInt;
 public final class StormRanks {
     private static final int WORDS = 192;
     private static final int SEAT_WORDS =
-            com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.MAX_SEATS / Long.SIZE;
+            com.iridium126.createmanaindustry.content.allaystorm.StormFormationPackets.MAX_SEATS / Long.SIZE;
     private static final int FULL = 0, GAPS = 1, RUNS = 2, INDEXED = 3;
     private StormRanks() {}
 

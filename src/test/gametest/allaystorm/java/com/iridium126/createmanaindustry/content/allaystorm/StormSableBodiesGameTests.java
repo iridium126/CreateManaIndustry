@@ -37,7 +37,7 @@ import net.neoforged.neoforge.common.util.FakePlayer;
 
 @GameTestHolder("createmanaindustry")
 @PrefixGameTestTemplate(false)
-public final class StormGeodeSableGameTests {
+public final class StormSableBodiesGameTests {
     private static final boolean REQUIRE_TERRAIN_FILTER = Boolean.getBoolean("cmi.geode.requireTerrainFilter");
     private static final boolean EXPECT_TERRAIN_FALLBACK = Boolean.getBoolean("cmi.geode.expectTerrainFallback");
 
@@ -164,7 +164,7 @@ public final class StormGeodeSableGameTests {
     @GameTest(template = "storm_combat_test", batch = "storm_geode_impulse", timeoutTicks = 120)
     public static void geodeSableImpulseReachesLockedTargetAndReportsWorldContact(GameTestHelper helper) {
         if (!CreateManaIndustry.SABLE_ACTIVE) {
-            helper.assertFalse(new StormGeodeAttack(helper.getLevel()).available(),
+            helper.assertFalse(new StormStructureController(helper.getLevel()).available(),
                     "The geode attack must be unavailable without Sable");
             helper.succeed();
             return;
@@ -222,7 +222,7 @@ public final class StormGeodeSableGameTests {
         for (BlockPos pos : BlockPos.betweenClosed(shelter.offset(-2, 0, -2), shelter.offset(2, 0, 2)))
             level.setBlock(pos, Blocks.OBSIDIAN.defaultBlockState(), 3);
 
-        var geodes = new StormGeodeAttack(level);
+        var geodes = new StormStructureController(level);
         var rings = new StormRings();
         var reserved = new StormMemberRegistry();
         var ids = new AtomicInteger();
@@ -230,10 +230,10 @@ public final class StormGeodeSableGameTests {
         var storm = AllayStormData.create(origin, 1024, level.getGameTime(), 9);
         var candidate = new StormGeodeSeed.Candidate(origin, center, shape, baseline, LongSet.of(origin.asLong()));
         helper.assertTrue(geodes.admit(candidate, ids.incrementAndGet(), level.getGameTime()), "Site was not admitted");
-        var frames = new ArrayList<StormGeodePackets.Frame>();
+        var frames = new ArrayList<StormFormationPackets.Frame>();
         double[] clearanceAtCarry = {Double.NaN};
         var terrainEnabledAtCarry = new AtomicBoolean();
-        var launchedBody = new java.util.concurrent.atomic.AtomicReference<StormGeodeSable.Body>();
+        var launchedBody = new java.util.concurrent.atomic.AtomicReference<StormSableBodies.Body>();
         Vec3[] lastPosition = {null};
         Vec3[] contact = {null};
         long[] carriedAt = {-1};
@@ -253,33 +253,33 @@ public final class StormGeodeSableGameTests {
             geodes.tick(storm, center.add(0, 16, 0), List.of(player), java.util.Set.of(), reserved, (member, point, margin) -> {},
                     rings, ids::incrementAndGet, frame -> {
                         // Shaft visibility has its own lifecycle, independent of the projectile.
-                        if (frame.phase() == StormGeodePackets.SHAFT_OPEN || frame.phase() == StormGeodePackets.SHAFT_CLOSE) return;
+                        if (frame.phase() == StormFormationPackets.SHAFT_OPEN || frame.phase() == StormFormationPackets.SHAFT_CLOSE) return;
                         frames.add(frame);
-                        if (frame.phase() == StormGeodePackets.LAUNCH)
-                            launchedBody.set(StormGeodeSable.find(level, frame.body()));
-                        if (frame.phase() == StormGeodePackets.IMPACT)
-                            helper.assertTrue(StormGeodeSable.find(level, frame.body()) == null,
+                        if (frame.phase() == StormFormationPackets.LAUNCH)
+                            launchedBody.set(StormSableBodies.find(level, frame.body()));
+                        if (frame.phase() == StormFormationPackets.IMPACT)
+                            helper.assertTrue(StormSableBodies.find(level, frame.body()) == null,
                                     "The Sable body was still registered when the impact was announced");
-                        if (frame.phase() == StormGeodePackets.LIFT)
+                        if (frame.phase() == StormFormationPackets.LIFT)
                             helper.assertTrue(!frame.seats().isEmpty() && frame.seats().stream()
-                                            .allMatch(seat -> seat.state() == StormGeodePackets.OCCUPIED),
+                                            .allMatch(seat -> seat.state() == StormFormationPackets.OCCUPIED),
                                     "An unobserved geode did not seat its crew before lift");
-                        if (frame.phase() == StormGeodePackets.LIFT && REQUIRE_TERRAIN_FILTER) {
+                        if (frame.phase() == StormFormationPackets.LIFT && REQUIRE_TERRAIN_FILTER) {
                             for (BlockPos p : roofBlocks) level.setBlock(p, Blocks.OBSIDIAN.defaultBlockState(), 3);
                         }
-                        if (frame.phase() == StormGeodePackets.CARRY) {
+                        if (frame.phase() == StormFormationPackets.CARRY) {
                             carriedAt[0] = level.getGameTime();
-                            var body = StormGeodeSable.find(level, frame.body());
+                            var body = StormSableBodies.find(level, frame.body());
                             clearanceAtCarry[0] = body.bounds().minY - frame.entrance().y;
                             terrainEnabledAtCarry.set(!body.ignoresStaticTerrain());
                         }
                     });
-            var phases = frames.stream().map(StormGeodePackets.Frame::phase).toList();
-            int impactIndex = phases.indexOf(StormGeodePackets.IMPACT);
+            var phases = frames.stream().map(StormFormationPackets.Frame::phase).toList();
+            int impactIndex = phases.indexOf(StormFormationPackets.IMPACT);
             helper.assertTrue(impactIndex >= 0, "No impact after phases " + phases + ", last position "
                     + lastPosition[0] + ", contact " + contact[0]);
-            helper.assertTrue(phases.subList(0, impactIndex + 1).equals(List.of(StormGeodePackets.GATHER, StormGeodePackets.LIFT,
-                    StormGeodePackets.CARRY, StormGeodePackets.LAUNCH, StormGeodePackets.IMPACT)),
+            helper.assertTrue(phases.subList(0, impactIndex + 1).equals(List.of(StormFormationPackets.GATHER, StormFormationPackets.LIFT,
+                    StormFormationPackets.CARRY, StormFormationPackets.LAUNCH, StormFormationPackets.IMPACT)),
                     "Unexpected geode lifecycle " + phases);
             helper.assertTrue(clearanceAtCarry[0] > 1., "CARRY started before the shell cleared its shaft");
             helper.assertTrue(terrainEnabledAtCarry.get(), "CARRY still ignores terrain");
@@ -307,14 +307,17 @@ public final class StormGeodeSableGameTests {
             return;
         }
         var level = helper.getLevel();
-        var origin = new BlockPos(840, 224, 840);
+        // A wall left by an interrupted run raises the next shaft mouth in the persistent test world.
+        var testPosition = helper.absolutePos(BlockPos.ZERO);
+        var origin = new BlockPos(-1032 - 16 * Math.floorMod(testPosition.getX(), 64), 224,
+                1032 + 16 * Math.floorMod(testPosition.getZ(), 64));
         var chunk = new ChunkPos(origin);
         boolean forced = level.setChunkForced(chunk.x, chunk.z, true);
         level.getChunk(chunk.x, chunk.z);
         level.setBlock(origin, Blocks.SMOOTH_BASALT.defaultBlockState(), 3);
         level.setBlock(origin.east(), Blocks.CALCITE.defaultBlockState(), 3);
         level.setBlock(origin.south(), Blocks.AMETHYST_BLOCK.defaultBlockState(), 3);
-        var geodes = new StormGeodeAttack(level);
+        var geodes = new StormStructureController(level);
         var rings = new StormRings();
         var slots = new StormMemberRegistry();
         var ids = new AtomicInteger();
@@ -324,10 +327,11 @@ public final class StormGeodeSableGameTests {
         helper.assertTrue(geodes.admit(candidate(origin, LongSet.of()), id, level.getGameTime()), "Site was not admitted");
         int startBudget = chaseBudget(geodes).occupied();
         var released = new BitSet();
-        var events = new ArrayList<StormGeodePackets.Frame>();
+        var events = new ArrayList<StormFormationPackets.Frame>();
         helper.succeedWhen(new Runnable() {
-            StormGeodeSable.Body body;
+            StormSableBodies.Body body;
             int wallX;
+            BlockPos wall;
             boolean spentSeat, installedWall, sawContact;
             long impactTick = -1;
 
@@ -344,19 +348,19 @@ public final class StormGeodeSableGameTests {
                         frame -> { if (frame.id() == id) events.add(frame); });
                 for (int i = first; i < events.size(); i++) {
                     var frame = events.get(i);
-                    if (frame.phase() == StormGeodePackets.LIFT && !spentSeat) {
+                    if (frame.phase() == StormFormationPackets.LIFT && !spentSeat) {
                         spentSeat = true;
                         int member = frame.seats().getFirst().member();
                         storm.dead.set(member);
                         geodes.dead(member, slots);
                     }
-                    if (frame.phase() == StormGeodePackets.CARRY && !installedWall && frame.seats().stream()
-                            .anyMatch(seat -> seat.state() == StormGeodePackets.CHASE)) {
+                    if (frame.phase() == StormFormationPackets.CARRY && !installedWall && frame.seats().stream()
+                            .anyMatch(seat -> seat.state() == StormFormationPackets.CHASE)) {
                         installedWall = true;
                         helper.assertTrue(chaseBudget(geodes).occupied() == startBudget + 1, "The chase permit was never acquired");
-                        body = StormGeodeSable.find(level, frame.body());
+                        body = StormSableBodies.find(level, frame.body());
                         wallX = net.minecraft.util.Mth.floor(body.bounds().maxX) + 2;
-                        var wall = new BlockPos(wallX, (int) body.position().y, origin.getZ());
+                        wall = new BlockPos(wallX, (int) body.position().y, origin.getZ());
                         for (BlockPos pos : BlockPos.betweenClosed(wall.offset(0, -3, -4), wall.offset(0, 4, 4)))
                             level.setBlock(pos, Blocks.OBSIDIAN.defaultBlockState(), 3);
                         var controller = body.control;
@@ -370,34 +374,37 @@ public final class StormGeodeSableGameTests {
                     helper.assertTrue(slots.mask().isEmpty() && released.cardinality() == 4,
                             "The first server update after contact did not release the full crew");
                     helper.assertTrue(chaseBudget(geodes).occupied() == startBudget, "CARRY impact leaked a chase permit");
-                    var release = events.stream().filter(frame -> frame.phase() == StormGeodePackets.END).findFirst();
+                    var release = events.stream().filter(frame -> frame.phase() == StormFormationPackets.END).findFirst();
                     helper.assertTrue(release.isPresent(), "The client crew remained assigned while the blast was pending");
                     helper.assertTrue(release.orElseThrow().shaftRadius() == 0,
                             "The CARRY impact sent the crew back through the excavation shaft");
                 }
                 StormBlast.drain(level);
-                long impacts = events.stream().filter(frame -> frame.phase() == StormGeodePackets.IMPACT).count();
+                long impacts = events.stream().filter(frame -> frame.phase() == StormFormationPackets.IMPACT).count();
                 if (impacts == 1 && impactTick < 0) impactTick = level.getGameTime();
                 helper.assertTrue(impactTick >= 0 && level.getGameTime() >= impactTick + 8,
-                        "Waiting for CARRY impact after " + events.stream().map(StormGeodePackets.Frame::phase).toList());
-                helper.assertTrue(impacts == 1 && events.stream().noneMatch(frame -> frame.phase() == StormGeodePackets.LAUNCH),
+                        "Waiting for CARRY impact after " + events.stream().map(StormFormationPackets.Frame::phase).toList()
+                                + (events.isEmpty() ? "" : " entrance=" + events.getLast().entrance()));
+                helper.assertTrue(impacts == 1 && events.stream().noneMatch(frame -> frame.phase() == StormFormationPackets.LAUNCH),
                         "CARRY impact emitted a launch or duplicate blast");
-                var impact = events.stream().filter(frame -> frame.phase() == StormGeodePackets.IMPACT).findFirst().orElseThrow();
+                var impact = events.stream().filter(frame -> frame.phase() == StormFormationPackets.IMPACT).findFirst().orElseThrow();
                 helper.assertTrue(Math.abs(impact.center().x - wallX) < .25, "The blast did not use the wall contact point");
+                for (BlockPos pos : BlockPos.betweenClosed(wall.offset(0, -3, -4), wall.offset(0, 4, 4)))
+                    if (level.getBlockState(pos).is(Blocks.OBSIDIAN)) level.removeBlock(pos, false);
                 geodes.unload();
                 if (forced) level.setChunkForced(chunk.x, chunk.z, false);
             }
         });
     }
 
-    private static StormGeodeAttack.ChaseBudget chaseBudget(StormGeodeAttack geodes) {
+    private static StormCarryCrew.ChaseBudget chaseBudget(StormStructureController geodes) {
         try {
-            var getWork = StormGeodeAttack.class.getDeclaredMethod("work");
+            var getWork = StormStructureController.class.getDeclaredMethod("work");
             getWork.setAccessible(true);
             Object work = getWork.invoke(geodes);
             var chase = work.getClass().getDeclaredField("chase");
             chase.setAccessible(true);
-            return (StormGeodeAttack.ChaseBudget) chase.get(work);
+            return (StormCarryCrew.ChaseBudget) chase.get(work);
         } catch (ReflectiveOperationException exception) {
             throw new IllegalStateException("Cannot inspect the fixture's active chase permits", exception);
         }
@@ -432,9 +439,9 @@ public final class StormGeodeSableGameTests {
         level.setBlock(origin, Blocks.SMOOTH_BASALT.defaultBlockState(), 3);
         level.setBlock(restPosition.below(), Blocks.STONE.defaultBlockState(), 3);
         level.setBlock(restPosition, Blocks.SMOOTH_BASALT.defaultBlockState(), 3);
-        var lifting = StormGeodeSable.assemble(level, origin, List.of(origin));
-        var obstacle = StormGeodeSable.assemble(level, plate, plateBlocks);
-        var resting = StormGeodeSable.assemble(level, restPosition, List.of(restPosition));
+        var lifting = StormSableBodies.assemble(level, origin, List.of(origin));
+        var obstacle = StormSableBodies.assemble(level, plate, plateBlocks);
+        var resting = StormSableBodies.assemble(level, restPosition, List.of(restPosition));
         lifting.retain(true);
         obstacle.retain(true);
         resting.retain(true);
@@ -523,15 +530,15 @@ public final class StormGeodeSableGameTests {
         long start = level.getGameTime();
         var storm = AllayStormData.create(pos, 4096, start, 17);
         var rings = new StormRings();
-        var geodes = new StormGeodeAttack(level);
+        var geodes = new StormStructureController(level);
         var slots = new StormMemberRegistry();
         var ids = new java.util.concurrent.atomic.AtomicInteger();
         var bodyIds = new java.util.ArrayList<java.util.UUID>();
         var prepared = new java.util.concurrent.atomic.AtomicBoolean();
         var candidate = candidate(pos, LongSet.of(cargo.asLong(), mouth.asLong(), cavity.asLong()));
         helper.assertTrue(geodes.admit(candidate, ids.incrementAndGet(), start), "Could not reserve the synthetic geode");
-        java.util.function.Consumer<StormGeodePackets.Frame> frames = frame -> {
-            if (frame.phase() == StormGeodePackets.GATHER) {
+        java.util.function.Consumer<StormFormationPackets.Frame> frames = frame -> {
+            if (frame.phase() == StormFormationPackets.GATHER) {
                 helper.assertTrue(level.isEmptyBlock(overhead), "Crew assembled before a logical ring cleared the shaft");
                 helper.assertTrue(level.getBlockState(pos).is(Blocks.SMOOTH_BASALT)
                         && level.getBlockState(pos.east()).is(Blocks.CALCITE)
@@ -539,12 +546,12 @@ public final class StormGeodeSableGameTests {
                 prepared.set(true);
                 level.setBlock(cavity.east(), Blocks.WATER.defaultBlockState(), 2);
             }
-            if (frame.phase() == StormGeodePackets.LIFT) {
+            if (frame.phase() == StormFormationPackets.LIFT) {
                 helper.assertTrue(frame.seats().size() == 4 && frame.seats().stream()
-                                .allMatch(seat -> seat.state() == StormGeodePackets.OCCUPIED),
+                                .allMatch(seat -> seat.state() == StormFormationPackets.OCCUPIED),
                         "The unobserved lift must carry all four exterior seats");
                 if (REQUIRE_TERRAIN_FILTER)
-                    helper.assertTrue(StormGeodeSable.find(level, frame.body()).ignoresStaticTerrain(),
+                    helper.assertTrue(StormSableBodies.find(level, frame.body()).ignoresStaticTerrain(),
                             "LIFT did not activate the terrain filter");
                 bodyIds.add(frame.body());
             }
@@ -559,7 +566,7 @@ public final class StormGeodeSableGameTests {
                         helper.assertTrue(packet.frames().isEmpty(), "A logical ring created a visual frame");
                     });
             helper.assertTrue(prepared.get() && !bodyIds.isEmpty(), "The geode has not assembled");
-            var body = StormGeodeSable.find(level, bodyIds.getFirst());
+            var body = StormSableBodies.find(level, bodyIds.getFirst());
             helper.assertTrue(body != null && body.position().y > pos.getY() + 1.5, "The assembled shell has not lifted");
             helper.assertTrue(level.getFluidState(cavity).isSource(), "Assembly did not refill the original interior air cell");
             helper.assertTrue(level.isEmptyBlock(cargo) && level.isEmptyBlock(mouth)
@@ -578,7 +585,7 @@ public final class StormGeodeSableGameTests {
         });
     }
 
-    private static void checkReloadedPlot(GameTestHelper helper, StormGeodeSable.Body body,
+    private static void checkReloadedPlot(GameTestHelper helper, StormSableBodies.Body body,
                                            BlockPos removed, BlockPos chest) {
         var level = helper.getLevel();
         var added = body.plotAnchor().above();
@@ -604,7 +611,7 @@ public final class StormGeodeSableGameTests {
         level.setBlock(origin, Blocks.SMOOTH_BASALT.defaultBlockState(), 3);
         level.setBlock(origin.east(), Blocks.CALCITE.defaultBlockState(), 3);
         level.setBlock(origin.south(), Blocks.AMETHYST_BLOCK.defaultBlockState(), 3);
-        var body = StormGeodeSable.assemble(level, origin, List.of(origin, origin.east(), origin.south()));
+        var body = StormSableBodies.assemble(level, origin, List.of(origin, origin.east(), origin.south()));
         body.retain(true);
         var moved = body.position().add(2, 0, -2);
         SableFixture.teleport(level, body.id(), moved);
@@ -617,23 +624,23 @@ public final class StormGeodeSableGameTests {
         body.persist(tag);
 
         var storm = AllayStormData.create(origin, StormAttackKind.GEODE.minMembers(), level.getGameTime(), 19);
-        var geodes = new StormGeodeAttack(level);
+        var geodes = new StormStructureController(level);
         var rings = new StormRings();
         var reserved = new StormMemberRegistry();
         var ids = new AtomicInteger();
-        var gathered = new java.util.concurrent.atomic.AtomicReference<StormGeodePackets.Frame>();
+        var gathered = new java.util.concurrent.atomic.AtomicReference<StormFormationPackets.Frame>();
         helper.succeedWhen(() -> {
             geodes.tick(storm, moved.add(0, 10, 0), List.of(), java.util.Set.of(SEAT_OBSERVER), reserved, (member, at, margin) -> {},
                     rings, ids::incrementAndGet, frame -> {
-                        if (frame.phase() == StormGeodePackets.GATHER && !frame.seats().isEmpty() && body.id().equals(frame.body())) gathered.set(frame);
+                        if (frame.phase() == StormFormationPackets.GATHER && !frame.seats().isEmpty() && body.id().equals(frame.body())) gathered.set(frame);
                     });
             var sent = gathered.get();
             helper.assertTrue(sent != null, "The existing geode did not enter GATHER");
             var wire = new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), level.registryAccess());
-            StormGeodePackets.Frame frame;
+            StormFormationPackets.Frame frame;
             try {
-                StormGeodePackets.Frame.CODEC.encode(wire, sent);
-                frame = StormGeodePackets.Frame.CODEC.decode(wire);
+                StormFormationPackets.Frame.CODEC.encode(wire, sent);
+                frame = StormFormationPackets.Frame.CODEC.decode(wire);
             } finally {
                 wire.release();
             }
@@ -664,33 +671,33 @@ public final class StormGeodeSableGameTests {
         var slots = new StormMemberRegistry();
         var ids = new AtomicInteger(1);
         var rings = new StormRings();
-        var first = new StormGeodeAttack(level);
+        var first = new StormStructureController(level);
         helper.assertTrue(first.admit(candidate(origin, LongSet.of()), 1, level.getGameTime()), "Site not admitted");
         helper.succeedWhen(new Runnable() {
-            StormGeodeAttack attack = first;
-            StormGeodeSable.Body loaded;
+            StormStructureController attack = first;
+            StormSableBodies.Body loaded;
             long resumed;
 
             public void run() {
-                var frames = new ArrayList<StormGeodePackets.Frame>();
+                var frames = new ArrayList<StormFormationPackets.Frame>();
                 attack.tick(storm, center, List.of(), java.util.Set.of(), slots, (m, p, r) -> {}, rings,
                         ids::incrementAndGet, frames::add);
                 if (loaded == null) {
-                    var carry = frames.stream().filter(f -> f.phase() == StormGeodePackets.CARRY && f.id() == 1)
+                    var carry = frames.stream().filter(f -> f.phase() == StormFormationPackets.CARRY && f.id() == 1)
                             .findFirst().orElse(null);
                     helper.assertTrue(carry != null, "Waiting for lift");
-                    var body = StormGeodeSable.find(level, carry.body());
+                    var body = StormSableBodies.find(level, carry.body());
                     var original = (BitSet) slots.mask().clone();
                     attack.unload();
                     helper.assertTrue(body.control == null && !body.armed && SableFixture.ticketed(level, body.id()),
                             "Unload must retain the flight ticket but detach the old controller");
                     loaded = SableFixture.reload(helper, level, body);
                     slots.clear();
-                    attack = new StormGeodeAttack(level);
+                    attack = new StormStructureController(level);
                     frames.clear();
                     attack.resumeFlights(storm, center, slots, ids::incrementAndGet, frames::add);
                     var restored = frames.stream().filter(f -> loaded.id().equals(f.body())).findFirst().orElseThrow();
-                    helper.assertTrue(restored.initial() && restored.phase() == StormGeodePackets.CARRY
+                    helper.assertTrue(restored.initial() && restored.phase() == StormFormationPackets.CARRY
                             && !original.isEmpty() && original.equals(slots.mask()) && carry.seats().equals(restored.seats()),
                             "Reload lost the occupied members or assigned a fresh pursuit");
                     frames.clear();
@@ -705,21 +712,21 @@ public final class StormGeodeSableGameTests {
                 var saved = loaded.data().copy();
                 attack.stopStorm(StormIdentity.of(level, storm), slots, frames::add);
                 helper.assertTrue(loaded.control == null && !loaded.armed && slots.mask().isEmpty()
-                        && !loaded.data().contains(StormGeodeFlight.KEY) && !SableFixture.ticketed(level, loaded.id()),
+                        && !loaded.data().contains(StormBodyFlight.KEY) && !SableFixture.ticketed(level, loaded.id()),
                         "Storm stop leaked a controller, crew, saved flight or ticket");
                 attack.unload();
                 loaded.persist(saved.copy());
                 loaded.retain(true);
                 var replacement = AllayStormData.create(origin, 1024, level.getGameTime(), 10);
-                var next = new StormGeodeAttack(level);
+                var next = new StormStructureController(level);
                 next.resumeFlights(replacement, center, slots, ids::incrementAndGet, frames::add);
-                helper.assertTrue(slots.mask().isEmpty() && !loaded.data().contains(StormGeodeFlight.KEY)
+                helper.assertTrue(slots.mask().isEmpty() && !loaded.data().contains(StormBodyFlight.KEY)
                         && !SableFixture.ticketed(level, loaded.id()), "New storm inherited the old flight");
                 next.unload();
                 loaded.persist(saved);
                 loaded.retain(true);
-                StormGeodeSable.cancelDisabledFlights(level);
-                helper.assertTrue(!loaded.data().contains(StormGeodeFlight.KEY)
+                StormSableBodies.cancelDisabledFlights(level);
+                helper.assertTrue(!loaded.data().contains(StormBodyFlight.KEY)
                         && !SableFixture.ticketed(level, loaded.id()) && loaded.data().contains("Shape"),
                         "Disabling attacks left an orphan flight or discarded the shell");
                 loaded.remove();
@@ -741,7 +748,7 @@ public final class StormGeodeSableGameTests {
             else RiftSableFreeze.unlock(sub, false);
         }
 
-        static StormGeodeSable.Body reload(GameTestHelper helper, ServerLevel level, StormGeodeSable.Body body) {
+        static StormSableBodies.Body reload(GameTestHelper helper, ServerLevel level, StormSableBodies.Body body) {
             var container = SubLevelContainer.getContainer(level);
             var sub = (ServerSubLevel) container.getSubLevel(body.id());
             var saved = SubLevelSerializer.fromData(SubLevelSerializer.toData(sub, List.of()).fullTag().copy());
@@ -749,7 +756,7 @@ public final class StormGeodeSableGameTests {
             container.processSubLevelRemovals();
             var reloaded = SubLevelSerializer.fullyLoad(level, saved);
             helper.assertTrue(reloaded != null, "Sable could not reload the saved geode");
-            return StormGeodeSable.find(level, reloaded.getUniqueId());
+            return StormSableBodies.find(level, reloaded.getUniqueId());
         }
 
         static void teleport(ServerLevel level, UUID id, Vec3 moved) {
@@ -780,11 +787,11 @@ public final class StormGeodeSableGameTests {
         var center = Vec3.atCenterOf(pos).add(0, 30, 0);
         var storm = AllayStormData.create(pos, 4096, level.getGameTime(), 36);
         var rings = new StormRings();
-        var geodes = new StormGeodeAttack(level);
+        var geodes = new StormStructureController(level);
         var ids = new AtomicInteger();
         var slots = new StormMemberRegistry();
-        var gatherings = new ArrayList<StormGeodePackets.Frame>();
-        var lifts = new ArrayList<StormGeodePackets.Frame>();
+        var gatherings = new ArrayList<StormFormationPackets.Frame>();
+        var lifts = new ArrayList<StormFormationPackets.Frame>();
         helper.assertTrue(geodes.admit(candidate(pos, LongSet.of(added.asLong())), ids.incrementAndGet(),
                 level.getGameTime()), "Could not reserve test geode");
         long[] changed = {-1, -1};
@@ -794,8 +801,8 @@ public final class StormGeodeSableGameTests {
             UUID viewer = changed[1] >= 0 && now == changed[1] + 5 ? alternate : SEAT_OBSERVER;
             geodes.tick(storm, center, List.of(), java.util.Set.of(viewer), slots, (member, point, margin) -> {}, rings, ids::incrementAndGet,
                     frame -> {
-                        if (frame.phase() == StormGeodePackets.GATHER && !frame.seats().isEmpty()) gatherings.add(frame);
-                        if (frame.phase() == StormGeodePackets.LIFT) lifts.add(frame);
+                        if (frame.phase() == StormFormationPackets.GATHER && !frame.seats().isEmpty()) gatherings.add(frame);
+                        if (frame.phase() == StormFormationPackets.LIFT) lifts.add(frame);
                     });
             if (gatherings.size() == 1 && changed[0] < 0) {
                 helper.assertTrue(gatherings.getFirst().seats().size() == 4, "Expected four original seats");
@@ -823,8 +830,8 @@ public final class StormGeodeSableGameTests {
             if (changed[1] >= 0 && now == changed[1] + 6) {
                 var fresh = gatherings.getLast();
                 confirmSeats(geodes, gatherings.get(1), 3);
-                geodes.ready(alternate, List.of(new StormGeodePackets.Arrival(fresh.id(), fresh.revision(), new long[]{7})));
-                geodes.ready(SEAT_OBSERVER, List.of(new StormGeodePackets.Arrival(fresh.id(), fresh.revision(), new long[]{15})));
+                geodes.ready(alternate, List.of(new StormFormationPackets.Arrival(fresh.id(), fresh.revision(), new long[]{7})));
+                geodes.ready(SEAT_OBSERVER, List.of(new StormFormationPackets.Arrival(fresh.id(), fresh.revision(), new long[]{15})));
             }
             if (changed[1] >= 0 && now == changed[1] + 8) {
                 helper.assertTrue(lifts.isEmpty() && gatherings.size() >= 4
@@ -837,7 +844,7 @@ public final class StormGeodeSableGameTests {
             storm.active = false;
             geodes.tick(storm, center, List.of(), java.util.Set.of(), slots, (member, point, margin) -> {}, rings, ids::incrementAndGet,
                     frame -> {});
-            StormGeodeSable.find(level, lifts.getFirst().body()).remove();
+            StormSableBodies.find(level, lifts.getFirst().body()).remove();
         });
     }
 
@@ -880,14 +887,14 @@ public final class StormGeodeSableGameTests {
         level.setBlock(pos.south(), Blocks.AMETHYST_BLOCK.defaultBlockState(), 3);
         var center = Vec3.atCenterOf(pos);
         var storm = AllayStormData.create(pos, 1024, level.getGameTime(), 26);
-        var geodes = new StormGeodeAttack(level);
+        var geodes = new StormStructureController(level);
         var rings = new StormRings();
         var ids = new AtomicInteger();
         int site = ids.incrementAndGet();
         var slots = new StormMemberRegistry();
         for (int i = 3; i < storm.count; i++) slots.hold(i);
-        var frames = new ArrayList<StormGeodePackets.Frame>();
-        var survivors = new ArrayList<StormGeodePackets.Seat>();
+        var frames = new ArrayList<StormFormationPackets.Frame>();
+        var survivors = new ArrayList<StormFormationPackets.Seat>();
         var tickets = chunkTickets(level);
         helper.assertTrue(geodes.admit(candidate(pos, LongSet.of()), site, level.getGameTime()), "Could not admit test shaft");
         helper.succeedWhen(new Runnable() {
@@ -899,7 +906,7 @@ public final class StormGeodeSableGameTests {
                 long now = level.getGameTime();
                 geodes.tick(storm, center, List.of(), java.util.Set.of(SEAT_OBSERVER), slots, (member, point, margin) -> {}, rings,
                         ids::incrementAndGet, frame -> {
-                            if (frame.phase() == StormGeodePackets.GATHER && frame.id() == site && !frame.seats().isEmpty())
+                            if (frame.phase() == StormFormationPackets.GATHER && frame.id() == site && !frame.seats().isEmpty())
                                 frames.add(frame);
                         });
                 boolean holdsTicket = tickets.get(chunk.toLong()) instanceof Collection<?> entries
@@ -945,10 +952,10 @@ public final class StormGeodeSableGameTests {
 
     private static final UUID SEAT_OBSERVER = new UUID(0, 1);
 
-    private static void confirmSeats(StormGeodeAttack geodes, StormGeodePackets.Frame frame, int count) {
+    private static void confirmSeats(StormStructureController geodes, StormFormationPackets.Frame frame, int count) {
         var bits = new BitSet();
         for (int i = 0; i < Math.min(count, frame.seats().size()); i++) bits.set(frame.seats().get(i).lane());
-        geodes.ready(SEAT_OBSERVER, List.of(new StormGeodePackets.Arrival(frame.id(), frame.revision(), bits.toLongArray())));
+        geodes.ready(SEAT_OBSERVER, List.of(new StormFormationPackets.Arrival(frame.id(), frame.revision(), bits.toLongArray())));
     }
 
     private static Long2ObjectMap<?> chunkTickets(ServerLevel level) {
@@ -971,7 +978,7 @@ public final class StormGeodeSableGameTests {
 
     private static void runSable(GameTestHelper helper) {
         var level = helper.getLevel();
-        helper.assertTrue(StormGeodeSable.ready(level), "Expected a Sable Rapier body");
+        helper.assertTrue(StormSableBodies.ready(level), "Expected a Sable Rapier body");
         // GameTestServer picks a random site up to ten million blocks away.
         // Rapier's single-precision translations lose substep movement at those coordinates.
         // Keep the launch body and target clear of terrain-section seams.
@@ -985,7 +992,7 @@ public final class StormGeodeSableGameTests {
             level.setBlock(ground, Blocks.STONE.defaultBlockState(), 3);
         for (BlockPos rock : List.of(pos, pos.east(), pos.south(), pos.above()))
             level.setBlock(rock, Blocks.SMOOTH_BASALT.defaultBlockState(), 3);
-        var body = StormGeodeSable.assemble(level, pos, List.of(pos, pos.east(), pos.south(), pos.above()));
+        var body = StormSableBodies.assemble(level, pos, List.of(pos, pos.east(), pos.south(), pos.above()));
         body.retain(true);
         double startingHeight = body.position().y;
         var fired = new java.util.concurrent.atomic.AtomicBoolean();

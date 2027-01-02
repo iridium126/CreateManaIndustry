@@ -8,7 +8,7 @@ import net.minecraft.nbt.CompoundTag;
 /** Integer lattice shared by the readiness denominator, debit and plot writer. */
 final class StormSphere {
     static final List<BlockPos> CELLS;
-    static final List<StormGeodeAttack.CarrySeat> SEATS;
+    static final List<StormCarryCrew.CarrySeat> SEATS;
     static {
         var cells = new LinkedHashSet<BlockPos>();
         for (var p : BlockPos.betweenClosed(-4,-4,-4,4,4,4))
@@ -17,7 +17,7 @@ final class StormSphere {
         for (var p : cells) for (var side : Direction.values()) outside.add(p.relative(side));
         outside.removeAll(cells);
         CELLS = List.copyOf(cells);
-        SEATS = outside.stream().map(p -> StormGeodeAttack.seatAt(p.asLong())).toList();
+        SEATS = outside.stream().map(p -> StormCarryCrew.seatAt(p.asLong())).toList();
     }
 
     final UUID operation = UUID.randomUUID();

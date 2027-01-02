@@ -2,7 +2,7 @@ package com.iridium126.createmanaindustry.content.allaystorm.network;
 
 import com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers;
 import com.iridium126.createmanaindustry.content.allaystorm.StormIdentity;
-import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Shaft;
+import com.iridium126.createmanaindustry.content.allaystorm.StormFormationPackets.Shaft;
 import com.iridium126.createmanaindustry.infrastructure.network.ClientPayloadHandler;
 import io.netty.handler.codec.DecoderException;
 import java.util.ArrayList;

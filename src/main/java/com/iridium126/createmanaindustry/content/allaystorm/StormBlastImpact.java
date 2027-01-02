@@ -53,7 +53,8 @@ final class StormBlastImpact {
         BlastShape shape = terrain ? BlastShape.ground(point, profile, body.seed()) : null;
         BlastSections.Plan plan = terrain ? BlastSections.plan(level, shape) : null;
         if (plan != null) plan.forEach(pos -> {
-            if (!bodyKeys.contains(pos.asLong())) context.getToBlow().add(pos);
+            if (!bodyKeys.contains(pos.asLong()) && !StormBlast.protectedCell(level, pos) && mask.test(pos))
+                context.getToBlow().add(pos);
         });
 
         var entities = StormBlast.entities(level, context, point, power);

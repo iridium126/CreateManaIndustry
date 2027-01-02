@@ -1,3 +1,3 @@
 #pragma once
-#define CMI_DXR_VERSION "21.0.0.6"
-#define CMI_DXR_FILE_VERSION 21,0,0,6
+#define CMI_DXR_VERSION "22.0.0.0"
+#define CMI_DXR_FILE_VERSION 22,0,0,0

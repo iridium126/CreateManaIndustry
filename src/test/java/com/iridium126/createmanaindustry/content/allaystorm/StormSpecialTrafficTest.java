@@ -10,7 +10,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.connection.ConnectionType;
 import org.junit.jupiter.api.Test;
-import static com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.*;
+import static com.iridium126.createmanaindustry.content.allaystorm.StormFormationPackets.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class StormSpecialTrafficTest {
@@ -26,7 +26,7 @@ class StormSpecialTrafficTest {
     }
 
     @Test void maximumRosterStaysWithinBudgetWithCompactAndRawRoutes() {
-        var delivery = new StormGeodeDelivery();
+        var delivery = new StormFormationDelivery();
         var seats = new ArrayList<Seat>();
         var sent = new ArrayList<Frame>();
         for (int i=0;i<MAX_SEATS;i++) {
@@ -47,12 +47,12 @@ class StormSpecialTrafficTest {
                     b.clear();
                     Frame.CODEC.encode(b,frame);
                     bytes += b.readableBytes();
-                    assertTrue(b.readableBytes() <= StormGeodeDelivery.byteBound(frame));
+                    assertTrue(b.readableBytes() <= StormFormationDelivery.byteBound(frame));
                     assertEquals(frame,Frame.CODEC.decode(b));
                     assertFalse(b.isReadable());
                     received += frame.seats().size();
                 }
-                assertTrue(bytes <= StormGeodeDelivery.BUDGET);
+                assertTrue(bytes <= StormFormationDelivery.BUDGET);
                 sent.clear();
             }
         } finally { b.release(); }
@@ -61,7 +61,7 @@ class StormSpecialTrafficTest {
     }
 
     @Test void phaseChangeCancellationAndOrderedDeltas() {
-        var delivery = new StormGeodeDelivery();
+        var delivery = new StormFormationDelivery();
         var sent = new ArrayList<Frame>();
         var seat = new Seat(0, Vec3.ZERO, 1, 0);
         delivery.offer(create(GATHER,1,Collections.nCopies(2400,seat)), sent::add);
@@ -83,7 +83,7 @@ class StormSpecialTrafficTest {
     }
 
     @Test void changingRevisionCannotStarveAnInFlightFullSnapshot() {
-        var queue = new StormGeodeDelivery();
+        var queue = new StormFormationDelivery();
         var sent = new ArrayList<Frame>();
         var seats = Collections.nCopies(2400,new Seat(0,Vec3.ZERO,1,0));
         queue.offer(create(GATHER,1,seats),sent::add);

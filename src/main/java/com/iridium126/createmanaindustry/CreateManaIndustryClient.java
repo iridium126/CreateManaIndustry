@@ -109,8 +109,8 @@ public class CreateManaIndustryClient {
         if (CreateManaIndustry.SABLE_ACTIVE)
         com.iridium126.createmanaindustry.content.allaystorm.StormCargo.install(
                 com.iridium126.createmanaindustry.client.allaystorm.StarfallGpuBuffers.INSTANCE::cargo);
-        com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.install(
-                com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.INSTANCE::accept);
+        com.iridium126.createmanaindustry.content.allaystorm.StormFormationPackets.install(
+                com.iridium126.createmanaindustry.client.allaystorm.StormFormationClient.INSTANCE::accept);
         com.iridium126.createmanaindustry.content.allaystorm.network.StormAttackCompletedPacket.installClientHandler(com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime.INSTANCE::completeAttack);
         ClientboundStormWavePacket.installClientHandler(AllayStormClientHandler::onWave);
         com.iridium126.createmanaindustry.content.allaystorm.network.StormWaveUpdate.install(

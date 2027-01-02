@@ -81,6 +81,7 @@ allprojects {
             if (project.hasProperty('stormRingOnly')) args '--ring-only'
             if (project.hasProperty('stormGeodeOnly')) args '--geode-only'
             if (project.hasProperty('stormGeodePressure')) args '--geode-pressure'
+            if (project.hasProperty('stormShaftPressure')) args '--shaft-pressure'
             if (project.hasProperty('stormProbeTrace')) args '--probe-trace'
             if (project.hasProperty('stormMovingOnly')) args '--moving-only'
             if (project.hasProperty('stormInteractionOnly')) args '--interaction-only'

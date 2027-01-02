@@ -4,7 +4,7 @@ find_package(JNI REQUIRED)
 find_program(DXC NAMES dxc REQUIRED HINTS "$ENV{WindowsSdkDir}/bin/$ENV{WindowsSDKVersion}/x64")
 set(CMAKE_CXX_STANDARD 17)
 set(SHADERS applyControls advanceStorm prepareInstances queryMotion prepareFeedback finishDome
-    clearFeathers compactFeathers publishPositions captureColumns publishSnapshot sealTick advanceGeodes
+    clearFeathers compactFeathers publishPositions captureColumns publishSnapshot sealTick advanceFormations
     prepareStormNavigation advanceStormRoutes recoverStormMembers compactPositions)
 set(STORM_MATH_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../resources/assets/createmanaindustry/shaders/particles/chunks")
 file(GLOB SHADER_INCLUDES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.hlsli")
@@ -17,7 +17,7 @@ foreach(KERNEL IN LISTS SHADERS)
         COMMAND "${DXC}" -HV 2021 -Gis -T cs_6_5 -E "${KERNEL}" -I "${STORM_MATH_DIR}"
             -Fo "${BYTECODE}" "${CMAKE_CURRENT_SOURCE_DIR}/StormDxr.hlsl"
         DEPENDS StormDxr.hlsl ../particle_common/StormSampling.h ${SHADER_INCLUDES} ../particle_common/ResourceLayout.h ../particle_common/StormNavigationQueue.h
-            "${STORM_MATH_DIR}/storm_probe.glsl" "${STORM_MATH_DIR}/storm_home.glsl" "${STORM_MATH_DIR}/helix_spear.glsl" "${STORM_MATH_DIR}/storm_geode_target.glsl" "${STORM_MATH_DIR}/storm_route_hint.glsl"
+            "${STORM_MATH_DIR}/storm_probe.glsl" "${STORM_MATH_DIR}/storm_home.glsl" "${STORM_MATH_DIR}/helix_spear.glsl" "${STORM_MATH_DIR}/storm_seat_target.glsl" "${STORM_MATH_DIR}/storm_shaft_navigation.glsl" "${STORM_MATH_DIR}/storm_route_hint.glsl"
             "${STORM_MATH_DIR}/storm_moving_collision.glsl"
             "${STORM_MATH_DIR}/storm_partition.glsl"
         VERBATIM)

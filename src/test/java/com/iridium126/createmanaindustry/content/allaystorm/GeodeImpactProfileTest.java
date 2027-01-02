@@ -55,15 +55,15 @@ class GeodeImpactProfileTest {
 
     @Test void onlyImpactAddsAuthoritativeProfileToThePacket() {
         var id = new StormIdentity(ResourceLocation.withDefaultNamespace("overworld"), 1);
-        var launch = new StormGeodePackets.Frame(id, 3, StormGeodePackets.LAUNCH, UUID.randomUUID(),
+        var launch = new StormFormationPackets.Frame(id, 3, StormFormationPackets.LAUNCH, UUID.randomUUID(),
                 new Vec3(-31,90,112), Vec3.ZERO, Vec3.ZERO, 22, 0, 0, 1, false, List.of());
         var impact = launch.impact(GeodeImpactProfile.of(7.5f, 16, true, 9));
         assertEquals(7.5f, impact.radius());
         assertEquals(9, impact.craterRadius());
         var bytes = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY, ConnectionType.OTHER);
         try {
-            for (var f : List.of(launch, impact, launch)) StormGeodePackets.Frame.CODEC.encode(bytes, f);
-            for (var f : List.of(launch, impact, launch)) assertEquals(f, StormGeodePackets.Frame.CODEC.decode(bytes));
+            for (var f : List.of(launch, impact, launch)) StormFormationPackets.Frame.CODEC.encode(bytes, f);
+            for (var f : List.of(launch, impact, launch)) assertEquals(f, StormFormationPackets.Frame.CODEC.decode(bytes));
             assertFalse(bytes.isReadable());
         } finally {
             bytes.release();

@@ -12,13 +12,21 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
 
-final class StormGeodeData extends SavedData {
-    private static final Factory<StormGeodeData> FACTORY = new Factory<>(StormGeodeData::new, StormGeodeData::load);
+final class StormStructureData extends SavedData {
+    private static final Factory<StormStructureData> FACTORY = new Factory<>(StormStructureData::new, StormStructureData::load);
     final Map<UUID, Entry> bodies = new HashMap<>();
+    final Map<ResourceLocation, Dig> trials = new HashMap<>();
+
+    record Dig(long epoch, long chunk, long started) {}
+
+    void trial(ResourceLocation dimension, Dig dig) {
+        var old = dig == null ? trials.remove(dimension) : trials.put(dimension, dig);
+        if (!java.util.Objects.equals(old, dig)) setDirty();
+    }
 
     record Entry(ResourceLocation dimension, BlockPos origin) {}
 
-    static StormGeodeData get(MinecraftServer server) {
+    static StormStructureData get(MinecraftServer server) {
         return server.overworld().getDataStorage().computeIfAbsent(FACTORY, "cmi_storm_geodes");
     }
 
@@ -35,13 +43,19 @@ final class StormGeodeData extends SavedData {
         if (bodies.remove(id) != null) setDirty();
     }
 
-    static StormGeodeData load(CompoundTag tag, HolderLookup.Provider unused) {
-        var data = new StormGeodeData();
+    static StormStructureData load(CompoundTag tag, HolderLookup.Provider unused) {
+        var data = new StormStructureData();
         for (Tag item : tag.getList("Geodes", Tag.TAG_COMPOUND)) {
             CompoundTag entry = (CompoundTag) item;
             var dimension = ResourceLocation.tryParse(entry.getString("Dimension"));
             if (dimension != null && entry.hasUUID("Id")) data.bodies.put(entry.getUUID("Id"),
                     new Entry(dimension, BlockPos.of(entry.getLong("Origin"))));
+        }
+        for (Tag item : tag.getList("TrialDigs", Tag.TAG_COMPOUND)) {
+            var entry = (CompoundTag) item;
+            var dimension = ResourceLocation.tryParse(entry.getString("Dimension"));
+            if (dimension != null) data.trials.put(dimension,
+                    new Dig(entry.getLong("Epoch"), entry.getLong("Chunk"), entry.getLong("Started")));
         }
         return data;
     }
@@ -57,6 +71,16 @@ final class StormGeodeData extends SavedData {
             list.add(value);
         }
         tag.put("Geodes", list);
+        var digs = new ListTag();
+        trials.forEach((dimension, dig) -> {
+            var entry = new CompoundTag();
+            entry.putString("Dimension", dimension.toString());
+            entry.putLong("Epoch", dig.epoch);
+            entry.putLong("Chunk", dig.chunk);
+            entry.putLong("Started", dig.started);
+            digs.add(entry);
+        });
+        tag.put("TrialDigs", digs);
         return tag;
     }
 }

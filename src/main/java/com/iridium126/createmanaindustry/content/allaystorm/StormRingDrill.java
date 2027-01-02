@@ -1,5 +1,6 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
+import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -15,7 +16,18 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 import static com.iridium126.createmanaindustry.content.allaystorm.StormRingGeometry.BEAM_RANGE;
 
 record StormRingDrill(int shaft, BlockPos block, Vec3 mouth, double radius, BooleanSupplier valid,
-                      Predicate<BlockPos> mask, Consumer<StormBlast.Result> completion, StormDrillOrder order) {
+                      Predicate<BlockPos> mask, Consumer<StormBlast.Result> completion, StormDrillOrder order,
+                      LongSet cargo) {
+    boolean projected() { return !cargo.isEmpty(); }
+    int capacity() {
+        return projected() ? StormRingGeometry.EXCAVATION_PER_CHAMBER : StormRingGeometry.EXCAVATION_PER_GEODE;
+    }
+
+    StormRingDrill(int shaft, BlockPos block, Vec3 mouth, double radius, BooleanSupplier valid,
+                   Predicate<BlockPos> mask, Consumer<StormBlast.Result> completion, StormDrillOrder order) {
+        this(shaft, block, mouth, radius, valid, mask, completion, order, LongSet.of());
+    }
+
     StormRingDrill(int shaft, BlockPos block, Vec3 mouth, double radius, BooleanSupplier valid,
                    Predicate<BlockPos> mask, Consumer<StormBlast.Result> completion) {
         this(shaft, block, mouth, radius, valid, mask, completion, null);
@@ -29,7 +41,8 @@ record StormRingDrill(int shaft, BlockPos block, Vec3 mouth, double radius, Bool
     private static final double MIN_DOWN = Math.sqrt(3) * .5;
     static final double STATION_GAP_SQUARED = 36;
     private static final double[] STOP_DISTANCES = {44, 40, 36, 32, 28, 24, 20, 16, 12, 8};
-    private static final Vec3[] STATION_DIRECTIONS = stationDirections();
+    private static final Vec3[] STATION_DIRECTIONS = stationDirections(15, 30);
+    private static final Vec3[] PROJECTION_DIRECTIONS = stationDirections(4, 8, 15, 30);
 
     record Approach(Vec3 target, Vec3 stop, double standOff) {}
 
@@ -47,7 +60,7 @@ record StormRingDrill(int shaft, BlockPos block, Vec3 mouth, double radius, Bool
     List<Approach> stations(Vec3 target) {
         var stations = new ArrayList<Approach>(170);
         Vec3 entrance = entry();
-        for (double distance : STOP_DISTANCES) for (Vec3 direction : STATION_DIRECTIONS) {
+        for (double distance : STOP_DISTANCES) for (Vec3 direction : projected() ? PROJECTION_DIRECTIONS : STATION_DIRECTIONS) {
             Vec3 stop = target.add(direction.x * distance, direction.y * distance, direction.z * distance);
             if (insideShaft(entrance, stop)) stations.add(new Approach(target, stop, distance));
         }
@@ -58,11 +71,11 @@ record StormRingDrill(int shaft, BlockPos block, Vec3 mouth, double radius, Bool
         return List.copyOf(stations);
     }
 
-    private static Vec3[] stationDirections() {
-        var directions = new Vec3[17];
+    private static Vec3[] stationDirections(int... angles) {
+        var directions = new Vec3[angles.length * 8 + 1];
         directions[0] = new Vec3(0, 1, 0);
         int index = 1;
-        for (int degrees : new int[]{15, 30}) {
+        for (int degrees : angles) {
             double tilt = Math.toRadians(degrees), horizontal = Math.sin(tilt), vertical = Math.cos(tilt);
             for (int i = 0; i < 8; i++) {
                 double angle = i * (Math.PI / 4);
@@ -104,7 +117,10 @@ record StormRingDrill(int shaft, BlockPos block, Vec3 mouth, double radius, Bool
         Vec3 delta = end.subtract(origin);
         double distance = delta.length();
         if (distance > BEAM_RANGE || -delta.y + 1e-6 < distance * MIN_DOWN) return false;
-        var hit = StormRingNavigation.hit(terrain, origin, end);
-        return hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(block);
+        var hit = StormRingNavigation.hit(terrain, origin, end, cargo);
+        // A beam can reach a thin rib behind a ledge within its existing blast
+        // radius. Only the masked stone can be approved for excavation.
+        return hit.getType() == HitResult.Type.BLOCK && (hit.getBlockPos().equals(block)
+                || projected() && hit.getBlockPos().distSqr(block) <= 9);
     }
 }

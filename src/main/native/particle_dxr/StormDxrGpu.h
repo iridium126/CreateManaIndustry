@@ -65,7 +65,7 @@ struct DisplayTransfer {
 class Gpu {
     enum Kernel {
         Controls, Move, Instances, MotionHints, Prepare, FinishDome, ClearFeathers, CompactFeathers,
-        Positions, CaptureColumns, Publish, Seal, GeodeMove, Navigation, Route, Recover, CompactPositions, KernelCount
+        Positions, CaptureColumns, Publish, Seal, FormationMove, Navigation, Route, Recover, CompactPositions, KernelCount
     };
     struct Dispatch {
         uint32_t capacity, terrainMask, terrainRevision, terrainOverflow;
@@ -84,7 +84,7 @@ class Gpu {
     ComPtr<ID3D12QueryHeap> queries;
     UINT64 frequency{};
     UINT descriptorSize{};
-    Buffer inputs[11], storage[18];
+    Buffer inputs[12], storage[18];
     Buffer results, upload, tlas, terrainBlas, unitBlas, accelerationScratch, dummySnapshot;
     size_t uploadOffset{};
     std::vector<Buffer> retiredBuffers;

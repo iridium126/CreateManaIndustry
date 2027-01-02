@@ -3,7 +3,7 @@ package com.iridium126.createmanaindustry.client.particles.engine.spatial;
 import com.iridium126.createmanaindustry.client.allaystorm.AllayStormRuntime;
 import com.iridium126.createmanaindustry.client.allaystorm.ColumnSnapshotClient;
 import com.iridium126.createmanaindustry.client.allaystorm.StormFeedback;
-import com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient;
+import com.iridium126.createmanaindustry.client.allaystorm.StormFormationClient;
 import com.iridium126.createmanaindustry.infrastructure.config.ClientConfig;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -73,7 +73,7 @@ public final class NativeStormSimulation {
     }
     private void acceptGeodes(NativeStormControl.GeodeFeedback batch){
         if(batch.identity()==inputs.generation())
-            StormGeodeClient.INSTANCE.reportReady(batch.ids(),batch.revisions(),java.nio.IntBuffer.wrap(batch.seated()));
+            StormFormationClient.INSTANCE.reportReady(batch.ids(),batch.revisions(),java.nio.IntBuffer.wrap(batch.seated()));
     }
     private void acceptSnapshot(NativeStormControl.SnapshotFeedback batch){
         if(batch.identity()==inputs.generation())

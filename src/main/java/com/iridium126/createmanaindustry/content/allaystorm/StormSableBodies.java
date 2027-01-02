@@ -32,12 +32,12 @@ import org.joml.Vector3d;
 import org.joml.Vector3dc;
 
 /** This linkage boundary is only used when Sable is installed. */
-public final class StormGeodeSable {
+public final class StormSableBodies {
     private static final String KEY = "createmanaindustry:storm_geode";
     private static final Map<ServerLevel, Map<UUID, Body>> BY_LEVEL = new IdentityHashMap<>();
     private static boolean initialized;
 
-    private StormGeodeSable() {}
+    private StormSableBodies() {}
 
     public static void installIfPresent() {
         if (CreateManaIndustry.SABLE_ACTIVE) install();
@@ -46,7 +46,7 @@ public final class StormGeodeSable {
     private static void install() {
         if (initialized) return;
         Tickets.TYPE.name();
-        SableEventPlatform.INSTANCE.onPhysicsTick(StormGeodeSable::physics);
+        SableEventPlatform.INSTANCE.onPhysicsTick(StormSableBodies::physics);
         initialized = true;
     }
 
@@ -85,13 +85,29 @@ public final class StormGeodeSable {
         return trajectory(level,at,feet,null);
     }
 
+    static double mass(ServerLevel level, BlockPos p, net.minecraft.world.level.block.state.BlockState state) {
+        return dev.ryanhcode.sable.physics.config.block_properties.PhysicsBlockPropertyHelper.getMass(level, p, state);
+    }
+
+    static StormGeodeMotion.Shot verticalShot(ServerLevel level, Vec3 at, Vec3 feet) {
+        var physics = SubLevelContainer.getContainer(level).physicsSystem();
+        var gravity = vec(DimensionPhysicsData.getGravity(level));
+        double drag = DimensionPhysicsData.getUniversalDrag(level);
+        double dt = .05 / physics.getConfig().substepsPerTick;
+        for (int i = 0; i < 11; i++) {
+            var shot = StormGeodeMotion.solve(at, feet.add(0, 4.5, 0), gravity, drag, dt, 2 + .75 * i, 72);
+            if (shot != null) return shot;
+        }
+        return null;
+    }
+
     static StormGeodeMotion.Shot trajectory(ServerLevel level, Vec3 at, Vec3 feet, Vec3 mountainCore) {
         var physics = SubLevelContainer.getContainer(level).physicsSystem();
         var bounds = new AABB(BlockPos.containing(at)).inflate(4);
-        var terrain = new StormGeodeBallistics(level,at,bounds,feet,15);
+        var terrain = new StormBallistics(level,at,bounds,feet,15);
         if (mountainCore != null) return terrain.carve(mountainCore, vec(DimensionPhysicsData.getGravity(level)),
                 DimensionPhysicsData.getUniversalDrag(level), .05/physics.getConfig().substepsPerTick);
-        return StormGeodeBallistics.select(at,feet.add(0,4.75,0),feet,vec(DimensionPhysicsData.getGravity(level)),
+        return StormBallistics.select(at,feet.add(0,4.75,0),feet,vec(DimensionPhysicsData.getGravity(level)),
                 DimensionPhysicsData.getUniversalDrag(level),.05/physics.getConfig().substepsPerTick,terrain::firstContact);
     }
 
@@ -141,7 +157,7 @@ public final class StormGeodeSable {
         return wrap(level, sub);
     }
 
-    static void reconcile(ServerLevel level, StormGeodeData saved) {
+    static void reconcile(ServerLevel level, StormStructureData saved) {
         var container = SubLevelContainer.getContainer(level);
         if (container == null) return;
         for (ServerSubLevel sub : container.getAllSubLevels()) {
@@ -152,7 +168,7 @@ public final class StormGeodeSable {
         }
     }
 
-    private static Body wrap(ServerLevel level, ServerSubLevel sub) {
+    static Body wrap(ServerLevel level, ServerSubLevel sub) {
         return BY_LEVEL.computeIfAbsent(level, unused -> new HashMap<>())
                 .computeIfAbsent(sub.getUniqueId(), unused -> new Body(level, sub));
     }
@@ -178,7 +194,8 @@ public final class StormGeodeSable {
             var root = sub.getUserDataTag();
             if (root != null && root.contains(KEY)) {
                 var tag = root.getCompound(KEY);
-                tag.remove(StormGeodeFlight.KEY);
+                if (tag.contains(TrialAssembly.MOVING)) continue;
+                tag.remove(StormBodyFlight.KEY);
                 tag.remove("FlightUntil");
             }
             container.removeForceLoadTicket(sub, Tickets.TYPE, Unit.INSTANCE);
@@ -199,7 +216,7 @@ public final class StormGeodeSable {
         if (reason == SubLevelRemovalReason.REMOVED && sub.getUserDataTag() != null
                 && sub.getUserDataTag().contains(KEY)) {
             SubLevelContainer.getContainer(level).removeForceLoadTicket(sub, Tickets.TYPE, Unit.INSTANCE);
-            StormGeodeData.get(level.getServer()).remove(sub.getUniqueId());
+            StormStructureData.get(level.getServer()).remove(sub.getUniqueId());
         }
     }
 
@@ -214,6 +231,12 @@ public final class StormGeodeSable {
         var point = pose.orientation().transform(new Vector3d(x, y, z)).add(pose.position());
         body.impact = vec(point);
         body.control = null;
+    }
+
+    public static boolean chamber(ServerSubLevel sub) {
+        var tag = sub.getUserDataTag();
+        return tag != null && tag.contains(KEY)
+                && tag.getCompound(KEY).getInt("Round") == StormBodyFlight.Round.CHAMBER.ordinal();
     }
 
     public static void restoreTerrainFilter(ServerSubLevel sub) {
@@ -234,6 +257,7 @@ public final class StormGeodeSable {
         Vec3 impact;
         boolean grounded;
         boolean armed;
+        boolean assembling;
         private boolean ignoringStaticTerrain;
 
         Body(ServerLevel level, ServerSubLevel sub) {
@@ -256,6 +280,8 @@ public final class StormGeodeSable {
         }
 
         UUID id() { return sub.getUniqueId(); }
+        ServerSubLevel subLevel() { return sub; }
+        org.joml.Quaterniondc orientation() { return sub.logicalPose().orientation(); }
         boolean removed() { return sub.isRemoved(); }
         Vec3 position() { return vec(sub.logicalPose().position()); }
         Vec3 scale() { return vec(sub.logicalPose().scale()); }
@@ -400,6 +426,18 @@ public final class StormGeodeSable {
                     new Vector3d(worldImpulsePerMass.x, worldImpulsePerMass.y, worldImpulsePerMass.z));
             local.mul(body.sub.getMassTracker().getMass());
             system.getPhysicsHandle(body.sub).applyLinearImpulse(local);
+        }
+
+        void turn(Vec3 angularAcceleration) {
+            var local = body.sub.logicalPose().orientation().transformInverse(
+                    new Vector3d(angularAcceleration.x, angularAcceleration.y, angularAcceleration.z)).mul(dt);
+            body.sub.getMassTracker().getInertiaTensor().transform(local);
+            system.getPhysicsHandle(body.sub).applyAngularImpulse(local);
+        }
+
+        void rounding(double dx, double dz) {
+            var pose = body.sub.logicalPose();
+            system.getPipeline().teleport(body.sub, new Vector3d(pose.position()).add(dx, 0, dz), pose.orientation());
         }
     }
 

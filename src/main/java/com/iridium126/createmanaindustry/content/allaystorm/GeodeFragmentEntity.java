@@ -171,7 +171,7 @@ public final class GeodeFragmentEntity extends Entity {
     static boolean place(ServerLevel level, BlockPos pos, BlockState state, Entity source) {
         if (!StormBlast.loaded(level, pos) || !level.getWorldBorder().isWithinBounds(pos)
                 || !level.isEmptyBlock(pos) || !StormBlast.permitsTerrain(level)
-                || CreateManaIndustry.SABLE_ACTIVE && StormGeodeSable.inPlot(level, pos)
+                || CreateManaIndustry.SABLE_ACTIVE && StormSableBodies.inPlot(level, pos)
                 || !level.getBlockState(pos.below()).isFaceSturdy(level, pos.below(), Direction.UP)
                 || !state.canSurvive(level, pos) || !level.isUnobstructed(state, pos, net.minecraft.world.phys.shapes.CollisionContext.empty()))
             return false;

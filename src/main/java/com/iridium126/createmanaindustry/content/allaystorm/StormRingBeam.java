@@ -6,6 +6,7 @@ import com.iridium126.createmanaindustry.compat.trickster.partition.PartitionHit
 import com.iridium126.createmanaindustry.compat.trickster.partition.PartitionManager;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket.Shot;
 import com.iridium126.createmanaindustry.infrastructure.config.ServerConfig;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
@@ -25,7 +26,7 @@ final class StormRingBeam {
     private final Vec3 origin, axis;
     private final BlockHitResult block;
     private final PartitionHit partition;
-    private final double range;
+    private final double range, damageRange;
     private final boolean drill;
     private final HashSet<UUID> hitPlayers = new HashSet<>();
     private double head = -1e-6;
@@ -36,11 +37,17 @@ final class StormRingBeam {
     }
 
     StormRingBeam(ServerLevel level, Vec3 origin, Vec3 axis, long start, boolean drill) {
+        this(level, origin, axis, start, drill, LongSet.of());
+    }
+
+    StormRingBeam(ServerLevel level, Vec3 origin, Vec3 axis, long start, boolean drill,
+                  LongSet cargo) {
         this.origin = origin;
         this.axis = axis;
         this.drill = drill;
         Vec3 end = origin.add(axis.scale(BEAM_RANGE));
-        var hit = StormRingNavigation.hit(new StormRingNavigation.Terrain(level), origin, end);
+        var view = new StormRingNavigation.Terrain(level);
+        var hit = StormRingNavigation.hit(view, origin, end, cargo);
         BlockHitResult terrain = hit.getType() == HitResult.Type.BLOCK ? hit : null;
         double terrainDistance = terrain == null ? BEAM_RANGE
                 : Math.clamp(hit.getLocation().subtract(origin).dot(axis), 0, BEAM_RANGE);
@@ -48,6 +55,9 @@ final class StormRingBeam {
         partition = barrier != null && barrier.fraction() * BEAM_RANGE <= terrainDistance + 1e-7 ? barrier : null;
         block = partition == null ? terrain : null;
         range = partition == null ? terrainDistance : barrier.fraction() * BEAM_RANGE;
+        // Cutting through cargo must not extend player damage behind solid cover.
+        damageRange = cargo.isEmpty() ? range : Math.min(range,
+                origin.distanceTo(StormRingNavigation.hit(view, origin, end).getLocation()));
         shot = new Shot(start, (float) range, partition != null ? partition.normal() : block == null ? null : block.getDirection());
     }
 
@@ -61,6 +71,7 @@ final class StormRingBeam {
         if (next > head) {
             if (partition == null || next > 0) {
                 double end = partition != null && next == range ? Math.max(0, range - 1e-6) : next;
+                end = Math.min(end, damageRange);
                 if (end >= head)
                     damagePlayers(level, origin.add(axis.scale(Math.max(0, head))), origin.add(axis.scale(end)), hitPlayers);
             }

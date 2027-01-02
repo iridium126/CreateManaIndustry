@@ -2,22 +2,22 @@ void applyStormControlRow(StormTick tick,StormControl command,uint rank) {
     if(command.op==CMI_RESOURCE_STORM_CONTROL_PARTITION)return;
     uint index=command.member+rank;
     uint id=uint(command.scope),slot=uint(command.scope>>32);
-    if(command.op>=CMI_RESOURCE_STORM_CONTROL_GEODE_STATE&&command.op<=CMI_RESOURCE_STORM_CONTROL_GEODE_SEAT){
-        bool same=geodes[slot].identity==tick.identity&&geodes[slot].id==id;
-        if(command.op==CMI_RESOURCE_STORM_CONTROL_GEODE_STATE){
-            if(!command.flags){if(same)geodes[slot].phase=0;return;}
-            geodes[slot].identity=tick.identity;geodes[slot].id=id;geodes[slot].phase=command.flags;
-            geodes[slot].centerRadius=command.a;geodes[slot].entranceHeight=command.b;
-        }else if(same&&geodes[slot].phase){
-            if(command.op==CMI_RESOURCE_STORM_CONTROL_GEODE_POSE){
-                geodes[slot].anchor=command.a;geodes[slot].rotation=command.b;
-            }else if(command.op==CMI_RESOURCE_STORM_CONTROL_GEODE_MOTION){
-                geodes[slot].velocity=command.a;
-                geodes[slot].angularVelocity=command.b;
+    if(command.op>=CMI_RESOURCE_STORM_CONTROL_FORMATION_STATE&&command.op<=CMI_RESOURCE_STORM_CONTROL_FORMATION_SEAT){
+        bool same=formations[slot].identity==tick.identity&&formations[slot].id==id;
+        if(command.op==CMI_RESOURCE_STORM_CONTROL_FORMATION_STATE){
+            if(!command.flags){if(same)formations[slot].phase=0;return;}
+            formations[slot].identity=tick.identity;formations[slot].id=id;formations[slot].phase=command.flags;
+            formations[slot].centerRadius=command.a;formations[slot].entranceHeight=command.b;
+        }else if(same&&formations[slot].phase){
+            if(command.op==CMI_RESOURCE_STORM_CONTROL_FORMATION_POSE){
+                formations[slot].anchor=command.a;formations[slot].rotation=command.b;
+            }else if(command.op==CMI_RESOURCE_STORM_CONTROL_FORMATION_MOTION){
+                formations[slot].velocity=command.a;
+                formations[slot].angularVelocity=command.b;
             }else{
                 StormDomeMember seat=assignments[index];
-                bool current=seat.identity==tick.identity&&seat.kind==RegionalGeode&&seat.id==id&&seat.slot==slot;
-                if(command.flags==CMI_RESOURCE_STORM_GEODE_RELEASE){
+                bool current=seat.identity==tick.identity&&seat.kind==RegionalFormation&&seat.id==id&&seat.slot==slot;
+                if(command.flags==CMI_RESOURCE_STORM_FORMATION_RELEASE){
                     if(!current)return;
                     seat.kind=RegionalReturn;seat.phase=DomeReturn;seat.progressSeconds=0.f;
                     cancelStormSearch(CMI_NAV_GEODE,index);
@@ -33,10 +33,10 @@ void applyStormControlRow(StormTick tick,StormControl command,uint rank) {
                     if(!preserve){
                         seat=(StormDomeMember)0;
                         seat.identity=tick.identity;seat.id=id;seat.slot=slot;
-                        members[index].shaftReturn=0;seat.kind=RegionalGeode;seat.phase=DomeGather;
+                        members[index].shaftReturn=0;seat.kind=RegionalFormation;seat.phase=DomeGather;
                         seat.joinTime=command.b.x;seat.streak=uint(command.b.y);
                         seat.entered=seat.streak==0u;seat.inside=(command.flags&64u)!=0u;
-                        members[index].terrainState&=~(StormGeodeAttached|StormGeodeReleased);
+                        members[index].terrainState&=~(StormFormationAttached|StormFormationReleased);
                         cancelStormSearch(CMI_NAV_GEODE,index);
                         routes[index]=(StormRoute)0;
                     }

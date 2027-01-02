@@ -1,6 +1,7 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -45,11 +46,18 @@ final class StormRingNavigation {
     }
 
     static BlockHitResult hit(Terrain terrain, Vec3 from, Vec3 to) {
+        return hit(terrain, from, to, LongSet.of());
+    }
+
+    // A chamber can have stone trapped between stacked wings. Only its
+    // surveyed cargo is transparent to the cutting ray, never to the ring.
+    static BlockHitResult hit(Terrain terrain, Vec3 from, Vec3 to, LongSet cargo) {
         return BlockGetter.traverseBlocks(from, to, terrain, (view, pos) -> {
             long key = ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4);
             if (!view.loaded(key))
                 return BlockHitResult.miss(pos.clampLocationWithin(from),
                         Direction.getNearest(from.x - to.x, from.y - to.y, from.z - to.z), pos.immutable());
+            if (cargo.contains(pos.asLong())) return null;
             BlockState state = view.getBlockState(pos);
             var hit = view.clipWithInteractionOverride(from, to, pos, state.getCollisionShape(view, pos, COLLISION), state);
             return hit == null ? null : hit.withPosition(pos.immutable());

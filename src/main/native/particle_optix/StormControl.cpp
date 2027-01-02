@@ -3,7 +3,7 @@
 #include "StormStep.h"
 #include "StormSampling.h"
 #include "StormReadback.h"
-#include "StormGeodeInput.h"
+#include "StormFormationInput.h"
 #include "StormSpatial.h"
 #include "StormDisplayTransfer.h"
 #include "StormTerrain.h"
@@ -107,7 +107,7 @@ class StormControlSession {
     CUdeviceptr members{},deviceControls{},devicePlayers{};
     CUdeviceptr terrainRows{},terrainCells{};
     CUdeviceptr terrainEdits{};
-    CUdeviceptr movingTerrain{};
+    CUdeviceptr movingTerrain{},shaftGrid{};
     bool movingLive{};
     size_t terrainEditCapacity{};
     bool terrainEdited{};
@@ -116,7 +116,7 @@ class StormControlSession {
     std::shared_ptr<const TerrainSnapshot> workerGeometry;
     unsigned workerGeometryCount{};
     CUdeviceptr domeAttacks{},helixAttacks{},domeAssignments{},domeRoutes{},domeSearches{},domeBatch{};
-    CUdeviceptr columns{},columnStates{},columnRestores{},geodes{};
+    CUdeviceptr columns{},columnStates{},columnRestores{},formations{};
     CUdeviceptr featherCells{},featherResult{};
     CUdeviceptr domeRecords{},domeKeys{},domeFlowsDevice{};
     void* domeUpload{};
@@ -189,7 +189,7 @@ class StormControlSession {
     }
     static bool regionalCommand(StormControl op){
         return (op.op>=CMI_RESOURCE_STORM_CONTROL_DOME_STATE&&op.op<=CMI_RESOURCE_STORM_CONTROL_COLUMN_RESTORE_ROW)
-            ||ringCommand(op)||geodeCommand(op);
+            ||ringCommand(op)||formationCommand(op);
     }
     static bool columnCommand(StormControl op){
         return (op.op>=CMI_RESOURCE_STORM_CONTROL_COLUMN_STATE&&op.op<=CMI_RESOURCE_STORM_CONTROL_COLUMN_RESTORE_ROW)||ringCommand(op);
@@ -207,9 +207,9 @@ class StormControlSession {
             case CMI_RESOURCE_STORM_CONTROL_COLUMN_STATE:
             case CMI_RESOURCE_STORM_CONTROL_COLUMN_RESTORE:
             case CMI_RESOURCE_STORM_CONTROL_RING_STATE:
-            case CMI_RESOURCE_STORM_CONTROL_GEODE_STATE:
-            case CMI_RESOURCE_STORM_CONTROL_GEODE_POSE:
-            case CMI_RESOURCE_STORM_CONTROL_GEODE_MOTION:
+            case CMI_RESOURCE_STORM_CONTROL_FORMATION_STATE:
+            case CMI_RESOURCE_STORM_CONTROL_FORMATION_POSE:
+            case CMI_RESOURCE_STORM_CONTROL_FORMATION_MOTION:
             case CMI_RESOURCE_STORM_CONTROL_RING_BASIS:return true;
             case CMI_RESOURCE_STORM_CONTROL_COLUMN_RESTORE_ROW:return true;
             default:return false;
@@ -228,7 +228,7 @@ class StormControlSession {
             hasTemplate?reinterpret_cast<const uint32_t*>(domeKeys):nullptr,
             hasTemplate?reinterpret_cast<const uint32_t*>(domeFlowsDevice):nullptr,
             reinterpret_cast<StormDome*>(domeAttacks),reinterpret_cast<StormHelix*>(helixAttacks),
-            reinterpret_cast<StormColumn*>(columns),reinterpret_cast<StormGeode*>(geodes),
+            reinterpret_cast<StormColumn*>(columns),reinterpret_cast<StormFormation*>(formations),
             reinterpret_cast<StormColumnMember*>(columnStates),
             reinterpret_cast<StormColumnRestore*>(columnRestores),
             reinterpret_cast<StormDomeMember*>(domeAssignments),
@@ -252,11 +252,11 @@ class StormControlSession {
         allocate(domeBatch,bytes);
         checked(cuMemsetD8Async(domeBatch,0,bytes,stream));
     }
-    void ensureGeodes(){
-        if(geodes)return;
-        constexpr auto bytes=CMI_RESOURCE_STORM_GEODE_SLOTS*sizeof(StormGeode);
-        allocate(geodes,bytes);
-        checked(cuMemsetD8Async(geodes,0,bytes,stream));
+    void ensureFormations(){
+        if(formations)return;
+        constexpr auto bytes=CMI_RESOURCE_STORM_FORMATION_SLOTS*sizeof(StormFormation);
+        allocate(formations,bytes);
+        checked(cuMemsetD8Async(formations,0,bytes,stream));
     }
     void ensureDome(){
         if(domeAttacks)return;
@@ -295,7 +295,7 @@ class StormControlSession {
             ||input.featherImpacts>1u
             ||input.terrainEditBytes>CMI_RESOURCE_STORM_TERRAIN_EDIT_MAX_BYTES||input.partitionCount>input.controls||input.shaftCount>input.controls-input.partitionCount
             ||input.movingBytes>CMI_RESOURCE_STORM_MOVING_PATCH_BYTES||input.movingActive>1u
-            ||(!input.movingActive&&input.movingBytes)
+
             ||(input.positionSnapshot&&!input.playerCount)||(!(input.active&1u)&&(input.playerCount||input.columnCaptureCount))
             ||bytes!=sizeof(StormTick)+commandBytes(input.controls)+rowBytes(input.terrainRows)+cellBytes(input.terrainPages)
                 +playerBytes(stormInputRows(input))+input.terrainEditBytes+input.movingBytes)reject("layout or feedback counts");
@@ -343,13 +343,13 @@ class StormControlSession {
                     +", first="+std::to_string(op.member)+", span="+std::to_string(op.span)
                     +", limit="+std::to_string(memberLimit)+")");
             if(regionalCommand(op)){
-                unsigned limit=geodeCommand(op)?CMI_RESOURCE_STORM_GEODE_SLOTS:
+                unsigned limit=formationCommand(op)?CMI_RESOURCE_STORM_FORMATION_SLOTS:
                     ringCommand(op)?CMI_RESOURCE_STORM_RING_SLOTS:columnCommand(op)?columnSlots:domeSlots;
                 unsigned span=op.op==CMI_RESOURCE_STORM_CONTROL_COLUMN_RESTORE?columnMembers:1;
                 if(unsigned(op.scope)==0||op.scope>>32>=limit||op.span!=span)
                     throw std::runtime_error("Invalid regional attack identity");
             }else if(op.scope!=0)throw std::runtime_error("Unexpected Storm command scope");
-            if(geodeCommand(op)){validateGeodeCommand(op);continue;}
+            if(formationCommand(op)){validateFormationCommand(op);continue;}
             switch(op.op){
                 case CMI_RESOURCE_STORM_CONTROL_SPAWN:
                     if(op.flags>1)throw std::runtime_error("Invalid Storm birth flags");
@@ -371,7 +371,7 @@ class StormControlSession {
                         throw std::runtime_error("Invalid Storm member traits");
                     break;
                 case CMI_RESOURCE_STORM_CONTROL_SHAFT_RETURN:
-                    if(op.flags||op.span!=1||!targetPointValid(op.a)||op.a.w<0.f||op.a.w>128.f)
+                    if(!targetPointValid(op.a)||!validShaft(op))
                         throw std::runtime_error("Invalid Storm shaft return");
                     break;
                 case CMI_RESOURCE_STORM_CONTROL_OUTER_START:
@@ -502,7 +502,7 @@ class StormControlSession {
             bool needDome=regionalCommand(op)||outerCommand(op);
             bool needColumns=columnCommand(op);
             bool needOuter=outerCommand(op);
-            bool needGeodes=geodeCommand(op);
+            bool needFormations=formationCommand(op);
             if(memberOnly(op)){
                 if(++controlGroup==0){
                     std::fill(memberMarks.begin(),memberMarks.end(),0u);controlGroup=1;
@@ -516,9 +516,9 @@ class StormControlSession {
                     needDome|=regionalCommand(next)||outerCommand(next);
                     needColumns|=columnCommand(next);
                     needOuter|=outerCommand(next);
-                    needGeodes|=geodeCommand(next);
+                    needFormations|=formationCommand(next);
                 }
-            }else if(geodeBodyCommand(op)){
+            }else if(formationBodyCommand(op)){
                 uint64_t seen=1ull<<(op.scope>>32);
                 for(;end<liveControls;end++){
                     auto next=read(end);
@@ -541,7 +541,7 @@ class StormControlSession {
             }
             if(needDome)ensureDome();
             if(needColumns)ensureColumns();
-            if(needGeodes)ensureGeodes();
+            if(needFormations)ensureFormations();
             if(needOuter)ensureBatch();
             auto view=domeView((input.active&2u)!=0);
             unsigned count=end-first;
@@ -636,10 +636,11 @@ public:
         if(terrainRows)cuMemFree(terrainRows);
         if(terrainEdits)cuMemFree(terrainEdits);
         if(movingTerrain)cuMemFree(movingTerrain);
+        if(shaftGrid)cuMemFree(shaftGrid);
         if(terrainCells)cuMemFree(terrainCells);
         if(deviceControls)cuMemFree(deviceControls);
         if(devicePlayers)cuMemFree(devicePlayers);
-        for(auto allocation:{columns,columnStates,columnRestores,geodes})if(allocation)cuMemFree(allocation);
+        for(auto allocation:{columns,columnStates,columnRestores,formations})if(allocation)cuMemFree(allocation);
         for(auto allocation:{domeAttacks,helixAttacks,domeAssignments,domeRoutes,domeSearches,domeBatch,domeRecords,domeKeys,domeFlowsDevice,featherCells,featherResult})
             if(allocation)cuMemFree(allocation);
         if(domeUpload)cuMemFreeHost(domeUpload);
@@ -817,7 +818,7 @@ public:
             if(movingLive!=bool(input.movingActive))++terrainRevision;
             movingLive=input.movingActive!=0;
             if(input.movingBytes){
-                if(!movingTerrain)allocate(movingTerrain,size_t(CMI_RESOURCE_STORM_MOVING_WORDS)*4);
+
                 if(s.movingBytes<input.movingBytes){
                     if(s.movingUpload)checked(cuMemFreeHost(s.movingUpload));
                     s.movingUpload=nullptr;
@@ -830,6 +831,13 @@ public:
                 bool geometryChanged=false;
                 visitStormMoving(static_cast<const unsigned char*>(s.movingUpload),input.movingBytes,
                         [&](size_t offset,const unsigned char* data,size_t bytes){
+                            constexpr size_t base=size_t(CMI_RESOURCE_STORM_MOVING_WORDS)*4;
+                            if(offset>=base){
+                                if(!shaftGrid)allocate(shaftGrid,size_t(CMI_RESOURCE_STORM_SHAFT_WORDS)*4);
+                                checked(cuMemcpyHtoDAsync(shaftGrid+(offset-base),data,bytes,stream));
+                                return;
+                            }
+                            if(!movingTerrain)allocate(movingTerrain,base);
                             geometryChanged|=offset>=size_t(CMI_RESOURCE_STORM_MOVING_POSE_WORDS)*4;
                             checked(cuMemcpyHtoDAsync(movingTerrain+offset,data,bytes,stream));
                         });
@@ -888,15 +896,15 @@ public:
                 StormTerrain terrain{reinterpret_cast<const int4*>(terrainRows),reinterpret_cast<const uint32_t*>(terrainCells),
                         terrainMask,terrainRevision,terrainOverflow,terrainEdited?reinterpret_cast<const uint32_t*>(terrainEdits):nullptr,
                         input.movingActive?reinterpret_cast<const uint32_t*>(movingTerrain):nullptr,
-                        input.minStaticSection,input.maxStaticSection};
+                        input.minStaticSection,input.maxStaticSection,reinterpret_cast<const uint32_t*>(shaftGrid)};
                 auto hints=queryStormSpatial(*spatial,unsigned((input.sequence-1)%slots),prepareSpatial,members,input,
                     s.geometry?s.geometry.get():workerGeometry.get(),terrain,timed?s.marks.data()+2:nullptr);
                 stage="Storm member advance";
-                unsigned geodePass=0;
-                void* args[]={&members,&input,&terrain,&view,&devicePlayers,&hints,&geodePass,&deviceControls};
+                unsigned formationPass=0;
+                void* args[]={&members,&input,&terrain,&view,&devicePlayers,&hints,&formationPass,&deviceControls};
                 launch(advance,input.population,args);
-                if(input.active&CMI_RESOURCE_STORM_GEODE_WORK){
-                    geodePass=1;
+                if(input.active&CMI_RESOURCE_STORM_FORMATION_WORK){
+                    formationPass=1;
                     launch(advance,input.population,args);
                 }
                 mark(5);

@@ -16,6 +16,8 @@ import com.iridium126.createmanaindustry.client.particles.emitter.ParticleTypes;
 import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.SAMPLER_STORM_GEODE;
 import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.SAMPLER_STORM_MOVING;
 import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.STORM_MOVING_POSE_WORDS;
+import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.STORM_FORMATION_ASSEMBLY;
+import static com.iridium126.createmanaindustry.client.gpu.GpuResourceConstants.STORM_FORMATION_PROJECTED;
 
 public final class StormGeodeGpuValidation {
     static String source(String name) {
@@ -64,7 +66,7 @@ public final class StormGeodeGpuValidation {
     }
     /** Execute the production release/timeout branch with a stationary, blocked member. */
     private static void shaftLifecycle(String prelude) {
-        String body = prelude + source("chunks/storm_geode_target.glsl") + """
+        String body = prelude + source("chunks/storm_seat_target.glsl") + """
             #undef CMI_GEODE_STAGE_BASE
             #define CMI_GEODE_STAGE_BASE 4u
             #undef CMI_STATE
@@ -82,8 +84,14 @@ public final class StormGeodeGpuValidation {
                 return vec3(3.,3.,0.);
             }
             uint cmiGeodeSlot(uint m){return 0u;}
-            vec4 cmiGeodeRow(uint at){return vec4(0,30,0,4);}
+            vec4 cmiGeodeRow(uint at){return (at&4u)==0u?vec4(0,30,0,4):vec4(-10,0,0,0);}
             uint cmiGeodeWord(uint at){return floatBitsToUint(-10.);}
+            #define CMI_GEODE_FN
+            #define CMI_GEODE_OUT(T) out T
+            #define CMI_GRID_PARAM
+            #define CMI_GRID_ARG
+            #define CMI_GRID_READ(i) (i==0u?8212u:i==1u?(8218u|(8212u<<16u)):0u)
+            """ + source("chunks/storm_shaft_navigation.glsl") + """
             uint cmiNavigationExtra(uint m){return 8u;}
             void cmiNavigationCancel(uint m){starStateWrite[8]=0u;}
             layout(local_size_x=6)in;
@@ -117,6 +125,13 @@ public final class StormGeodeGpuValidation {
                     }
                     for(int i=0;i<16;i++)starStateRead[i]=starStateWrite[i];
                 }
+                vec4 grid=vec4(0,3,1,1);
+                vec3 origin=vec3(-5,40,8),goal;
+                ok=ok&&cmiShaftTarget(vec3(-4.5,21,8.5),origin,10.,grid,1.,lane,goal)>0.&&goal.y==40.;
+                ok=ok&&cmiShaftTarget(vec3(-4.5,19,8.5),origin,10.,grid,1.,lane,goal)<0.;
+                ok=ok&&cmiShaftTarget(vec3(-2.5,25,8.5),origin,10.,grid,1.,lane,goal)<0.;
+                ok=ok&&cmiShaftTarget(vec3(-3.5,21,8.5),origin,10.,grid,1.,lane,goal)==.5
+                    &&floor(goal.x)==-5.&&cmiShaftLeg(vec3(-3.5,21,8.5),goal,true).y==21.;
                 flags[lane]=uint(ok);
             }
             """;
@@ -133,7 +148,7 @@ public final class StormGeodeGpuValidation {
 
     private static void movingTerrain(String prelude) {
         int p=program("moving terrain",shader(GL43.GL_COMPUTE_SHADER,"moving terrain",
-                prelude+source("chunks/storm_collision.glsl")+source("chunks/storm_geode_target.glsl")+"""
+                prelude+source("chunks/storm_collision.glsl")+source("chunks/storm_seat_target.glsl")+"""
                 layout(local_size_x=64) in;
                 layout(std430,binding=0) buffer Result { uint result[]; };
                 uniform uint scenario, pursuitLimit;
@@ -158,7 +173,7 @@ public final class StormGeodeGpuValidation {
                         float offset=float((i>>10u)&3u)*.08;
                         vec3 pos=vec3(-3.,0.,-.5+offset),target=vec3(5.,0.,offset);
                         float cap;
-                        vec3 motion=cmiGeodePursuit(pos,target,vec3(.4,0,0),false,cap);
+                        vec3 motion=cmiSeatPursuit(pos,target,vec3(.4,0,0),false,cap);
                         CmiMovingResult corridor=cmiMovingCorridor(pos,pos+normalize(motion)*5.);
                         uint flags=cmiStormSweepBody(pos,motion,.05);
                         result[i]=1u|((corridor.hit?1u:0u)<<1u)|(flags<<2u);
@@ -498,10 +513,10 @@ public final class StormGeodeGpuValidation {
                     for(int step=0;step<120;step++){
                         if(cmiGeodeCanAttach(position,velocity,seat,reference))return true;
                         float cap;
-                        vec3 desired=cmiGeodePursuit(position,seat,reference,false,cap);
+                        vec3 desired=cmiSeatPursuit(position,seat,reference,false,cap);
                         float speed=length(desired);
                         if(speed>worldCap)desired*=worldCap/speed;
-                        velocity=cmiGeodePursuitVelocity(velocity,desired,dt);
+                        velocity=cmiSeatPursuitVelocity(velocity,desired,dt);
                         position+=velocity*dt;
                         seat+=reference*dt;
                     }
@@ -513,7 +528,7 @@ public final class StormGeodeGpuValidation {
                     float cap;
                     waypoint=cmiShaftWaypoint(position,mouth,2.,1.,42u);
                     for(int i=0;i<80&&position.y<mouth.y;i++){
-                        vec3 desired=cmiGeodeReturnDesired(position,waypoint,6.,cap);
+                        vec3 desired=cmiShaftDesired(position,waypoint,6.,cap);
                         if(length(desired)>6.001)return false;
                         vec3 next=cmiGeodeVelocity(velocity,desired,dt);
                         if(length(next-velocity)>.901)return false;
@@ -527,7 +542,7 @@ public final class StormGeodeGpuValidation {
                         if(length(next-velocity)>.901)return false;
                         float alignment=dot(normalize(velocity),normalize(next));
                         if(alignment<cos(3.141592654*dt)-.0001)return false;
-                        if(cmiGeodeHandoffDone(next,desired,6.,0.))return i>0;
+                        if(cmiShaftHandoffDone(next,desired,6.,0.))return i>0;
                         velocity=next;
                     }
                     return false;
@@ -567,22 +582,28 @@ public final class StormGeodeGpuValidation {
                     bool dock=cmiGeodeCanAttach(underside,follow,underside,moving)&&distance(follow,moving)<.0001;
                     vec3 outside=vec3(0.,4.,0.);
                     for(int j=0;j<8;j++){
-                        if(!cmiGeodeDockWaypoint(0u,1u,outside,underside,vec3(0.),3.,waypoint))break;
+                        if(!cmiSeatDockWaypoint(false,0u,vec4(0,0,0,1),0u,1u,outside,underside,vec3(0.),3.,waypoint))break;
                         dock=dock&&length((outside+waypoint)*.5)>3.
                             &&dot(normalize(waypoint),underside)>dot(normalize(outside),underside);
                         outside=waypoint;
                     }
                     dock=dock&&outside.y<0.&&dot(normalize(outside),normalize(underside))>=.90;
-                    cmiGeodeDockWaypoint(0u,2u,outside,underside,vec3(0.),3.,waypoint);
+                    cmiSeatDockWaypoint(false,0u,vec4(0,0,0,1),0u,2u,outside,underside,vec3(0.),3.,waypoint);
                     dock=dock&&length(waypoint)>4.&&dot(normalize(waypoint),normalize(underside))>.999;
                     imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+3u),uvec4(dock?1u:0u));
                     vec3 lowWaypoint;
-                    bool below=cmiGeodeDockWaypoint(1u,1u,vec3(-6.,0.,0.),vec3(0.,-5.,0.),vec3(0.),5.,lowWaypoint)
+                    bool below=cmiSeatDockWaypoint(false,0u,vec4(0,0,0,1),1u,1u,vec3(-6.,0.,0.),vec3(0.,-5.,0.),vec3(0.),5.,lowWaypoint)
                             &&lowWaypoint.y<0.&&length(lowWaypoint)>5.;
                     uint freeProgress=0u;
                     vec3 freeSeat=vec3(1.,10.,2.);
                     vec3 freeTarget=cmiGeodeStaticTarget(3u,cmiGeodeSiteAt(3u),vec3(-8.,2.,0.),freeSeat,freeProgress,entering);
                     bool directAssembly=!entering&&freeProgress==0u&&distance(freeTarget,freeSeat)<.001;
+                    uint lipProgress=0u;
+                    vec3 lip=cmiGeodeStaticTarget(8u,cmiGeodeSiteAt(4u),vec3(1.5,64.,.5),vec3(.5,56.2,.5),lipProgress,entering);
+                    directAssembly=directAssembly&&entering&&lipProgress==2u&&distance(lip,vec3(1.5,56.2,.5))<.01;
+                    vec3 localDock;
+                    directAssembly=directAssembly&&cmiSeatDockWaypoint(true,5u,vec4(0,0,0,1),0u,2u,vec3(0),freeSeat,
+                            vec3(0),96.,localDock)&&distance(localDock,freeSeat+vec3(1,0,0))<.01;
                     imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+4u),uvec4((below?1u:0u)|(directAssembly?2u:0u)));
                     bool pursuit=catchMovingSeat(13.,16.)&&catchMovingSeat(18.,1e9)&&!catchMovingSeat(18.,16.);
                     imageStore(cmiStormRing,int(CMI_GEODE_READY_OFFSET+5u),uvec4(pursuit?1u:0u));
@@ -635,6 +656,10 @@ public final class StormGeodeGpuValidation {
                     .putFloat(base+36,-44).putFloat(base+60,1).putFloat(base+76,36).putFloat(base+92,4);
             bytes.putFloat(7*memberStride,-2).putFloat(7*memberStride+4,1).putFloat(7*memberStride+8,1)
                     .putInt(7*memberStride+12,1).putInt(7*memberStride+20,1).putInt(7*memberStride+32,(1022<<10)|(1<<20));
+            // A nonzero radius must not change an explicit free assembly.
+            bytes.putFloat(base+2*stride+92,7).putFloat(base+2*stride+108,STORM_FORMATION_ASSEMBLY);
+            bytes.putFloat(base+3*stride+108,STORM_FORMATION_PROJECTED).putFloat(base+3*stride+20,64);
+            bytes.putInt(8*memberStride+20,2).putInt(8*memberStride+32,1).putInt(8*memberStride+36,1|(1016<<10));
             int carried=base+stride;
             float halfTurn=(float)Math.sqrt(.5);
             bytes.putFloat(20*memberStride,2).putInt(20*memberStride+12,2).putFloat(carried+28,3)

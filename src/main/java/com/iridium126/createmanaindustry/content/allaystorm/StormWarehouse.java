@@ -118,6 +118,7 @@ final class StormWarehouse {
     boolean owns(AllayStormData data) { return storm == data; }
     boolean holds(int id) { return hands.stacks.containsKey(id); }
     boolean hasSphereMaterials() { return materials >= StormSphere.CELLS.size(); }
+    int materials() { return materials; }
     int available() { return available; }
     int count(int id) { return hands.stacks.getOrDefault(id, ItemStack.EMPTY).getCount(); }
     Map<UUID, UUID> receipts() { return hands.receipts; }

@@ -23,36 +23,36 @@ import org.junit.jupiter.api.Test;
 
 class StormGeodeRulesTest {
     @org.junit.jupiter.api.Test void releasedCarrierReusedInSameRevisionNeedsSnapshot() {
-        var delta = new ArrayList<StormGeodePackets.Seat>();
-        delta.add(new StormGeodePackets.Seat(65535, Vec3.ZERO,0,1,2,StormGeodePackets.RELEASED,List.of()));
-        for (int i=2;i<=480;i++) delta.add(new StormGeodePackets.Seat(i,Vec3.ZERO,0,i));
-        assertTrue(StormGeodePackets.uniqueCrew(delta));
-        delta.add(new StormGeodePackets.Seat(65535, Vec3.ZERO,0,481,3,StormGeodePackets.CHASE,List.of()));
-        assertFalse(StormGeodePackets.uniqueCrew(delta));
+        var delta = new ArrayList<StormFormationPackets.Seat>();
+        delta.add(new StormFormationPackets.Seat(65535, Vec3.ZERO,0,1,2,StormFormationPackets.RELEASED,List.of()));
+        for (int i=2;i<=480;i++) delta.add(new StormFormationPackets.Seat(i,Vec3.ZERO,0,i));
+        assertTrue(StormFormationPackets.uniqueCrew(delta));
+        delta.add(new StormFormationPackets.Seat(65535, Vec3.ZERO,0,481,3,StormFormationPackets.CHASE,List.of()));
+        assertFalse(StormFormationPackets.uniqueCrew(delta));
     }
 
     @Test void initialSnapshotSeedsOnlyTheSameOccupiedAssignment() {
-        var occupied = new StormGeodePackets.Seat(7, Vec3.ZERO, 0, 3, 1, StormGeodePackets.OCCUPIED, List.of());
-        var chase = new StormGeodePackets.Seat(9, Vec3.ZERO, 0, 4, 1, StormGeodePackets.CHASE, List.of());
-        var snapshot = new StormGeodePackets.Frame(new StormIdentity(ResourceLocation.withDefaultNamespace("overworld"), 2),
-                8, StormGeodePackets.CARRY, UUID.randomUUID(), Vec3.ZERO, Vec3.ZERO, Vec3.ZERO,
+        var occupied = new StormFormationPackets.Seat(7, Vec3.ZERO, 0, 3, 1, StormFormationPackets.OCCUPIED, List.of());
+        var chase = new StormFormationPackets.Seat(9, Vec3.ZERO, 0, 4, 1, StormFormationPackets.CHASE, List.of());
+        var snapshot = new StormFormationPackets.Frame(new StormIdentity(ResourceLocation.withDefaultNamespace("overworld"), 2),
+                8, StormFormationPackets.CARRY, UUID.randomUUID(), Vec3.ZERO, Vec3.ZERO, Vec3.ZERO,
                 4, 5, 0, 1, true, List.of(occupied, chase));
         var initial = snapshot.initialOccupants();
         assertEquals(Set.of(occupied), initial);
-        assertFalse(initial.contains(new StormGeodePackets.Seat(7, Vec3.ZERO, 0, 3, 2, StormGeodePackets.OCCUPIED, List.of())));
-        assertFalse(initial.contains(new StormGeodePackets.Seat(7, Vec3.ZERO, 0, 4, 1, StormGeodePackets.OCCUPIED, List.of())));
+        assertFalse(initial.contains(new StormFormationPackets.Seat(7, Vec3.ZERO, 0, 3, 2, StormFormationPackets.OCCUPIED, List.of())));
+        assertFalse(initial.contains(new StormFormationPackets.Seat(7, Vec3.ZERO, 0, 4, 1, StormFormationPackets.OCCUPIED, List.of())));
     }
 
     @Test void airborneSlotsSurviveSerializationWithoutRevivingDeadOrReservedMembers() {
-        var lanes = new ArrayList<StormGeodeAttack.CarrySeat>();
-        for (int x = -3; x < 3; x++) lanes.add(StormGeodeAttack.seatAt(BlockPos.asLong(x, -2, 1)));
+        var lanes = new ArrayList<StormCarryCrew.CarrySeat>();
+        for (int x = -3; x < 3; x++) lanes.add(StormCarryCrew.seatAt(BlockPos.asLong(x, -2, 1)));
         var orbit = new StormGeodeMotion.Orbit(52, .15, 1, 2, -1);
-        for (var phase : List.of(StormGeodePackets.LIFT, StormGeodePackets.CARRY)) {
-            var flight = new StormGeodeFlight(phase, 40, Vec3.ZERO, new Vec3(0, 75, 0), 6, 8,
-                    phase == StormGeodePackets.CARRY ? orbit : null, lanes, new int[]{9, 2, 3, 9, 100, -1});
+        for (var phase : List.of(StormFormationPackets.LIFT, StormFormationPackets.CARRY)) {
+            var flight = new StormBodyFlight(phase, 40, Vec3.ZERO, new Vec3(0, 75, 0), 6, 8,
+                    phase == StormFormationPackets.CARRY ? orbit : null, lanes, new int[]{9, 2, 3, 9, 100, -1});
             var saved = flight.save(11);
-            assertNull(StormGeodeFlight.load(saved, 12));
-            var restored = StormGeodeFlight.load(saved.copy(), 11);
+            assertNull(StormBodyFlight.load(saved, 12));
+            var restored = StormBodyFlight.load(saved.copy(), 11);
             assertEquals(lanes, restored.seats());
             assertEquals(flight.orbit(), restored.orbit());
             assertEquals(40, restored.started());
@@ -64,18 +64,18 @@ class StormGeodeRulesTest {
             assertArrayEquals(new int[]{9, -1, -1, -1, -1, -1}, restored.crew());
             assertEquals(2, reserved.mask().cardinality());
             saved.remove("Cells");
-            assertNull(StormGeodeFlight.load(saved, 11));
+            assertNull(StormBodyFlight.load(saved, 11));
         }
     }
 
     @Test void ninetyPercentOfReachableSeatsMustBeReadyRoundedUp() {
-        assertFalse(StormGeodeAttack.crewReady(0, 0));
-        assertFalse(StormGeodeAttack.crewReady(8, 10));
-        assertTrue(StormGeodeAttack.crewReady(9, 10));
-        assertFalse(StormGeodeAttack.crewReady(9, 11));
-        assertTrue(StormGeodeAttack.crewReady(10, 11));
-        assertFalse(StormGeodeAttack.clearOfMouth(81, 80));
-        assertTrue(StormGeodeAttack.clearOfMouth(81.000001, 80));
+        assertFalse(StormCarryCrew.crewReady(0, 0));
+        assertFalse(StormCarryCrew.crewReady(8, 10));
+        assertTrue(StormCarryCrew.crewReady(9, 10));
+        assertFalse(StormCarryCrew.crewReady(9, 11));
+        assertTrue(StormCarryCrew.crewReady(10, 11));
+        assertFalse(StormStructureController.clearOfMouth(81, 80));
+        assertTrue(StormStructureController.clearOfMouth(81.000001, 80));
     }
 
     @Test void nearestObserverAloneConfirmsLiveReachableSeats() {
@@ -88,14 +88,14 @@ class StormGeodeRulesTest {
         for (int x : new int[]{0, 5, 10}) {
             var elected = StormArrival.nearest(Set.of(b, a), new Vec3(x, 0, 0), positions::get);
             var live = StormArrival.live(reports.get(elected), seats, members, new BitSet());
-            assertEquals(x <= 5, StormGeodeAttack.crewReady(live.cardinality(), 10));
+            assertEquals(x <= 5, StormCarryCrew.crewReady(live.cardinality(), 10));
         }
         members[1] = -1;
         assertEquals(7, StormArrival.live(reports.get(a), seats, members, BitSet.valueOf(new long[]{4})).cardinality());
     }
 
     @Test void thousandsOfCandidatesAcrossSitesShareOneChaseBudget() {
-        var budget = new StormGeodeAttack.ChaseBudget();
+        var budget = new StormCarryCrew.ChaseBudget();
         var sites = new Object[]{new Object(), new Object(), new Object(), new Object()};
         int[] grants = new int[sites.length];
         for (int tick = 0; tick < 8; tick++) {
@@ -119,7 +119,7 @@ class StormGeodeRulesTest {
 
     @Test void chaseBudgetHonorsConfigChangesWhilePermitsAreOccupied() {
         int previous = ServerConfig.stormGeodeMaxPursuers;
-        var budget = new StormGeodeAttack.ChaseBudget();
+        var budget = new StormCarryCrew.ChaseBudget();
         var first = new Object();
         var second = new Object();
         try {
@@ -162,7 +162,7 @@ class StormGeodeRulesTest {
 
     @Test void shaftCoverageIncludesTheStarfallEdgeAndDistantDrilling() {
         var identity = new StormIdentity(ResourceLocation.withDefaultNamespace("overworld"), 7);
-        var well = new StormGeodeWells.Well(42, new Vec3(16, -31, 0), new Vec3(16, 61, 0), 6);
+        var well = new StormShaftRegistry.Well(42, new Vec3(16, -31, 0), new Vec3(16, 61, 0), 6);
         assertTrue(well.visible(Vec3.ZERO, 10, false));
         assertFalse(well.visible(Vec3.ZERO, 9.99, false));
         assertTrue(well.visible(new Vec3(200, 0, 0), 10, true));
@@ -170,8 +170,8 @@ class StormGeodeRulesTest {
         try {
             for (boolean open : List.of(true, false)) {
                 var frame = well.message(identity, open);
-                StormGeodePackets.Frame.CODEC.encode(bytes, frame);
-                assertEquals(frame, StormGeodePackets.Frame.CODEC.decode(bytes));
+                StormFormationPackets.Frame.CODEC.encode(bytes, frame);
+                assertEquals(frame, StormFormationPackets.Frame.CODEC.decode(bytes));
                 assertTrue(frame.seats().isEmpty());
             }
         } finally {
@@ -181,7 +181,7 @@ class StormGeodeRulesTest {
 
     @Test void excavationReleaseIncludesTheShaftMouthAndRadius() {
         var identity = new StormIdentity(ResourceLocation.withDefaultNamespace("overworld"), 1);
-        var shaft = new StormGeodePackets.Shaft(new Vec3(-12.5, 61, 8.5), 6);
+        var shaft = new StormFormationPackets.Shaft(new Vec3(-12.5, 61, 8.5), 6);
         var release = new ClientboundStormRingPacket.Frame(0, 1, StormRingGeometry.END, true, 0,
                 Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, Vec3.ZERO, new int[0], null, shaft);
         var ordinary = new ClientboundStormRingPacket.Frame(1, 2, StormRingGeometry.END, false, 0,
@@ -199,19 +199,19 @@ class StormGeodeRulesTest {
 
     @Test void snapshotKeepsTheAssignmentGenerationAndSparseSeatLanes() {
         var identity = new StormIdentity(ResourceLocation.withDefaultNamespace("overworld"), 1);
-        var frame = new StormGeodePackets.Frame(identity, 7, StormGeodePackets.GATHER, null,
+        var frame = new StormFormationPackets.Frame(identity, 7, StormFormationPackets.GATHER, null,
                 new Vec3(8, 49, 12), new Vec3(8, 63, 12), Vec3.ZERO, 4, 5, 0, 12, true,
-                List.of(new StormGeodePackets.Seat(3, new Vec3(.5, -.5, .5), 1, 2, 3,
-                                StormGeodePackets.APPROACH, List.of(17, 23)),
-                        new StormGeodePackets.Seat(1, new Vec3(-.5, .5, -.5), 5, StormGeodePackets.MAX_SEATS - 1)));
+                List.of(new StormFormationPackets.Seat(3, new Vec3(.5, -.5, .5), 1, 2, 3,
+                                StormFormationPackets.APPROACH, List.of(17, 23)),
+                        new StormFormationPackets.Seat(1, new Vec3(-.5, .5, -.5), 5, StormFormationPackets.MAX_SEATS - 1)));
         var bytes = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY, ConnectionType.OTHER);
         try {
-            StormGeodePackets.Frame.CODEC.encode(bytes, frame);
-            assertEquals(frame, StormGeodePackets.Frame.CODEC.decode(bytes));
-            var ready = new StormGeodePackets.Ready(identity,
-                    List.of(new StormGeodePackets.Arrival(7, 12, new long[]{2, 1})));
-            StormGeodePackets.Ready.CODEC.encode(bytes, ready);
-            var decoded = StormGeodePackets.Ready.CODEC.decode(bytes);
+            StormFormationPackets.Frame.CODEC.encode(bytes, frame);
+            assertEquals(frame, StormFormationPackets.Frame.CODEC.decode(bytes));
+            var ready = new StormFormationPackets.Ready(identity,
+                    List.of(new StormFormationPackets.Arrival(7, 12, new long[]{2, 1})));
+            StormFormationPackets.Ready.CODEC.encode(bytes, ready);
+            var decoded = StormFormationPackets.Ready.CODEC.decode(bytes);
             assertEquals(identity, decoded.identity());
             assertEquals(12, decoded.arrivals().getFirst().revision());
             assertArrayEquals(new long[]{2, 1}, decoded.arrivals().getFirst().seats());
@@ -225,10 +225,10 @@ class StormGeodeRulesTest {
         var east = BlockPos.ZERO.east();
         var south = BlockPos.ZERO.south();
         var blocks = List.of(east, south);
-        var seats = StormGeodeAttack.surface(blocks, blocks, BlockPos.ZERO);
+        var seats = StormStructureController.surface(blocks, blocks, BlockPos.ZERO);
         assertEquals(10, seats.size());
         assertEquals(1, seats.stream().filter(seat -> seat.local().equals(Vec3.atCenterOf(BlockPos.ZERO))).count());
-        var withCargo = StormGeodeAttack.surface(List.of(east, south, BlockPos.ZERO), blocks, BlockPos.ZERO);
+        var withCargo = StormStructureController.surface(List.of(east, south, BlockPos.ZERO), blocks, BlockPos.ZERO);
         assertEquals(9, withCargo.size());
     }
 
@@ -236,10 +236,10 @@ class StormGeodeRulesTest {
         var north = BlockPos.ZERO.north();
         var walls = new ArrayList<BlockPos>();
         for (var direction : Direction.values()) walls.add(BlockPos.ZERO.relative(direction));
-        var enclosed = StormGeodeAttack.surface(walls, List.of(north), BlockPos.ZERO);
+        var enclosed = StormStructureController.surface(walls, List.of(north), BlockPos.ZERO);
         assertFalse(enclosed.stream().anyMatch(seat -> seat.local().equals(Vec3.atCenterOf(BlockPos.ZERO))));
         walls.remove(BlockPos.ZERO.above());
-        var open = StormGeodeAttack.surface(walls, List.of(north), BlockPos.ZERO);
+        var open = StormStructureController.surface(walls, List.of(north), BlockPos.ZERO);
         assertTrue(open.stream().anyMatch(seat -> seat.local().equals(Vec3.atCenterOf(BlockPos.ZERO))));
     }
 
@@ -278,23 +278,23 @@ class StormGeodeRulesTest {
 
     @Test void ballisticRankingUsesThreeDimensionalFeetDistanceWithoutACutoff() {
         Vec3 from = new Vec3(0, 24, 0), feet = new Vec3(20, 1, 0), gravity = new Vec3(0, -9.81, 0);
-        var chosen = StormGeodeBallistics.select(from, feet, feet, gravity, .04, .05, shot -> switch (shot.steps()) {
+        var chosen = StormBallistics.select(from, feet, feet, gravity, .04, .05, shot -> switch (shot.steps()) {
             case 40 -> feet.add(0, 30, 0);
             case 55, 70 -> feet.add(20, 0, 0);
             default -> null;
         });
         assertNotNull(chosen);
         assertEquals(55, chosen.steps(), "Equal predictions should use the shorter flight");
-        assertNull(StormGeodeBallistics.select(from, feet, feet, gravity, .04, .05, unused -> null));
+        assertNull(StormBallistics.select(from, feet, feet, gravity, .04, .05, unused -> null));
     }
 
     @Test void continuousEnvelopeSweepDetectsSideAndPartialHeightContacts() {
         var box = new AABB(-1, 10, -1, 1, 12, 1);
-        assertEquals(.25, StormGeodeBallistics.contactTime(box, new Vec3(4, 0, 0),
+        assertEquals(.25, StormBallistics.contactTime(box, new Vec3(4, 0, 0),
                 new AABB(2, 11, 0, 3, 12, 1)), 1e-9);
-        assertEquals(.375, StormGeodeBallistics.contactTime(box, new Vec3(0, -4, 0),
+        assertEquals(.375, StormBallistics.contactTime(box, new Vec3(0, -4, 0),
                 new AABB(0, 8, 0, 1, 8.5, 1)), 1e-9);
-        assertTrue(Double.isNaN(StormGeodeBallistics.contactTime(box, new Vec3(-4, 0, 0),
+        assertTrue(Double.isNaN(StormBallistics.contactTime(box, new Vec3(-4, 0, 0),
                 new AABB(1, 11, 0, 2, 12, 1))), "A separating touch is not an impact");
     }
 
@@ -308,15 +308,15 @@ class StormGeodeRulesTest {
     }
 
     @Test void orbitTimeoutUsesTheLastReadyTickAfterAcquisition() {
-        assertTrue(StormGeodeAttack.withinOrbit(Vec3.ZERO, new Vec3(0, 11.99, 0)));
-        assertFalse(StormGeodeAttack.withinOrbit(Vec3.ZERO, new Vec3(0, 12, 0)));
+        assertTrue(StormStructureController.withinOrbit(Vec3.ZERO, new Vec3(0, 11.99, 0)));
+        assertFalse(StormStructureController.withinOrbit(Vec3.ZERO, new Vec3(0, 12, 0)));
         long started = 20;
-        assertFalse(StormGeodeAttack.orbitExpired(1220, started, -1));
-        assertTrue(StormGeodeAttack.orbitExpired(1221, started, -1));
-        assertFalse(StormGeodeAttack.orbitExpired(3200, started, 2000));
-        assertTrue(StormGeodeAttack.orbitExpired(3201, started, 2000));
-        assertFalse(StormGeodeAttack.orbitExpired(3300, started, 2100));
-        assertTrue(StormGeodeAttack.orbitExpired(3301, started, 2100));
+        assertFalse(StormStructureController.orbitExpired(1220, started, -1));
+        assertTrue(StormStructureController.orbitExpired(1221, started, -1));
+        assertFalse(StormStructureController.orbitExpired(3200, started, 2000));
+        assertTrue(StormStructureController.orbitExpired(3201, started, 2000));
+        assertFalse(StormStructureController.orbitExpired(3300, started, 2100));
+        assertTrue(StormStructureController.orbitExpired(3301, started, 2100));
     }
 
     @Test void shaftRimIsExactlyOneExteriorLayerIncludingCornersAcrossChunks() {
@@ -359,11 +359,11 @@ class StormGeodeRulesTest {
     }
 
     @Test void retainedGeodesStillReserveSlotsAfterSavingAndLoading() {
-        var saved = new StormGeodeData();
+        var saved = new StormStructureData();
         var dimension = net.minecraft.resources.ResourceLocation.withDefaultNamespace("overworld");
         for (int i = 0; i < 32; i++)
             saved.add(new java.util.UUID(0, i), dimension, new net.minecraft.core.BlockPos(i, -32, 0));
-        var restored = StormGeodeData.load(saved.save(new net.minecraft.nbt.CompoundTag(), null), null);
+        var restored = StormStructureData.load(saved.save(new net.minecraft.nbt.CompoundTag(), null), null);
         assertEquals(saved.bodies, restored.bodies);
         assertEquals(0, restored.free(32, 0));
         assertEquals(0, restored.free(64, 32));

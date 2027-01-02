@@ -13,12 +13,25 @@ gradle.projectsEvaluated {
     if (p.hasProperty('stormWarehouseOnly')) {
         p.sourceSets.gameTest.java.include '**/StormWarehouseGameTests.java'
     }
+    if (p.hasProperty('stormTrialOnly')) {
+        p.sourceSets.gameTest.java.include '**/StormTrialGameTests.java'
+        p.tasks.named('runGameTestServer', JavaExec).configure {
+            systemProperty 'cmi.trial.samples', p.findProperty('trialSamples') ?: '8'
+            systemProperty 'cmi.trial.seed', p.findProperty('trialSeed') ?: '314178'
+            systemProperty 'cmi.trial.empty', p.hasProperty('trialEmpty').toString()
+            systemProperty 'cmi.trial.full', p.hasProperty('trialFull').toString()
+            systemProperty 'cmi.trial.rock', p.hasProperty('trialRock').toString()
+            systemProperty 'cmi.trial.rugged', p.hasProperty('trialRugged').toString()
+            systemProperty 'cmi.trial.buried', p.hasProperty('trialBuried').toString()
+        }
+    }
     def unverified = p.providers.gradleProperty('geodeUnverifiedSableJar')
     def legacy = p.hasProperty('geodeLegacySable')
     def disabled = p.hasProperty('geodeDisableTerrainFilter')
     if (p.hasProperty('geodeSable') || legacy || unverified.isPresent() || disabled) {
         def mode = unverified.isPresent() ? 'unverified' : legacy ? 'legacy' : disabled ? 'disabled' : 'runtime'
-        def runDir = p.file("build/gametest/allaystorm-sable-${mode}")
+        def runDir = p.file(p.hasProperty('stormTrialOnly') ? "build/gametest/allaystorm-trial" :
+                "build/gametest/allaystorm-sable-${mode}")
         p.neoForge.runs.gameTestServer.gameDirectory.set(runDir)
         p.tasks.named('copyTricksterToRunMods').configure { into(new File(runDir, 'mods')) }
         def dependency = legacy

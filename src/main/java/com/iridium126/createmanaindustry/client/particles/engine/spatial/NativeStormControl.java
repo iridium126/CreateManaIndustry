@@ -254,15 +254,15 @@ final class NativeStormControl {
         }
         GeodeFeedback geodes=null;
         if(tick.geodeWork()){
-            for(int slot=0;slot<STORM_GEODE_SLOTS;slot++){
-                int offset=STORM_GEODE_BATCH_OFFSET+slot*2*Integer.BYTES;
+            for(int slot=0;slot<STORM_FORMATION_SLOTS;slot++){
+                int offset=STORM_FORMATION_BATCH_OFFSET+slot*2*Integer.BYTES;
                 int id=domeResult.getInt(offset), revision=domeResult.getInt(offset+Integer.BYTES);
                 if(id==0||revision==0)continue;
                 if(geodes==null){
                     var seated=new int[com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers.MAX_MEMBERS/Integer.SIZE];
-                    for(int i=0;i<seated.length;i++)seated[i]=domeResult.getInt(STORM_GEODE_SEATED_OFFSET+i*Integer.BYTES);
-                    geodes=new GeodeFeedback(tick.parameters().identity(),new int[STORM_GEODE_SLOTS],
-                            new int[STORM_GEODE_SLOTS],seated);
+                    for(int i=0;i<seated.length;i++)seated[i]=domeResult.getInt(STORM_FORMATION_SEATED_OFFSET+i*Integer.BYTES);
+                    geodes=new GeodeFeedback(tick.parameters().identity(),new int[STORM_FORMATION_SLOTS],
+                            new int[STORM_FORMATION_SLOTS],seated);
                 }
                 geodes.ids()[slot]=id;
                 geodes.revisions()[slot]=revision;

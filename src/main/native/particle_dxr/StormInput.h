@@ -1,6 +1,6 @@
 #pragma once
 #include "../particle_common/StormReadback.h"
-#include "../particle_common/StormGeodeInput.h"
+#include "../particle_common/StormFormationInput.h"
 #include "../particle_common/StormTerrain.h"
 #include <cmath>
 #include <cstring>
@@ -27,7 +27,7 @@ inline bool ringCommand(StormControl op){
 }
 inline bool regionalCommand(StormControl op){
     return (op.op>=CMI_RESOURCE_STORM_CONTROL_DOME_STATE&&op.op<=CMI_RESOURCE_STORM_CONTROL_COLUMN_RESTORE_ROW)
-        ||ringCommand(op)||geodeCommand(op);
+        ||ringCommand(op)||formationCommand(op);
 }
 inline bool columnCommand(StormControl op){
     return (op.op>=CMI_RESOURCE_STORM_CONTROL_COLUMN_STATE&&op.op<=CMI_RESOURCE_STORM_CONTROL_COLUMN_RESTORE_ROW)||ringCommand(op);
@@ -45,9 +45,9 @@ inline bool attackWide(StormControl op){
         case CMI_RESOURCE_STORM_CONTROL_COLUMN_STATE:
         case CMI_RESOURCE_STORM_CONTROL_COLUMN_RESTORE:
         case CMI_RESOURCE_STORM_CONTROL_RING_STATE:
-        case CMI_RESOURCE_STORM_CONTROL_GEODE_STATE:
-        case CMI_RESOURCE_STORM_CONTROL_GEODE_POSE:
-        case CMI_RESOURCE_STORM_CONTROL_GEODE_MOTION:
+        case CMI_RESOURCE_STORM_CONTROL_FORMATION_STATE:
+        case CMI_RESOURCE_STORM_CONTROL_FORMATION_POSE:
+        case CMI_RESOURCE_STORM_CONTROL_FORMATION_MOTION:
         case CMI_RESOURCE_STORM_CONTROL_RING_BASIS:return true;
         case CMI_RESOURCE_STORM_CONTROL_COLUMN_RESTORE_ROW:return true;
         default:return false;
@@ -80,7 +80,7 @@ inline void validateHeader(const StormTick& input,size_t bytes,unsigned capacity
         ||input.featherImpacts>1u
         ||input.terrainEditBytes>CMI_RESOURCE_STORM_TERRAIN_EDIT_MAX_BYTES||input.partitionCount>input.controls||input.shaftCount>input.controls-input.partitionCount
         ||input.movingBytes>CMI_RESOURCE_STORM_MOVING_PATCH_BYTES||input.movingActive>1u
-        ||(!input.movingActive&&input.movingBytes)
+
         ||(input.positionSnapshot&&!input.playerCount)||(!(input.active&1u)&&(input.playerCount||input.columnCaptureCount))
         ||bytes!=sizeof(StormTick)+commandBytes(input.controls)+rowBytes(input.terrainRows)+cellBytes(input.terrainPages)
             +playerBytes(stormInputRows(input))+input.terrainEditBytes+input.movingBytes)reject("layout or feedback counts");
@@ -128,13 +128,13 @@ inline void validatePayload(const StormTick& input,const unsigned char* commands
                 +", first="+std::to_string(op.member)+", span="+std::to_string(op.span)
                 +", limit="+std::to_string(memberLimit)+")");
         if(regionalCommand(op)){
-            unsigned limit=geodeCommand(op)?CMI_RESOURCE_STORM_GEODE_SLOTS:
+            unsigned limit=formationCommand(op)?CMI_RESOURCE_STORM_FORMATION_SLOTS:
                 ringCommand(op)?CMI_RESOURCE_STORM_RING_SLOTS:columnCommand(op)?columnSlots:domeSlots;
             unsigned span=op.op==CMI_RESOURCE_STORM_CONTROL_COLUMN_RESTORE?columnMembers:1;
             if(unsigned(op.scope)==0||op.scope>>32>=limit||op.span!=span)
                 throw std::runtime_error("Invalid regional attack identity");
         }else if(op.scope!=0)throw std::runtime_error("Unexpected Storm command scope");
-        if(geodeCommand(op)){validateGeodeCommand(op);continue;}
+        if(formationCommand(op)){validateFormationCommand(op);continue;}
         switch(op.op){
             case CMI_RESOURCE_STORM_CONTROL_SPAWN:
                 if(op.flags>1)throw std::runtime_error("Invalid Storm birth flags");
@@ -156,7 +156,7 @@ inline void validatePayload(const StormTick& input,const unsigned char* commands
                     throw std::runtime_error("Invalid Storm member traits");
                 break;
             case CMI_RESOURCE_STORM_CONTROL_SHAFT_RETURN:
-                if(op.flags||op.span!=1||!targetPointValid(op.a)||op.a.w<0.f||op.a.w>128.f)
+                if(!targetPointValid(op.a)||!validShaft(op))
                     throw std::runtime_error("Invalid Storm shaft return");
                 break;
             case CMI_RESOURCE_STORM_CONTROL_OUTER_START:

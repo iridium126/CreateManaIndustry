@@ -2,7 +2,7 @@ package com.iridium126.createmanaindustry.client.render.geodeimpact;
 
 import com.iridium126.createmanaindustry.infrastructure.config.GeodeImpactQuality;
 import com.iridium126.createmanaindustry.client.allaystorm.StormGeodeVoxels;
-import com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.FlightPose;
+import com.iridium126.createmanaindustry.client.allaystorm.StormFormationClient.FlightPose;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import net.minecraft.world.phys.Vec3;

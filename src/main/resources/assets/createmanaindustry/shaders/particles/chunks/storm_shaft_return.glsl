@@ -15,16 +15,17 @@ if(uDomePoseStorageEnabled&&cmiOuterMember<131072u){
             event=cmiOuterFlight?cmiOuterCycle:crew?0xfffffffeu:CMI_STATE(starStateWrite,m*2u);
             state=(2u+uint(cmiOuterFlight))<<28u;
             float best=-1.;
-            vec4 selected=vec4(0);
+            vec3 point=pos;
+            bool lateral=false;
             for(int k=0;k<uStormShaftCount;k++){
-                uint at=CMI_GEODE_SITE_OFFSET+CMI_GEODE_SITE_WORDS*uint(CMI_RESOURCE_STORM_GEODE_SLOTS)+uint(k)*8u;
+                uint at=CMI_GEODE_SITE_OFFSET+CMI_GEODE_SITE_WORDS*uint(CMI_RESOURCE_STORM_FORMATION_SLOTS)+uint(k)*8u;
                 vec4 shaft=cmiGeodeRow(at);
-                float space=cmiShaftClearance(pos,shaft.xyz,shaft.w,uintBitsToFloat(cmiGeodeWord(at+4u)));
-                if(space>=0.&&space>best){best=space;selected=shaft;}
+                vec3 waypoint;
+                float space=cmiShaftTarget(pos,shaft.xyz,shaft.w,cmiGeodeRow(at+4u),cmiStormBodyScale,m,waypoint);
+                if(space>=0.&&space>best){best=space;point=waypoint;lateral=cmiGeodeRow(at+4u).w>0.&&space==.5;}
             }
             if(best>=0.){
-                vec3 point=cmiShaftWaypoint(pos,selected.xyz,selected.w,cmiStormBodyScale,m);
-                state+=0x20000000u|(packHalf2x16(vec2(point.y,0.))<<12u);
+                state+=0x20000000u|uint(lateral)|(packHalf2x16(vec2(point.y,0.))<<12u);
                 CMI_STATE(starStateWrite,stage+1u)=floatBitsToUint(point.x);
                 CMI_STATE(starStateWrite,stage+2u)=floatBitsToUint(point.z);
             }
@@ -51,7 +52,10 @@ if(uDomePoseStorageEnabled&&cmiOuterMember<131072u){
                     CMI_STATE(starStateWrite,source+1u)=floatBitsToUint(point.z);
                 }
                 float cap;
-                vec3 desired=cmiGeodeReturnDesired(pos,point,ordinaryCap,cap);
+                point=cmiShaftLeg(pos,point,(state&1u)!=0u);
+                if(point.y==y)state&=~1u;
+                vec3 desired=cmiShaftDesired(pos,point,ordinaryCap,cap);
+                if((state&1u)!=0u)desired.y=0.;
                 if(cmiStormVoxel){
                     uint heading=cmiNavigationExtra(m)+4u;
                     for(uint k=0u;k<3u;k++)

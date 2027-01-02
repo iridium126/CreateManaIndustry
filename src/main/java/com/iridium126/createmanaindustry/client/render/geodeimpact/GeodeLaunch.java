@@ -1,6 +1,6 @@
 package com.iridium126.createmanaindustry.client.render.geodeimpact;
 
-import com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.FlightPose;
+import com.iridium126.createmanaindustry.client.allaystorm.StormFormationClient.FlightPose;
 import com.iridium126.createmanaindustry.client.allaystorm.StormGeodeVoxels;
 import java.util.UUID;
 import net.minecraft.world.phys.AABB;

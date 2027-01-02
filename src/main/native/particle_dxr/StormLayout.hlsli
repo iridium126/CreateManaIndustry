@@ -46,8 +46,8 @@ static const uint domeMembers=CMI_RESOURCE_STORM_DOME_MEMBERS;
 static const uint domeFlows=CMI_RESOURCE_STORM_DOME_FLOWS;
 static const uint domeBitmapWords=domeMembers/32;
 enum StormDomePhase  { DomeUnassigned, DomeGather, DomeReleasePending, DomeAttack, DomeReturn, DomeHome, GeodeDescend,
-    GeodeDockOutside, GeodeDockLevel, GeodeDockSeat };
-enum StormRegionalKind  { RegionalDome=1, RegionalHelix=2, RegionalColumn=3, RegionalRing=4, RegionalGeode=5, RegionalReturn=6 };
+    SeatDockOutside, SeatDockLevel, SeatDockSeat };
+enum StormRegionalKind  { RegionalDome=1, RegionalHelix=2, RegionalColumn=3, RegionalRing=4, RegionalFormation=5, RegionalReturn=6 };
 static const uint columnSlots=CMI_RESOURCE_STORM_COLUMN_SLOTS;
 static const uint columnMembers=CMI_RESOURCE_STORM_COLUMN_MEMBERS;
 struct StormDome {
@@ -78,7 +78,7 @@ struct StormColumn {
     float start, assemble, touch, end, restoreElapsed;
     float4 ringAxisStart, ringRight, ringVelocity;
 };
-struct StormGeode {
+struct StormFormation {
     uint64_t identity;
     uint id, phase;
     float4 centerRadius, entranceHeight, anchor, rotation, velocity, angularVelocity;
@@ -158,7 +158,7 @@ struct StormDomeBatch {
     StormHelixReference helixReferences[domeSlots];
     StormColumnBatch columns[columnSlots];
     StormOuterBatch outer;
-    uint geodes[CMI_RESOURCE_STORM_GEODE_SLOTS][2];
+    uint formations[CMI_RESOURCE_STORM_FORMATION_SLOTS][2];
     StormPositionBatch positions;
     float columnCaptures[CMI_RESOURCE_STORM_COLUMN_CAPTURE_LIMIT][columnMembers][CMI_RESOURCE_STORM_COLUMN_CAPTURE_FLOATS];
     uint queryCounts[CMI_RESOURCE_STORM_INTERACTION_SLOTS];
@@ -189,7 +189,7 @@ static const uint StormCoverageUnknown=1u;
 static const uint StormTerrainClipped=CMI_RESOURCE_STORM_DISPLAY_TERRAIN_CLIPPED;
 static const uint StormEmbedded=4u;
 static const uint StormDiscontinuity=CMI_RESOURCE_STORM_DISPLAY_DISCONTINUITY;
-static const uint StormGeodeAttached=CMI_RESOURCE_STORM_DISPLAY_GEODE_ATTACHED;
-static const uint StormGeodeReleased=128u;
+static const uint StormFormationAttached=CMI_RESOURCE_STORM_DISPLAY_FORMATION_ATTACHED;
+static const uint StormFormationReleased=128u;
 static const uint StormInteractionMotion=256u, StormInteractionTeleport=512u;
 #endif

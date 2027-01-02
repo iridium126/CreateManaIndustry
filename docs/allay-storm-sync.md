@@ -1,6 +1,6 @@
 # Allay Storm：同步与资源契约
 
-注册入口为 `CreateManaIndustry.registerPayloads`。CMI 核心协议为 **43**，晶洞 Frame 为 **36**，Ready 为 **34**。网络协议与 [原生粒子 ABI](rt-single-step-status.md)独立。两端应使用同版模组并重启。F3+T 不更新 Java 类及原生模块。攻击规则见[行为与配置](allay-storm-ai.md)，测试见[验证入口](allay-storm-validation.md)。
+注册入口为 `CreateManaIndustry.registerPayloads`。CMI 核心协议为 **43**，编队与竖井 Frame 为 **37**，Ready 为 **34**。网络协议与 [原生粒子 ABI](rt-single-step-status.md)独立。两端应使用同版模组并重启。F3+T 不更新 Java 类及原生模块。攻击规则见[行为与配置](allay-storm-ai.md)，测试见[验证入口](allay-storm-validation.md)。
 
 ## 位置流与流量统计
 
@@ -61,7 +61,7 @@
 | 大招反馈 | `StormAttackGatheredPacket` 与双向 `StormAttackCompletedPacket` 以有界位图按名单 rank 表述就绪、有效与完成。分母必须是有效名单，不能用未知覆盖、未加载、排队或失败帧伪造退出。 |
 | 星柱恢复 | `ClientboundStormColumnPacket`、`ClientboundStormColumnSnapshotRequest` 与双向 `StormColumnSnapshotPacket`。按需从已提交帧采集，绑定维度、柱、来源及请求令牌；最多每帧 4 柱，恢复不重播旧触地、伤害和动画事件。 |
 | 圆环和地形反馈 | `ClientboundStormRingPacket` 与 `ServerboundStormRingReadyPacket`：服务端确认圆环身份和时窗；就绪门槛为 16 名中的 15 名。Blast 发送已执行的区段变更，原驻留页被替换前使用清除掩码。 |
-| 外循环与晶洞 | 双向 `StormOuterPacket` 按稳定成员与外环代次同步放行／抵达。晶洞 Frame/Ready 使用单独版本，物理附着和实际接触不由远景视觉流推断。 |
+| 外循环与晶洞 | 双向 `StormOuterPacket` 按稳定成员与外环代次同步放行／抵达。编队 Frame/Ready 使用单独版本，物理附着和实际接触不由远景视觉流推断。 |
 | 战斗和互动 | Hit、WaveContact、`StormInteractionPackets` 提交身份化候选或有界按需样本。最终伤害、掉落和事件仍走服务端玩法路径。 |
 
 Helix／Dome 的固定 START 预算 D 与已过 e 用 `10D×ready ≥ (10D−e)×eligible`。服务端重新判断名单资格和时窗，Dome 可确认集结退出，Helix 的完成须受 LOCK 约束。重复反馈幂等，错代或终止反馈不得释放新名单。LOCK 冻结实际选中成员与必要参考状态；重复快照不重新积累三帧就绪或重播交接。

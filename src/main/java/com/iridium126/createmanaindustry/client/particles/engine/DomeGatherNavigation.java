@@ -14,7 +14,7 @@ public final class DomeGatherNavigation {
     public static void run(int program,float time,StarfallGpuBuffers stars,int previousIndirect) {
         if(!stars.navigationReady())return;
         stars.bind(program,true);
-        com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.INSTANCE.bind(program,false);
+        com.iridium126.createmanaindustry.client.allaystorm.StormFormationClient.INSTANCE.bind(program,false);
         stars.bindPathDispatch();
         com.iridium126.createmanaindustry.client.gpu.shader.GpuUniforms.uniform1f(program,GpuUniforms.loc(program,"uTimeSec"),time);
         dispatch(program,stars.domePathDispatchBuffer(),previousIndirect);

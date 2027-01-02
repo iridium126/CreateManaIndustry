@@ -21,16 +21,16 @@ import com.iridium126.createmanaindustry.content.allaystorm.StormAttackScheduler
 final class StormReplication {
     private StormReplication() {}
 
-    static void broadcastGeode(ServerLevel level, StormGeodePackets.Frame frame) {
+    static void broadcastFormation(ServerLevel level, StormFormationPackets.Frame frame) {
         var rt = AllayStormManager.runtime(level);
-        boolean effect = frame.phase() == StormGeodePackets.LAUNCH || frame.phase() == StormGeodePackets.IMPACT;
+        boolean effect = frame.phase() == StormFormationPackets.LAUNCH || frame.phase() == StormFormationPackets.IMPACT;
         for (var player : level.players()) {
             var track = rt.tracks.get(player.getUUID());
             if (track != null && track.active) {
-                var delivery = track.geodeDelivery;
+                var delivery = track.formationDelivery;
                 var update = frame;
                 if (frame.delta() && delivery.backlogged(frame.id())) {
-                    var full = rt.geodes.currentRoster(frame.identity(), frame.id());
+                    var full = rt.structures.currentRoster(frame.identity(), frame.id());
                     if (full != null) update = full;
                 }
                 delivery.offer(update, part -> PacketDistributor.sendToPlayer(player, part));
@@ -40,11 +40,11 @@ final class StormReplication {
         }
     }
 
-    static void flushGeodes(ServerLevel level, StormRuntime rt) {
+    static void flushFormations(ServerLevel level, StormRuntime rt) {
         var data = level.getData(CMIAttachments.STORM_DATA.get());
         var identity = StormIdentity.of(level, data);
         for (var entry : rt.tracks.entrySet()) {
-            var delivery = entry.getValue().geodeDelivery;
+            var delivery = entry.getValue().formationDelivery;
             if (!delivery.pending()) continue;
             var player = level.getServer().getPlayerList().getPlayer(entry.getKey());
             if (!data.active || !entry.getValue().active || player == null || player.serverLevel() != level)
@@ -92,7 +92,7 @@ final class StormReplication {
             if (player == null || player.serverLevel() != level) {
                 Track t = entry.getValue();
                 if (t.active) {
-                    t.active = false;t.melee.release();t.geodeDelivery.clear();
+                    t.active = false;t.melee.release();t.formationDelivery.clear();
                     t.authority = false;
                 }
                 rt.draw.forget(entry.getKey());
@@ -167,11 +167,11 @@ final class StormReplication {
         for(var packet:rt.columns.snapshots()){rt.columnSnapshots.observe(packet.id(),player.getUUID());PacketDistributor.sendToPlayer(player,packet.resuming());PacketDistributor.sendToPlayer(player,new StormAttackCompletedPacket(packet.dimension(),packet.epoch(),packet.id(),rt.columns.completed(packet.id())));}
         var rings=rt.rings.snapshot(StormIdentity.of(level,data),level.getGameTime());
         if(rings!=null)PacketDistributor.sendToPlayer(player,rings);
-        t.geodeDelivery.clear();
+        t.formationDelivery.clear();
         rt.warehouse(data).appearances(StormIdentity.of(level, data), true,
                 packet -> PacketDistributor.sendToPlayer(player, packet));
-        rt.geodes.snapshot(StormIdentity.of(level,data),
-                frame -> t.geodeDelivery.offer(frame, part -> PacketDistributor.sendToPlayer(player,part)));
+        rt.structures.snapshot(StormIdentity.of(level,data),
+                frame -> t.formationDelivery.offer(frame, part -> PacketDistributor.sendToPlayer(player,part)));
         // seed the joining client's center stream immediately — without this
         // its interpolation would sit at the (block-quantized) ACTIVATE anchor
         // for up to one interval while the typhoon drifts on
@@ -185,7 +185,7 @@ final class StormReplication {
         Track t = rt.tracks.get(player.getUUID());
         if (t == null || !t.active)
             return;
-        t.active = false;t.melee.release();t.geodeDelivery.clear();
+        t.active = false;t.melee.release();t.formationDelivery.clear();
         t.authority = false;
         rt.interactions.remove(player.getUUID());
         PacketDistributor.sendToPlayer(player, ClientboundStormStatePacket.DEACTIVATE(StormIdentity.of(level, data)));
@@ -196,7 +196,7 @@ final class StormReplication {
             Track t = entry.getValue();
             if (!t.active)
                 continue;
-            t.active = false;t.melee.release();t.geodeDelivery.clear();
+            t.active = false;t.melee.release();t.formationDelivery.clear();
             t.authority = false;
             ServerPlayer player = rt.level.getServer().getPlayerList().getPlayer(entry.getKey());
             if (player != null && player.serverLevel() == rt.level)

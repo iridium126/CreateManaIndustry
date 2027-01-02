@@ -33,15 +33,15 @@ bool advanceShaft(inout StormStepMember member,inout StormCollision collision,St
         for(uint k=0;k<tick.shaftCount;k++){
             StormControl shaft=controls[tick.controls-tick.partitionCount-tick.shaftCount+k];
             vec3 mouth=shaft.a.xyz;
-            float space=cmiShaftClearance(position,mouth,shaft.a.w,shaft.b.x);
+            vec3 waypoint=position;
+            float space=cmiShaftTarget(position,mouth,shaft.a.w,shaft.b,collision.bodyScale,index,waypoint);
             if(space<0.f||space<=best)continue;
             best=space;
-            vec3 waypoint=cmiShaftWaypoint(position,mouth,shaft.a.w,collision.bodyScale,index);
-            member.shaftReturn=float4(waypoint,1.f);
+            member.shaftReturn=float4(waypoint,shaft.b.w>0.f&&space==.5f?2.f:1.f);
             member.shaftGuide=0; // xyz local heading, w elapsed time
         }
     }
-    if(member.shaftReturn.w!=1.f)return false;
+    if(member.shaftReturn.w!=1.f&&member.shaftReturn.w!=2.f)return false;
     if(cmiShaftFinished(position.y,member.shaftReturn.y,member.shaftGuide.w)){
         member.shaftReturn.w=3.f;
         member.shaftGuide.w=0.f;
@@ -49,9 +49,12 @@ bool advanceShaft(inout StormStepMember member,inout StormCollision collision,St
     }
     member.shaftGuide.w+=dt;
     float cap;
-    vec3 desired=cmiGeodeReturnDesired(position,member.shaftReturn.xyz,tick.speed,cap);
+    vec3 leg=cmiShaftLeg(position,member.shaftReturn.xyz,member.shaftReturn.w==2.f);
+    if(leg.y==member.shaftReturn.y)member.shaftReturn.w=1.f;
+    vec3 desired=cmiShaftDesired(position,leg,tick.speed,cap);
+    if(member.shaftReturn.w==2.f)desired.y=0.f;
     // Shaft ascent is local only. Unknown terrain keeps the original ascent velocity.
-    vec3 gap=member.shaftReturn.xyz-position;
+    vec3 gap=leg-position;
     float distanceToMouth=length(gap);
     vec3 forward=gap/max(distanceToMouth,.000001f);
     if(pathSegment(collision,position,position+forward*min(2.f,distanceToMouth))==CorridorBlocked)
@@ -70,7 +73,7 @@ bool advanceShaft(inout StormStepMember member,inout StormCollision collision,St
 vec3 shaftTurnVelocity(inout StormStepMember member,vec3 prior,vec3 desired,float cap) {
     vec3 motion=gatherVelocity(prior,desired,cap,dt);
     member.shaftGuide.w+=dt;
-    if(cmiGeodeHandoffDone(motion,desired,cap,member.shaftGuide.w))member.shaftReturn=0;
+    if(cmiShaftHandoffDone(motion,desired,cap,member.shaftGuide.w))member.shaftReturn=0;
     return motion;
 }
 
@@ -137,7 +140,7 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     vec3 target=0,reference=0;
     home(tick,member.seed,target,reference);
     vec3 proposed=velocity+((target-position)*24.f+(reference-velocity)*6.f)*dt;
-    bool assigned=assignment.identity==tick.identity&&assignment.kind!=RegionalGeode;
+    bool assigned=assignment.identity==tick.identity&&assignment.kind!=RegionalFormation;
     if(assigned&&assignment.kind==RegionalRing&&assignment.phase!=DomeHome){
         StormColumn ring=columns[columnSlots+assignment.slot];
         if(ring.identity!=tick.identity||ring.id!=assignment.id||!ring.state){
@@ -261,7 +264,7 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     }else assigned=false;
     if(ordinary)proposed=proposed+(separation+repelPlayers(position,tick.playerCount))*dt;
     vec3 prior=velocity;
-    bool releasing=!shaftHandoff&&(member.terrainState&(StormGeodeAttached|StormGeodeReleased))!=0u&&length(velocity)>cap;
+    bool releasing=!shaftHandoff&&(member.terrainState&(StormFormationAttached|StormFormationReleased))!=0u&&length(velocity)>cap;
     if(releasing){
         cap=max(cap,length(velocity)-24.f*dt);
         vec3 correction=proposed-velocity;
@@ -283,7 +286,7 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
     if(resolvePartitionMotion(tick,member.previous.xyz,collision.bodyScale,position,velocity))
         member.terrainState|=StormTerrainClipped;
     partitionSwept=true;
-    if(releasing&&length(velocity)>tick.speed)member.terrainState|=StormGeodeReleased;
+    if(releasing&&length(velocity)>tick.speed)member.terrainState|=StormFormationReleased;
     if(assigned&&hasHelix&&helixData.count&&elapsed>=0.f&&assignment.phase==DomeGather){
         bool feetKnown,headKnown;
         bool feet=collision.occupiedAt(helixPoint.position+vec3(.0001f),feetKnown);
@@ -369,7 +372,7 @@ void stepMember(uint index, StormTick tick, inout StormStepMember member,
 }
 
 
-void stepGeode(uint index,StormTick tick,StormGeode body,inout StormDomeMember seat,
+void stepFormation(uint index,StormTick tick,StormFormation body,inout StormDomeMember seat,
         inout StormStepMember member,inout StormRoute route) {
     vec3 position=member.position.xyz,velocity=member.velocity.xyz;
     StormCollision collision=(StormCollision)0;
@@ -377,22 +380,25 @@ void stepGeode(uint index,StormTick tick,StormGeode body,inout StormDomeMember s
     vec3 offset=cmiGeodeOffset(seat.joinOffset.xyz,body.rotation), seatCenter=body.anchor.xyz+offset;
     vec3 seatPoint=cmiGeodeFeet(seatCenter);
     vec3 seatVelocity=body.velocity.xyz+cross(body.angularVelocity.xyz,offset);
-    bool gathering=body.phase==CMI_RESOURCE_STORM_GEODE_GATHER;
-    bool assembly=gathering&&body.entranceHeight.w==0.f;
-    bool carryPhase=body.phase==CMI_RESOURCE_STORM_GEODE_CARRY;
+    bool gathering=body.phase==CMI_RESOURCE_STORM_FORMATION_GATHER;
+    bool assembly=gathering&&body.angularVelocity.w==CMI_RESOURCE_STORM_FORMATION_ASSEMBLY;
+    bool projected=body.angularVelocity.w==CMI_RESOURCE_STORM_FORMATION_PROJECTED;
+    bool carryPhase=body.phase==CMI_RESOURCE_STORM_FORMATION_CARRY;
     bool storage=carryPhase&&seat.pauseSeen==0.f;
     bool chase=carryPhase&&!storage;
     bool arrived=false;
     vec3 target=seatPoint,reference=seatVelocity;
     bool entering=false, aligned=true;
-    bool wasAttached=(member.terrainState&StormGeodeAttached)!=0u;
+    bool wasAttached=(member.terrainState&StormFormationAttached)!=0u;
     bool initial=seat.inside&&seat.pauseSeen==1.f;
     if(gathering&&!assembly&&!wasAttached&&!initial){
         uint next=uint(seat.progressSeconds);
         vec3 mouth=body.entranceHeight.xyz;
         if(next==0u){
-            target=cmiGeodeMouthTarget(position,seatPoint,mouth,body.entranceHeight.w);
-            if(cmiGeodeAtWaypoint(position,vec3(seatPoint.x,mouth.y,seatPoint.z)))next=1u;
+            bool lip=projected&&seat.streak>=2u;
+            vec3 entry=lip?cmiGeodeRoutePoint(asuint(seat.joinVelocity.x),mouth):seatPoint;
+            target=cmiSeatMouthTarget(position,entry,mouth,projected?0.f:body.entranceHeight.w);
+            if(cmiGeodeAtWaypoint(position,vec3(entry.x,mouth.y,entry.z)))next=lip?2u:1u;
             else entering=true;
         }
         if(next>0u){
@@ -418,19 +424,19 @@ void stepGeode(uint index,StormTick tick,StormGeode body,inout StormDomeMember s
         bool clearSeat=false;
         if(storage)target=cmiGeodeStandOff(position,seatPoint);
         bool terminal=chase&&dot(position-seatPoint,position-seatPoint)<=1.5625f;
-        if(chase&&(terminal||seat.phase!=GeodeDockSeat)&&cmiGeodeInReach(position,seatPoint)){
+        if(chase&&(terminal||seat.phase!=SeatDockSeat)&&cmiGeodeInReach(position,seatPoint)){
             int direct=pathSegment(collision,position,seatPoint);
             clearSeat=direct==CorridorFree;
-            if(clearSeat)seat.phase=GeodeDockSeat;
-            else if(direct==CorridorBlocked&&seat.phase<GeodeDockOutside&&!terminal)seat.phase=GeodeDockOutside;
+            if(clearSeat)seat.phase=SeatDockSeat;
+            else if(direct==CorridorBlocked&&seat.phase<SeatDockOutside&&!terminal)seat.phase=SeatDockOutside;
         }
-        if(chase&&!terminal&&(seat.phase==GeodeDockOutside||seat.phase==GeodeDockLevel)){
+        if(chase&&!terminal&&(seat.phase==SeatDockOutside||seat.phase==SeatDockLevel)){
             vec3 waypoint;
-            uint stage=seat.phase==GeodeDockOutside?1u:2u;
-            if(!cmiGeodeDockWaypoint(uint(seat.joinOffset.w),stage,position,seatPoint,body.centerRadius.xyz,body.centerRadius.w,waypoint)){
+            uint stage=seat.phase==SeatDockOutside?1u:2u;
+            if(!cmiSeatDockWaypoint(projected,seat.rank,body.rotation,uint(seat.joinOffset.w),stage,position,seatPoint,body.centerRadius.xyz,body.centerRadius.w,waypoint)){
                 ++seat.phase;
                 ++stage;
-                if(stage<=2u)cmiGeodeDockWaypoint(uint(seat.joinOffset.w),stage,position,seatPoint,body.centerRadius.xyz,body.centerRadius.w,waypoint);
+                if(stage<=2u)cmiSeatDockWaypoint(projected,seat.rank,body.rotation,uint(seat.joinOffset.w),stage,position,seatPoint,body.centerRadius.xyz,body.centerRadius.w,waypoint);
             }
             if(stage<=2u){
                 target=waypoint;
@@ -443,11 +449,11 @@ void stepGeode(uint index,StormTick tick,StormGeode body,inout StormDomeMember s
         if(terminal&&clearSeat){
             velocity=cmiGeodeIntercept(position,seatPoint,seatVelocity,dt);
         }else{
-            if(carryPhase||assembly)desired=cmiGeodePursuit(position,target,reference,entering,cap);
+            if(carryPhase||assembly)desired=cmiSeatPursuit(position,target,reference,entering,cap);
             else desired=cmiGeodeDesired(position,target,reference,entering,cap);
             if(!assembly&&(!storage||!cmiGeodeInReach(position,seatPoint)))
                 desired=navigateStorm(collision,route,tick.tick,index,position,target,desired,cap,CMI_NAV_GEODE,chase,clearSeat).desired;
-            velocity=(carryPhase||assembly)?cmiGeodePursuitVelocity(velocity,desired,dt):cmiGeodeVelocity(velocity,desired,dt);
+            velocity=(carryPhase||assembly)?cmiSeatPursuitVelocity(velocity,desired,dt):cmiGeodeVelocity(velocity,desired,dt);
         }
         vec3 motion=velocity;
         if(member.spellTraits.x>0.f&&!(member.terrainState&StormInteractionMotion))velocity=stormSpellMotion(velocity,member.spellTraits);
@@ -471,17 +477,17 @@ void stepGeode(uint index,StormTick tick,StormGeode body,inout StormDomeMember s
         vec3 inward=body.centerRadius.xyz-seatPoint;
         yaw=length(inward.xz)>.05f?atan2(-inward.x,inward.z):wasAttached?member.position.w:atan2(-velocity.x,velocity.z);
         if(initial)member.previous=float4(seatPoint,0.f);
-        position=seatPoint;velocity=seatVelocity;member.terrainState=StormGeodeAttached;
+        position=seatPoint;velocity=seatVelocity;member.terrainState=StormFormationAttached;
         if(!wasAttached){
             cancelStormSearch(CMI_NAV_GEODE,index);
             cancelStormSearch(CMI_NAV_ESCAPE,index);
-            seat.phase=GeodeDockSeat;
+            seat.phase=SeatDockSeat;
         }
         carry=initial?1.f:min(1.f,(wasAttached?member.velocity.w:0.f)+4.f*dt);
         route=(StormRoute)0;
         arrived=gathering||seat.pauseSeen==2.f;
     }
-    if(arrived){uint ignored; batches.InterlockedOr(CMI_RESOURCE_STORM_GEODE_SEATED_OFFSET+(index>>5u)*4u,1u<<(index&31u),ignored);}
+    if(arrived){uint ignored; batches.InterlockedOr(CMI_RESOURCE_STORM_FORMATION_SEATED_OFFSET+(index>>5u)*4u,1u<<(index&31u),ignored);}
     member.position=float4(position,yaw);member.velocity=float4(velocity,carry);
     member.spatialSteering=0;
     member.age+=dt;member.hurt=max(0.f,member.hurt-2.f*dt);member.hp=min(20.f,member.hp+2.f*dt);
@@ -500,16 +506,16 @@ void advanceStorm(uint index:SV_DispatchThreadID) {
         assignment=assignments[index];
         if(assignment.identity==tick.identity)route=routes[index];
     }
-    if(assignment.identity==tick.identity&&assignment.kind==RegionalGeode&&assignment.phase!=DomeHome){
-        StormGeode body=geodes[assignment.slot];
+    if(assignment.identity==tick.identity&&assignment.kind==RegionalFormation&&assignment.phase!=DomeHome){
+        StormFormation body=formations[assignment.slot];
         bool current=body.identity==tick.identity&&body.id==assignment.id&&body.phase!=0;
         bool outerFlight=member.outerCycle&&(member.outerState&outerPublished)==0u;
-        bool attached=(member.terrainState&StormGeodeAttached)!=0;
-        if(current&&body.phase==CMI_RESOURCE_STORM_GEODE_PAUSED&&attached&&member.state==StormAlive)return;
-        bool approaching=(body.phase==CMI_RESOURCE_STORM_GEODE_GATHER&&assignment.entered&&assignment.pauseSeen==0.f)
-            ||body.phase==CMI_RESOURCE_STORM_GEODE_CARRY;
-        assignment.tracked=(tick.activity&CMI_RESOURCE_STORM_GEODE_WORK)!=0&&current
-            &&body.phase!=CMI_RESOURCE_STORM_GEODE_PAUSED&&(attached||approaching||assignment.inside)
+        bool attached=(member.terrainState&StormFormationAttached)!=0;
+        if(current&&body.phase==CMI_RESOURCE_STORM_FORMATION_PAUSED&&attached&&member.state==StormAlive)return;
+        bool approaching=(body.phase==CMI_RESOURCE_STORM_FORMATION_GATHER&&assignment.entered&&assignment.pauseSeen==0.f)
+            ||body.phase==CMI_RESOURCE_STORM_FORMATION_CARRY;
+        assignment.tracked=(tick.activity&CMI_RESOURCE_STORM_FORMATION_WORK)!=0&&current
+            &&body.phase!=CMI_RESOURCE_STORM_FORMATION_PAUSED&&(attached||approaching||assignment.inside)
             &&!outerFlight&&member.state==StormAlive;
         if(assignment.tracked){
             // Geodes borrow search slots after the normal advance has finished.
@@ -532,15 +538,15 @@ void advanceStorm(uint index:SV_DispatchThreadID) {
 }
 
 [numthreads(128,1,1)]
-void advanceGeodes(uint index:SV_DispatchThreadID) {
+void advanceFormations(uint index:SV_DispatchThreadID) {
     StormTick tick=tickInput[0];
     if(index>=tick.population)return;
     StormDomeMember assignment=assignments[index];
-    if(assignment.identity!=tick.identity||assignment.kind!=RegionalGeode||!assignment.tracked)return;
+    if(assignment.identity!=tick.identity||assignment.kind!=RegionalFormation||!assignment.tracked)return;
     StormStepMember member=members[index];
     StormRoute route=routes[index];
     vec3 before=member.position.xyz;
-    stepGeode(index,tick,geodes[assignment.slot],assignment,member,route);
+    stepFormation(index,tick,formations[assignment.slot],assignment,member,route);
     sweepStormPartitions(tick,before,member);
     members[index]=member;
     routes[index]=route;

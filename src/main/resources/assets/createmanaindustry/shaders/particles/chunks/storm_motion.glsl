@@ -323,9 +323,11 @@
                 CMI_STATE(starStateWrite,stage+1u)=generation;
                 CMI_STATE(starStateWrite,stage+3u)=lane|0x10000000u;
                 uint next=same?CMI_STATE(starStateRead,stage):0u;
-                bool gather=phase==uint(CMI_RESOURCE_STORM_GEODE_GATHER);
-                bool assembly=gather&&cmiGeodeRow(at+20u).w==0.;
-                bool carryPhase=phase==uint(CMI_RESOURCE_STORM_GEODE_CARRY);
+                bool gather=phase==uint(CMI_RESOURCE_STORM_FORMATION_GATHER);
+                uint mode=uint(cmiGeodeRow(at+24u).w);
+                bool assembly=gather&&mode==uint(CMI_RESOURCE_STORM_FORMATION_ASSEMBLY);
+                bool projected=mode==uint(CMI_RESOURCE_STORM_FORMATION_PROJECTED);
+                bool carryPhase=phase==uint(CMI_RESOURCE_STORM_FORMATION_CARRY);
                 cmiGeodeStorage=carryPhase&&role==0u;
                 bool chase=carryPhase&&!cmiGeodeStorage;
                 if(phase==0u&&attached){
@@ -375,9 +377,9 @@
                             if(!terminal&&next>=1u&&next<=2u){
                                 vec4 center=cmiGeodeRow(at);
                                 vec3 waypoint;
-                                if(!cmiGeodeDockWaypoint(lane,next,pos,cmiCarryingSeat,center.xyz,center.w,waypoint)){
+                                if(!cmiSeatDockWaypoint(projected,(assignment>>8u)&7u,cmiGeodeRow(at+12u),lane,next,pos,cmiCarryingSeat,center.xyz,center.w,waypoint)){
                                     next++;
-                                    if(next<=2u)cmiGeodeDockWaypoint(lane,next,pos,cmiCarryingSeat,center.xyz,center.w,waypoint);
+                                    if(next<=2u)cmiSeatDockWaypoint(projected,(assignment>>8u)&7u,cmiGeodeRow(at+12u),lane,next,pos,cmiCarryingSeat,center.xyz,center.w,waypoint);
                                 }
                                 if(next<=2u){
                                     target=waypoint;
@@ -392,11 +394,11 @@
                             vel=cmiGeodeIntercept(pos,cmiCarryingSeat,cmiCarryingVelocity,uDt);
                         }else{
                             vec3 desired;
-                            if(carryPhase||assembly)desired=cmiGeodePursuit(pos,target,reference,entering,cap);
+                            if(carryPhase||assembly)desired=cmiSeatPursuit(pos,target,reference,entering,cap);
                             else desired=cmiGeodeDesired(pos,target,reference,entering,cap);
                             if(!assembly&&cmiStormVoxel&&(!cmiGeodeStorage||!cmiGeodeInReach(pos,cmiCarryingSeat)))
                                 desired=cmiNavigationSteer(geodeMember,pos,target,desired,cap,carryPhase,directSeat);
-                            vel=(carryPhase||assembly)?cmiGeodePursuitVelocity(cmiManaPrior,desired,uDt):cmiGeodeVelocity(cmiManaPrior,desired,uDt);
+                            vel=(carryPhase||assembly)?cmiSeatPursuitVelocity(cmiManaPrior,desired,uDt):cmiGeodeVelocity(cmiManaPrior,desired,uDt);
                         }
                         spMaxV=max(cap,length(vel));
                     }else if(CMI_STATE(starStateWrite,geodeExtra)==3u){
@@ -423,7 +425,7 @@
             uint state=CMI_STATE(starStateWrite,stage+3u);
             vec3 desired=vel;
             vel=cmiGatherVelocity(cmiManaPrior,desired,spMaxV,uDt);
-            if(cmiGeodeHandoffDone(vel,desired,spMaxV,uintBitsToFloat(CMI_STATE(starStateWrite,stage+1u))))
+            if(cmiShaftHandoffDone(vel,desired,spMaxV,uintBitsToFloat(CMI_STATE(starStateWrite,stage+1u))))
                 CMI_STATE(starStateWrite,stage+3u)=state&0x30000000u;
             spMaxV=max(spMaxV,length(vel));
         }

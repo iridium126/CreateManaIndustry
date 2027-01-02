@@ -52,7 +52,7 @@ final class BlastCommit implements StormBlast.Work {
     private final BlastShape shape;
     private final BlastSections.Plan plan;
     private final Predicate<BlockPos> mask;
-    private final BlockPos obsidian;
+    private final BlockPos directHit;
     private final Long2ObjectOpenHashMap<BlockState> expected;
     private final Consumer<StormBlast.Result> result;
     private final boolean ground;
@@ -76,14 +76,14 @@ final class BlastCommit implements StormBlast.Work {
     private int lastCells;
 
     BlastCommit(ServerLevel level, Explosion context, BlastShape shape, BlastSections.Plan plan,
-                Predicate<BlockPos> mask, BlockPos obsidian, Long2ObjectOpenHashMap<BlockState> expected,
+                Predicate<BlockPos> mask, BlockPos directHit, Long2ObjectOpenHashMap<BlockState> expected,
                 Consumer<StormBlast.Result> result) {
         this.level = level;
         this.context = context;
         this.shape = shape;
         this.plan = plan;
-        this.mask = mask;
-        this.obsidian = obsidian;
+        this.mask = pos -> !StormBlast.protectedCell(level, pos) && mask.test(pos);
+        this.directHit = directHit;
         this.expected = expected;
         this.result = result;
         this.ground = shape instanceof BlastShape.GroundShape;
@@ -221,7 +221,8 @@ final class BlastCommit implements StormBlast.Work {
                 if (level.getChunkSource().getChunkNow(section.key.x(), section.key.z()) != null) {
                     boolean fast = !ground && section.kind == BlastShape.SECTION_FULL && simplePalette(section);
                     for (int bit = approved.nextSetBit(cellIndex); bit >= 0; bit = approved.nextSetBit(cellIndex)) {
-                        if (cells-- <= 0 || !timeLeft.getAsBoolean()) return false;
+                        if (cells-- <= 0 || !timeLeft.getAsBoolean()
+                                || timeLeft instanceof StormBlast.TickBudget shared && !shared.takeCell()) return false;
                         cellIndex = bit + 1;
                         carve(section, bit, fast);
                     }
@@ -237,13 +238,13 @@ final class BlastCommit implements StormBlast.Work {
     private void carve(BlastSections.Section section, int bit, boolean fast) {
         long key = section.cell(bit);
         BlockPos pos = BlockPos.of(key);
-        boolean direct = obsidian != null && key == obsidian.asLong();
+        boolean direct = directHit != null && key == directHit.asLong();
         if (!StormBlast.loaded(level, pos) || !mask.test(pos)) return;
         var state = level.getBlockState(pos);
         if (expected != null && expected.get(key) != state) return;
         if (state.isAir() || state.liquid()) return;
         if (direct) {
-            if (!state.is(Blocks.OBSIDIAN)) return;
+            if (state.getDestroySpeed(level, pos) < 0) return;
         } else {
             float resistance = state.getExplosionResistance(level, pos, context);
             if (resistance >= BlastShape.RESISTANCE_CUTOFF || state.getDestroySpeed(level, pos) < 0) return;

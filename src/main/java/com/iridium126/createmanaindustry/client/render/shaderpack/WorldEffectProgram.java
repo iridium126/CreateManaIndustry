@@ -14,6 +14,11 @@ public final class WorldEffectProgram implements AutoCloseable {
     WorldEffectProgram(int id) { this.id = id; }
     int id() { return id; }
 
+    public static void setExposureRange(int program, float minimum, float maximum) {
+        int location = GpuUniforms.loc(program, "ExposureRange");
+        if (location >= 0) GpuUniforms.uniform2f(program, location, minimum, maximum);
+    }
+
     public Uniform getUniform(String name) {
         Uniform uniform = uniforms.computeIfAbsent(name, key -> new Uniform(GpuUniforms.loc(id, key)));
         return uniform.location >= 0 ? uniform : null;

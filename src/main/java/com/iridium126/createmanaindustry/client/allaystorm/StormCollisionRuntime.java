@@ -55,7 +55,7 @@ public final class StormCollisionRuntime implements AutoCloseable {
     private final Map<Section,Long> featherDemand=new HashMap<>();
     private final Map<Section,Long> motionDemand=new HashMap<>();
     private record ShaftCoverage(double bottom, long expires) {}
-    private final Map<com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Shaft,ShaftCoverage> shaftDemand=new HashMap<>();
+    private final Map<com.iridium126.createmanaindustry.content.allaystorm.StormFormationPackets.Shaft,ShaftCoverage> shaftDemand=new HashMap<>();
     private long featherExpiry=Long.MAX_VALUE;
     private final Map<Section,Integer> impactDemand=new HashMap<>();
     private final StormTerrainCoverage coverage = new StormTerrainCoverage();
@@ -84,15 +84,14 @@ public final class StormCollisionRuntime implements AutoCloseable {
         if (current != null && current.shaftDemand.values().removeIf(shaft -> shaft.expires() <= level.getGameTime())) current.demandDirty = true;
         if(!active&&(current==null||current.featherDemand.isEmpty()&&current.motionDemand.isEmpty()&&current.impactDemand.isEmpty())){if(current!=null&&level.getGameTime()-current.lastActive>20)reset();return;}
         if(current==null)current=new StormCollisionRuntime(level);
-        if (level.getGameTime() % 20 == 0) for (var shaft : StormGeodeClient.INSTANCE.shafts())
-            retainShaft(new com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Shaft(
-                    shaft.entrance(), shaft.shaftRadius()), shaft.center().y - 1);
+        if (level.getGameTime() % 20 == 0) for (var shaft : StormFormationClient.INSTANCE.shafts())
+            retainShaft(com.iridium126.createmanaindustry.content.allaystorm.StormFormationPackets.Shaft.of(shaft), shaft.center().y - 1);
         current.lastActive=level.getGameTime();current.demand(active,center,radius,attacks);
     }
     private static final class Returning {final ClientboundStormWavePacket packet;final java.util.Set<Integer> members=new java.util.HashSet<>();Returning(ClientboundStormWavePacket p){packet=p;}}
     private final Map<Integer,Returning> returning=new HashMap<>();
     public static void clearReturns(){if(current!=null){current.returning.clear();current.crewUntil=0;current.shaftDemand.clear();current.demandDirty = true;}}
-    static void retainShaft(com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Shaft shaft, double bottom) {
+    static void retainShaft(com.iridium126.createmanaindustry.content.allaystorm.StormFormationPackets.Shaft shaft, double bottom) {
         if (current == null || shaft.radius() <= 0 || bottom > shaft.mouth().y) return;
         // Keep the climb covered after the attacking site/ring retires.
         long ticks = 20L * 62;
@@ -180,15 +179,15 @@ public final class StormCollisionRuntime implements AutoCloseable {
             minZ=Math.min(minZ,Math.min(a.z,b.z)-12);maxZ=Math.max(maxZ,Math.max(a.z,b.z)+12);
             coverage.include(minX,minY,minZ,maxX,maxY,maxZ);
         }
-        for (var geode : StormGeodeClient.INSTANCE.frames()) {
+        for (var geode : StormFormationClient.INSTANCE.frames()) {
             double minX=center.x-pad,maxX=center.x+pad,minZ=center.z-pad,maxZ=center.z+pad,minY=center.y-20,maxY=center.y+20;
             double extent = geode.radius() + 12;
-            var point = geode.body() == null ? null : StormGeodeClient.bodyCenter(geode.body(), 0);
+            var point = geode.body() == null ? null : StormFormationClient.bodyCenter(geode.body(), 0);
             if (point == null) point = geode.center();
             minX = Math.min(minX, point.x - extent); maxX = Math.max(maxX, point.x + extent);
             minY = Math.min(minY, point.y - extent); maxY = Math.max(maxY, point.y + extent);
             minZ = Math.min(minZ, point.z - extent); maxZ = Math.max(maxZ, point.z + extent);
-            if (geode.phase() <= com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.LIFT) {
+            if (geode.phase() <= com.iridium126.createmanaindustry.content.allaystorm.StormFormationPackets.LIFT) {
                 maxY = Math.max(maxY, geode.entrance().y + extent);
             }
             coverage.include(minX,minY,minZ,maxX,maxY,maxZ);
@@ -217,12 +216,12 @@ public final class StormCollisionRuntime implements AutoCloseable {
             for (var entry : shaftDemand.entrySet()) {
                 var shaft = entry.getKey();
                 var mouth = shaft.mouth();
-                double padShaft = shaft.radius() + 2;
+                double padX = shaft.halfX() + 2, padZ = shaft.halfZ() + 2;
                 int low = Math.max(minStaticSection(level), (int) Math.floor(entry.getValue().bottom() / 16));
                 int high = Math.min(maxStaticSection(level) - 1, (int) Math.floor((mouth.y + 1) / 16));
                 for (int y = low; y <= high; y++)
-                    for (int z = (int) Math.floor((mouth.z - padShaft) / 16); z <= Math.floor((mouth.z + padShaft) / 16); z++)
-                        for (int x = (int) Math.floor((mouth.x - padShaft) / 16); x <= Math.floor((mouth.x + padShaft) / 16); x++)
+                    for (int z = (int) Math.floor((mouth.z - padZ) / 16); z <= Math.floor((mouth.z + padZ) / 16); z++)
+                        for (int x = (int) Math.floor((mouth.x - padX) / 16); x <= Math.floor((mouth.x + padX) / 16); x++)
                             keys.add(new Section(x,y,z));
             }
             activeDemand=keys;

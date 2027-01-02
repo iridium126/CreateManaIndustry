@@ -115,14 +115,14 @@ public final class StormWarehouseGameTests {
         var stock = new StormWarehouse(data,registry);
         for (int i=0; i<5; i++) receive(h,stock,i,i==4 ? 1 : 64);
         advance(stock,10240);
-        var sites = new StormGeodeAttack(level);
+        var sites = new StormStructureController(level);
         sites.inventory = stock;
         sites.navigation = new StormChase();
         var observer = new net.neoforged.neoforge.common.util.FakePlayer(level,
                 new com.mojang.authlib.GameProfile(UUID.randomUUID(),"SphereObserver"));
         sites.observers(java.util.List.of(observer));
         var identity = StormIdentity.of(level,data);
-        var frames = new java.util.ArrayList<StormGeodePackets.Frame>();
+        var frames = new java.util.ArrayList<StormFormationPackets.Frame>();
         var ids = new java.util.concurrent.atomic.AtomicInteger();
         sites.registerSphere(origin,data,center,observer,null,registry,ids::incrementAndGet,identity,frames::add);
         var frame = frames.getFirst();

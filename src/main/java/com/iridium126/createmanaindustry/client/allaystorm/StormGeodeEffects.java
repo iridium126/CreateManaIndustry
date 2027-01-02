@@ -2,7 +2,7 @@ package com.iridium126.createmanaindustry.client.allaystorm;
 
 import com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactMode;
 import com.iridium126.createmanaindustry.client.render.geodeimpact.GeodeImpactRuntime;
-import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets;
+import com.iridium126.createmanaindustry.content.allaystorm.StormFormationPackets;
 import com.iridium126.createmanaindustry.content.allaystorm.GeodeImpactProfile;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -14,16 +14,16 @@ import net.minecraft.world.phys.Vec3;
 public final class StormGeodeEffects {
     private StormGeodeEffects() {}
 
-    static void accept(StormGeodePackets.Frame frame) {
+    static void accept(StormFormationPackets.Frame frame) {
         var runtime = GeodeImpactRuntime.INSTANCE;
-        if (frame.phase() != StormGeodePackets.LAUNCH) {
+        if (frame.phase() != StormFormationPackets.LAUNCH) {
             // Always terminate the tracked body, including out-of-range impacts and cancelled shots.
             runtime.stopLaunch(frame.body(), frame.id());
-            if (frame.phase() == StormGeodePackets.END) return;
+            if (frame.phase() == StormFormationPackets.END) return;
         }
         var mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null || mc.player.distanceToSqr(frame.center()) > 224 * 224) return;
-        if (frame.phase() == StormGeodePackets.LAUNCH) {
+        if (frame.phase() == StormFormationPackets.LAUNCH) {
             if (frame.body() != null) runtime.launch(frame.body(), frame.center(), frame.radius(), frame.id());
             StormAudio.play(StormAudio.Cue.BLOOM, frame.center().x, frame.center().y, frame.center().z, 1);
             return;

@@ -769,7 +769,7 @@ public final class AllayStormRuntime {
         }
         StormFeedback.INSTANCE.interactionMotion(member, motion.tick());
         StormRingClient.INSTANCE.detach(member);
-        StormGeodeClient.INSTANCE.detach(member);
+        StormFormationClient.INSTANCE.detach(member);
         StormCollisionRuntime.detachReturn(member);
         if (simulation.inputs() != null) simulation.inputs().interactionMotion(motion);
         else particles.queueStormMotion(motion);
@@ -807,6 +807,6 @@ public final class AllayStormRuntime {
         writeSpawnRuns(EmitCommandWriter.LIMIT, inputs::spawn);
         if (launch && stormSpawnCursor == RITUAL_SIZE)
             for (int i = 0; i < ritualOrigins.size(); i++) inputs.ritualOrigin(i, ritualOrigins.get(i));
-        StormGeodeClient.INSTANCE.captureNative(inputs);
+        StormFormationClient.INSTANCE.captureNative(inputs);
     }
 }

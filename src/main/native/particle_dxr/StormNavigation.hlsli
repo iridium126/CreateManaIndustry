@@ -250,7 +250,7 @@ void advanceStormRoutes(uint job:SV_DispatchThreadID) {
     StormRoute path=routes[index];
     if(member.identity!=tick.identity||member.state!=StormAlive||assignment.identity!=tick.identity
         ||tick.tick<path.retryAt||path.blockedSeconds<.1f||path.next<path.count)return;
-    bool geode=assignment.kind==RegionalGeode;
+    bool geode=assignment.kind==RegionalFormation;
     bool outer=member.outerCycle!=0u&&member.outerState==0u;
     bool returning=kind==CMI_NAV_RETURN||kind==CMI_NAV_OUTER;
     bool current=returning?member.shaftReturn.w!=1.f&&(kind==CMI_NAV_OUTER?outer:!outer&&assignment.phase==DomeReturn&&!geode):

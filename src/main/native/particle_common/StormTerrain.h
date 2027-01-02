@@ -27,8 +27,11 @@ template<class Upload> inline void visitStormMoving(const unsigned char* input,s
         uint32_t row[2]{};
         if(bytes<sizeof(row))throw std::runtime_error("Truncated Storm moving terrain patch");
         std::memcpy(row,input,sizeof(row));input+=sizeof(row);bytes-=sizeof(row);
-        if(row[0]<end||row[0]>=CMI_RESOURCE_STORM_MOVING_WORDS||!row[1]
-            ||row[1]>CMI_RESOURCE_STORM_MOVING_WORDS-row[0]||row[1]>bytes/4)
+        // Shared patch stream, separate storage. A patch cannot straddle the boundary.
+        const unsigned limit = CMI_RESOURCE_STORM_MOVING_WORDS +
+                (row[0]>=CMI_RESOURCE_STORM_MOVING_WORDS ? CMI_RESOURCE_STORM_SHAFT_WORDS : 0u);
+        if(row[0]<end||row[0]>=limit||!row[1]
+            ||row[1]>limit-row[0]||row[1]>bytes/4)
             throw std::runtime_error("Invalid Storm moving terrain patch range");
         size_t size=size_t(row[1])*4;
         upload(size_t(row[0])*4,input,size);

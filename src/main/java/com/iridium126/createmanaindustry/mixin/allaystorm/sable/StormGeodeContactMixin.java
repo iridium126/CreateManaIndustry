@@ -1,6 +1,6 @@
 package com.iridium126.createmanaindustry.mixin.allaystorm.sable;
 
-import com.iridium126.createmanaindustry.content.allaystorm.StormGeodeSable;
+import com.iridium126.createmanaindustry.content.allaystorm.StormSableBodies;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.ryanhcode.sable.companion.math.Pose3dc;
@@ -20,7 +20,7 @@ abstract class StormGeodeContactMixin {
     @Inject(method = "add(Ldev/ryanhcode/sable/sublevel/ServerSubLevel;Ldev/ryanhcode/sable/companion/math/Pose3dc;)V",
             at = @At("RETURN"))
     private void cmi$restoreTerrainFilter(ServerSubLevel sub, Pose3dc pose, CallbackInfo callback) {
-        StormGeodeSable.restoreTerrainFilter(sub);
+        StormSableBodies.restoreTerrainFilter(sub);
     }
 
     @WrapOperation(method = "processCollisionEffects", at = @At(value = "INVOKE",
@@ -34,7 +34,7 @@ abstract class StormGeodeContactMixin {
             if (id == -1) continue;
             ServerSubLevel body = activeSubLevels.get(id);
             int point = offset + (first == -1 ? 12 : 9);
-            if (body != null) StormGeodeSable.observeContacts(body, contacts[point], contacts[point + 1], contacts[point + 2]);
+            if (body != null) StormSableBodies.observeContacts(body, contacts[point], contacts[point + 1], contacts[point + 2]);
         }
         return contacts;
     }

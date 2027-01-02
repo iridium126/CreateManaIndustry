@@ -38,8 +38,8 @@ struct StormReadback {
     }
     void plan(const StormTick& tick, bool regional) {
         count = 0;
-        if (tick.active & CMI_RESOURCE_STORM_GEODE_WORK) add(0,offsetof(StormDomeBatch,positions));
-        else if (regional) add(0,offsetof(StormDomeBatch,geodes));
+        if (tick.active & CMI_RESOURCE_STORM_FORMATION_WORK) add(0,offsetof(StormDomeBatch,positions));
+        else if (regional) add(0,offsetof(StormDomeBatch,formations));
         if (tick.positionSnapshot) add(offsetof(StormDomeBatch,positions),sizeof(StormPositionBatch));
         if (tick.columnCaptureCount) add(offsetof(StormDomeBatch,columnCaptures),
                 tick.columnCaptureCount*sizeof(StormDomeBatch::columnCaptures[0]));

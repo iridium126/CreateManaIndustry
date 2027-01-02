@@ -5,6 +5,7 @@ import com.iridium126.createmanaindustry.client.particles.engine.ParticleSpace;
 import com.iridium126.createmanaindustry.client.allaystorm.StormCollisionRuntime;
 import com.iridium126.createmanaindustry.client.allaystorm.StormTerrainEdits;
 import com.iridium126.createmanaindustry.client.allaystorm.StormMovingTerrain;
+import com.iridium126.createmanaindustry.client.allaystorm.StormFormationClient;
 import com.iridium126.createmanaindustry.client.allaystorm.ColumnSnapshotClient;
 import com.iridium126.createmanaindustry.content.allaystorm.StormAttackMembers;
 import com.iridium126.createmanaindustry.content.allaystorm.DomeTemplate;
@@ -13,7 +14,7 @@ import com.iridium126.createmanaindustry.content.allaystorm.HelixGatherRecovery;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormColumnPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormRingPacket;
 import com.iridium126.createmanaindustry.content.allaystorm.StarfallColumns;
-import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets;
+import com.iridium126.createmanaindustry.content.allaystorm.StormFormationPackets;
 import com.iridium126.createmanaindustry.content.allaystorm.StormRingGeometry;
 import com.iridium126.createmanaindustry.content.allaystorm.network.ClientboundStormWavePacket;
 import com.iridium126.createmanaindustry.content.allaystorm.network.StormColumnSnapshotPacket;
@@ -39,17 +40,17 @@ public final class StormNativeInputs {
     private final ClientboundStormWavePacket[] helixPackets=new ClientboundStormWavePacket[STORM_DOME_SLOTS];
     private final HelixGatherRecovery[] helixRecovery=new HelixGatherRecovery[STORM_DOME_SLOTS];
     private final int[] outerCycles=new int[131072];
-    private record GeodeRoster(int id,List<StormGeodePackets.Seat> seats) {}
-    private final GeodeRoster[] geodes=new GeodeRoster[STORM_GEODE_SLOTS];
-    private final Int2ObjectOpenHashMap<StormGeodePackets.Seat> previousSeats=new Int2ObjectOpenHashMap<>();
-    private final ArrayList<StormControlJournal.Command> geodeStates=new ArrayList<>(STORM_GEODE_SLOTS);
-    private final ArrayList<StormControlJournal.Command> geodePoses=new ArrayList<>(STORM_GEODE_SLOTS);
-    private final ArrayList<StormControlJournal.Command> geodeMotion=new ArrayList<>(STORM_GEODE_SLOTS);
-    private final ArrayDeque<StormControlJournal.Command> geodeReleases=new ArrayDeque<>();
-    private final ArrayDeque<StormControlJournal.Command> geodeSeats=new ArrayDeque<>();
-    private final ArrayDeque<StormControlJournal.Command> geodeFirstKnots=new ArrayDeque<>();
-    private final ArrayDeque<StormControlJournal.Command> geodeLastKnots=new ArrayDeque<>();
-    private int geodeCount;
+    private record FormationRoster(int id,List<StormFormationPackets.Seat> seats) {}
+    private final FormationRoster[] formations=new FormationRoster[STORM_FORMATION_SLOTS];
+    private final Int2ObjectOpenHashMap<StormFormationPackets.Seat> previousSeats=new Int2ObjectOpenHashMap<>();
+    private final ArrayList<StormControlJournal.Command> formationStates=new ArrayList<>(STORM_FORMATION_SLOTS);
+    private final ArrayList<StormControlJournal.Command> formationPoses=new ArrayList<>(STORM_FORMATION_SLOTS);
+    private final ArrayList<StormControlJournal.Command> formationMotion=new ArrayList<>(STORM_FORMATION_SLOTS);
+    private final ArrayDeque<StormControlJournal.Command> formationReleases=new ArrayDeque<>();
+    private final ArrayDeque<StormControlJournal.Command> formationSeats=new ArrayDeque<>();
+    private final ArrayDeque<StormControlJournal.Command> formationFirstKnots=new ArrayDeque<>();
+    private final ArrayDeque<StormControlJournal.Command> formationLastKnots=new ArrayDeque<>();
+    private int formationCount;
     private int outerCount;
     private long generation=1, terrainVersion=Long.MIN_VALUE, projectedSequence;
     private long lastPositionSnapshot=Long.MIN_VALUE;
@@ -134,6 +135,7 @@ public final class StormNativeInputs {
     public void lifecycle(boolean active){
         generation=Math.incrementExact(generation);
         this.active=active;
+        StormFormationClient.INSTANCE.atlas.invalidateNative();
         terrainCursor=null; lastMoving=null; lastEdits=null;
         projectedSequence=0;
         recoveryDamage.clear();
@@ -147,15 +149,15 @@ public final class StormNativeInputs {
         Arrays.fill(helixRecovery,null);
         Arrays.fill(outerCycles,0);
         outerCount=0;
-        Arrays.fill(geodes,null);
-        geodeCount=0;
-        geodeStates.clear();
-        geodePoses.clear();
-        geodeMotion.clear();
-        geodeReleases.clear();
-        geodeSeats.clear();
-        geodeFirstKnots.clear();
-        geodeLastKnots.clear();
+        Arrays.fill(formations,null);
+        formationCount=0;
+        formationStates.clear();
+        formationPoses.clear();
+        formationMotion.clear();
+        formationReleases.clear();
+        formationSeats.clear();
+        formationFirstKnots.clear();
+        formationLastKnots.clear();
         add(StormControlJournal.Command.lifecycle(active));
     }
     public void invalidateTargetEdge(){previousTarget=null;previousAim=null;}
@@ -207,24 +209,24 @@ public final class StormNativeInputs {
     private static StormControlJournal.Float4 vector(Vec3 value,float w){
         return new StormControlJournal.Float4((float)value.x,(float)value.y,(float)value.z,w);
     }
-    public boolean hasGeodes(){return geodeCount!=0;}
-    public void geode(int slot,StormGeodePackets.Frame frame,List<StormGeodePackets.Seat> seats,int phase,
-                      Vec3 center,Vec3 anchor,java.util.Set<StormGeodePackets.Seat> initialSeats,
+    public boolean hasFormations(){return formationCount!=0;}
+    public void formation(int slot,StormFormationPackets.Frame frame,List<StormFormationPackets.Seat> seats,int phase,
+                      Vec3 center,Vec3 anchor,java.util.Set<StormFormationPackets.Seat> initialSeats,
                       Quaternionfc rotation,Vec3 velocity,Vec3 angularVelocity){
         if(!active)return;
-        long scope=StormControlJournal.Command.geodeScope(frame.id(),slot);
-        geodeStates.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_STATE,0,1,phase==0?STORM_GEODE_PAUSED:phase,scope,
+        long scope=StormControlJournal.Command.formationScope(frame.id(),slot);
+        formationStates.add(new StormControlJournal.Command(STORM_CONTROL_FORMATION_STATE,0,1,phase==0?STORM_FORMATION_PAUSED:phase,scope,
                 point(center,frame.radius()),point(frame.entrance(),frame.shaftRadius())));
         // The natural anchor also supplies a stationary transform during GATHER.
-        if(phase>=STORM_GEODE_GATHER){
-            geodePoses.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_POSE,0,1,0,scope,
+        if(phase>=STORM_FORMATION_GATHER){
+            formationPoses.add(new StormControlJournal.Command(STORM_CONTROL_FORMATION_POSE,0,1,0,scope,
                     point(anchor,ParticleSpace.storm().localY(frame.entrance().y)),
                     new StormControlJournal.Float4(rotation.x(),rotation.y(),rotation.z(),rotation.w())));
-            geodeMotion.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_MOTION,0,1,0,scope,vector(velocity,frame.revision()),
-                    vector(angularVelocity,0)));
+            formationMotion.add(new StormControlJournal.Command(STORM_CONTROL_FORMATION_MOTION,0,1,0,scope,vector(velocity,frame.revision()),
+                    vector(angularVelocity,frame.formation().ordinal())));
         }
-        var previous=geodes[slot];
-        if(previous==null)geodeCount++;
+        var previous=formations[slot];
+        if(previous==null)formationCount++;
         else if(previous.id()==frame.id()&&previous.seats()==seats)return;
         if(previous!=null&&previous.id()==frame.id())
             for(var seat:previous.seats()) previousSeats.put(seat.member(),seat);
@@ -236,66 +238,66 @@ public final class StormNativeInputs {
         }
         for (int member : previousSeats.keySet()) if (!retained.get(member)) {
             changed.set(member);
-            geodeReleases.addLast(StormControlJournal.Command.geodeSeat(scope,member,STORM_GEODE_RELEASE,
+            formationReleases.addLast(StormControlJournal.Command.formationSeat(scope,member,STORM_FORMATION_RELEASE,
                     StormControlJournal.Float4.ZERO,0));
         }
-        geodeSeats.removeIf(command->command.scope()==scope&&changed.get(command.member()));
-        geodeFirstKnots.removeIf(command->command.scope()==scope&&changed.get(command.member()));
-        geodeLastKnots.removeIf(command->command.scope()==scope&&changed.get(command.member()));
+        formationSeats.removeIf(command->command.scope()==scope&&changed.get(command.member()));
+        formationFirstKnots.removeIf(command->command.scope()==scope&&changed.get(command.member()));
+        formationLastKnots.removeIf(command->command.scope()==scope&&changed.get(command.member()));
         boolean bootstrap = previous == null || previous.id() != frame.id();
         for(var seat:seats){
             var old=previousSeats.get(seat.member());
             if(seat.equals(old))continue;
             int flags=seat.sector()|(seat.state()<<4)|(bootstrap && initialSeats.contains(seat) ? 64 : 0);
-            geodeSeats.addLast(new StormControlJournal.Command(STORM_CONTROL_GEODE_SEAT,seat.member(),1,flags,scope,
+            formationSeats.addLast(new StormControlJournal.Command(STORM_CONTROL_FORMATION_SEAT,seat.member(),1,flags,scope,
                     vector(seat.local(),seat.lane()),new StormControlJournal.Float4(seat.generation(),seat.route().size(),0,0)));
             for(int start=0;start<seat.route().size();start+=8){
                 float[] knots=new float[8];
                 for(int i=0;i<8&&start+i<seat.route().size();i++)knots[i]=Float.intBitsToFloat(seat.route().get(start+i));
-                var queue=start==0?geodeFirstKnots:geodeLastKnots;
-                queue.addLast(new StormControlJournal.Command(STORM_CONTROL_GEODE_SEAT,seat.member(),1,128+start/8,scope,
+                var queue=start==0?formationFirstKnots:formationLastKnots;
+                queue.addLast(new StormControlJournal.Command(STORM_CONTROL_FORMATION_SEAT,seat.member(),1,128+start/8,scope,
                         new StormControlJournal.Float4(knots[0],knots[1],knots[2],knots[3]),
                         new StormControlJournal.Float4(knots[4],knots[5],knots[6],knots[7])));
             }
         }
         previousSeats.clear();
-        geodes[slot]=new GeodeRoster(frame.id(),seats);
+        formations[slot]=new FormationRoster(frame.id(),seats);
     }
-    public void clearGeode(int slot){
-        var previous=geodes[slot];
+    public void clearFormation(int slot){
+        var previous=formations[slot];
         if(previous==null)return;
-        geodes[slot]=null;
-        geodeCount--;
-        geodeStates.add(new StormControlJournal.Command(STORM_CONTROL_GEODE_STATE,0,1,0,
-                StormControlJournal.Command.geodeScope(previous.id(),slot),StormControlJournal.Float4.ZERO,
+        formations[slot]=null;
+        formationCount--;
+        formationStates.add(new StormControlJournal.Command(STORM_CONTROL_FORMATION_STATE,0,1,0,
+                StormControlJournal.Command.formationScope(previous.id(),slot),StormControlJournal.Float4.ZERO,
                 StormControlJournal.Float4.ZERO));
     }
-    private int geodeLimit;
-    private void appendGeodes(int population){
-        for(var command:geodeStates)add(command);
-        for(var command:geodePoses)add(command);
-        boolean complete = geodeReleases.size()+geodeSeats.size()+geodeFirstKnots.size()+geodeLastKnots.size()
-                +pending.size()+geodeMotion.size()<=geodeLimit;
-        for(var command:geodeMotion){
+    private int formationLimit;
+    private void appendFormations(int population){
+        for(var command:formationStates)add(command);
+        for(var command:formationPoses)add(command);
+        boolean complete = formationReleases.size()+formationSeats.size()+formationFirstKnots.size()+formationLastKnots.size()
+                +pending.size()+formationMotion.size()<=formationLimit;
+        for(var command:formationMotion){
             if(complete)add(command);
             else add(new StormControlJournal.Command(command.operation(),command.member(),command.span(),command.flags(),
                     command.scope(),new StormControlJournal.Float4(command.a().x(),command.a().y(),command.a().z(),0),command.b()));
         }
-        geodeStates.clear();
-        geodePoses.clear();
-        geodeMotion.clear();
-        appendGeodeCommands(geodeReleases,population);
-        if(!geodeReleases.isEmpty())return;
-        appendGeodeCommands(geodeSeats,population);
-        if(!geodeSeats.isEmpty())return;
-        appendGeodeCommands(geodeFirstKnots,population);
-        if(!geodeFirstKnots.isEmpty())return;
-        appendGeodeCommands(geodeLastKnots,population);
+        formationStates.clear();
+        formationPoses.clear();
+        formationMotion.clear();
+        appendFormationCommands(formationReleases,population);
+        if(!formationReleases.isEmpty())return;
+        appendFormationCommands(formationSeats,population);
+        if(!formationSeats.isEmpty())return;
+        appendFormationCommands(formationFirstKnots,population);
+        if(!formationFirstKnots.isEmpty())return;
+        appendFormationCommands(formationLastKnots,population);
     }
-    private void appendGeodeCommands(ArrayDeque<StormControlJournal.Command> queue,int population){
-        while(!queue.isEmpty()&&pending.size()<geodeLimit){
+    private void appendFormationCommands(ArrayDeque<StormControlJournal.Command> queue,int population){
+        while(!queue.isEmpty()&&pending.size()<formationLimit){
             var command=queue.getFirst();
-            var roster=geodes[(int)(command.scope()>>>32)];
+            var roster=formations[(int)(command.scope()>>>32)];
             if(roster==null||roster.id()!=(int)command.scope()){
                 queue.removeFirst();
                 continue;
@@ -436,23 +438,36 @@ public final class StormNativeInputs {
         boolean featherImpacts=active&&com.iridium126.createmanaindustry.client.particles.engine.AllayFeatherGpu.INSTANCE.needsPlayers();
         var edits=active?StormCollisionRuntime.terrainEdits():StormTerrainEdits.EMPTY;
         var moving=active?StormCollisionRuntime.movingTerrain():StormMovingTerrain.EMPTY;
+        var upload = moving.changesFrom(lastMoving);
         if (active) {
+            var atlas = StormFormationClient.INSTANCE.atlas;
+            upload = atlas.append(upload);
             var partitions = com.iridium126.createmanaindustry.compat.trickster.partition.PartitionCollision.stormBounds(
                     net.minecraft.client.Minecraft.getInstance().level);
-            var shafts = com.iridium126.createmanaindustry.client.allaystorm.StormGeodeClient.INSTANCE.shafts();
-            geodeLimit = STORM_MAX_CONTROLS - shafts.size() - partitions.size();
-            appendGeodes(population);
+            var shafts = com.iridium126.createmanaindustry.client.allaystorm.StormFormationClient.INSTANCE.shafts();
+            formationLimit = STORM_MAX_CONTROLS - shafts.size() - partitions.size();
+            appendFormations(population);
             // Read-only shaft descriptors precede the partition tail. No per-member commands.
-            for (var shaft : shafts)
+            for (var shaft : shafts) {
+                var grid = shaft.grid();
+                var space = ParticleSpace.storm();
+                if (grid != null) {
+                    pending.add(new StormControlJournal.Command(STORM_CONTROL_SHAFT_RETURN, 0, 1, 0, 0,
+                            new StormControlJournal.Float4(space.localX(grid.x()),space.localY(shaft.entrance().y),
+                                    space.localZ(grid.z()),shaft.shaftRadius()),
+                            new StormControlJournal.Float4(space.localY(0),grid.width(),grid.depth(),atlas.address(shaft))));
+                    continue;
+                }
                 pending.add(new StormControlJournal.Command(STORM_CONTROL_SHAFT_RETURN, 0, 1, 0, 0,
                         point(shaft.entrance(), shaft.shaftRadius()),
                         new StormControlJournal.Float4(ParticleSpace.storm().localY(shaft.center().y), 0, 0, 0)));
+            }
             for (var bounds : partitions) pending.add(new StormControlJournal.Command(STORM_CONTROL_PARTITION, 0, 1, 0, 0,
                     new StormControlJournal.Float4(bounds.minX()-ParticleSpace.storm().x(), bounds.minY()-ParticleSpace.storm().y(), bounds.minZ()-ParticleSpace.storm().z(), 0),
                     new StormControlJournal.Float4(ParticleSpace.storm().localX(bounds.high(0)), ParticleSpace.storm().localY(bounds.high(1)), ParticleSpace.storm().localZ(bounds.high(2)), 0)));
         }
         journal.appendWorldSample(gameTime,p,pending,terrain,contact,projectedSequence,samples,positionSnapshot,geometry,captures,
-                featherImpacts,edits==lastEdits?null:edits,moving.active(),moving.changesFrom(lastMoving));
+                featherImpacts,edits==lastEdits?null:edits,moving.active(),upload);
         if(moving.active())lastMoving=moving;
         lastEdits=edits;
         if(positionSnapshot)lastPositionSnapshot=tick;

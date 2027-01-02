@@ -2,11 +2,11 @@ package com.iridium126.createmanaindustry.content.allaystorm;
 
 import java.util.ArrayDeque;
 import java.util.function.Consumer;
-import com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.Frame;
-import static com.iridium126.createmanaindustry.content.allaystorm.StormGeodePackets.*;
+import com.iridium126.createmanaindustry.content.allaystorm.StormFormationPackets.Frame;
+import static com.iridium126.createmanaindustry.content.allaystorm.StormFormationPackets.*;
 
 /** One active observer. Keep the in-flight revision contiguous and its dependent deltas ordered. */
-final class StormGeodeDelivery {
+final class StormFormationDelivery {
     static final int BUDGET = 32 * 1024;
     private final ArrayDeque<Frame> parts = new ArrayDeque<>();
     private StormIdentity identity;

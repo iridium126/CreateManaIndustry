@@ -20,6 +20,7 @@ StructuredBuffer<uint> domeFlowsDevice : register(t7);
 RaytracingAccelerationStructure scene : register(t8);
 StructuredBuffer<uint> terrainEdits : register(t9);
 StructuredBuffer<uint> movingTerrain : register(t10);
+StructuredBuffer<uint> shaftGrid : register(t11);
 
 RWStructuredBuffer<StormStepMember> members : register(u0);
 RWStructuredBuffer<StormDomeMember> assignments : register(u1);
@@ -38,12 +39,12 @@ RWByteAddressBuffer receipt : register(u13);
 RWByteAddressBuffer instances : register(u14);
 RWStructuredBuffer<float4> hints : register(u15);
 RWStructuredBuffer<uint> domePauseBits : register(u16);
-RWStructuredBuffer<StormGeode> geodes : register(u17);
+RWStructuredBuffer<StormFormation> formations : register(u17);
 
 uint domeBitmapOffset(uint base,uint slot,uint word) { return base+(slot*domeBitmapWords+word)*4u; }
 uint domeContactOffset(uint slot) { return CMI_RESOURCE_STORM_DOME_CONTACT_OFFSET+slot*CMI_RESOURCE_STORM_DOME_CONTACT_BYTES; }
 uint columnBatchOffset(uint slot) { return CMI_RESOURCE_STORM_COLUMN_BATCH_OFFSET+slot*CMI_RESOURCE_STORM_COLUMN_BATCH_STRIDE; }
-uint geodeBatchOffset(uint slot) { return CMI_RESOURCE_STORM_GEODE_BATCH_OFFSET+slot*8u; }
+uint geodeBatchOffset(uint slot) { return CMI_RESOURCE_STORM_FORMATION_BATCH_OFFSET+slot*8u; }
 
 #define CMI_NAV_FUNCTION
 #define CMI_NAV_PARAMETER
@@ -89,7 +90,14 @@ float3 stormVec3(float x,float y,float z) { return float3(x,y,z); }
 #define vec4 float4
 #define CMI_GEODE_FN
 #define CMI_GEODE_OUT(T) out T
-#include "storm_geode_target.glsl"
+#include "storm_seat_target.glsl"
+#define CMI_GRID_PARAM
+#define CMI_GRID_ARG
+#define CMI_GRID_READ(i) shaftGrid[i]
+#include "storm_shaft_navigation.glsl"
+#undef CMI_GRID_READ
+#undef CMI_GRID_ARG
+#undef CMI_GRID_PARAM
 #undef CMI_GEODE_OUT
 #undef CMI_GEODE_FN
 #undef vec4

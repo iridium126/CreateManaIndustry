@@ -28,15 +28,15 @@ void prepareFeedback(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
         }
     }
     if(!hasRegional)return;
-    if((tick.activity&CMI_RESOURCE_STORM_GEODE_WORK)!=0) {
-        if(slot==0&&lane<CMI_RESOURCE_STORM_GEODE_SLOTS){
-            StormGeode body=geodes[lane];
-            bool reporting=body.identity==tick.identity&&(body.phase==CMI_RESOURCE_STORM_GEODE_GATHER
-                    ||body.phase==CMI_RESOURCE_STORM_GEODE_CARRY);
+    if((tick.activity&CMI_RESOURCE_STORM_FORMATION_WORK)!=0) {
+        if(slot==0&&lane<CMI_RESOURCE_STORM_FORMATION_SLOTS){
+            StormFormation body=formations[lane];
+            bool reporting=body.identity==tick.identity&&(body.phase==CMI_RESOURCE_STORM_FORMATION_GATHER
+                    ||body.phase==CMI_RESOURCE_STORM_FORMATION_CARRY);
             batches.Store2(geodeBatchOffset(lane),uint2(reporting?body.id:0u,reporting?uint(body.velocity.w):0u));
         }
         for(uint word=slot*128u+lane;word<4096u;word+=domeSlots*128u)
-            batches.Store(CMI_RESOURCE_STORM_GEODE_SEATED_OFFSET+word*4u,0u);
+            batches.Store(CMI_RESOURCE_STORM_FORMATION_SEATED_OFFSET+word*4u,0u);
     }
     if(slot==0&&lane<columnSlots) {
         uint offset=columnBatchOffset(lane);
@@ -244,7 +244,7 @@ void publishSnapshot(uint index:SV_DispatchThreadID) {
     base=WaveReadLaneFirst(base);
     if(!visible)return;
     uint offset=CMI_RESOURCE_STORM_DISPLAY_HEADER_BYTES+(base+prefix)*CMI_RESOURCE_STORM_DISPLAY_RECORD_BYTES;
-    uint attack=0,rank=0,flags=member.terrainState&(15u|StormGeodeAttached);
+    uint attack=0,rank=0,flags=member.terrainState&(15u|StormFormationAttached);
     if(member.birthSequence==tick.sequence)flags|=CMI_RESOURCE_STORM_DISPLAY_BIRTH;
     if(member.state==StormAlive&&hasRegional) {
         StormDomeMember assignment=assignments[index];

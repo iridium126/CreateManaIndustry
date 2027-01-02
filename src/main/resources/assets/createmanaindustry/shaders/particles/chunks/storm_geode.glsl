@@ -35,7 +35,18 @@ uint cmiGeodePhaseOf(uint member) {
     uint slot=cmiGeodeSlot(member);
     return slot==0u?0u:uint(cmiGeodeRow(cmiGeodeSiteAt(slot)+4u).w);
 }
-#pragma cmi_include chunks/storm_geode_target.glsl
+#pragma cmi_include chunks/storm_seat_target.glsl
+#define CMI_GEODE_FN
+#define CMI_GEODE_OUT(T) out T
+#define CMI_GRID_PARAM
+#define CMI_GRID_ARG
+#define CMI_GRID_READ(i) cmiGeodeWord(i)
+#pragma cmi_include chunks/storm_shaft_navigation.glsl
+#undef CMI_GRID_READ
+#undef CMI_GRID_ARG
+#undef CMI_GRID_PARAM
+#undef CMI_GEODE_OUT
+#undef CMI_GEODE_FN
 
 bool cmiGeodeSeatCenterOf(uint member,out vec3 seatCenter,out vec3 velocity) {
     uint slot=cmiGeodeSlot(member);
@@ -67,11 +78,15 @@ vec3 cmiGeodeStaticTarget(uint member,uint at,vec3 position,vec3 seat,inout uint
     uint count=cmiGeodeWord(memberAt+5u);
     vec3 target=seat;
     entering=false;
-    if(cmiGeodeRow(at+20u).w==0.)return seat; // Free-space sphere assembly.
+    uint mode=uint(cmiGeodeRow(at+24u).w);
+    if(mode==uint(CMI_RESOURCE_STORM_FORMATION_ASSEMBLY))return seat;
+    bool projected=mode==uint(CMI_RESOURCE_STORM_FORMATION_PROJECTED);
     if(next==0u){
-        target=cmiGeodeMouthTarget(position,seat,mouth,cmiGeodeRow(at+20u).w);
-        if(!cmiGeodeAtWaypoint(position,vec3(seat.x,mouth.y,seat.z))){entering=true;return target;}
-        next=1u;
+        bool lip=projected&&count>=2u;
+        vec3 entry=lip?cmiGeodeRoutePoint(cmiGeodeWord(memberAt+8u),mouth):seat;
+        target=cmiSeatMouthTarget(position,entry,mouth,projected?0.:cmiGeodeRow(at+20u).w);
+        if(!cmiGeodeAtWaypoint(position,vec3(entry.x,mouth.y,entry.z))){entering=true;return target;}
+        next=lip?2u:1u;
         target=seat;
     }
     if(next<=count){
