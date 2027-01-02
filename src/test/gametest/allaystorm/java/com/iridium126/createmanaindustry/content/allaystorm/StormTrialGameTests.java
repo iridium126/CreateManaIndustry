@@ -401,12 +401,13 @@ public final class StormTrialGameTests {
         var dimension = level.dimension().location();
         var griefing = level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_MOBGRIEFING);
         boolean previous = griefing.get();
+        var observer = java.util.UUID.randomUUID();
         for (int mode = 0; mode < 2; mode++) {
             var controller = new StormStructureController(level);
             var slots = new StormMemberRegistry();
             var rings = new StormRings();
             var ids = new java.util.concurrent.atomic.AtomicInteger();
-            Runnable advance = () -> controller.tick(storm, center, List.of(), java.util.Set.of(), slots,
+            Runnable advance = () -> controller.tick(storm, center, List.of(), java.util.Set.of(observer), slots,
                     (member, at, margin) -> {}, rings, ids::incrementAndGet, ignored -> {});
             try {
                 data.trial(dimension, dig);
@@ -423,6 +424,58 @@ public final class StormTrialGameTests {
                 controller.unload();
             }
         }
+    }
+
+    @GameTest(template = "storm_combat_test", timeoutTicks = 100)
+    public static void trialPauseAndSuspendLifecycle(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var absorbed = new long[]{BlockPos.asLong(1, 2, 3)};
+        var dig = new StormStructureData.Dig(7, new ChunkPos(0, 0).toLong(), 0, absorbed);
+        var excavation = new TrialExcavation(level, dig, Runnable::run, 11);
+        helper.assertTrue(java.util.Arrays.equals(absorbed, excavation.digState().absorbed()),
+                "Absorbed positions were not restored from the dig pointer");
+        long now = level.getGameTime();
+        excavation.pause(now);
+        helper.assertTrue(excavation.paused() && !excavation.suspended(), "Pause flag missing");
+        excavation.resume(now + 50);
+        helper.assertTrue(!excavation.paused(), "Resume failed");
+        excavation.suspend(now + 100);
+        helper.assertTrue(excavation.suspended() && excavation.paused(), "Suspend did not freeze");
+        helper.assertTrue(excavation.status().startsWith("suspended"), "Unexpected status " + excavation.status());
+        excavation.close();
+        helper.assertTrue(!excavation.protects(BlockPos.ZERO), "Closed excavation kept protection");
+        helper.succeed();
+    }
+
+    @GameTest(template = "storm_combat_test", timeoutTicks = 200)
+    public static void trappedStoneUnderCanopyIsUnreachable(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var base = helper.absolutePos(new BlockPos(2, 2, 2)).atY(120);
+        var cargo = new ArrayList<BlockPos>();
+        for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) cargo.add(base.offset(dx, 0, dz));
+        var trapped = base.above(4);
+        var roof = new ArrayList<BlockPos>();
+        for (int dx = -10; dx <= 10; dx++) for (int dz = -10; dz <= 10; dz++) roof.add(base.offset(dx, 46, dz));
+        var full = new ArrayList<>(cargo);
+        full.addAll(roof);
+        for (var p : full) level.setBlock(p, Blocks.TUFF_BRICKS.defaultBlockState(), 18);
+        level.setBlock(trapped, Blocks.DEEPSLATE.defaultBlockState(), 18);
+        var quarry = new TrialChamberGeometry(full);
+        quarry.set(trapped, true);
+        var terrain = new StormRingNavigation.Terrain(level);
+        java.util.function.Predicate<BlockPos> mask = p -> quarry.swept(p) && !level.isEmptyBlock(p);
+        helper.assertTrue(TrialExcavation.unreachable(level, quarry, 1, base.getY() + 47, trapped,
+                        quarry.at(trapped), mask, terrain),
+                "Trapped deepslate under a cargo canopy should be unreachable");
+        for (var p : roof) level.setBlock(p, Blocks.AIR.defaultBlockState(), 18);
+        var open = new TrialChamberGeometry(cargo);
+        open.set(trapped, true);
+        var openTerrain = new StormRingNavigation.Terrain(level);
+        java.util.function.Predicate<BlockPos> openMask = p -> open.swept(p) && !level.isEmptyBlock(p);
+        helper.assertFalse(TrialExcavation.unreachable(level, open, 1, base.getY() + 5, trapped,
+                        open.at(trapped), openMask, openTerrain),
+                "Exposed rock should remain drillable");
+        helper.succeed();
     }
 
     private static TrialLayout layout(ServerLevel level, int i) {

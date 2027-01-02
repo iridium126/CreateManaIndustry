@@ -239,4 +239,42 @@ class TrialChamberTest {
         assertFalse(TrialExcavation.protectedSpawn(13, -5, spawn, 0));
         assertFalse(TrialExcavation.protectedSpawn(13, -5, null, 16));
     }
+
+    @Test void trialObservationAndAbandonRangesAreFixedAndInclusive() {
+        assertTrue(StormStructureController.withinTrialObservation(196, 0, 0, 0));
+        assertTrue(StormStructureController.withinTrialObservation(0, -196, 0, 0));
+        assertFalse(StormStructureController.withinTrialObservation(196.001, 0, 0, 0));
+        assertFalse(StormStructureController.trialMovedAway(160, 0));
+        assertTrue(StormStructureController.trialMovedAway(160.001, 0));
+    }
+
+    @Test void geodeInfoAndCylinderOcclusionFollowUpperFirstGeometry() {
+        var shape = new it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap();
+        shape.put(BlockPos.asLong(0, 10, 0), (byte) 2);
+        shape.put(BlockPos.asLong(4, 20, 0), (byte) 3);
+        var candidate = new StormGeodeSeed.Candidate(BlockPos.ZERO, new Vec3(0.5, 12.5, 0.5), shape,
+                new int[]{0, 1, 1, 1}, it.unimi.dsi.fastutil.longs.LongSet.of());
+        var info = StormStructureController.geodeInfo(candidate);
+        assertEquals(20, info.topY());
+        assertEquals(4.0, info.extent(), 1e-9);
+        var cells = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        cells.add(BlockPos.asLong(1, 15, 0));
+        assertTrue(StormStructureController.cellsInCylinder(cells, 0.5, 0.5, 5, 12));
+        assertFalse(StormStructureController.cellsInCylinder(cells, 0.5, 0.5, 5, 16));
+        assertFalse(StormStructureController.cellsInCylinder(cells, 20.5, 0.5, 5, 12));
+    }
+
+    @Test void digPersistsAbsorbedCellsAndComparesByContent() {
+        var dimension = ResourceLocation.withDefaultNamespace("overworld");
+        var data = new StormStructureData();
+        var plain = new StormStructureData.Dig(3, 42, 100);
+        var absorbed = new StormStructureData.Dig(3, 42, 100, new long[]{11L, 22L});
+        assertNotEquals(plain, absorbed);
+        assertEquals(absorbed, new StormStructureData.Dig(3, 42, 100, new long[]{11L, 22L}));
+        assertEquals(absorbed.hashCode(), new StormStructureData.Dig(3, 42, 100, new long[]{11L, 22L}).hashCode());
+        data.trial(dimension, absorbed);
+        var restored = StormStructureData.load(data.save(new CompoundTag(), null), null);
+        assertEquals(absorbed, restored.trials.get(dimension));
+        assertArrayEquals(new long[]{11L, 22L}, restored.trials.get(dimension).absorbed());
+    }
 }

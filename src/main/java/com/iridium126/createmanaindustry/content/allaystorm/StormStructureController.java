@@ -30,6 +30,9 @@ import net.minecraft.world.phys.Vec3;
 /** Server-owned construction, rigid-body control, and attack lifecycle for one storm. */
 final class StormStructureController {
     private static final int MAX_TICKETS = 32, CACHE_SIZE = 4096;
+    static final double TRIAL_OBSERVE_RANGE = 196.0;
+    private static final long TRIAL_GRACE_TICKS = 100;
+    private static final double TRIAL_ABANDON_RANGE = 160.0, TRIAL_DIG_RANGE = 192.0;
     private static final long GATHER_TIMEOUT = 3600, FLIGHT_TIMEOUT = 300;
     private static final long LIFT_TIMEOUT = 1200, ORBIT_ACQUISITION_TIMEOUT = 1200, ORBIT_RECOVERY_GRACE = 1200;
     private static final TicketType<UUID> TICKET = TicketType.create("cmi_storm_geode", UUID::compareTo);
@@ -55,6 +58,8 @@ final class StormStructureController {
         final ChaseBudget chase = new ChaseBudget();
     }
     private record CrewLayout(List<BlockPos> blocks, List<BlockPos> basalt) {}
+    record GeodeInfo(double x, double z, int topY, double extent,
+                     int minX, int maxX, int minZ, int maxZ) {}
 
     static boolean clearOfMouth(double bottom, double mouth) { return bottom > mouth + 1; }
     static boolean withinOrbit(Vec3 at, Vec3 goal) { return at.distanceToSqr(goal) < 144; }
@@ -118,7 +123,9 @@ final class StormStructureController {
     private TrialExcavation trial;
     private TrialAssembly returning;
     private int trialCursor;
-    private long trialRetry;
+    private long trialRetry, trialPauseSince = Long.MIN_VALUE;
+    private long trialUpperCheck = Long.MIN_VALUE;
+    private boolean trialUpperCached;
     private String trialReason;
     private String trialIdle = "idle";
     private long returnRetry;
@@ -146,12 +153,55 @@ final class StormStructureController {
     private void finishTrial(boolean unloading) {
         trial.close();
         trial = null;
+        trialPauseSince = Long.MIN_VALUE;
+        trialUpperCheck = Long.MIN_VALUE;
+        trialUpperCached = false;
         trialRetry = level.getGameTime() + 600;
         if (!unloading) data().trial(level.dimension().location(), null);
     }
 
+    static boolean withinTrialObservation(double px, double pz, double x, double z) {
+        double dx = px - x, dz = pz - z;
+        return dx * dx + dz * dz <= TRIAL_OBSERVE_RANGE * TRIAL_OBSERVE_RANGE;
+    }
+
+    static boolean trialMovedAway(double dx, double dz) {
+        return dx * dx + dz * dz > TRIAL_ABANDON_RANGE * TRIAL_ABANDON_RANGE;
+    }
+
+    private boolean observedTrial(Set<UUID> observers, double x, double z) {
+        for (var id : observers) {
+            var player = level.getServer().getPlayerList().getPlayer(id);
+            if (player == null) return true; // synthetic GameTest observer
+            if (player.level() != level) continue;
+            if (withinTrialObservation(player.getX(), player.getZ(), x, z)) return true;
+        }
+        return false;
+    }
+
+    private void suspendTrial(long now) {
+        if (trial == null) return;
+        wells.cancel(trial.shaftId);
+        trial.suspend(now);
+        trialPauseSince = Long.MIN_VALUE;
+        trialRetry = now;
+    }
+
+    private void abandonTrial(long now) {
+        if (trial != null) {
+            wells.cancel(trial.shaftId);
+            trial.close();
+            trial = null;
+        }
+        trialPauseSince = Long.MIN_VALUE;
+        trialUpperCheck = Long.MIN_VALUE;
+        trialUpperCached = false;
+        data().trial(level.dimension().location(), null);
+        trialRetry = now;
+    }
+
     private void trialTick(AllayStormData storm, StormIdentity identity, Vec3 center, boolean enabled,
-                           StormRings rings, IntSupplier ids, long now) {
+                           Set<UUID> observers, StormRings rings, IntSupplier ids, long now) {
         if (returning != null) {
             if (now < returnRetry) return;
             try {
@@ -170,16 +220,54 @@ final class StormStructureController {
             closeTrial(false);
             return;
         }
-        trialIdle = "searching loaded starts";
+        var dimension = level.dimension().location();
+        var saved = data();
+        if (trial != null && hasChamber()) {
+            if (!trial.tick(now, rings, inventory)) {
+                trialReason = trial.failure();
+                CreateManaIndustry.LOGGER.debug("Trial chamber {} stopped: {}", new ChunkPos(trial.dig.chunk()), trialReason);
+                closeTrial(false);
+                return;
+            }
+            wells.track(trial.shaftId, trial.shaft, trial.rim + 2);
+            return;
+        }
+        if (trial != null) {
+            var ref = trial.reference();
+            if (trialMovedAway(ref.getX() + .5 - center.x, ref.getZ() + .5 - center.z)) {
+                abandonTrial(now);
+                trialIdle = "searching loaded starts";
+                return;
+            }
+        }
         if (trial == null) {
             if (hasChamber() || now < trialRetry) return;
-            var dimension = level.dimension().location();
-            var saved = data();
             var dig = saved.trials.get(dimension);
             if (dig != null && dig.epoch() != identity.epoch()) {
                 saved.trial(dimension, null);
                 dig = null;
             }
+            if (dig != null) {
+                var chunk = new ChunkPos(dig.chunk());
+                if (Math.hypot(chunk.getMinBlockX() + 8 - center.x, chunk.getMinBlockZ() + 8 - center.z) > TRIAL_DIG_RANGE) {
+                    saved.trial(dimension, null);
+                    dig = null;
+                }
+            }
+            double observeX, observeZ;
+            if (dig != null) {
+                var chunk = new ChunkPos(dig.chunk());
+                observeX = chunk.getMinBlockX() + 8;
+                observeZ = chunk.getMinBlockZ() + 8;
+            } else {
+                observeX = center.x;
+                observeZ = center.z;
+            }
+            if (!observedTrial(observers, observeX, observeZ)) {
+                trialIdle = "unobserved";
+                return;
+            }
+            trialIdle = "searching loaded starts";
             if (dig == null) {
                 if (now % 4 != 0) return;
                 // Survey uses no Sable slot. Only launch and assembly compete for one.
@@ -187,15 +275,73 @@ final class StormStructureController {
                 trialCursor = (trialCursor + 8) % 289;
                 if (dig == null) return;
                 saved.trial(dimension, dig);
+                var chunk = new ChunkPos(dig.chunk());
+                if (!observedTrial(observers, chunk.getMinBlockX() + 8, chunk.getMinBlockZ() + 8)) {
+                    trialIdle = "unobserved";
+                    return;
+                }
             }
             trialReason = null;
             trial = new TrialExcavation(level, dig, WORKERS, ids.getAsInt());
+            trialPauseSince = Long.MIN_VALUE;
+            trialUpperCheck = Long.MIN_VALUE;
+            trialUpperCached = false;
+        }
+        var ref = trial.reference();
+        if (!observedTrial(observers, ref.getX() + .5, ref.getZ() + .5)) {
+            if (trial.suspended()) {
+                trialIdle = "unobserved";
+                return;
+            }
+            if (trialPauseSince == Long.MIN_VALUE) trialPauseSince = now;
+            if (now - trialPauseSince > TRIAL_GRACE_TICKS) {
+                suspendTrial(now);
+                trialIdle = "unobserved";
+                return;
+            }
+            trial.pause(now);
+            wells.cancel(trial.shaftId);
+            return;
+        }
+        if (trial.quarry != null && occludedByUpperGeode(trial, center, now)) {
+            if (trial.suspended()) {
+                trialIdle = "waiting for upper geode";
+                return;
+            }
+            if (trialPauseSince == Long.MIN_VALUE) trialPauseSince = now;
+            if (now - trialPauseSince > TRIAL_GRACE_TICKS) {
+                suspendTrial(now);
+                trialIdle = "waiting for upper geode";
+                return;
+            }
+            trial.pause(now);
+            wells.cancel(trial.shaftId);
+            return;
+        }
+        trialPauseSince = Long.MIN_VALUE;
+        if (trial.suspended()) {
+            var dig = saved.trials.get(dimension);
+            if (dig == null || dig.epoch() != identity.epoch()) {
+                trial.close();
+                trial = null;
+                return;
+            }
+            trial.close();
+            trial = new TrialExcavation(level, dig, WORKERS, ids.getAsInt());
+            trialUpperCheck = Long.MIN_VALUE;
+            trialUpperCached = false;
+        } else if (trial.paused()) {
+            trial.resume(now);
         }
         if (!trial.tick(now, rings, inventory)) {
             trialReason = trial.failure();
             CreateManaIndustry.LOGGER.debug("Trial chamber {} stopped: {}", new ChunkPos(trial.dig.chunk()), trialReason);
             closeTrial(false);
             return;
+        }
+        if (trial.absorbedDirty()) {
+            saved.trial(dimension, trial.digState());
+            trial.clearAbsorbedDirty();
         }
         wells.track(trial.shaftId, trial.shaft, trial.rim + 2);
         if (!trial.ready || hasChamber() || freeSlots() <= 0) return;
@@ -223,10 +369,6 @@ final class StormStructureController {
     boolean canBuild(AllayStormData storm) {
         return inventory != null && storm.active && !synced.isEmpty()
                 && storm.aliveCount() >= StormAttackKind.SPHERE.minMembers();
-    }
-
-    boolean unattendedQuarry() {
-        return trial != null && inventory != null && synced.isEmpty();
     }
 
     boolean naturalBusy() {
@@ -348,14 +490,15 @@ final class StormStructureController {
                 openSites(center, now, ids);
             }
         }
-        trialTick(storm, identity, center, enabled, rings, ids, now);
+        trialTick(storm, identity, center, enabled, observers, rings, ids, now);
         var sites = List.copyOf(active);
         int first = sites.isEmpty() ? 0 : Math.floorMod(siteCursor++, sites.size());
         for (int offset = 0; offset < sites.size(); offset++) {
             FormationTask site = sites.get((first + offset) % sites.size());
             boolean allowed = enabled && (storm.active || site.inFlightAfterStop())
                     && (site.round != Round.CHAMBER || storm.aliveCount() >= TrialExcavation.MEMBERS)
-                    && site.inRange(center);
+                    && site.inRange(center)
+                    && (!(site instanceof GeodeAttackTask geode) || !occludedByUpper(geode));
             if (!allowed || !site.advance(storm, center, observers, now, identity, reserved, release, rings, ids, send)) {
                 site.end(identity, reserved, release, send);
                 active.remove(site);
@@ -676,14 +819,133 @@ final class StormStructureController {
         for (FormationTask site : active) present.add(site.origin.asLong());
         for (var record : saved.bodies.values())
             if (record.dimension().equals(level.dimension().location())) present.add(record.origin().asLong());
-        var choices = cache.values().stream().filter(candidate -> candidate != null && StormGeodeSeed.inRange(candidate.center(), center)
-                        && !present.contains(candidate.origin().asLong()) && cooldown.getOrDefault(candidate.origin().asLong(), 0L) <= now)
-                .sorted(Comparator.comparingDouble(candidate -> StormGeodeSeed.horizontalDistanceSquared(candidate.center(), center)))
-                .limit(free).toList();
+        var choices = new ArrayList<StormGeodeSeed.Candidate>();
+        for (var candidate : cache.values())
+            if (candidate != null && StormGeodeSeed.inRange(candidate.center(), center)
+                    && !present.contains(candidate.origin().asLong())
+                    && cooldown.getOrDefault(candidate.origin().asLong(), 0L) <= now) choices.add(candidate);
+        var infos = new IdentityHashMap<StormGeodeSeed.Candidate, GeodeInfo>();
+        for (var candidate : choices) infos.put(candidate, geodeInfo(candidate));
+        // Upper-first: admit the highest structure in a vertical stack before lower ones.
+        choices.sort(Comparator.<StormGeodeSeed.Candidate>comparingInt(candidate -> -infos.get(candidate).topY())
+                .thenComparingDouble(candidate -> StormGeodeSeed.horizontalDistanceSquared(candidate.center(), center)));
+        int remaining = free;
         for (var candidate : choices) {
-            admit(candidate, ids.getAsInt(), now);
+            if (remaining <= 0) break;
+            if (occludedByUpper(candidate, infos.get(candidate))) continue;
+            if (admit(candidate, ids.getAsInt(), now)) remaining--;
         }
         if (cooldown.size() > CACHE_SIZE) cooldown.entrySet().removeIf(entry -> entry.getValue() <= now);
+    }
+
+    static GeodeInfo geodeInfo(StormGeodeSeed.Candidate candidate) {
+        int top = Integer.MIN_VALUE, minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE;
+        int minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
+        double extent = 0;
+        double cx = candidate.center().x, cz = candidate.center().z;
+        for (long key : candidate.shape().keySet()) {
+            int x = BlockPos.getX(key), y = BlockPos.getY(key), z = BlockPos.getZ(key);
+            if (y > top) top = y;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (z < minZ) minZ = z;
+            if (z > maxZ) maxZ = z;
+            double dx = x + .5 - cx, dz = z + .5 - cz;
+            double d2 = dx * dx + dz * dz;
+            if (d2 > extent) extent = d2;
+        }
+        return new GeodeInfo(cx, cz, top == Integer.MIN_VALUE ? (int) Math.floor(candidate.center().y) : top,
+                Math.sqrt(extent), minX, maxX, minZ, maxZ);
+    }
+
+    static boolean cellsInCylinder(LongSet cells, double x, double z, double radius, int minY) {
+        double r2 = radius * radius;
+        for (long key : cells) {
+            var pos = BlockPos.of(key);
+            if (pos.getY() < minY) continue;
+            double dx = pos.getX() + .5 - x, dz = pos.getZ() + .5 - z;
+            if (dx * dx + dz * dz <= r2) return true;
+        }
+        return false;
+    }
+
+    private static boolean bboxIntersects(double minX, double maxX, double minZ, double maxZ,
+                                          double x, double z, double radius) {
+        return maxX >= x - radius && minX <= x + radius && maxZ >= z - radius && minZ <= z + radius;
+    }
+
+    private boolean occludedByUpper(StormGeodeSeed.Candidate candidate, GeodeInfo info) {
+        int floorY = (int) Math.floor(candidate.center().y);
+        double radius = info.extent + 1;
+        for (var site : active) {
+            if (!(site instanceof GeodeAttackTask other) || other.body != null) continue;
+            if (other.shapeMaxY <= info.topY) continue;
+            if (!bboxIntersects(other.minX, other.maxX, other.minZ, other.maxZ, info.x, info.z, radius)) continue;
+            if (cellsInCylinder(other.shape.keySet(), info.x, info.z, radius, floorY)) return true;
+        }
+        return trial != null && trial.quarry != null && trial.top() > info.topY
+                && trial.occludesCylinder(info.x, info.z, radius, floorY);
+    }
+
+    private boolean occludedByUpper(GeodeAttackTask geode) {
+        if (geode.body != null) return false;
+        int floorY = (int) Math.floor(geode.naturalCenter.y);
+        double radius = geode.extent + 1;
+        for (var site : active) {
+            if (site == geode || !(site instanceof GeodeAttackTask other) || other.body != null) continue;
+            if (other.shapeMaxY <= geode.shapeMaxY) continue;
+            if (!bboxIntersects(other.minX, other.maxX, other.minZ, other.maxZ,
+                    geode.naturalCenter.x, geode.naturalCenter.z, radius)) continue;
+            if (cellsInCylinder(other.shape.keySet(), geode.naturalCenter.x, geode.naturalCenter.z, radius, floorY)) return true;
+        }
+        return trial != null && trial.quarry != null && trial.top() > geode.shapeMaxY
+                && trial.occludesCylinder(geode.naturalCenter.x, geode.naturalCenter.z, radius, floorY);
+    }
+
+    private boolean occludedByUpperGeode(TrialExcavation excavation, Vec3 center, long now) {
+        int top = excavation.top();
+        for (var site : active) {
+            if (!(site instanceof GeodeAttackTask geode) || geode.body != null) continue;
+            if (geode.shapeMaxY <= top) continue;
+            if (!excavation.intersects(geode.minX, geode.maxX, geode.minZ, geode.maxZ)) continue;
+            for (long key : geode.shape.keySet())
+                if (excavation.occludesCell(BlockPos.of(key))) return true;
+        }
+        if (now - trialUpperCheck < 10) return trialUpperCached;
+        trialUpperCheck = now;
+        boolean found = false;
+        for (var candidate : cache.values()) {
+            if (candidate == null || !StormGeodeSeed.inRange(candidate.center(), center)) continue;
+            var info = geodeInfo(candidate);
+            if (info.topY <= top) continue;
+            if (!candidateOccludesTrial(candidate, excavation)) continue;
+            found = true;
+            break;
+        }
+        trialUpperCached = found;
+        return found;
+    }
+
+    private boolean candidateOccludesTrial(StormGeodeSeed.Candidate candidate, TrialExcavation excavation) {
+        boolean overlaps = false;
+        for (long key : candidate.shape().keySet())
+            if (excavation.occludesCell(BlockPos.of(key))) { overlaps = true; break; }
+        if (!overlaps) return false;
+        // A candidate whose blocks are already gone or damaged must not block the chamber.
+        int[] actual = new int[4];
+        for (var entry : candidate.shape().long2ByteEntrySet()) {
+            var pos = BlockPos.of(entry.getLongKey());
+            if (!level.hasChunkAt(pos)) return false;
+            byte material = StormGeodeSeed.material(level.getBlockState(pos));
+            if (material == entry.getByteValue()) actual[material]++;
+        }
+        return StormGeodeSeed.complete(candidate.counts(), actual);
+    }
+
+    private boolean trialOccludes(GeodeAttackTask geode) {
+        return trial != null && trial.quarry != null && trial.top() > geode.shapeMaxY
+                && trial.occludesCylinder(geode.naturalCenter.x, geode.naturalCenter.z, geode.extent + 1,
+                        (int) Math.floor(geode.naturalCenter.y));
     }
 
     boolean admit(StormGeodeSeed.Candidate candidate, int id, long now) {
@@ -796,12 +1058,34 @@ final class StormStructureController {
     }
 
     private final class GeodeAttackTask extends ProjectileTask {
+        final int shapeMaxY, minX, maxX, minZ, maxZ;
+        final double extent;
         GeodeAttackTask(int id, BlockPos origin, Vec3 center, Long2ByteOpenHashMap shape, int[] baseline, LongSet footprint) {
             super(id, origin, center);
             this.shaftId = id;
             this.shape = shape;
             this.baseline = baseline;
             this.footprint = footprint;
+            int top = Integer.MIN_VALUE, lx = Integer.MAX_VALUE, hx = Integer.MIN_VALUE;
+            int lz = Integer.MAX_VALUE, hz = Integer.MIN_VALUE;
+            double extentSqr = 0;
+            for (long key : shape.keySet()) {
+                int x = BlockPos.getX(key), y = BlockPos.getY(key), z = BlockPos.getZ(key);
+                if (y > top) top = y;
+                if (x < lx) lx = x;
+                if (x > hx) hx = x;
+                if (z < lz) lz = z;
+                if (z > hz) hz = z;
+                double dx = x + .5 - center.x, dz = z + .5 - center.z;
+                double d2 = dx * dx + dz * dz;
+                if (d2 > extentSqr) extentSqr = d2;
+            }
+            this.shapeMaxY = top == Integer.MIN_VALUE ? (int) Math.floor(center.y) : top;
+            this.minX = lx;
+            this.maxX = hx;
+            this.minZ = lz;
+            this.maxZ = hz;
+            this.extent = Math.sqrt(extentSqr);
         }
 
         @Override Formation formation() { return Formation.CIRCULAR; }
@@ -1250,7 +1534,8 @@ final class StormStructureController {
         }
 
         private boolean canDrill(BlockPos pos) {
-            return inside(pos) && (body != null || !footprint.contains(pos.asLong())) && !naturalBlock(pos);
+            return inside(pos) && (body != null || !footprint.contains(pos.asLong())) && !naturalBlock(pos)
+                    && !StormBlast.protectedCell(level, pos);
         }
 
         private BlockPos anchor() { return body == null ? origin : body.plotAnchor(); }
@@ -1334,6 +1619,7 @@ final class StormStructureController {
                         StormMemberRegistry reserved, StormMemberReturns.Release release, StormRings rings, IntSupplier ids,
                         Consumer<Frame> send) {
             if (phase != GATHER || observers.isEmpty() && strike == null) return false;
+            if (strike != null && !strike.valid()) return false;
             elect(observers);
             return storm.aliveCount() >= StormAttackKind.SPHERE.minMembers();
         }

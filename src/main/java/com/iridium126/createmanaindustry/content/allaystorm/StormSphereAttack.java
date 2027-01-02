@@ -25,14 +25,7 @@ final class StormSphereAttack {
             if (sites.terrain != null) sites.terrain.clear();
             if (sites.navigation != null) sites.navigation.replan();
         }
-        if (!sites.canBuild(storm)) {
-            if (sites.unattendedQuarry()) {
-                var identity = StormIdentity.of(level, storm);
-                sites.advanceSpheres(storm, center, false, reserved, release, identity, send);
-                sites.requestQuarry(storm, center, reserved, ids, identity, send);
-            }
-            return;
-        }
+        if (!sites.canBuild(storm)) return;
         var identity = StormIdentity.of(level,storm);
         boolean fallback = sites.allowFallback();
         boolean busy = sites.advanceSpheres(storm,center,fallback,reserved,release,identity,send);

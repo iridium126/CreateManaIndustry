@@ -20,6 +20,8 @@ import net.minecraft.world.phys.Vec3;
 final class TrialExcavation implements StormBlast.Worksite {
     static final int MEMBERS = 32768;
     private static final int MAX_CHUNKS = 324, IDLE = 16000;
+    private static final long ABSORB_STALL = 200;
+    private static final int ABSORB_LIMIT = 128, ABSORB_BUDGET = 64;
     private static final TicketType<UUID> TICKET = TicketType.create("cmi_trial", UUID::compareTo);
     private static final int MAX_STRIKES = 2;
     private final UUID ticket = UUID.randomUUID();
@@ -36,6 +38,8 @@ final class TrialExcavation implements StormBlast.Worksite {
     private CompletableFuture<List<TrialChamberGeometry.Exterior>> seating;
     private final List<Strike> rounds = new ArrayList<>();
     private final LongOpenHashSet drilling = new LongOpenHashSet();
+    private final LongOpenHashSet absorbed = new LongOpenHashSet();
+    private boolean absorbedDirty;
     private String reason;
     private record Miss(BlockPos point, long until) {}
     // A high physical contact can lie outside the voxel hull. Repeating that
@@ -46,8 +50,9 @@ final class TrialExcavation implements StormBlast.Worksite {
     final int shaftId;
     StormProjectedShaft shaft;
     private int column, drillCursor, peak, lastRemaining, verifiedChunks;
-    private long progress, nextPlan;
-    private boolean failed, closed, surveyed, fine, checking, moving;
+    private int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
+    private long progress, nextPlan, pausedAt;
+    private boolean failed, closed, surveyed, fine, checking, moving, paused, suspended;
     private SphereStrikePlanner search;
     private SphereStrikePlanner.Target target;
     TrialLayout layout;
@@ -62,6 +67,7 @@ final class TrialExcavation implements StormBlast.Worksite {
         this.workers = workers;
         this.shaftId = shaftId;
         progress = level.getGameTime();
+        for (long key : dig.absorbed()) absorbed.add(key);
         needed.add(new ChunkPos(dig.chunk()));
         StormBlast.protect(level, this);
     }
@@ -99,6 +105,7 @@ final class TrialExcavation implements StormBlast.Worksite {
 
     boolean tick(long now, StormRings rings, StormWarehouse warehouse) {
         if (failed || closed) return false;
+        if (paused || suspended) return true;
         if (now - progress > IDLE) return reject("timeout " + status());
         long deadline = System.nanoTime() + (level.getServer().getAverageTickTimeNanos() > 42_000_000 ? 700_000 : 1_600_000);
         try {
@@ -117,6 +124,11 @@ final class TrialExcavation implements StormBlast.Worksite {
                 target = null;
             }
             if (quarry.remaining() < lastRemaining) {
+                progress = now;
+                lastRemaining = quarry.remaining();
+            }
+            if (quarry.remaining() > 0 && quarry.remaining() <= ABSORB_LIMIT && rounds.isEmpty()
+                    && now - progress > ABSORB_STALL && seating != null && seating.isDone() && absorbTrapped()) {
                 progress = now;
                 lastRemaining = quarry.remaining();
             }
@@ -226,6 +238,7 @@ final class TrialExcavation implements StormBlast.Worksite {
                 }
                 if (--limit <= 0 || (limit & 63) == 0 && System.nanoTime() >= deadline) return true;
             }
+            if (!absorbed.isEmpty()) restoreAbsorbed();
             if (!layout.complete()) return reject("incomplete chamber at " + start.getChunkPos());
             projection = CompletableFuture.supplyAsync(() -> {
                 // Keep subsequent plot allocation, light updates and chunk broadcasts local.
@@ -238,6 +251,12 @@ final class TrialExcavation implements StormBlast.Worksite {
         if (projection.isDone()) {
             quarry = projection.join();
             rim = quarry.top + 1;
+            for (var c : quarry.columns.values()) {
+                if (c.x < minX) minX = c.x;
+                if (c.x > maxX) maxX = c.x;
+                if (c.z < minZ) minZ = c.z;
+                if (c.z > maxZ) maxZ = c.z;
+            }
             seating = CompletableFuture.supplyAsync(() -> quarry.exterior(layout.bricks), workers);
         }
         return true;
@@ -288,8 +307,67 @@ final class TrialExcavation implements StormBlast.Worksite {
                 : start.getBoundingBox().isInside(pos);
     }
 
+    void pause(long now) {
+        if (paused || closed) return;
+        paused = true;
+        pausedAt = now;
+    }
+
+    void resume(long now) {
+        if (!paused || suspended) return;
+        paused = false;
+        progress += Math.max(0, now - pausedAt);
+        pausedAt = 0;
+    }
+
+    // Keeps the surveyed footprint and blast protection for upper-first checks and
+    // resumes from the saved dig pointer; chunks and workers are released.
+    void suspend(long now) {
+        if (closed || suspended) return;
+        suspended = true;
+        pause(now);
+        if (index != null) index.cancel(false);
+        if (projection != null) projection.cancel(false);
+        if (seating != null) seating.cancel(false);
+        releaseTickets();
+    }
+
+    boolean paused() { return paused; }
+    boolean suspended() { return suspended; }
+
+    BlockPos reference() {
+        if (quarry != null) return quarry.anchor;
+        if (start != null) return start.getBoundingBox().getCenter();
+        var chunk = new ChunkPos(dig.chunk());
+        return new BlockPos(chunk.getMinBlockX() + 8, 64, chunk.getMinBlockZ() + 8);
+    }
+
+    int top() { return quarry == null ? Integer.MIN_VALUE : quarry.top; }
+
+    boolean occludesCell(BlockPos pos) {
+        if (quarry == null) return false;
+        var column = quarry.at(pos);
+        return column != null && pos.getY() >= column.floor;
+    }
+
+    boolean occludesCylinder(double x, double z, double radius, int minY) {
+        if (quarry == null) return false;
+        if (maxX < x - radius || minX > x + radius || maxZ < z - radius || minZ > z + radius) return false;
+        double r2 = radius * radius;
+        for (var column : quarry.columns.values()) {
+            if (column.roof < minY) continue;
+            double dx = column.x + .5 - x, dz = column.z + .5 - z;
+            if (dx * dx + dz * dz <= r2) return true;
+        }
+        return false;
+    }
+
+    boolean intersects(int otherMinX, int otherMaxX, int otherMinZ, int otherMaxZ) {
+        return quarry != null && maxX >= otherMinX && minX <= otherMaxX && maxZ >= otherMinZ && minZ <= otherMaxZ;
+    }
+
     public void changed(BlockPos p) {
-        if (closed || layout == null) return;
+        if (closed || suspended || layout == null) return;
         var cell = layout.cells.get(p.asLong());
         if (cell != null) {
             if (!moving && !cell.matches(level.getBlockState(p))) failed = true;
@@ -304,7 +382,7 @@ final class TrialExcavation implements StormBlast.Worksite {
     }
 
     boolean mayBreak(BlockPos pos) {
-        return !failed && !closed && !moving && !ready && quarry.swept(pos)
+        return !failed && !closed && !paused && !suspended && !moving && !ready && quarry.swept(pos)
                 && level.getWorldBorder().isWithinBounds(pos) && StormBlast.loaded(level, pos)
                 && !StormSableBodies.inPlot(level, pos) && !spawnProtected(pos.getX(), pos.getZ())
                 && !level.isEmptyBlock(pos);
@@ -350,7 +428,7 @@ final class TrialExcavation implements StormBlast.Worksite {
     }
 
     Strike next(Vec3 core) {
-        if (target == null || closed || failed || ready || rounds.size() >= MAX_STRIKES) return null;
+        if (target == null || closed || failed || ready || paused || suspended || rounds.size() >= MAX_STRIKES) return null;
         var goal = target.block();
         target = null;
         if (!quarry.rock(goal) || !mayBreak(goal)) return null;
@@ -386,7 +464,7 @@ final class TrialExcavation implements StormBlast.Worksite {
             hit = goal;
         }
 
-        boolean valid() { return !closed && !failed && !ready && !fine; }
+        boolean valid() { return !closed && !failed && !ready && !fine && !paused && !suspended; }
         boolean done() {
             if (!ended || commit != null && !commit.done()) return false;
             if (commit != null) {
@@ -454,7 +532,7 @@ final class TrialExcavation implements StormBlast.Worksite {
             if (!drilling.add(block.asLong())) continue;
             var mouth = new Vec3(c.x + .5, rim + 2, c.z + .5);
             rings.drill(new StormRingDrill(shaftId, block, mouth, 10,
-                    () -> !closed && !failed && !moving && !ready,
+                    () -> !closed && !failed && !moving && !ready && !paused && !suspended,
                     this::mayBreak, result -> {
                         drilling.remove(block.asLong());
                         if (closed || result == null) return;
@@ -491,7 +569,101 @@ final class TrialExcavation implements StormBlast.Worksite {
     }
 
     List<StormCarryCrew.CarrySeat> seats() { return seats; }
+
+    // Trapped rock that no observed physical ring station can reach is kept as
+    // part of the chamber and moved with it into the Sable plot instead.
+    private boolean absorbTrapped() {
+        var terrain = new StormRingNavigation.Terrain(level);
+        int budget = ABSORB_BUDGET;
+        boolean absorbed = false;
+        for (var c : quarry.order) {
+            if (c.rock.isEmpty()) continue;
+            var bits = (BitSet) c.rock.clone();
+            for (int bit = bits.nextSetBit(0); bit >= 0 && budget > 0; bit = bits.nextSetBit(bit + 1)) {
+                int y = c.floor + bit;
+                if (c.roof <= y) continue;
+                budget--;
+                var pos = new BlockPos(c.x, y, c.z);
+                if (!unreachable(pos, c, terrain)) continue;
+                if (absorb(pos, c)) absorbed = true;
+            }
+        }
+        return absorbed;
+    }
+
+    private boolean unreachable(BlockPos pos, ExcavationVolume.Column c, StormRingNavigation.Terrain terrain) {
+        return unreachable(level, quarry, shaftId, rim, pos, c, this::mayBreak, terrain);
+    }
+
+    static boolean unreachable(ServerLevel level, TrialChamberGeometry quarry, int shaftId, int rim,
+                               BlockPos pos, ExcavationVolume.Column c, java.util.function.Predicate<BlockPos> mask,
+                               StormRingNavigation.Terrain terrain) {
+        var probe = new StormRingDrill(shaftId, pos, new Vec3(c.x + .5, rim + 2, c.z + .5), 10,
+                () -> true, mask, ignored -> {}, null, quarry.cargo);
+        var point = probe.target(level);
+        if (point == null) return false;
+        for (var station : probe.stations(point)) {
+            var stop = station.stop();
+            if (!probe.visible(terrain, stop, point)) continue;
+            if (!StormRingNavigation.clear(terrain, stop, stop)) continue;
+            if (StormRingNavigation.clear(terrain, probe.entry(), stop)) return false;
+            if (!canopyAbove(quarry, stop)) return false;
+        }
+        return true;
+    }
+
+    static boolean canopyAbove(TrialChamberGeometry quarry, Vec3 stop) {
+        int x = (int) Math.floor(stop.x), z = (int) Math.floor(stop.z);
+        for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) {
+            var column = quarry.columns.get(BlockPos.asLong(x + dx, 0, z + dz));
+            if (column == null || column.roof <= stop.y) return false;
+        }
+        return true;
+    }
+
+    private boolean absorb(BlockPos pos, ExcavationVolume.Column c) {
+        var state = level.getBlockState(pos);
+        if (state.isAir() || state.liquid() || state.getCollisionShape(level, pos).isEmpty()) return false;
+        long key = pos.asLong();
+        if (layout.cells.containsKey(key)) return false;
+        quarry.set(pos, false);
+        layout.cells.put(key, new TrialLayout.Expected(state.getBlock(), -1));
+        layout.cargo.add(pos.immutable());
+        quarry.cargo.add(key);
+        if (absorbed.add(key)) absorbedDirty = true;
+        if (shaft != null) shaft.changed(c);
+        return true;
+    }
+
+    private void restoreAbsorbed() {
+        var valid = new LongOpenHashSet();
+        for (long key : absorbed) {
+            var pos = BlockPos.of(key);
+            if (layout.cells.containsKey(key)) continue;
+            if (!level.getWorldBorder().isWithinBounds(pos) || !StormBlast.loaded(level, pos)
+                    || StormSableBodies.inPlot(level, pos)) continue;
+            var state = level.getBlockState(pos);
+            if (state.isAir() || state.liquid() || state.getCollisionShape(level, pos).isEmpty()) continue;
+            layout.cells.put(key, new TrialLayout.Expected(state.getBlock(), -1));
+            layout.cargo.add(pos.immutable());
+            valid.add(key);
+        }
+        if (valid.size() != absorbed.size()) {
+            absorbed.clear();
+            absorbed.addAll(valid);
+            absorbedDirty = true;
+        }
+    }
+
+    StormStructureData.Dig digState() {
+        return new StormStructureData.Dig(dig.epoch(), dig.chunk(), dig.started(), absorbed.toLongArray());
+    }
+
+    boolean absorbedDirty() { return absorbedDirty; }
+    void clearAbsorbedDirty() { absorbedDirty = false; }
+
     String status() {
+        if (suspended) return "suspended" + (quarry == null ? "" : " rock=" + quarry.remaining());
         if (quarry == null) return "survey pieces=" + pieces.size() + " chunks=" + verifiedChunks + "/" + needed.size();
         if (!moving && !ready && quarry.remaining() > 0 && quarry.remaining() <= 100) {
             for (var c : quarry.order) if (!c.rock.isEmpty()) {
@@ -514,6 +686,10 @@ final class TrialExcavation implements StormBlast.Worksite {
         if (index != null) index.cancel(false);
         if (projection != null) projection.cancel(false);
         if (seating != null) seating.cancel(false);
+        releaseTickets();
+    }
+
+    private void releaseTickets() {
         for (var pos : held) level.getChunkSource().removeRegionTicket(TICKET, pos, 0, ticket);
         held.clear();
     }

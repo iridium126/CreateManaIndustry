@@ -1,5 +1,6 @@
 package com.iridium126.createmanaindustry.content.allaystorm;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -17,7 +18,22 @@ final class StormStructureData extends SavedData {
     final Map<UUID, Entry> bodies = new HashMap<>();
     final Map<ResourceLocation, Dig> trials = new HashMap<>();
 
-    record Dig(long epoch, long chunk, long started) {}
+    record Dig(long epoch, long chunk, long started, long[] absorbed) {
+        Dig(long epoch, long chunk, long started) { this(epoch, chunk, started, new long[0]); }
+        Dig {
+            absorbed = absorbed == null ? new long[0] : absorbed.clone();
+        }
+        @Override public boolean equals(Object other) {
+            return other instanceof Dig dig && epoch == dig.epoch && chunk == dig.chunk
+                    && started == dig.started && Arrays.equals(absorbed, dig.absorbed);
+        }
+        @Override public int hashCode() {
+            int result = Long.hashCode(epoch);
+            result = 31 * result + Long.hashCode(chunk);
+            result = 31 * result + Long.hashCode(started);
+            return 31 * result + Arrays.hashCode(absorbed);
+        }
+    }
 
     void trial(ResourceLocation dimension, Dig dig) {
         var old = dig == null ? trials.remove(dimension) : trials.put(dimension, dig);
@@ -55,7 +71,8 @@ final class StormStructureData extends SavedData {
             var entry = (CompoundTag) item;
             var dimension = ResourceLocation.tryParse(entry.getString("Dimension"));
             if (dimension != null) data.trials.put(dimension,
-                    new Dig(entry.getLong("Epoch"), entry.getLong("Chunk"), entry.getLong("Started")));
+                    new Dig(entry.getLong("Epoch"), entry.getLong("Chunk"), entry.getLong("Started"),
+                            entry.getLongArray("Absorbed")));
         }
         return data;
     }
@@ -78,6 +95,7 @@ final class StormStructureData extends SavedData {
             entry.putLong("Epoch", dig.epoch);
             entry.putLong("Chunk", dig.chunk);
             entry.putLong("Started", dig.started);
+            entry.putLongArray("Absorbed", dig.absorbed);
             digs.add(entry);
         });
         tag.put("TrialDigs", digs);
